@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { WidgetItem } from "@/lib/beauty";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 import { fmtTime } from "@/lib/parseTime";
 import { useBlobUrl, useBlobUrls } from "@/lib/idb";
 import { GIcon } from "@/components/glass/Wall";
@@ -163,7 +163,7 @@ function Echo({ w }: { w: WidgetItem }) {
   if (sz === "s") return (
     <div className="wpad">
       <div className="ava"><GIcon n="star" s={24} /></div>
-      <b style={{ fontSize: 15, marginTop: 8 }}>echo <span className="mute" style={{ fontSize: 12, fontWeight: 400 }}>· 在线</span></b>
+      <b style={{ fontSize: 15, marginTop: 8 }}><CharName /> <span className="mute" style={{ fontSize: 12, fontWeight: 400 }}>· 在线</span></b>
       <p className="mute clamp3" style={{ fontSize: 13, lineHeight: 1.4, marginTop: 3 }}>{msg}</p>
     </div>
   );
@@ -172,7 +172,7 @@ function Echo({ w }: { w: WidgetItem }) {
       <div className="ava" style={{ width: 54, height: 54 }}><GIcon n="star" s={28} /></div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 6 }}>
-          <b style={{ fontSize: 17, whiteSpace: "nowrap" }}>echo <span className="mute" style={{ fontSize: 13, fontWeight: 400 }}>· 在线</span></b>
+          <b style={{ fontSize: 17, whiteSpace: "nowrap" }}><CharName /> <span className="mute" style={{ fontSize: 13, fontWeight: 400 }}>· 在线</span></b>
           <span className="mute" style={{ fontSize: 12.5, whiteSpace: "nowrap" }}>{dateStr(now)}</span>
         </div>
         <p className="mute" style={{ fontSize: 12.5, marginTop: 2 }}>记着你的事</p>

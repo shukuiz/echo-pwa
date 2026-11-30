@@ -2,10 +2,11 @@
 
 import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
 import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
-import { Hand, useStore } from "@/lib/store";
+import { Hand, useStore, CharName } from "@/lib/store";
 import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
 import { DEFAULT_ACCENT, useBeauty } from "@/lib/beauty";
 import ChatConnectionSettings from "./ChatConnectionSettings";
+import NativeTop from "./NativeTop";
 import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
 import VoiceSettings from "./VoiceSettings";
 import { openUpdateNotes } from "@/components/UpdateNotes";
@@ -39,12 +40,13 @@ export default function SettingsPage() {
   return (
     <PageShell title="设置">
       <div className="space-y-5 pt-1">
+        <NativeTop />
         <ChatConnectionSettings />
 
         <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
           <span className="min-w-0">
             <span className="block font-semibold">说明书</span>
-            <span className="block truncate text-[13px] text-mute">echo 是谁、怎么说话（AGENTS.md），随时改</span>
+            <span className="block truncate text-[13px] text-mute"><CharName /> 是谁、怎么说话（AGENTS.md），随时改</span>
           </span>
           <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
@@ -100,7 +102,7 @@ export default function SettingsPage() {
           <Link href="/settings/code-rules" className="press flex min-h-14 items-center justify-between gap-3 rounded-[20px] px-1 py-2">
             <span className="min-w-0">
               <span className="block font-semibold">代码规矩</span>
-              <span className="block truncate text-[13px] text-mute">给写代码的 AI 看，不是 echo 人设（仓库 AGENTS.md）</span>
+              <span className="block truncate text-[13px] text-mute">给写代码的 AI 看，不是 <CharName /> 的人设（仓库 AGENTS.md）</span>
             </span>
             <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
           </Link>

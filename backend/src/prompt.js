@@ -4,6 +4,11 @@ import { paths, readText, readJSON, DATA_DIR } from "./storage.js";
 
 /** 组装 system 消息内容。人设与记忆实时读取，改一条记忆下一条即生效。 */
 export async function buildSystemPrompt() {
+  return (await buildSystemPromptParts()).text;
+}
+
+/** 同上，另外分出「说明书」和「记忆」两块原文，tokens 日志按它们估占比 */
+export async function buildSystemPromptParts() {
   const agents = await readText(paths.agents(DATA_DIR));
   const aboutYou = await readText(paths.aboutYou(DATA_DIR));
   const aboutUs = await readText(paths.aboutUs(DATA_DIR));
@@ -35,5 +40,7 @@ export async function buildSystemPrompt() {
   const summary = byTab("summary");
   if (summary.length) sections.push("【今日总结记忆】\n" + fmt(summary));
 
-  return sections.join("\n\n");
+  const full = sections.join("\n\n");
+  const manual = sections[0] || "";
+  return { text: full, manual, memory: sections.slice(1).join("\n\n") };
 }

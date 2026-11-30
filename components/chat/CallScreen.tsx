@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { stripTr } from "@/lib/echo-actions";
 import { playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
+import Orb, { type OrbState } from "./Orb";
 
 export type CallTurn = { role: "user" | "echo"; text: string };
 type Phase = "connecting" | "listening" | "thinking" | "speaking" | "muted";
@@ -17,7 +18,9 @@ const IDLE_RESET_MS = 20_000; // 一直没人说话就重开录音，免得缓�
 
 const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-export default function CallScreen({ avatar, history, onEnd, toast, greet = false }: {
+export default function CallScreen({ avatar, name = "TA", history, onEnd, toast, greet = false }: {
+  /** 角色名（设置里填的，没填是「TA」） */
+  name?: string;
   /** echo 打来的、她刚接起：echo 先开口 */
   greet?: boolean;
   avatar?: string;
@@ -32,6 +35,8 @@ export default function CallScreen({ avatar, history, onEnd, toast, greet = fals
   const [captions, setCaptions] = useState(true);
   const [muted, setMuted] = useState(false);
   const [turns, setTurns] = useState<CallTurn[]>([]);
+  // 声波：最近 32 次音量
+  const [wave, setWave] = useState<number[]>(() => Array(32).fill(0));
 
   const alive = useRef(true);
   const phaseRef = useRef<Phase>("connecting");
@@ -65,6 +70,7 @@ export default function CallScreen({ avatar, history, onEnd, toast, greet = fals
   function onLevel(v: number) {
     if (!alive.current) return;
     setLevel(v);
+    setWave((w) => [...w.slice(1), v]);
     const now = Date.now();
     const s = vad.current;
     const p = phaseRef.current;
@@ -110,7 +116,7 @@ export default function CallScreen({ avatar, history, onEnd, toast, greet = fals
       const input = [...history.slice(-16), ...turnsRef.current].map((t) => ({ role: t.role, text: t.text }));
       await api.chatStream(input, { call: true, signal: ac.signal, onDelta: (d) => { reply += d; } });
     } catch (e) {
-      if ((e as Error)?.name !== "AbortError") toast((e as Error).message || "echo 没接上");
+      if ((e as Error)?.name !== "AbortError") toast((e as Error).message || `${name} 没接上`);
     }
     reply = stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""));
     if (!alive.current || ac.signal.aborted) return;
@@ -186,25 +192,43 @@ export default function CallScreen({ avatar, history, onEnd, toast, greet = fals
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const status = { connecting: "正在接通…", listening: "正在听…", thinking: "echo 在想…", speaking: "echo 在说…", muted: "已静音" }[phase];
+  // 通话时把悬浮球藏起来
+  useEffect(() => {
+    document.documentElement.classList.add("in-call");
+    return () => document.documentElement.classList.remove("in-call");
+  }, []);
+  const status = { connecting: "正在接通…", listening: "正在听…", thinking: `${name} 在想…`, speaking: `${name} 在说…`, muted: "已静音" }[phase];
   const lastUser = [...turns].reverse().find((t) => t.role === "user");
   const lastEcho = [...turns].reverse().find((t) => t.role === "echo");
-  const glow = phase === "listening" ? 1 + level * 0.35 : 1;
+  const orbState: OrbState = phase === "listening" ? "listening" : phase === "speaking" ? "talking" : phase === "thinking" || phase === "connecting" ? "thinking" : "idle";
+  // TA 说话时没有真实音量：声波按时间轻轻起伏
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (phase !== "speaking") return;
+    const t = setInterval(() => setTick((n) => n + 1), 90);
+    return () => clearInterval(t);
+  }, [phase]);
+  const bars = phase === "speaking"
+    ? wave.map((_, i) => 0.25 + 0.6 * Math.abs(Math.sin((i + tick) * 0.5)) * Math.abs(Math.sin((i - tick) * 0.21)))
+    : wave.map((v) => Math.min(1, v * 3));
 
   return (
-    <div className="ec-call" role="dialog" aria-label="和 echo 通话">
+    <div className="ec-call" role="dialog" aria-label={`和 ${name} 通话`}>
       <div className="ec-call-top">
-        <b>echo</b>
+        <b>{name}</b>
         <span className="ec-call-time">{fmt(secs)}</span>
       </div>
       <div className={`ec-call-orb is-${phase}`}>
-        <span className="ec-call-halo" style={{ transform: `scale(${glow})` }} />
-        <span className="ec-call-halo2" />
-        {avatar ? <img src={avatar} alt="echo" className="ec-call-avatar" /> : <span className="ec-call-avatar ec-call-avatar-empty">e</span>}
+        <Orb state={orbState} inputLevel={phase === "listening" ? level : undefined} />
+        {avatar && <img src={avatar} alt="" className="ec-call-face" />}
       </div>
       <p className="ec-call-status" aria-live="polite">{status}</p>
-      {captions && (
+      <div className="ec-call-wave" aria-hidden>
+        {bars.map((v, i) => <i key={i} className={i > 8 && i < 24 ? "hot" : ""} style={{ height: `${Math.max(3, v * 30)}px` }} />)}
+      </div>
+      {captions && (lastUser || lastEcho) && (
         <div className="ec-call-captions">
+          <small>字幕</small>
           {lastUser && <p className="me">{lastUser.text}</p>}
           {lastEcho && <p>{lastEcho.text}</p>}
         </div>
@@ -227,20 +251,21 @@ export default function CallScreen({ avatar, history, onEnd, toast, greet = fals
   );
 }
 
-/** echo 打来的电话：响 30 秒没接就算未接 */
-export function IncomingCall({ avatar, onAccept, onDecline }: { avatar?: string; onAccept: () => void; onDecline: (missed: boolean) => void }) {
+/** TA 打来的电话：响 30 秒没接就算未接 */
+export function IncomingCall({ avatar, name = "TA", onAccept, onDecline }: { avatar?: string; name?: string; onAccept: () => void; onDecline: (missed: boolean) => void }) {
   useEffect(() => {
     const t = setTimeout(() => onDecline(true), 30_000);
     try { navigator.vibrate?.([400, 300, 400]); } catch {}
-    return () => clearTimeout(t);
+    document.documentElement.classList.add("in-call");
+    return () => { clearTimeout(t); document.documentElement.classList.remove("in-call"); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <div className="ec-call" role="dialog" aria-label="echo 来电">
-      <div className="ec-call-top"><b>echo</b><span className="ec-call-time">来电…</span></div>
+    <div className="ec-call" role="dialog" aria-label={`${name} 来电`}>
+      <div className="ec-call-top"><b>{name}</b><span className="ec-call-time">来电…</span></div>
       <div className="ec-call-orb is-ringing">
-        <span className="ec-call-halo" /><span className="ec-call-halo2" />
-        {avatar ? <img src={avatar} alt="echo" className="ec-call-avatar" /> : <span className="ec-call-avatar ec-call-avatar-empty">e</span>}
+        <Orb state="thinking" />
+        {avatar && <img src={avatar} alt="" className="ec-call-face" />}
       </div>
       <div className="ec-call-acts ec-call-acts-in">
         <button type="button" className="ec-call-btn hang" onClick={() => onDecline(false)} aria-label="拒绝">

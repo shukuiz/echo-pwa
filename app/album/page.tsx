@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { IconTrash } from "@/components/Icons";
 import { albumDelete, albumFileUrl, albumList, type AlbumItem } from "@/lib/api";
+import { CharName } from "@/lib/store";
 
 type Who = "mine" | "echo";
 
@@ -105,8 +106,8 @@ export default function AlbumPage() {
 
       <p className="mb-3 text-[12.5px] leading-relaxed text-mute">
         {who === "mine"
-          ? "这个相册 echo 看不到里面的图，只知道你截了图。多选可以再存一份到手机相册。"
-          : "echo 自己存进来的截图，它也能看到。"}
+          ? <>这个相册 <CharName /> 看不到里面的图，只知道你截了图。多选可以再存一份到手机相册。</>
+          : <><CharName /> 自己存进来的截图，它也能看到。</>}
       </p>
 
       {loading ? (

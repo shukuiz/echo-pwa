@@ -41,6 +41,19 @@ export default async function filesRoute(app) {
     return { ...meta, content };
   });
 
+  // 改正文 / 名字 { name?, content? }（世界书 app 改条目、改标题用；id 不变，已经勾选的窗口不受影响）
+  app.put("/api/files/:id", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const index = await readJSON(paths.filesIndex(DATA_DIR), []);
+    const meta = index.find((f) => f.id === req.params.id);
+    if (!meta) { reply.code(404); return { error: "not_found" }; }
+    const { name, content } = req.body || {};
+    if (typeof content === "string") await fs.writeFile(safeJoin(paths.files(DATA_DIR), meta.stored), content, "utf8");
+    if (typeof name === "string" && name.trim()) meta.name = name.trim().slice(0, 80);
+    meta.at = Date.now();
+    await writeJSON(paths.filesIndex(DATA_DIR), index);
+    return { ...meta };
+  });
+
   // 删除文件
   app.delete("/api/files/:id", async (req, reply) => {
     const index = await readJSON(paths.filesIndex(DATA_DIR), []);

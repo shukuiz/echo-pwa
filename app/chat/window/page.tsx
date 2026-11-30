@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import GlassPage from "@/components/glass/GlassPage";
 import { GIcon } from "@/components/glass/Wall";
 import { api, ApiError, type LatestShadow, type ResumeCandidate, type ResumePreview, type ResumeSelection, type WindowList } from "@/lib/api";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 import { useLiveGen } from "@/lib/generation";
 
 const DEFAULT: ResumeSelection = {
@@ -87,15 +87,15 @@ export default function WindowSwitchPage() {
       right={<Link href="/chat/windows" className="chip ib" aria-label="历史窗口"><GIcon n="book" s={19} /></Link>}>
 
       <section className="g card win-lead" data-cssg data-tint="0.1">
-        <p className="poem">一窗是一段连续的对话。换窗时，echo 先把这一窗写成<b>窗影</b>，旧窗口收进「历史窗口」只读保存，新的一窗从窗影和你挑的资料接上。</p>
+        <p className="poem">一窗是一段连续的对话。换窗时，<CharName /> 先把这一窗写成<b>窗影</b>，旧窗口收进「历史窗口」只读保存，新的一窗从窗影和你挑的资料接上。</p>
         {list && <p className="meta">{list.modeLabel}{list.serein ? "" : " · 还没接上 Serein"}</p>}
-        {live && <p className="warn">echo 还在回复，等这条说完再换窗</p>}
+        {live && <p className="warn"><CharName /> 还在回复，等这条说完再换窗</p>}
         {err && <p className="warn" role="alert">{err}</p>}
       </section>
 
       <section className="g card" data-cssg data-tint="0.08">
         <h3><GIcon n="star" s={16} />最新窗影 · 只读</h3>
-        {!shadow ? <p className="hint" style={{ marginTop: 0 }}>还没有窗影。换窗时 echo 会写第一篇。</p> : (
+        {!shadow ? <p className="hint" style={{ marginTop: 0 }}>还没有窗影。换窗时 <CharName /> 会写第一篇。</p> : (
           <div className="shadow">
             <b className="st">{shadow.title}</b>
             {([["user_view", "我眼中的你"], ["self_view", "我眼中的自己"], ["recent_events", "这一窗发生的事"]] as const).map(([k, label]) => {
@@ -147,11 +147,11 @@ export default function WindowSwitchPage() {
 
       <section className="g card win-go" data-cssg data-tint="0.12">
         <label className="btgl" style={{ marginTop: 0 }}>
-          <span>先不写窗影<small>（只换窗，不让 echo 写这一窗）</small></span>
+          <span>先不写窗影<small>（只换窗，不让 <CharName /> 写这一窗）</small></span>
           <input type="checkbox" checked={noShadow} onChange={(e) => setNoShadow(e.target.checked)} /><i />
         </label>
         <button type="button" className="win-btn" disabled={busy || !list} onClick={() => doSwitch()}>
-          {step === "shadow" ? "echo 正在写窗影…" : step === "switch" ? "正在换窗…" : noShadow ? "换窗" : "写窗影并换窗"}
+          {step === "shadow" ? "TA 正在写窗影…" : step === "switch" ? "正在换窗…" : noShadow ? "换窗" : "写窗影并换窗"}
         </button>
         <p className="hint">旧窗口的聊天一条不少地收进「历史窗口」，随时可以翻看。</p>
       </section>

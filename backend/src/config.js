@@ -37,7 +37,63 @@ const DEFAULT_CONFIG = {
   showStatusBar: true,
   mute: false,
   tools: {},
+  charName: "", // 角色名：界面上显示的名字（没填就显示「TA」）
+  modelPresets: [], // 模型预设：[{ id, name, note, mode: official|custom|codex, provider?, presetId?, model, speed? }]
+  activeModelPresetId: "",
 };
+const MAX_MODEL_PRESETS = 20;
+
+/** 模型预设：把「哪个连接 + 哪个模型」存成一个名字，悬浮球里一点就换 */
+function normModelPreset(p, raw) {
+  if (!p || typeof p !== "object") return null;
+  const mode = p.mode === "custom" || p.mode === "codex" ? p.mode : "official";
+  const out = {
+    id: typeof p.id === "string" && /^[a-z0-9]{4,24}$/.test(p.id) ? p.id : presetId(),
+    name: String(p.name || "").trim().slice(0, 20) || "未命名",
+    note: String(p.note || "").trim().slice(0, 120),
+    mode,
+    model: String(p.model || "").trim().slice(0, 200),
+  };
+  if (mode === "official") out.provider = OFFICIAL_PROVIDERS.includes(p.provider) ? p.provider : "openai";
+  if (mode === "custom") {
+    if (!raw.presets.some((c) => c.id === p.presetId)) throw new Error(`「${out.name}」用的自定义连接不存在了`);
+    out.presetId = p.presetId;
+  }
+  if (p.speed && typeof p.speed === "object") {
+    out.speed = { firstMs: Number(p.speed.firstMs) || 0, totalMs: Number(p.speed.totalMs) || 0, cps: Number(p.speed.cps) || 0, at: Number(p.speed.at) || 0 };
+  }
+  return out;
+}
+
+/** 把模型预设套到配置上：切连接 + 切模型 */
+export function applyModelPresetTo(next, mp) {
+  next.apiMode = mp.mode;
+  if (mp.mode === "official") next.provider = mp.provider;
+  if (mp.mode === "custom") next.activePresetId = mp.presetId;
+  if (mp.mode === "codex") { if (mp.model) next.codex = normCodex({ ...next.codex, model: mp.model }, next.codex); }
+  else if (mp.model) setActiveModel(next, mp.model);
+  next.activeModelPresetId = mp.id;
+}
+
+/** 测速用：不改存盘的配置，算出「如果用这个模型预设」的完整配置 */
+export async function configForModelPreset(id) {
+  const raw = await getRawConfig();
+  const mp = (raw.modelPresets || []).find((x) => x.id === id);
+  if (!mp) throw new Error("预设不存在");
+  const next = structuredClone(raw);
+  applyModelPresetTo(next, mp);
+  const up = activeUpstream(next);
+  return { ...next, provider: up.kind, proxyUrl: up.proxyUrl, apiKey: up.apiKey, thinking: activeThinking(next, up), modelPreset: mp };
+}
+
+/** 测完速记到预设上 */
+export async function saveModelPresetSpeed(id, speed) {
+  return updateConfig((raw) => {
+    const mp = (raw.modelPresets || []).find((x) => x.id === id);
+    if (mp) mp.speed = { ...speed, at: Date.now() };
+    return raw;
+  });
+}
 
 const normBase = (u) => String(u || "").replace(/\/+$/, "");
 export const presetId = () => randomBytes(6).toString("hex");
@@ -189,6 +245,27 @@ export async function applySettingsPatch(body) {
     }
     if (body.defaultHand === "codex" || body.defaultHand === "claude") next.defaultHand = body.defaultHand;
     if (body.tools && typeof body.tools === "object") next.tools = body.tools;
+    if (typeof body.charName === "string") next.charName = body.charName.trim().slice(0, 20);
+    if (Array.isArray(body.modelPresets)) {
+      if (body.modelPresets.length > MAX_MODEL_PRESETS) throw new Error(`最多保存 ${MAX_MODEL_PRESETS} 个模型预设`);
+      const keep = new Map((next.modelPresets || []).map((x) => [x.id, x]));
+      next.modelPresets = body.modelPresets.map((p) => normModelPreset({ ...(keep.get(p?.id)?.speed && !p?.speed ? { speed: keep.get(p.id).speed } : {}), ...p }, next)).filter(Boolean);
+      if (!next.modelPresets.some((x) => x.id === next.activeModelPresetId)) next.activeModelPresetId = "";
+    }
+    if (typeof body.useModelPreset === "string") {
+      const mp = (next.modelPresets || []).find((x) => x.id === body.useModelPreset);
+      if (!mp) throw new Error("预设不存在");
+      if (mp.mode === "custom" && !next.presets.some((c) => c.id === mp.presetId)) throw new Error("这个预设用的连接已经删掉了");
+      applyModelPresetTo(next, mp);
+    } else if (body.apiMode !== undefined || body.model !== undefined || body.activePresetId !== undefined || official) {
+      // 手动换了连接 / 模型：就不再算「正在用某个预设」
+      const mp = (next.modelPresets || []).find((x) => x.id === next.activeModelPresetId);
+      const up = activeUpstream(next);
+      const still = mp && mp.mode === next.apiMode && (mp.mode !== "official" || mp.provider === up.kind) &&
+        (mp.mode !== "custom" || mp.presetId === next.activePresetId) &&
+        (!mp.model || (mp.mode === "codex" ? next.codex?.model === mp.model : next.model === mp.model));
+      if (!still) next.activeModelPresetId = "";
+    }
     return next;
   });
 }

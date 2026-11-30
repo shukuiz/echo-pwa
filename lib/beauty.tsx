@@ -11,7 +11,7 @@ import { accentFamily } from "./color";
 export type ThemeKind = "glass" | "real";
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif";
 export type WidgetSize = "s" | "m" | "l";
-export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites";
+export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens";
 export type GlassParams = { refract: number; tint: number; blur: number; edge: number; shine: number; wobble: number };
 
 export type WidgetItem = {
@@ -81,11 +81,13 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   beauty: { n: "美化", i: "palette", href: "/beauty" },
   settings: { n: "设置", i: "gear", href: "/settings" },
   favorites: { n: "收藏本", i: "heart", href: "/favorites" },
+  worldbook: { n: "世界书", i: "globe", href: "/worldbook" },
+  tokens: { n: "tokens", i: "chart", href: "/tokens" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
   clock: { n: "时钟", i: "clock", d: "指针、翻页、数字", c: ["#9fd2ff", "#6aa8f0"] },
   photo: { n: "照片", i: "image", d: "多张会自动轮播", c: ["#ffc6a8", "#ff9a7a"] },
-  echo: { n: "echo 状态", i: "star", d: "头像和最新一条消息", c: ["#ffb6c8", "#ff86a6"] },
+  echo: { n: "TA 的状态", i: "star", d: "头像和最新一条消息", c: ["#ffb6c8", "#ff86a6"] },
   remind: { n: "下一个提醒", i: "bell", d: "最近要做的事", c: ["#ffd59e", "#ffae55"] },
   note: { n: "便签", i: "pen", d: "随手写两句", c: ["#ffe79a", "#f7c948"] },
   calendar: { n: "日历", i: "cal", d: "今天会圈出来", c: ["#ffa9b8", "#f2708a"] },

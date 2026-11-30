@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageShell, Sheet } from "@/components/Chrome";
 import { IconCode, IconCopy, IconTrash, IconWand, IconBook } from "@/components/Icons";
-import { FileItem, FileKind, useStore } from "@/lib/store";
+import { FileItem, FileKind, useStore, CharName } from "@/lib/store";
 import { fileKindLabel } from "@/lib/mock";
 
 type Tab = "all" | "text" | "miniapp";
@@ -43,7 +43,7 @@ function Files() {
 
   return (
     <PageShell title="文件柜">
-      <p className="mb-3 mt-1 text-mute">echo 写好的预设、世界书和小应用都在这里。</p>
+      <p className="mb-3 mt-1 text-mute"><CharName /> 写好的预设、世界书和小应用都在这里。</p>
       <div className="glass mb-4 flex rounded-capsule p-1">
         {tabs.map((t) => (
           <button
@@ -57,7 +57,7 @@ function Files() {
       </div>
 
       {list.length === 0 ? (
-        <p className="glass rounded-[24px] px-4 py-10 text-center text-mute">还没有文件，去聊天里让 echo 写一个吧 ₍ᐢ•ﻌ•ᐢ₎</p>
+        <p className="glass rounded-[24px] px-4 py-10 text-center text-mute">还没有文件，去聊天里让 <CharName /> 写一个吧 ₍ᐢ•ﻌ•ᐢ₎</p>
       ) : (
         <div className="grid grid-cols-2 gap-3">
           {list.map((f, i) => (

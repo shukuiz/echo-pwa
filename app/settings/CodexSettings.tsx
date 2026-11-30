@@ -99,7 +99,7 @@ function LoginBox({ status, onDone }: { status: CodexStatus; onDone: () => void 
             <button type="button" className="btn-ghost min-h-11 px-4" onClick={onDone}>我登好了</button>
             <button type="button" className="btn-ghost min-h-11 px-4 text-mute" onClick={cancel}>取消</button>
           </div>
-          <p className="text-[12px] text-mute">登录码十几分钟内有效。登录用的是 Codex 自己的设备码流程，密码不经过 echo。</p>
+          <p className="text-[12px] text-mute">登录码十几分钟内有效。登录用的是 Codex 自己的设备码流程，密码不经过这个 app。</p>
         </>
       ) : (
         <>
