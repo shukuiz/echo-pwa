@@ -149,41 +149,29 @@ function Tokens() {
   );
 }
 
-/** 趋势图：输入蓝色面积 + 输出青色面积，点一下看那天 */
+/** 趋势：圆角柱子，蓝色输入叠青色输出，今天（最后一根）亮着，点一根看那天 */
 function Trend({ days, pick, setPick }: { days: { key: string; label: string; in: number; out: number }[]; pick: number | null; setPick: (i: number | null) => void }) {
-  const W = 320, H = 120, padX = 8, top = 22, bottom = 100;
-  const maxIn = Math.max(1, ...days.map((d) => d.in));
-  const maxOut = Math.max(1, ...days.map((d) => d.out));
   const n = days.length;
-  const x = (i: number) => (n === 1 ? W / 2 : padX + (i * (W - padX * 2)) / (n - 1));
-  const y = (v: number, max: number) => bottom - (v / max) * (bottom - top);
-  const line = (key: "in" | "out", max: number) => days.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d[key], max).toFixed(1)}`).join(" ");
-  const area = (key: "in" | "out", max: number) => `${line(key, max)} L${x(n - 1)},${bottom} L${x(0)},${bottom} Z`;
+  const max = Math.max(1, ...days.map((d) => d.in + d.out));
+  const sel = pick ?? n - 1;
   const step = n > 10 ? Math.ceil(n / 7) : 1;
   return (
-    <svg viewBox={`0 0 ${W} ${H + 14}`} className="mt-3 w-full" role="img" aria-label="tokens 趋势">
-      {[0, 1, 2, 3].map((g) => <line key={g} x1={padX} x2={W - padX} y1={top + (g * (bottom - top)) / 3} y2={top + (g * (bottom - top)) / 3} stroke="rgba(110,136,174,.12)" />)}
-      {n > 1 && <>
-        <path d={area("in", maxIn)} fill="rgba(110,136,174,.18)" />
-        <path d={line("in", maxIn)} fill="none" stroke="#6e88ae" strokeWidth="2" strokeLinejoin="round" />
-        <path d={area("out", maxOut * 2)} fill="rgba(112,170,178,.16)" />
-        <path d={line("out", maxOut * 2)} fill="none" stroke="#70aab2" strokeWidth="1.6" strokeLinejoin="round" />
-      </>}
-      {n === 1 && <rect x={W / 2 - 18} y={y(days[0].in, maxIn)} width="36" height={bottom - y(days[0].in, maxIn)} rx="8" fill="#6e88ae" />}
-      {days.map((d, i) => (
-        <g key={d.key}>
-          <rect x={x(i) - (W / n) / 2} y={0} width={W / n} height={bottom + 4} fill="transparent" onClick={() => setPick(pick === i ? null : i)} />
-          {(i % step === 0 || i === n - 1) && <text x={x(i)} y={H + 8} textAnchor="middle" fontSize="9" fill="#9aa0aa">{d.label}</text>}
-        </g>
-      ))}
-      {pick !== null && days[pick] && (
-        <g pointerEvents="none">
-          <circle cx={x(pick)} cy={y(days[pick].in, maxIn)} r="4" fill="#fff" stroke="#6e88ae" strokeWidth="2" />
-          <rect x={Math.min(W - 92, Math.max(0, x(pick) - 46))} y={Math.max(0, y(days[pick].in, maxIn) - 26)} width="92" height="18" rx="6" fill="#3c4658" />
-          <text x={Math.min(W - 46, Math.max(46, x(pick)))} y={Math.max(12, y(days[pick].in, maxIn) - 13)} textAnchor="middle" fontSize="10" fill="#fff">{days[pick].label} 日 ↑{fmtK(days[pick].in)} ↓{fmtK(days[pick].out)}</text>
-        </g>
-      )}
-    </svg>
+    <div className="tk-bars" role="img" aria-label="tokens 趋势">
+      {days.map((d, i) => {
+        const on = i === sel;
+        const total = d.in + d.out;
+        return (
+          <button key={d.key} type="button" className={`tk-col ${on ? "on" : ""}`} onClick={() => setPick(pick === i ? null : i)} aria-label={`${d.label} 日 ${fmtK(total)}`}>
+            {on && total > 0 && <span className="tk-tip">{i === n - 1 ? "今天" : `${d.label} 日`} {fmtK(total)}</span>}
+            <span className="tk-stack" style={{ height: `${Math.max(total ? 6 : 2, (total / max) * 100)}%` }}>
+              <i className="o" style={{ flex: d.out }} />
+              <i className="in" style={{ flex: d.in || (total ? 0 : 1) }} />
+            </span>
+            <small>{i % step === 0 || i === n - 1 ? d.label : ""}</small>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

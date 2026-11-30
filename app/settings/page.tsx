@@ -6,6 +6,7 @@ import { Hand, useStore, CharName } from "@/lib/store";
 import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
 import { DEFAULT_ACCENT, useBeauty } from "@/lib/beauty";
 import ChatConnectionSettings from "./ChatConnectionSettings";
+import NativeTop from "./NativeTop";
 import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
 import VoiceSettings from "./VoiceSettings";
 import { openUpdateNotes } from "@/components/UpdateNotes";
@@ -39,33 +40,8 @@ export default function SettingsPage() {
   return (
     <PageShell title="设置">
       <div className="space-y-5 pt-1">
-        <div className="block-white rounded-[24px] px-4 py-3">
-          <label className="flex items-center justify-between gap-3">
-            <span className="min-w-0">
-              <span className="block font-semibold">角色名</span>
-              <span className="block truncate text-[13px] text-mute">界面上显示的名字，没填就显示「TA」</span>
-            </span>
-            <input className="ec-input w-[42%] rounded-xl px-3 py-2 text-right text-[15px]" maxLength={20} placeholder="TA" defaultValue={settings.charName}
-              onBlur={(e) => { const v = e.target.value.trim(); if (v !== settings.charName) upd({ charName: v }); }} />
-          </label>
-        </div>
-
+        <NativeTop />
         <ChatConnectionSettings />
-
-        {[
-          { href: "/settings/presets", title: "模型预设", sub: "常用的连接 + 模型存成一个名字，带备注和测速" },
-          { href: "/settings/ball", title: "悬浮球", sub: "玻璃 / 雪花 / 液体唱片，或者自己的 PNG、GIF" },
-          { href: "/tokens", title: "tokens 日志", sub: "每一轮花了多少、花在哪，Codex 额度" },
-          { href: "/worldbook", title: "世界书", sub: "导入、看条目、选这一窗注入哪几本" },
-        ].map((x) => (
-          <Link key={x.href} href={x.href} className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
-            <span className="min-w-0">
-              <span className="block font-semibold">{x.title}</span>
-              <span className="block truncate text-[13px] text-mute">{x.sub}</span>
-            </span>
-            <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
-          </Link>
-        ))}
 
         <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
           <span className="min-w-0">
