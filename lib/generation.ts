@@ -6,7 +6,7 @@
 // - 「停止」走 POST /api/chat/stop，真正让后端停下
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
-import { parseEchoActions, type EchoAction } from "./echo-actions";
+import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 import { uid, type Msg } from "./store";
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
@@ -33,13 +33,20 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
-  // 轮询/接续这条路也把暗号剥掉（动作只在流正常结束时触发，这里不重复执行）
-  const text = s.status === "streaming" ? s.text : parseEchoActions(s.text).text;
-  patchIf(echoId, s.genId, () => ({
-    text, reasoning: s.reasoning || undefined, note: s.note || undefined, model: s.model || undefined,
-    status: s.status,
-    ...(s.status === "error" ? { errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions } : { errorMessage: undefined, errorKind: undefined, actions: undefined }),
-  }));
+  const parsed = s.status === "streaming" ? undefined : parseEchoActions(s.text);
+  patchIf(echoId, s.genId, (m) => {
+    // 接续时只恢复展示数据，动作仍由流式结束路径处理。
+    const card = !m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined;
+    return {
+      text: parsed?.text ?? s.text,
+      ...(card ? { card } : {}),
+      reasoning: s.reasoning || undefined,
+      note: s.note || undefined,
+      model: s.model || undefined,
+      status: s.status,
+      ...(s.status === "error" ? { errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions } : { errorMessage: undefined, errorKind: undefined, actions: undefined }),
+    };
+  });
 }
 
 /** 按 genId 轮询后端，直到这次生成结束 */
