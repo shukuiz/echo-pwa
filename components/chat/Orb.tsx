@@ -2,7 +2,9 @@
 /*
  * 通话光球：移植自 ElevenLabs UI 的 Orb 组件（https://github.com/elevenlabs/ui，MIT License，
  * Copyright (c) ElevenLabs）。原版用 three.js + react-three-fiber 和一张线上的噪声图；
- * 这里改成不依赖任何库的 WebGL2 全屏片元着色器，噪声图在本地用 canvas 画，着色器逻辑保持原样。
+ * 这里改成不依赖任何库的 WebGL2 全屏片元着色器，着色器逻辑保持原样。
+ * 噪声图用原版那张（放在 public/orb-perlin.png），加载前先用 canvas 画的顶一下；
+ * 颜色按 three.js 的做法先从 sRGB 换成线性值再送进着色器，不然会偏淡发白。
  * 完整许可见 docs/THIRD_PARTY_NOTICES.md。
  */
 import { useEffect, useRef } from "react";
@@ -148,6 +150,9 @@ const hexToRgb = (hex: string): [number, number, number] => {
   const n = parseInt(h.length === 3 ? h.split("").map((x) => x + x).join("") : h, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
+// three.js 的 THREE.Color 会把 #hex 当 sRGB 换成线性值，原版光球的颜色就是这么来的
+const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const colorOf = (hex: string) => hexToRgb(hex).map(toLinear) as [number, number, number];
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
 /**
@@ -189,6 +194,14 @@ export default function Orb({ state = "idle", inputLevel, outputLevel, colors = 
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, noiseCanvas());
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    let gone = false;
+    const perlin = new Image();
+    perlin.onload = () => {
+      if (gone || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, perlin);
+    };
+    perlin.src = "/orb-perlin.png";
     const U = (n: string) => gl.getUniformLocation(prog, n);
     const u = { time: U("uTime"), anim: U("uAnimation"), inv: U("uInverted"), off: U("uOffsets"), c1: U("uColor1"), c2: U("uColor2"), vin: U("uInputVolume"), vout: U("uOutputVolume"), op: U("uOpacity"), tex: U("uPerlinTexture") };
     gl.uniform1i(u.tex, 0);
@@ -196,7 +209,7 @@ export default function Orb({ state = "idle", inputLevel, outputLevel, colors = 
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     let raf = 0, last = performance.now(), time = 0, anim = 0.1, speed = 0.1, curIn = 0, curOut = 0, opacity = 0;
-    let c1 = hexToRgb(live.current.colors[0]), c2 = hexToRgb(live.current.colors[1]);
+    let c1 = colorOf(live.current.colors[0]), c2 = colorOf(live.current.colors[1]);
     const resize = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
@@ -219,7 +232,7 @@ export default function Orb({ state = "idle", inputLevel, outputLevel, colors = 
       curIn += (tin - curIn) * 0.2; curOut += (tout - curOut) * 0.2;
       const ts = 0.1 + (1 - Math.pow(curOut - 1, 2)) * 0.9;
       speed += (ts - speed) * 0.12; anim += dt * speed;
-      const t1 = hexToRgb(L.colors[0]), t2 = hexToRgb(L.colors[1]);
+      const t1 = colorOf(L.colors[0]), t2 = colorOf(L.colors[1]);
       c1 = c1.map((v, i) => v + (t1[i] - v) * 0.08) as typeof c1; c2 = c2.map((v, i) => v + (t2[i] - v) * 0.08) as typeof c2;
       resize();
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -231,7 +244,7 @@ export default function Orb({ state = "idle", inputLevel, outputLevel, colors = 
     raf = requestAnimationFrame(frame);
     const onLost = (e: Event) => { e.preventDefault(); cancelAnimationFrame(raf); };
     canvas.addEventListener("webglcontextlost", onLost);
-    return () => { cancelAnimationFrame(raf); canvas.removeEventListener("webglcontextlost", onLost); gl.getExtension("WEBGL_lose_context")?.loseContext(); };
+    return () => { gone = true; cancelAnimationFrame(raf); canvas.removeEventListener("webglcontextlost", onLost); gl.getExtension("WEBGL_lose_context")?.loseContext(); };
   }, []);
 
   return (
