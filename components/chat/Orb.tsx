@@ -1,11 +1,7 @@
 "use client";
 /*
- * 通话光球：移植自 ElevenLabs UI 的 Orb 组件（https://github.com/elevenlabs/ui，MIT License，
- * Copyright (c) ElevenLabs）。原版用 three.js + react-three-fiber 和一张线上的噪声图；
- * 这里改成不依赖任何库的 WebGL2 全屏片元着色器，着色器逻辑保持原样。
- * 噪声图用原版那张（放在 public/orb-perlin.png），加载前先用 canvas 画的顶一下；
- * 颜色按 three.js 的做法先从 sRGB 换成线性值再送进着色器，不然会偏淡发白。
- * 完整许可见 docs/THIRD_PARTY_NOTICES.md。
+ * 自研柔光液体球。最早参考过 ElevenLabs UI Orb（MIT），现已不含其着色器代码。
+ * 噪声贴图来源见 docs/THIRD_PARTY_NOTICES.md。
  */
 import { useEffect, useRef } from "react";
 
@@ -16,103 +12,59 @@ in vec2 aPos;
 out vec2 vUv;
 void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
-// 片元着色器：除了版本头 / 输出变量 / 圆形裁切，其余和 ElevenLabs Orb 一致
 const FRAG = `#version 300 es
 precision highp float;
-uniform float uTime;
-uniform float uAnimation;
-uniform float uInverted;
-uniform float uOffsets[7];
-uniform vec3 uColor1;
-uniform vec3 uColor2;
-uniform float uInputVolume;
-uniform float uOutputVolume;
+uniform float uPhase;
+uniform float uRotation;
+uniform float uWarp;
+uniform float uGlow;
+uniform vec3 uMain;
+uniform vec3 uLight;
+uniform vec3 uAccent;
 uniform float uOpacity;
+uniform float uTextureMix;
+uniform sampler2D uFallbackTexture;
 uniform sampler2D uPerlinTexture;
 in vec2 vUv;
 out vec4 fragColor;
-const float PI = 3.14159265358979323846;
 
-bool drawOval(vec2 polarUv, vec2 polarCenter, float a, float b, bool reverseGradient, float softness, out vec4 color) {
-  vec2 p = polarUv - polarCenter;
-  float oval = (p.x * p.x) / (a * a) + (p.y * p.y) / (b * b);
-  float edge = smoothstep(1.0, 1.0 - softness, oval);
-  if (edge > 0.0) {
-    float gradient = reverseGradient ? (1.0 - (p.x / a + 1.0) / 2.0) : ((p.x / a + 1.0) / 2.0);
-    gradient = mix(0.5, gradient, 0.1);
-    color = vec4(vec3(gradient), 0.85 * edge);
-    return true;
-  }
-  return false;
+float noiseAt(vec2 uv) {
+  if (uTextureMix <= 0.0) return texture(uFallbackTexture, uv).r;
+  if (uTextureMix >= 1.0) return texture(uPerlinTexture, uv).r;
+  return mix(texture(uFallbackTexture, uv).r, texture(uPerlinTexture, uv).r, uTextureMix);
 }
-vec3 colorRamp(float g, vec3 c1, vec3 c2, vec3 c3, vec3 c4) {
-  if (g < 0.33) return mix(c1, c2, g * 3.0);
-  else if (g < 0.66) return mix(c2, c3, (g - 0.33) * 3.0);
-  return mix(c3, c4, (g - 0.66) * 3.0);
-}
-vec2 hash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-float noise2D(vec2 p) {
-  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-  float n = mix(mix(dot(hash2(i), f), dot(hash2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x),
-                mix(dot(hash2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)), dot(hash2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0)), u.x), u.y);
-  return 0.5 + 0.5 * n;
-}
-float sharpRing(vec3 d, float time) {
-  float noise = mix(noise2D(vec2(d.x, time) * 5.0), noise2D(vec2(d.y, time) * 5.0), d.z);
-  noise = (noise - 0.5) * 2.5;
-  return 1.0 + noise * 0.3 * 1.5;
-}
-float smoothRing(vec3 d, float time) {
-  float noise = mix(noise2D(vec2(d.x, time) * 6.0), noise2D(vec2(d.y, time) * 6.0), d.z);
-  noise = (noise - 0.5) * 5.0;
-  return 0.9 + noise * 0.2;
-}
-float flow(vec3 d, float time) {
-  return mix(texture(uPerlinTexture, vec2(time, d.x / 2.0)).r, texture(uPerlinTexture, vec2(time, d.y / 2.0)).r, d.z);
-}
+
 void main() {
-  vec2 uv = vUv * 2.0 - 1.0;
-  float radius = length(uv);
-  if (radius > 1.0) discard;
-  float theta = atan(uv.y, uv.x);
-  if (theta < 0.0) theta += 2.0 * PI;
-  vec3 decomposed = vec3(theta / (2.0 * PI), mod(theta / (2.0 * PI) + 0.5, 1.0) + 1.0, abs(theta / PI - 1.0));
-  float n0 = flow(decomposed, radius * 0.03 - uAnimation * 0.2) - 0.5;
-  theta += n0 * mix(0.08, 0.25, uOutputVolume);
-  vec4 color = vec4(1.0);
-  float originalCenters[7] = float[7](0.0, 0.5 * PI, 1.0 * PI, 1.5 * PI, 2.0 * PI, 2.5 * PI, 3.0 * PI);
-  float centers[7];
-  for (int i = 0; i < 7; i++) centers[i] = originalCenters[i] + 0.5 * sin(uTime / 20.0 + uOffsets[i]);
-  vec4 ovalColor;
-  for (int i = 0; i < 7; i++) {
-    float noise = texture(uPerlinTexture, vec2(mod(centers[i] + uTime * 0.05, 1.0), 0.5)).r;
-    float a = 0.5 + noise * 0.3;
-    float b = noise * mix(3.5, 2.5, uInputVolume);
-    bool reverseGradient = (i % 2 == 1);
-    float distTheta = min(abs(theta - centers[i]), min(abs(theta + 2.0 * PI - centers[i]), abs(theta - 2.0 * PI - centers[i])));
-    if (drawOval(vec2(distTheta, radius), vec2(0.0), a, b, reverseGradient, 0.6, ovalColor)) {
-      color.rgb = mix(color.rgb, ovalColor.rgb, ovalColor.a);
-      color.a = max(color.a, ovalColor.a);
-    }
-  }
-  float ringRadius1 = sharpRing(decomposed, uTime * 0.1);
-  float ringRadius2 = smoothRing(decomposed, uTime * 0.1);
-  float inputRadius1 = radius + uInputVolume * 0.2;
-  float inputRadius2 = radius + uInputVolume * 0.15;
-  float opacity1 = mix(0.2, 0.6, uInputVolume);
-  float opacity2 = mix(0.15, 0.45, uInputVolume);
-  float ringAlpha1 = (inputRadius2 >= ringRadius1) ? opacity1 : 0.0;
-  float ringAlpha2 = smoothstep(ringRadius2 - 0.05, ringRadius2 + 0.05, inputRadius1) * opacity2;
-  float totalRingAlpha = max(ringAlpha1, ringAlpha2);
-  color.rgb = 1.0 - (1.0 - color.rgb) * (1.0 - vec3(1.0) * totalRingAlpha);
-  float luminance = mix(color.r, 1.0 - color.r, uInverted);
-  color.rgb = colorRamp(luminance, vec3(0.0), uColor1, uColor2, vec3(1.0));
-  float edge = smoothstep(1.0, 0.985, radius);
-  color.a *= uOpacity * edge;
-  fragColor = vec4(color.rgb * color.a, color.a);
+  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * 2.0 - 1.0;
+  float r = length(p);
+  if (r >= 1.0) discard;
+
+  float c = cos(uRotation);
+  float s = sin(uRotation);
+  vec2 uv = mat2(c, s, -s, c) * p * 0.5;
+  vec2 drift = vec2(cos(uPhase), sin(uPhase));
+  vec2 q = (vec2(
+    noiseAt(uv * 0.16 + vec2(0.23, 0.61) + drift * vec2(0.075, 0.055)),
+    noiseAt(uv * 0.19 + vec2(0.69, 0.24) + drift.yx * vec2(-0.055, 0.08))
+  ) - 0.5) * 0.5;
+  float f = noiseAt(uv * 0.15 + q * uWarp + vec2(0.43, 0.36) - drift * 0.07);
+  vec3 color = mix(uLight, uMain, smoothstep(0.30, 0.70, f));
+
+  float accent = noiseAt(uv * 0.17 + q * 0.12 + vec2(0.67, 0.71) + drift.yx * 0.06);
+  color = mix(color, uAccent, 0.35 * smoothstep(0.57, 0.76, accent));
+
+  vec2 fromHighlight = p - vec2(-0.35, -0.45);
+  float highlight = 0.35 * exp(-dot(fromHighlight, fromHighlight) / 0.30);
+  float rim = clamp((r - 0.75) / 0.25, 0.0, 1.0);
+  color = mix(color, vec3(1.0), highlight);
+  color = mix(color, vec3(1.0), 0.35 * rim * rim);
+  color = mix(color, vec3(1.0), uGlow);
+
+  float alpha = (1.0 - smoothstep(0.985, 1.0, r)) * uOpacity;
+  fragColor = vec4(color * alpha, alpha);
 }`;
 
-/** 一张可平铺的柔和噪声图，代替原版从 CDN 下载的 perlin-noise.png */
+/** 图片加载前用一张可平铺的 canvas 噪声图。 */
 function noiseCanvas(size = 256): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = c.height = size;
@@ -150,101 +102,232 @@ const hexToRgb = (hex: string): [number, number, number] => {
   const n = parseInt(h.length === 3 ? h.split("").map((x) => x + x).join("") : h, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
-// three.js 的 THREE.Color 会把 #hex 当 sRGB 换成线性值，原版光球的颜色就是这么来的
-const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
-const colorOf = (hex: string) => hexToRgb(hex).map(toLinear) as [number, number, number];
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
+const DEFAULT_COLORS: [string, string] = ["#7E9FDA", "#E3ECFB"];
+const IDLE_SPEED = (2 * Math.PI) / 18;
 
 /**
  * state 决定自动动画；inputLevel / outputLevel（0–1）传进来时用真实音量（她说话 / TA 说话）
  * 不支持 WebGL2 的机器退回一个同色的渐变圆
  */
-export default function Orb({ state = "idle", inputLevel, outputLevel, colors = ["#CADCFC", "#A0B9D1"], className = "" }: {
-  state?: OrbState; inputLevel?: number; outputLevel?: number; colors?: [string, string]; className?: string;
+export default function Orb({ state = "idle", inputLevel, outputLevel, colors = DEFAULT_COLORS, accent = "#B9A8F0", className = "" }: {
+  state?: OrbState;
+  inputLevel?: number;
+  outputLevel?: number;
+  colors?: [string, string];
+  accent?: string;
+  className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ state, inputLevel, outputLevel, colors });
-  live.current = { state, inputLevel, outputLevel, colors };
-  const fallback = useRef(false);
+  const live = useRef({ state, inputLevel, outputLevel, colors, accent });
+  live.current = { state, inputLevel, outputLevel, colors, accent };
 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true });
-    if (!gl) { fallback.current = true; canvas.style.display = "none"; canvas.parentElement?.classList.add("orb-fallback"); return; }
-    const sh = (type: number, src: string) => {
-      const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "shader");
-      return s;
+    const showFallback = () => {
+      canvas.style.display = "none";
+      canvas.parentElement?.classList.add("orb-fallback");
     };
-    let prog: WebGLProgram;
+    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true });
+    if (!gl) return showFallback();
+    const program = gl.createProgram();
+    if (!program) return showFallback();
+
+    const attachShader = (type: number, source: string) => {
+      const shader = gl.createShader(type);
+      if (!shader) throw new Error("shader");
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(shader);
+        gl.deleteShader(shader);
+        throw new Error(log || "shader");
+      }
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    };
     try {
-      prog = gl.createProgram()!;
-      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("link");
+      attachShader(gl.VERTEX_SHADER, VERT);
+      attachShader(gl.FRAGMENT_SHADER, FRAG);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("link");
     } catch {
-      canvas.style.display = "none"; canvas.parentElement?.classList.add("orb-fallback"); return;
+      gl.deleteProgram(program);
+      return showFallback();
     }
-    gl.useProgram(prog);
-    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+
+    gl.useProgram(program);
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, "aPos"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, noiseCanvas());
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    let gone = false;
+    const position = gl.getAttribLocation(program, "aPos");
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+
+    const uploadTexture = (unit: number, texture: WebGLTexture | null, source: TexImageSource) => {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    };
+    const fallbackTexture = gl.createTexture();
+    const perlinTexture = gl.createTexture();
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    uploadTexture(gl.TEXTURE0, fallbackTexture, noiseCanvas());
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, fallbackTexture);
+
+    let textureReady = false;
+    let textureMix = 0;
     const perlin = new Image();
     perlin.onload = () => {
-      if (gone || gl.isContextLost()) return;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, perlin);
+      if (gl.isContextLost()) return;
+      uploadTexture(gl.TEXTURE1, perlinTexture, perlin);
+      textureReady = true;
     };
     perlin.src = "/orb-perlin.png";
-    const U = (n: string) => gl.getUniformLocation(prog, n);
-    const u = { time: U("uTime"), anim: U("uAnimation"), inv: U("uInverted"), off: U("uOffsets"), c1: U("uColor1"), c2: U("uColor2"), vin: U("uInputVolume"), vout: U("uOutputVolume"), op: U("uOpacity"), tex: U("uPerlinTexture") };
-    gl.uniform1i(u.tex, 0);
-    gl.uniform1fv(u.off, new Float32Array(Array.from({ length: 7 }, () => Math.random() * Math.PI * 2)));
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    let raf = 0, last = performance.now(), time = 0, anim = 0.1, speed = 0.1, curIn = 0, curOut = 0, opacity = 0;
-    let c1 = colorOf(live.current.colors[0]), c2 = colorOf(live.current.colors[1]);
+    const uniform = (name: string) => gl.getUniformLocation(program, name);
+    const u = {
+      phase: uniform("uPhase"),
+      rotation: uniform("uRotation"),
+      warp: uniform("uWarp"),
+      glow: uniform("uGlow"),
+      main: uniform("uMain"),
+      light: uniform("uLight"),
+      accent: uniform("uAccent"),
+      opacity: uniform("uOpacity"),
+      textureMix: uniform("uTextureMix"),
+    };
+    gl.uniform1i(uniform("uFallbackTexture"), 0);
+    gl.uniform1i(uniform("uPerlinTexture"), 1);
+    gl.clearColor(0, 0, 0, 0);
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let motionScale = reducedMotion.matches ? 0.25 : 1;
+    let raf = 0;
+    let last = performance.now();
+    let time = 0;
+    let phase = 0;
+    let rotation = 0;
+    let turnSpeed = 0;
+    let speed = IDLE_SPEED;
+    let warp = 0.25;
+    let glow = 0;
+    let curIn = 0;
+    let curOut = 0;
+    let opacity = 0;
+    let main = hexToRgb(live.current.colors[0]);
+    let light = hexToRgb(live.current.colors[1]);
+    let tint = hexToRgb(live.current.accent);
     const resize = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const w = Math.round(canvas.clientWidth * dpr);
+      const h = Math.round(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
       gl.viewport(0, 0, canvas.width, canvas.height);
     };
     const frame = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000); last = now;
-      time += dt * 0.5;
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      // 保留原来的插值系数，以 60 FPS 为基准适配不同刷新率。
+      const volumeEase = 1 - Math.pow(0.8, dt * 60);
+      const motionEase = 1 - Math.pow(0.88, dt * 60);
+      const colorEase = 1 - Math.pow(0.92, dt * 60);
+      motionScale += ((reducedMotion.matches ? 0.25 : 1) - motionScale) * motionEase;
+      const motionDt = dt * motionScale;
+      time += motionDt;
       opacity = Math.min(1, opacity + dt * 2);
-      const L = live.current;
-      const t = time * 2;
-      let tin = 0, tout = 0.3;
-      if (L.state === "listening") { tin = clamp01(0.55 + Math.sin(t * 3.2) * 0.35); tout = 0.45; }
-      else if (L.state === "talking") { tin = clamp01(0.65 + Math.sin(t * 4.8) * 0.22); tout = clamp01(0.75 + Math.sin(t * 3.6) * 0.22); }
-      else if (L.state === "thinking") { tin = clamp01(0.38 + 0.07 * Math.sin(t * 0.7) + 0.05 * Math.sin(t * 2.1) * Math.sin(t * 0.37 + 1.2)); tout = clamp01(0.48 + 0.12 * Math.sin(t * 1.05 + 0.6)); }
-      // 有真实音量就用真实的（她说话时 input 跟着麦克风走）
-      if (typeof L.inputLevel === "number" && L.state === "listening") tin = clamp01(0.25 + L.inputLevel * 1.6);
-      if (typeof L.outputLevel === "number" && L.state === "talking") tout = clamp01(0.45 + L.outputLevel);
-      curIn += (tin - curIn) * 0.2; curOut += (tout - curOut) * 0.2;
-      const ts = 0.1 + (1 - Math.pow(curOut - 1, 2)) * 0.9;
-      speed += (ts - speed) * 0.12; anim += dt * speed;
-      const t1 = colorOf(L.colors[0]), t2 = colorOf(L.colors[1]);
-      c1 = c1.map((v, i) => v + (t1[i] - v) * 0.08) as typeof c1; c2 = c2.map((v, i) => v + (t2[i] - v) * 0.08) as typeof c2;
+      if (textureReady) textureMix = Math.min(1, textureMix + dt * 2);
+
+      const current = live.current;
+      let targetIn = 0;
+      let targetOut = 0.3;
+      if (current.state === "listening") {
+        targetIn = typeof current.inputLevel === "number"
+          ? clamp01(0.25 + current.inputLevel * 1.6)
+          : clamp01(0.55 + Math.sin(time * 3.2) * 0.35);
+        targetOut = 0.45;
+      } else if (current.state === "talking") {
+        targetIn = clamp01(0.65 + Math.sin(time * 4.8) * 0.22);
+        targetOut = typeof current.outputLevel === "number"
+          ? clamp01(0.45 + current.outputLevel)
+          : clamp01(0.75 + Math.sin(time * 3.6) * 0.22);
+      } else if (current.state === "thinking") {
+        targetIn = clamp01(0.38 + 0.07 * Math.sin(time * 0.7) + 0.05 * Math.sin(time * 2.1) * Math.sin(time * 0.37 + 1.2));
+        targetOut = clamp01(0.48 + 0.12 * Math.sin(time * 1.05 + 0.6));
+      }
+      curIn += (targetIn - curIn) * volumeEase;
+      curOut += (targetOut - curOut) * volumeEase;
+
+      let targetSpeed = IDLE_SPEED;
+      let targetWarp = 0.25;
+      let targetGlow = 0;
+      if (current.state === "listening") {
+        targetSpeed += 0.28 * curIn;
+        targetWarp += 0.15 * curIn;
+        targetGlow = 0.09 * curIn;
+      } else if (current.state === "talking") {
+        targetSpeed += 0.55 * curOut;
+        targetWarp += 0.24 * curOut + 0.04 * curIn;
+        targetGlow = 0.18 * curOut;
+      } else if (current.state === "thinking") {
+        targetSpeed += 0.10 + 0.08 * curOut;
+        targetWarp += 0.06 * curIn;
+      }
+      speed += (targetSpeed - speed) * motionEase;
+      warp += (targetWarp - warp) * motionEase;
+      glow += (targetGlow - glow) * motionEase;
+      turnSpeed += ((current.state === "thinking" ? 0.18 : 0) - turnSpeed) * motionEase;
+      phase = (phase + motionDt * speed) % (2 * Math.PI);
+      rotation = (rotation + motionDt * turnSpeed) % (2 * Math.PI);
+
+      const targetMain = hexToRgb(current.colors[0]);
+      const targetLight = hexToRgb(current.colors[1]);
+      const targetAccent = hexToRgb(current.accent);
+      main = main.map((v, i) => v + (targetMain[i] - v) * colorEase) as typeof main;
+      light = light.map((v, i) => v + (targetLight[i] - v) * colorEase) as typeof light;
+      tint = tint.map((v, i) => v + (targetAccent[i] - v) * colorEase) as typeof tint;
+
       resize();
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform1f(u.time, time); gl.uniform1f(u.anim, anim); gl.uniform1f(u.inv, document.documentElement.classList.contains("dark") ? 1 : 0);
-      gl.uniform3fv(u.c1, c1); gl.uniform3fv(u.c2, c2); gl.uniform1f(u.vin, curIn); gl.uniform1f(u.vout, curOut); gl.uniform1f(u.op, opacity);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(u.phase, phase);
+      gl.uniform1f(u.rotation, rotation);
+      gl.uniform1f(u.warp, warp);
+      gl.uniform1f(u.glow, glow);
+      gl.uniform3fv(u.main, main);
+      gl.uniform3fv(u.light, light);
+      gl.uniform3fv(u.accent, tint);
+      gl.uniform1f(u.opacity, opacity);
+      gl.uniform1f(u.textureMix, textureMix);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       raf = requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(frame);
-    const onLost = (e: Event) => { e.preventDefault(); cancelAnimationFrame(raf); };
+    const onLost = () => {
+      cancelAnimationFrame(raf);
+      showFallback();
+    };
     canvas.addEventListener("webglcontextlost", onLost);
-    return () => { gone = true; cancelAnimationFrame(raf); canvas.removeEventListener("webglcontextlost", onLost); gl.getExtension("WEBGL_lose_context")?.loseContext(); };
+    canvas.style.removeProperty("display");
+    canvas.parentElement?.classList.remove("orb-fallback");
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      canvas.removeEventListener("webglcontextlost", onLost);
+      perlin.onload = null;
+      gl.useProgram(null);
+      gl.deleteBuffer(buffer);
+      gl.deleteTexture(fallbackTexture);
+      gl.deleteTexture(perlinTexture);
+      gl.deleteProgram(program);
+    };
   }, []);
 
   return (

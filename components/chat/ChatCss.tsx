@@ -103,7 +103,7 @@ export default function ChatCss() {
       .ec-call-orb::after { content:""; position:absolute; left:12%; right:12%; bottom:-10%; height:14%; border-radius:50%; background:rgba(70,90,130,.22); filter:blur(16px); z-index:-1; }
       .ec-call-orb .ec-orb { position:absolute; inset:0; }
       .ec-orb { position:relative; border-radius:50%; }
-      .ec-orb.orb-fallback, .orb-fallback { background:radial-gradient(circle at 35% 30%, #fff 0%, var(--orb-c1,#CADCFC) 38%, var(--orb-c2,#A0B9D1) 100%); border-radius:50%; }
+      .ec-orb.orb-fallback, .orb-fallback { background:radial-gradient(circle at 32.5% 27.5%, #fff 0%, var(--orb-c2,#E3ECFB) 38%, var(--orb-c1,#7E9FDA) 100%); border-radius:50%; }
       .ec-call-orb.is-muted .ec-orb { opacity:.55; filter:saturate(.6); }
       .ec-call-face { position:absolute; right:4%; bottom:4%; width:46px; height:46px; border-radius:50%; object-fit:cover; box-shadow:0 0 0 3px rgba(255,255,255,.85), 0 4px 14px rgba(0,0,0,.15); }
       .ec-call-status { margin-top:26px; font-size:13px; font-weight:500; color:#6e88ae; letter-spacing:1px; }
