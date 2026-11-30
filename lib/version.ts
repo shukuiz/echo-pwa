@@ -1,11 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.15.0";
+export const APP_VERSION = "0.16.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
+  {
+    version: "0.16.0", date: "2026-11-30", title: "会主动找你了 ✿",
+    items: [
+      { t: "推送", d: "回复写完时你不在，就推到锁屏，点开接着看。" },
+      { t: "主动消息 App", d: "能设多久醒一次、两条之间的最少间隔、最长静默保底和免打扰。" },
+      { t: "联网搜索", d: "需要时自己上网查。" },
+    ],
+  },
   {
     version: "0.15.0", date: "2026-11-30", title: "悬浮球、光球和 tokens 日志 ✿",
     items: [

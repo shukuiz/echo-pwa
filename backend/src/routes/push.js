@@ -1,0 +1,86 @@
+import {
+  pushPublicKey,
+  pushTitle,
+  pushSubscriptionCount,
+  sendPush,
+  setPushPresence,
+  subscribePush,
+  unsubscribePush,
+} from "../push.js";
+import {
+  getProactiveSettings,
+  proactiveStatus,
+  saveProactiveSettings,
+  wake,
+} from "../proactive.js";
+
+function badInput(reply, message) {
+  return reply.code(400).send({ error: "bad_input", message });
+}
+
+function validEndpoint(endpoint) {
+  if (typeof endpoint !== "string" || endpoint.trim() !== endpoint) return false;
+  const url = URL.parse(endpoint);
+  return url?.protocol === "https:" && !url.username && !url.password && !url.hash;
+}
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+export default async function (app) {
+  app.get("/api/push/vapid", async () => ({ publicKey: await pushPublicKey() }));
+
+  app.post("/api/push/subscribe", async (req, reply) => {
+    const subscription = req.body?.subscription;
+    if (!validEndpoint(subscription?.endpoint) ||
+        !nonEmptyString(subscription?.keys?.p256dh) ||
+        !nonEmptyString(subscription?.keys?.auth)) {
+      return badInput(reply, "订阅需要 HTTPS endpoint 和 keys.p256dh、keys.auth");
+    }
+    await subscribePush(subscription, req.headers["user-agent"] || "");
+    return { ok: true };
+  });
+
+  app.post("/api/push/unsubscribe", async (req, reply) => {
+    const endpoint = req.body?.endpoint;
+    if (!validEndpoint(endpoint)) return badInput(reply, "endpoint 需要是有效的 HTTPS 地址");
+    await unsubscribePush(endpoint);
+    return { ok: true };
+  });
+
+  app.post("/api/push/presence", async (req, reply) => {
+    const visible = req.body?.visible;
+    if (typeof visible !== "boolean") return badInput(reply, "visible 需要是布尔值");
+    await setPushPresence(visible);
+    return { ok: true };
+  });
+
+  app.post("/api/push/test", async () => {
+    const { notifyTitle } = await getProactiveSettings();
+    const result = await sendPush({
+      title: await pushTitle(notifyTitle),
+      body: "推送通啦 (｡•̀ᴗ-)✧",
+      url: "/proactive",
+      tag: "test",
+    });
+    return { ...result, subscriptions: await pushSubscriptionCount() };
+  });
+
+  app.get("/api/proactive", async () => proactiveStatus());
+
+  app.put("/api/proactive/settings", async (req, reply) => {
+    try {
+      await saveProactiveSettings(req.body);
+    } catch (err) {
+      if (err.code === "bad_input") return badInput(reply, err.message);
+      throw err;
+    }
+    return proactiveStatus();
+  });
+
+  app.post("/api/proactive/run", async () => {
+    const result = await wake({ manual: true });
+    return { result, status: await proactiveStatus() };
+  });
+}

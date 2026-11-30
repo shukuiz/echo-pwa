@@ -13,9 +13,12 @@ import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } f
 import { codexBridge, gentleCodexError } from "../codex.js";
 import { getSkills } from "../skills.js";
 import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
+import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
+import { notifyReply } from "../push.js";
 
 const MAX_HISTORY = 20;
 const MAX_DELETE = 500;
+const SEARCH_PREFIX = "[[echo:search:";
 /** 前端生成的消息 id：只收短的安全字符，其它一律由后端生成 */
 const clientId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null);
 
@@ -161,6 +164,7 @@ export default async function chatRoute(app) {
     }
 
     const body = req.body || {};
+    const searchEnabled = body.call !== true && websearchEnabled();
     const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
     const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
     const availableSkills = (await getSkills()).filter((s) => s.enabled !== false).slice(0, 8);
@@ -169,7 +173,8 @@ export default async function chatRoute(app) {
     const skillText = "\n\n她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" + availableSkills.map((s) => `· ${s.name}：${s.desc}`).join("\n") +
       `\n她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。` +
       (recentMine.length ? `\n她刚往相册里存了 ${recentMine.length} 张截图。` : "") +
-      (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT);
+      (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
+      (searchEnabled ? WEBSEARCH_HINT : "");
     const structured = body.streamFormat === "ndjson";
     // 前端带上自己的消息 id，删除 / 重新生成时前后端才对得上；regenerate = 重新生成本轮，用户消息已在记录里
     const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -267,61 +272,19 @@ export default async function chatRoute(app) {
       : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
-    const requestBody = (withThinking) => JSON.stringify(useResponses
+    const requestBody = (messages, withThinking) => JSON.stringify(useResponses
       ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false }
       : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) });
-    const send = (withThinking) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
+    const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...authHeaders(cfg), // Key 仅在后端使用；Anthropic 额外带 workspace-id
         ...(serein && win?.sereinWindowId ? { "X-Serein-Window-ID": win.sereinWindowId } : {}),
       },
-      body: requestBody(withThinking),
-      signal: upstreamAbort.signal,
+      body: requestBody(messages, withThinking),
+      signal,
     });
-
-    let upstream;
-    let note = "";
-    try {
-      upstream = await send(true);
-      if (!useResponses && upstream.status === 400) {
-        const peek = await upstream.clone().text().catch(() => "");
-        if (/stream_options|include_usage/i.test(peek)) { askUsage = false; upstream = await send(true); }
-      }
-      // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
-      if (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)) {
-        const detail = await upstream.text().catch(() => "");
-        const retry = await send(false);
-        if (retry.ok) {
-          upstream = retry;
-          note = "这个接口好像不认识思考参数，这次先不带思考回复啦（可以在设置 → 思考里换成「强制思考」）";
-        } else {
-          await retry.text().catch(() => "");
-          upstream = new Response(detail, { status: 400, headers: { "content-type": "application/json" } });
-        }
-      }
-    } catch (e) {
-      if (gen.stopRequested) { reply.raw.off("close", onClientClose); gen.finish("stopped"); reply.code(499); return { error: "stopped", message: "已停止" }; }
-      if (gen.timeout) return fail(classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds }), 504);
-      return fail(classifyReplyError({ status: 0, message: "连不上模型接口：" + e.message }), 502);
-    }
-
-    if (!upstream.ok || !upstream.body) {
-      const detail = await upstream.text().catch(() => "");
-      const reason = upstreamErrorMessage(detail);
-      const error = classifyReplyError({ status: upstream.status, message: reason || detail.slice(0, 200) });
-      if (resumeAnchor && /resume/i.test(reason)) {
-        error.message = upstream.status === 413 ? "上一窗的续接资料太多了，去换窗页少选几条再试" : "Serein 的开窗续接没打开，去 Serein 设置 → 功能 里打开「开窗续接」和 /resume 命令";
-        error.actions = ["retry"];
-      } else if (images.length && upstream.status >= 400 && upstream.status < 500 &&
-        /image|vision|multimodal|modalit|模态|图片|content/i.test(reason + detail.slice(0, 500))) {
-        // 图发出去了但这家的模型不认：说清楚换什么，别让人以为是 echo 坏了
-        error.message = "这个模型好像不支持看图。换一个多模态模型（gpt-4o、gemini、qwen-vl 这类），或者切到 Codex 再发一次。";
-        error.kind = "param";
-      } else error.message = `${error.message}（接口返回 ${upstream.status}${reason ? "：" + reason : ""}）`;
-      return fail(error, upstream.status || 502);
-    }
 
     // 响应头延迟到第一段正文再发：开头就出错时还能返回带原因的错误码
     let headersSent = false;
@@ -339,93 +302,243 @@ export default async function chatRoute(app) {
       });
     };
 
-    // 从 SSE 中读取已公开的正文和推理增量。
-    const reader = upstream.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let streamError = "";
-
     const writeDelta = (type, text) => {
       gen.push(type, text);
       if (!live()) return; // 前端离开了：后端照样往下写，回来时按 genId 接上
       sendHeaders();
       if (headersSent && live()) reply.raw.write(structured ? JSON.stringify({ type, text }) + "\n" : type === "content" ? text : "");
     };
-    const splitter = new ThinkSplitter();
-    let notePending = structured ? note : "";
-    if (!structured && note) gen.note = note;
-    const emit = ({ thought, content }) => {
-      if (notePending && (thought || content)) { writeDelta("note", notePending); notePending = ""; }
-      if (thought) writeDelta("reasoning", thought);
-      if (content) writeDelta("content", content);
-    };
 
-    const pushDelta = (data) => {
-      // data 为单个 SSE 的 data: 载荷
-      if (data === "[DONE]" || streamError) return;
-      let json;
+    const runRound = async ({ messages, intercept }) => {
+      const roundAbort = new AbortController();
+      const signal = AbortSignal.any([upstreamAbort.signal, roundAbort.signal]);
+      const result = { searchQuery: "", aborted: false, interrupted: false, streamError: "", error: null, httpStatus: 0, beforeStream: true };
+      realUsage = null;
+      let upstream;
+      let note = "";
       try {
-        json = JSON.parse(data);
-      } catch {
-        return; // 非 JSON 行忽略
+        try {
+          upstream = await send(messages, true, signal);
+          if (!useResponses && upstream.status === 400) {
+            const peek = await upstream.clone().text().catch(() => "");
+            if (/stream_options|include_usage/i.test(peek)) {
+              upstream.body?.cancel().catch(() => {});
+              askUsage = false;
+              upstream = await send(messages, true, signal);
+            }
+          }
+          // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
+          if (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)) {
+            const detail = await upstream.text().catch(() => "");
+            const retry = await send(messages, false, signal);
+            if (retry.ok) {
+              upstream = retry;
+              note = "这个接口好像不认识思考参数，这次先不带思考回复啦（可以在设置 → 思考里换成「强制思考」）";
+            } else {
+              await retry.text().catch(() => "");
+              upstream = new Response(detail, { status: 400, headers: { "content-type": "application/json" } });
+            }
+          }
+          signal.throwIfAborted();
+        } catch (e) {
+          if (!signal.aborted) {
+            result.error = classifyReplyError({ status: 0, message: "连不上模型接口：" + e.message });
+            result.httpStatus = 502;
+          }
+          return result;
+        }
+
+        if (!upstream.ok || !upstream.body) {
+          const detail = await upstream.text().catch(() => "");
+          if (signal.aborted) return result;
+          const reason = upstreamErrorMessage(detail);
+          const error = classifyReplyError({ status: upstream.status, message: reason || detail.slice(0, 200) });
+          if (resumeAnchor && /resume/i.test(reason)) {
+            error.message = upstream.status === 413 ? "上一窗的续接资料太多了，去换窗页少选几条再试" : "Serein 的开窗续接没打开，去 Serein 设置 → 功能 里打开「开窗续接」和 /resume 命令";
+            error.actions = ["retry"];
+          } else if (images.length && upstream.status >= 400 && upstream.status < 500 &&
+            /image|vision|multimodal|modalit|模态|图片|content/i.test(reason + detail.slice(0, 500))) {
+            // 图发出去了但这家的模型不认：说清楚换什么，别让人以为是 echo 坏了
+            error.message = "这个模型好像不支持看图。换一个多模态模型（gpt-4o、gemini、qwen-vl 这类），或者切到 Codex 再发一次。";
+            error.kind = "param";
+          } else error.message = `${error.message}（接口返回 ${upstream.status}${reason ? "：" + reason : ""}）`;
+          result.error = error;
+          result.httpStatus = upstream.ok ? 502 : upstream.status || 502;
+          return result;
+        }
+
+        // 从 SSE 中读取已公开的正文和推理增量。
+        const reader = upstream.body.getReader();
+        result.beforeStream = false;
+        const decoder = new TextDecoder();
+        const splitter = new ThinkSplitter();
+        let buffer = "";
+        let held = "";
+        let holding = intercept;
+        let notePending = structured ? note : "";
+        if (!structured && note) gen.note = note;
+        const emit = ({ thought, content }) => {
+          if (notePending && (thought || content)) { writeDelta("note", notePending); notePending = ""; }
+          if (thought) writeDelta("reasoning", thought);
+          if (content) writeDelta("content", content);
+        };
+
+        const emitContent = (content) => {
+          if (!content) return;
+          if (!holding) {
+            emit({ content });
+            return;
+          }
+          held += content;
+          const start = held.trimStart();
+          if (start.startsWith(SEARCH_PREFIX)) {
+            const end = start.indexOf("]]", SEARCH_PREFIX.length);
+            // 完整前缀已确认，继续等待可能跨分片的搜索词和闭合符。
+            if (end === -1) return;
+            const query = start.slice(SEARCH_PREFIX.length, end).trim();
+            if (query) {
+              result.searchQuery = query;
+              result.aborted = true;
+              held = "";
+              reader.cancel().catch(() => {});
+              roundAbort.abort();
+              return;
+            }
+          } else if (held.length <= 18 && SEARCH_PREFIX.startsWith(start)) {
+            return;
+          }
+          holding = false;
+          emit({ content: held });
+          held = "";
+        };
+
+        const pushDelta = (data) => {
+          // data 为单个 SSE 的 data: 载荷
+          if (data === "[DONE]" || result.streamError || signal.aborted) return;
+          let json;
+          try {
+            json = JSON.parse(data);
+          } catch {
+            return; // 非 JSON 行忽略
+          }
+          // 网关在流中途下发的错误事件（如上游过载、额度用尽）
+          if (json?.error || json?.type === "response.failed") {
+            result.streamError = upstreamErrorMessage(JSON.stringify(json.response ?? json)) || "模型接口在生成中途出错";
+            return;
+          }
+          if (!json || typeof json !== "object") return;
+          const u = usageFromPayload(json);
+          if (u) realUsage = u;
+          gen.touch();
+          const { thought, content } = chatDeltas(json);
+          if (thought) emit({ thought });
+          // 正文里的 <think>…</think>（强制 CoT、QwQ / R1 一类模型）拆到思考里；标签可能跨两段
+          if (content) {
+            const split = splitter.push(content);
+            if (split.thought) emit({ thought: split.thought });
+            emitContent(split.content);
+          }
+        };
+
+        try {
+          const jsonResponse = upstream.headers.get("content-type")?.includes("application/json");
+          while (!result.streamError && !signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done || signal.aborted) break;
+            buffer += decoder.decode(value, { stream: true });
+            if (jsonResponse) continue;
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              const t = line.trim();
+              if (!t.startsWith("data:")) continue;
+              pushDelta(t.slice(5).trim());
+              if (result.aborted) break;
+            }
+          }
+          if (!result.streamError && !signal.aborted) {
+            buffer += decoder.decode();
+            if (jsonResponse) pushDelta(buffer);
+            else if (buffer.trim().startsWith("data:")) pushDelta(buffer.trim().slice(5).trim());
+          }
+        } catch (e) {
+          // 上游中断、超时或停止：保留已收到的内容
+          result.interrupted = !result.aborted;
+        } finally {
+          if (!result.aborted && (result.streamError || result.interrupted || signal.aborted)) {
+            reader.cancel().catch(() => {});
+          }
+        }
+
+        if (result.aborted) return result;
+        // 把拆分器里留着的尾巴（可能是半个标签之外的字）补上
+        const tail = splitter.flush();
+        if (gen.stopRequested) {
+          gen.reasoning += tail.thought;
+          gen.text += held + tail.content;
+        } else {
+          if (tail.thought) emit({ thought: tail.thought });
+          if (signal.aborted || result.interrupted || result.streamError) {
+            emit({ content: held + tail.content });
+          } else {
+            emitContent(tail.content);
+            if (result.aborted) return result;
+            if (held) emit({ content: held });
+          }
+          if (tail.unclosed && !gen.text && structured && !result.streamError && !gen.timeout) {
+            note = "模型的思考没写完就停下了，这次没有正文 (；´д｀)";
+            writeDelta("note", note);
+          }
+        }
+        return result;
+      } finally {
+        if (result.beforeStream) roundAbort.abort();
       }
-      // 网关在流中途下发的错误事件（如上游过载、额度用尽）
-      if (json?.error || json?.type === "response.failed") {
-        streamError = upstreamErrorMessage(JSON.stringify(json.response ?? json)) || "模型接口在生成中途出错";
-        return;
-      }
-      if (!json || typeof json !== "object") return;
-      const u = usageFromPayload(json);
-      if (u) realUsage = u;
-      gen.touch();
-      const { thought, content } = chatDeltas(json);
-      if (thought) emit({ thought });
-      // 正文里的 <think>…</think>（强制 CoT、QwQ / R1 一类模型）拆到思考里；标签可能跨两段
-      if (content) emit(splitter.push(content));
     };
 
-    let interrupted = false;
+    let round;
+    let searched = false;
     try {
-      const jsonResponse = upstream.headers.get("content-type")?.includes("application/json");
-      while (!streamError) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        if (jsonResponse) continue;
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          const t = line.trim();
-          if (!t.startsWith("data:")) continue;
-          pushDelta(t.slice(5).trim());
+      round = await runRound({ messages, intercept: searchEnabled });
+      if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
+        searched = true;
+        if (structured) writeDelta("note", `正在搜索：${round.searchQuery}…`);
+        const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
+        if (!gen.stopRequested && !gen.timeout) {
+          const searchText = formatResults(round.searchQuery, results);
+          usageParts.search = searchText;
+          round = await runRound({
+            messages: [
+              messages[0],
+              { role: "system", content: searchText },
+              { role: "system", content: "现在根据搜索结果直接回复她，不要再写搜索暗号" },
+              ...messages.slice(1),
+            ],
+            intercept: false,
+          });
         }
       }
-      buffer += decoder.decode();
-      if (!streamError && jsonResponse) pushDelta(buffer);
-      else if (!streamError && buffer.trim().startsWith("data:")) pushDelta(buffer.trim().slice(5).trim());
-    } catch (e) {
-      // 上游中断、超时或停止：保留已收到的内容
-      interrupted = true;
     } finally {
       reply.raw.off("close", onClientClose);
-      if (streamError || interrupted) reader.cancel().catch(() => {});
     }
 
     const stopped = gen.stopRequested;
-    // 把拆分器里留着的尾巴（可能是半个标签之外的字）补上
-    const tail = splitter.flush();
-    if (stopped) { gen.reasoning += tail.thought; gen.text += tail.content; }
-    else {
-      emit(tail);
-      if (tail.unclosed && !gen.text && structured && !streamError && !gen.timeout) {
-        note = "模型的思考没写完就停下了，这次没有正文 (；´д｀)";
-        writeDelta("note", note);
-      }
+    if (!searched && round.beforeStream && stopped && !headersSent && live()) {
+      gen.finish("stopped");
+      reply.code(499);
+      return { error: "stopped", message: "已停止" };
     }
+
     let error = null;
     if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds });
-    else if (!stopped && streamError) error = classifyReplyError({ message: streamError });
-    else if (!stopped && interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
+    else if (!stopped && round.error) error = round.error;
+    else if (!stopped && round.streamError) error = classifyReplyError({ message: round.streamError });
+    else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
+
+    const errorStatus = gen.timeout ? 504 : round.httpStatus || 502;
+    if (error && !searched && round.beforeStream && !headersSent && live()) {
+      return fail(error, errorStatus);
+    }
 
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
@@ -442,12 +555,18 @@ export default async function chatRoute(app) {
       logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
+    if (body.call !== true && status === "done" && gen.text) {
+      notifyReply({ text: gen.text, genId: gen.genId }).catch(() => {});
+    }
     gen.finish(status, error);
 
     if (error && !headersSent && live()) {
       // 还没输出正文：直接返回错误，前端显示原因并可重试
-      reply.code(gen.timeout ? 504 : 502);
-      reply.send({ error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId });
+      reply.code(errorStatus);
+      reply.send({
+        error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId,
+        ...(round.beforeStream && error.detail !== undefined ? { detail: error.detail } : {}),
+      });
     } else if (error && live()) {
       // 已输出部分正文：新客户端收到一行 error；旧客户端断开连接进入「失败可重试」
       if (structured) { reply.raw.write(JSON.stringify({ type: "error", text: error.message, kind: error.kind, actions: error.actions }) + "\n"); reply.raw.end(); }
@@ -517,7 +636,7 @@ async function codexChat(req, reply, cfg) {
   const bridge = codexBridge();
   if (bridge.busy) {
     reply.code(409);
-    return { error: "codex_busy", message: "上一条还在回复中，等它说完再发吧", kind: "busy", actions: ["retry"] };
+    return { error: "busy", message: "上一条还在回复中，等它说完再发吧", kind: "busy", actions: ["retry"] };
   }
   const settings = cfg.codex || {};
   const showThinking = settings.showThinking !== false;
@@ -570,7 +689,7 @@ async function codexChat(req, reply, cfg) {
   try {
     result = await bridge.runTurn({
       text: prefix + text, images, regenerate,
-      cfg: { model: settings.model, effort: settings.effort, showThinking },
+      cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
         onContent: (t) => write("content", t),
         onThought: (t) => { if (showThinking) write("reasoning", t); else gen.touch(); },
@@ -606,6 +725,9 @@ async function codexChat(req, reply, cfg) {
     logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
+  if (!call && status === "done" && gen.text) {
+    notifyReply({ text: gen.text, genId: gen.genId }).catch(() => {});
+  }
   gen.finish(status, error);
 
   if (error && !headersSent && live()) {
