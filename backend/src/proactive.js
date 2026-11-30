@@ -1,7 +1,8 @@
 import path from "node:path";
 import { DATA_DIR, paths, readJSON, writeJSON, uid } from "./storage.js";
 import { readChat, mutateChat } from "./chat-store.js";
-import { getConfig, authHeaders } from "./config.js";
+import { getConfig, getRawConfig, configForModelPreset, authHeaders } from "./config.js";
+import { codexBridge } from "./codex.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
 
@@ -11,6 +12,7 @@ const logFile = path.join(paths.memory(DATA_DIR), "proactive-log.json");
 
 const MINUTE = 60_000;
 const MAX_DELAY = 6 * 60 * MINUTE;
+const DECIDER_PRESET_ERROR = "决定用的模型要选一个 API 预设";
 const DEFAULTS = {
   enabled: false,
   wakeMinMin: 30,
@@ -23,6 +25,8 @@ const DEFAULTS = {
   maxUnanswered: 1,
   backoff: true,
   notifyTitle: "", // 空 = 用设置里的角色名
+  deciderPresetId: "",
+  writer: "chat",
 };
 const RANGES = {
   wakeMinMin: [5, 1440],
@@ -93,7 +97,15 @@ function validateSettings(patch, base) {
         throw badInput(`${key} 需要使用 HH:MM 格式`);
       }
     } else if (key === "notifyTitle") {
-      if (typeof value !== "string" || value.length > 40) throw badInput("notifyTitle 需要是 40 字以内的字符串");
+      if (typeof value !== "string" || value.length > 40) {
+        throw badInput("notifyTitle 需要是 40 字以内的字符串");
+      }
+    } else if (key === "deciderPresetId") {
+      if (typeof value !== "string") throw badInput("deciderPresetId 需要是字符串");
+    } else if (key === "writer") {
+      if (value !== "chat" && value !== "decider") {
+        throw badInput("writer 需要是 chat 或 decider");
+      }
     } else if (typeof value !== "boolean") {
       throw badInput(`${key} 需要是布尔值`);
     }
@@ -191,6 +203,13 @@ export function startProactive() {
 export function saveProactiveSettings(patch) {
   return serialize(async () => {
     const next = validateSettings(patch, await getProactiveSettings());
+    if (next.deciderPresetId) {
+      const raw = await getRawConfig();
+      const preset = (raw.modelPresets || []).find((p) => p.id === next.deciderPresetId);
+      if (preset?.mode !== "official" && preset?.mode !== "custom") {
+        throw badInput(DECIDER_PRESET_ERROR);
+      }
+    }
     await writeJSON(settingsFile, next);
     settingsCache = next;
     await reschedule(next);
@@ -262,9 +281,27 @@ function firstJSONObject(content) {
   throw new Error("模型输出里没有可解析的 JSON 对象");
 }
 
-async function askModel({ messages, now, lastUserAt, lastSentAt, sentToday, mustSend }) {
-  const cfg = await getConfig();
-  if (cfg.apiMode === "codex") throw new Error("Codex 模式暂不支持主动消息，换成 API 接口");
+function withoutThinking(text) {
+  return text.replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, "");
+}
+
+function recentChatMessages(messages) {
+  return messages
+    .filter((m) => m?.role === "user" || m?.role === "echo")
+    .slice(-12)
+    .map((m) => ({
+      role: m.role === "user" ? "user" : "assistant",
+      content: Array.from(withoutThinking(String(m.text ?? ""))).slice(0, 800).join(""),
+    }));
+}
+
+function cleanFinalText(text) {
+  if (typeof text !== "string") return "";
+  const visible = withoutThinking(text).replace(/\[\[echo:[\s\S]*?\]\]/gi, "");
+  return Array.from(cleanPushText(visible).trim()).slice(0, 1000).join("").trim();
+}
+
+async function callChatCompletions(cfg, messages) {
   if (!cfg.apiKey) throw new Error("还没有设置 API Key");
 
   const base = String(cfg.proxyUrl ?? "").trim().replace(/\/+$/, "");
@@ -274,31 +311,6 @@ async function askModel({ messages, now, lastUserAt, lastSentAt, sentToday, must
     throw new Error("接口地址需要是有效的 http(s) 基础地址");
   }
 
-  const { date, weekday, time } = localTime(now);
-  const instruction = [
-    `这不是她发来的消息，是你自己醒来的一刻。现在是 ${date} ${weekday} ${time}。`,
-    `她上次说话是 ${ago(lastUserAt, now)}。你上次主动找她是 ${ago(lastSentAt, now)}。今天已经主动找过 ${sentToday} 次。`,
-    mustSend ? "已经很久没聊了，这次一定要发一条。" : "",
-    "先想一想此刻你真实的念头，再决定要不要找她。不打扰也是一种体贴，没什么想说就别发。",
-    "想发就像平时聊天一样自然地写一条，可以很短。不要说「我醒来了」「系统」「主动消息」这类词，不要写任何 [[echo:…]] 暗号。",
-    '只输出 JSON，send 用布尔值，决定不发时 message 用空字符串。格式为 {"thought":"此刻的心里话","send":true,"message":"要发的话"}。',
-  ].filter(Boolean).join("\n");
-
-  const history = messages
-    .filter((m) => m?.role === "user" || m?.role === "echo")
-    .slice(-12)
-    .map((m) => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: Array.from(String(m.text ?? "").replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, ""))
-        .slice(0, 800).join(""),
-    }));
-  const prompt = [
-    { role: "system", content: (await buildSystemPromptParts()).text },
-    { role: "system", content: instruction },
-    ...history,
-    { role: "user", content: "（现在轮到你自己决定，按要求只输出 JSON）" },
-  ];
-
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60_000);
   timeout.unref();
@@ -306,7 +318,7 @@ async function askModel({ messages, now, lastUserAt, lastSentAt, sentToday, must
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
-      body: JSON.stringify({ model: cfg.model, messages: prompt, stream: false, temperature: 0.9 }),
+      body: JSON.stringify({ model: cfg.model, messages, stream: false, temperature: 0.9 }),
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -315,11 +327,7 @@ async function askModel({ messages, now, lastUserAt, lastSentAt, sentToday, must
     }
 
     const data = await response.json();
-    const result = firstJSONObject(data?.choices?.[0]?.message?.content);
-    if (typeof result.thought !== "string" || typeof result.send !== "boolean" || typeof result.message !== "string") {
-      throw new Error("模型输出的 thought、send 或 message 类型不正确");
-    }
-    return result;
+    return data?.choices?.[0]?.message?.content;
   } catch (err) {
     if (controller.signal.aborted) throw new Error("模型请求超时（60 秒）");
     throw err;
@@ -328,12 +336,118 @@ async function askModel({ messages, now, lastUserAt, lastSentAt, sentToday, must
   }
 }
 
+async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend }) {
+  const { date, weekday, time } = localTime(now);
+  const instruction = [
+    `这不是她发来的消息，是你自己醒来的一刻。现在是 ${date} ${weekday} ${time}。`,
+    `她上次说话是 ${ago(lastUserAt, now)}。你上次主动找她是 ${ago(lastSentAt, now)}。今天已经主动找过 ${sentToday} 次。`,
+    mustSend ? "已经很久没聊了，这次一定要发一条。" : "",
+    "先想一想此刻你真实的念头，再决定要不要找她。不打扰也是一种体贴，没什么想说就别发。",
+    "想发就像平时聊天一样自然地写一条草稿，可以很短。不要说「我醒来了」「系统」「主动消息」这类词，不要写任何 [[echo:…]] 暗号。",
+    '只输出 JSON，send 用布尔值，message 是想发的话（草稿），决定不发时用空字符串。格式为 {"thought":"此刻的心里话","send":true,"message":"想发的话（草稿）"}。',
+  ].filter(Boolean).join("\n");
+
+  const prompt = [
+    { role: "system", content: (await buildSystemPromptParts()).text },
+    { role: "system", content: instruction },
+    ...recentChatMessages(messages),
+    { role: "user", content: "（现在轮到你自己决定，按要求只输出 JSON）" },
+  ];
+  const result = firstJSONObject(await callChatCompletions(cfg, prompt));
+  if (typeof result.thought !== "string" || typeof result.send !== "boolean" || typeof result.message !== "string") {
+    throw new Error("模型输出的 thought、send 或 message 类型不正确");
+  }
+  return result;
+}
+
+function writingInstruction(now, thought, draft) {
+  const { date, weekday, time } = localTime(now);
+  return `（这不是她发来的消息。现在是 ${date} ${weekday} ${time}，你自己想找她说说话。你刚才心里想的是：${thought}。草稿是：${draft}。现在直接写出你要发给她的那句话，像平时聊天一样自然，可以很短；只输出这句话本身，不要解释，不要写任何 [[echo:…]] 暗号，不要提「醒来」「系统」「主动消息」。）`;
+}
+
+async function writeWithCodex(bridge, cfg, text) {
+  let buf = "";
+  let timeout;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error("Codex 写作超时"));
+        Promise.resolve().then(() => bridge.abortTurn()).catch(() => {});
+      }, 90_000);
+      timeout.unref();
+    });
+    const result = await Promise.race([
+      bridge.runTurn({
+        text,
+        cfg: { model: cfg.codex?.model, effort: cfg.codex?.effort || "medium", showThinking: false },
+        handlers: { onContent: (t) => { buf += t; } },
+      }),
+      deadline,
+    ]);
+    if (!["completed", "done", "success", "succeeded"].includes(result?.status)) {
+      throw new Error("Codex 写作未完成");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function writeMessage({ settings, deciderCfg, messages, thought, draft }) {
+  const draftText = cleanFinalText(draft);
+  if (settings.writer === "decider") {
+    return { finalText: draftText, writerUsed: "decider", model: deciderCfg.model };
+  }
+
+  const fallback = (reason) => ({
+    finalText: draftText, writerUsed: "fallback", model: deciderCfg.model, reason,
+  });
+  let chatCfg;
+  try {
+    chatCfg = await getConfig();
+  } catch {
+    return fallback("读取聊天配置失败，用了草稿");
+  }
+
+  if (chatCfg.apiMode === "codex") {
+    try {
+      const bridge = codexBridge();
+      if (bridge.busy) return fallback("Codex 正忙，用了草稿");
+      const instruction = writingInstruction(Date.now(), thought, draft);
+      const finalText = cleanFinalText(await writeWithCodex(bridge, chatCfg, instruction));
+      if (!finalText) return fallback("Codex 没有给出可发送的内容，用了草稿");
+      return { finalText, writerUsed: "codex", model: chatCfg.codex?.model };
+    } catch (err) {
+      return fallback(err?.code === "busy" ? "Codex 正忙，用了草稿" : "Codex 写作失败，用了草稿");
+    }
+  }
+
+  if (!settings.deciderPresetId) {
+    return { finalText: draftText, writerUsed: "chat", model: deciderCfg.model };
+  }
+
+  try {
+    const prompt = [
+      { role: "system", content: (await buildSystemPromptParts()).text },
+      ...recentChatMessages(messages),
+      { role: "user", content: writingInstruction(Date.now(), thought, draft) },
+    ];
+    const finalText = cleanFinalText(await callChatCompletions(chatCfg, prompt));
+    if (!finalText) return fallback("聊天模型没有给出可发送的内容，用了草稿");
+    return { finalText, writerUsed: "chat", model: chatCfg.model };
+  } catch {
+    return fallback("聊天模型写作失败，用了草稿");
+  }
+}
+
 async function runWake(manual) {
   clearWakeTimer();
   const settings = await getProactiveSettings();
   const s = await loadState();
   const now = Date.now();
-  const entry = { at: now, kind: "skipped", reason: "", thought: "", message: "", forced: manual };
+  const entry = {
+    at: now, kind: "skipped", reason: "", thought: "", draft: "", message: "", writer: null, forced: manual,
+  };
   let lastAt = 0;
   let lastUserAt = 0;
   let readHistory = false;
@@ -364,20 +478,39 @@ async function runWake(manual) {
     } else {
       const mustSend = Boolean(lastAt && settings.maxSilenceMin && now - lastAt >= settings.maxSilenceMin * MINUTE);
       entry.forced = manual || mustSend;
-      const result = await askModel({
+      const deciderCfg = settings.deciderPresetId
+        ? await configForModelPreset(settings.deciderPresetId)
+        : await getConfig();
+      if (deciderCfg.apiMode === "codex") {
+        throw new Error(settings.deciderPresetId
+          ? DECIDER_PRESET_ERROR
+          : "聊天用的是 Codex，请在主动消息里给『决定用的模型』选一个 API 预设");
+      }
+
+      const result = await askModel(deciderCfg, {
         messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend,
       });
       entry.thought = result.thought;
+      entry.draft = result.message;
       if (!result.send && !mustSend) {
         entry.reason = "模型决定不发";
       } else {
-        const message = Array.from(cleanPushText(result.message)).slice(0, 1000).join("").trim();
-        if (!message) throw new Error("模型没有给出可发送的内容");
+        const { finalText, writerUsed, model, reason } = await writeMessage({
+          settings, deciderCfg, messages, thought: entry.thought, draft: entry.draft,
+        });
+        if (!finalText) throw new Error("模型没有给出可发送的内容");
 
         const at = await mutateChat((chat) => {
           const at = Date.now();
           chat.messages.push({
-            id: uid(), role: "echo", text: message, via: "proactive", proactive: true, at, status: "done",
+            id: uid(),
+            role: "echo",
+            text: finalText,
+            via: writerUsed === "codex" ? "codex" : "proactive",
+            proactive: true,
+            at,
+            status: "done",
+            ...(model ? { model } : {}),
           });
           return at;
         });
@@ -387,13 +520,15 @@ async function runWake(manual) {
         s.lastSentAt = at;
         s.sentToday = { date: sendDay.date, count: sendDay.count + 1 };
         entry.kind = "sent";
-        entry.reason = mustSend ? "保底发送" : "已发送";
-        entry.message = message;
+        entry.reason = mustSend ? "保底发送" : (reason || "已发送");
+        if (mustSend && reason) entry.reason += `，${reason}`;
+        entry.message = finalText;
+        entry.writer = writerUsed;
 
         if (!isAppVisible()) {
           const { failed } = await sendPush({
             title: await pushTitle(settings.notifyTitle),
-            body: Array.from(message).slice(0, 60).join(""),
+            body: Array.from(finalText).slice(0, 60).join(""),
             url: "/chat?from_push=1&proactive=1",
             tag: "proactive",
           });
@@ -403,7 +538,7 @@ async function runWake(manual) {
     }
   } catch (err) {
     entry.kind = "error";
-    entry.reason = sent ? "消息已保存，推送失败" : err.message || "主动消息运行失败";
+    entry.reason = sent ? "消息已保存，推送失败" : err?.message || "主动消息运行失败";
   }
 
   // 模型请求期间可能有新消息，用最新时间计算保底与退避。
@@ -433,11 +568,12 @@ async function runWake(manual) {
     entry.reason = sent ? "消息已保存，主动消息状态写入失败" : "主动消息状态写入失败";
     console.warn(entry.reason);
   }
+  if (entry.kind !== "sent") entry.writer = null;
   try {
     await writeJSON(logFile, [entry, ...(await readLog())].slice(0, 50));
   } catch {
     console.warn("主动消息日志写入失败");
-    return { ...entry, kind: "error", reason: `${entry.reason}，日志写入失败` };
+    return { ...entry, kind: "error", writer: null, reason: `${entry.reason}，日志写入失败` };
   }
   return entry;
 }

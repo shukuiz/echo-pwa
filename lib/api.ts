@@ -18,7 +18,10 @@ export type ProactiveSettings = {
   maxUnanswered: number;
   backoff: boolean;
   notifyTitle: string;
+  deciderPresetId: string;
+  writer: "chat" | "decider";
 };
+
 export type ProactiveStatus = {
   settings: ProactiveSettings;
   nextWakeAt: number | string | null;
@@ -31,6 +34,8 @@ export type ProactiveStatus = {
     thought: string | null;
     message: string | null;
     forced: boolean;
+    writer: "codex" | "chat" | "decider" | "fallback" | null;
+    draft: string | null;
   }[];
 };
 

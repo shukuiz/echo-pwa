@@ -14,6 +14,14 @@ const outcomes = {
 } as const;
 
 type LogEntry = ProactiveStatus["log"][number];
+
+const writerLabels: Record<NonNullable<LogEntry["writer"]>, string> = {
+  codex: "Codex 写的",
+  chat: "聊天模型写的",
+  decider: "决定的模型写的",
+  fallback: "用了草稿",
+};
+
 type NumericKey = "wakeMinMin" | "wakeMaxMin" | "minGapMin" | "dailyCap" | "maxUnanswered";
 type Draft = Omit<ProactiveSettings, NumericKey | "maxSilenceMin"> &
   Record<NumericKey, string> & { silenceHours: string; silenceOn: boolean };
@@ -22,6 +30,8 @@ function makeDraft(settings: ProactiveSettings): Draft {
   const { maxSilenceMin, ...rest } = settings;
   return {
     ...rest,
+    deciderPresetId: settings.deciderPresetId ?? "",
+    writer: settings.writer ?? "chat",
     wakeMinMin: String(settings.wakeMinMin),
     wakeMaxMin: String(settings.wakeMaxMin),
     minGapMin: String(settings.minGapMin),
@@ -67,6 +77,8 @@ function readDraft(draft: Draft): ProactiveSettings {
     maxUnanswered: whole(draft.maxUnanswered, "最多连发", 0),
     backoff: draft.backoff,
     notifyTitle: draft.notifyTitle.trim(),
+    deciderPresetId: draft.deciderPresetId,
+    writer: draft.writer,
   };
 }
 
@@ -133,6 +145,7 @@ const secondaryButton = "press rounded-capsule bg-sakura/50 px-4 py-2 text-sm fo
 export default function ProactivePage() {
   const { settings, toast } = useStore();
   const charName = settings.charName?.trim() || "TA";
+  const deciderPresets = settings.modelPresets.filter((preset) => preset.mode !== "codex");
   const [push, setPush] = useState<PushState>();
   const [pushError, setPushError] = useState("");
   const [pushBusy, setPushBusy] = useState(false);
@@ -142,6 +155,10 @@ export default function ProactivePage() {
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState<"save" | "run" | null>(null);
   const [selected, setSelected] = useState<LogEntry | null>(null);
+
+  const deciderPresetUnavailable = Boolean(
+    draft?.deciderPresetId && !deciderPresets.some((preset) => preset.id === draft.deciderPresetId),
+  );
 
   useEffect(() => {
     let active = true;
@@ -261,6 +278,56 @@ export default function ProactivePage() {
                 <Toggle label="主动消息" on={draft.enabled} onChange={(value) => edit("enabled", value)} />
               </div>
 
+              <div role="group" aria-labelledby="proactive-models" className="space-y-3 rounded-[18px] border border-line p-3">
+                <h3 id="proactive-models" className="text-sm font-medium">用哪个模型</h3>
+
+                <div className="space-y-1">
+                  <label className="block space-y-1">
+                    <span className="text-sm text-mute">决定要不要开口</span>
+                    <select
+                      className="field w-full min-w-0"
+                      value={draft.deciderPresetId}
+                      aria-describedby="proactive-decider-help"
+                      onChange={(event) => edit("deciderPresetId", event.target.value)}
+                    >
+                      <option value="">跟聊天一样</option>
+                      {deciderPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}{preset.model ? ` · ${preset.model}` : ""}
+                        </option>
+                      ))}
+                      {deciderPresetUnavailable && (
+                        <option value={draft.deciderPresetId} disabled>已保存的预设不可用</option>
+                      )}
+                    </select>
+                  </label>
+                  <div id="proactive-decider-help" className="space-y-1 text-xs text-mute">
+                    <p>聊天用 Codex 时要选一个按量的 API 预设，便宜就好。</p>
+                    {deciderPresets.length === 0 && <p>先去 设置 → 模型预设 存一个</p>}
+                  </div>
+                </div>
+
+                <div
+                  role="group"
+                  aria-labelledby="proactive-writer-label"
+                  aria-describedby="proactive-writer-help"
+                  className="space-y-1"
+                >
+                  <p id="proactive-writer-label" className="text-sm text-mute">谁来写那句话</p>
+                  <Segmented
+                    value={draft.writer}
+                    options={[
+                      { value: "chat", label: "聊天模型（推荐）" },
+                      { value: "decider", label: "决定的模型直接写" },
+                    ]}
+                    onChange={(value) => {
+                      if (value === "chat" || value === "decider") edit("writer", value);
+                    }}
+                  />
+                  <p id="proactive-writer-help" className="text-xs text-mute">选聊天模型时 Codex 正忙就先用草稿。</p>
+                </div>
+              </div>
+
               <div>
                 <p className="mb-1 text-sm font-medium">多久醒一次</p>
                 <div className="grid grid-cols-2 gap-3">
@@ -364,12 +431,19 @@ export default function ProactivePage() {
                 <h3 className="text-sm font-semibold">心里话</h3>
                 <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.thought || "没有留下心里话"}</p>
               </div>
+              {selected.draft && selected.draft !== selected.message && (
+                <div>
+                  <h3 className="text-sm font-semibold">草稿</h3>
+                  <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.draft}</p>
+                </div>
+              )}
               {selected.message && (
                 <div>
                   <h3 className="text-sm font-semibold">发出的消息</h3>
                   <p className="whitespace-pre-wrap break-words text-sm">{selected.message}</p>
                 </div>
               )}
+              {selected.writer && <p className="text-xs text-mute">{writerLabels[selected.writer]}</p>}
             </div>
             <button className={secondaryButton} onClick={() => setSelected(null)}>收起</button>
           </div>
