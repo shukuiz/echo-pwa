@@ -2,9 +2,8 @@
 
 ## ElevenLabs UI — Orb
 
-`components/chat/Orb.tsx` 的着色器逻辑移植自 ElevenLabs UI 的 Orb 组件
-（https://github.com/elevenlabs/ui ，`apps/www/registry/elevenlabs-ui/ui/orb.tsx`）。
-原版基于 three.js / react-three-fiber，这里改写成不依赖库的 WebGL2，噪声贴图改为本地生成。
+`components/chat/Orb.tsx` 最早参考过 [ElevenLabs UI Orb](https://github.com/elevenlabs/ui/blob/main/apps/www/registry/elevenlabs-ui/ui/orb.tsx)，现已重写着色器。
+仓库中的 `public/orb-perlin.png` 来自 [ElevenLabs CDN 的原版噪声贴图](https://storage.googleapis.com/eleven-public-cdn/images/perlin-noise.png)。
 
 MIT License
 

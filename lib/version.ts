@@ -1,11 +1,17 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.0";
+export const APP_VERSION = "0.16.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
+  {
+    version: "0.16.1", date: "2026-11-30", title: "通话光球更柔和了 ✿",
+    items: [
+      { t: "柔光液体球", d: "通话界面中间的光球换成了柔光液体球，去掉了风车白缝。更新前端即可看到。" },
+    ],
+  },
   {
     version: "0.16.0", date: "2026-11-30", title: "会主动找你了 ✿",
     items: [
