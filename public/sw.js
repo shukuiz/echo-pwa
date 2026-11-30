@@ -1,6 +1,6 @@
 // echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v28"; // 跟 lib/version.ts 的 APP_VERSION 一起改
-const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/manifest.webmanifest"];
+const CACHE = "echo-v29"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/proactive", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -28,4 +28,96 @@ self.addEventListener("fetch", (e) => {
       fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return res; })
     )
   );
+});
+
+function localPath(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value, self.location.origin);
+    if (url.origin !== self.location.origin || url.pathname.startsWith("//")) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+self.addEventListener("push", (event) => {
+  event.waitUntil((async () => {
+    let payload;
+    try {
+      payload = event.data?.json();
+    } catch {
+      // 空载荷或坏 JSON 也要显示通知。
+    }
+
+    const notice = payload?.notification ?? payload;
+    const title = typeof notice?.title === "string" && notice.title.trim() ? notice.title : "有新消息";
+    const body = typeof notice?.body === "string" ? notice.body : "点开看看吧。";
+    const tag = typeof notice?.tag === "string" ? notice.tag : undefined;
+    const url = localPath(payload?.echo?.url) ?? localPath(notice?.navigate) ?? localPath(payload?.url) ?? "/chat";
+
+    await self.registration.showNotification(title, {
+      body,
+      tag,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url },
+    });
+
+    const badge = notice?.app_badge;
+    if (Number.isSafeInteger(badge) && badge >= 0 && typeof self.navigator.setAppBadge === "function") {
+      try {
+        await self.navigator.setAppBadge(badge);
+      } catch {
+        // 角标失败不影响已经显示的通知。
+      }
+    }
+  })());
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = localPath(event.notification.data?.url) ?? "/chat";
+  const target = new URL(url, self.location.origin).href;
+
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = windows.find((item) => new URL(item.url).origin === self.location.origin);
+    if (!client) {
+      await self.clients.openWindow(target);
+      return;
+    }
+
+    const navigated = await client.navigate(target).catch(() => null);
+    if (navigated) {
+      await navigated.focus();
+      return;
+    }
+
+    const focused = await client.focus();
+    focused.postMessage({ type: "echo-open", url });
+  })());
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    try {
+      const options = event.oldSubscription?.options;
+      const subscription = event.newSubscription ??
+        (options && await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: options.applicationServerKey,
+        }));
+      if (!subscription) return;
+
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+    } catch {
+      // 浏览器或网络暂不可用时，留给用户从推送设置重新登记。
+    }
+  })());
 });

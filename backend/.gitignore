@@ -17,3 +17,9 @@ data/memory/today.md
 data/memory/diary/
 data/memory/files/
 data/memory/settings/codex-thread.json
+.aider*
+.env
+data/memory/settings/vapid.json
+data/memory/settings/push-subs.json
+data/memory/proactive-log.json
+data/memory/proactive-state.json

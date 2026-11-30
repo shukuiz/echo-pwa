@@ -20,7 +20,9 @@ import windowsRoute from "./src/routes/windows.js";
 import albumRoute from "./src/routes/album.js";
 import usageRoute from "./src/routes/usage.js";
 import worldbooksRoute from "./src/routes/worldbooks.js";
+import pushRoute from "./src/routes/push.js";
 import { codexBridge } from "./src/codex.js";
+import { startProactive } from "./src/proactive.js";
 
 const app = Fastify({
   logger: false, // 不打印请求日志，避免泄露敏感信息
@@ -57,6 +59,7 @@ await app.register(windowsRoute);
 await app.register(albumRoute);
 await app.register(usageRoute);
 await app.register(worldbooksRoute);
+await app.register(pushRoute);
 
 const PORT = Number(process.env.ECHO_PORT || 8787);
 const HOST = process.env.ECHO_HOST || "0.0.0.0";
@@ -66,6 +69,7 @@ try {
   // 仅输出非敏感启动信息
   console.log(`echo backend listening on ${HOST}:${PORT}`);
   for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { codexBridge().stop(); process.exit(0); });
+  startProactive().catch(() => console.warn("主动消息调度启动失败"));
 } catch (err) {
   console.error("failed to start:", err.message);
   process.exit(1);

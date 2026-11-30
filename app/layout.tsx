@@ -4,6 +4,7 @@ import "./beauty.css";
 import "./ball.css";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
+import PushPresence from "@/components/PushPresence";
 import AuthGate from "@/components/AuthGate";
 import { BeautyProvider, BeautySync } from "@/lib/beauty";
 import GlassMount from "@/components/glass/GlassMount";
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AuthGate><StoreProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
+        <PushPresence />
       </body>
     </html>
   );

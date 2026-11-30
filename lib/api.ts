@@ -6,6 +6,39 @@ export const ECHO_AUTH_ENABLED = process.env.NEXT_PUBLIC_ECHO_AUTH === "1";
 export const ECHO_AUTH_REQUIRED_EVENT = "echo-auth-required";
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
 
+export type ProactiveSettings = {
+  enabled: boolean;
+  wakeMinMin: number;
+  wakeMaxMin: number;
+  minGapMin: number;
+  maxSilenceMin: number;
+  quietStart: string;
+  quietEnd: string;
+  dailyCap: number;
+  maxUnanswered: number;
+  backoff: boolean;
+  notifyTitle: string;
+  deciderPresetId: string;
+  writer: "chat" | "decider";
+};
+
+export type ProactiveStatus = {
+  settings: ProactiveSettings;
+  nextWakeAt: number | string | null;
+  backoffFactor: number;
+  sentToday: { date: string; count: number };
+  log: {
+    at: number | string;
+    kind: "sent" | "skipped" | "blocked" | "error";
+    reason: string | null;
+    thought: string | null;
+    message: string | null;
+    forced: boolean;
+    writer: "codex" | "chat" | "decider" | "fallback" | null;
+    draft: string | null;
+  }[];
+};
+
 export type ApiRole = "user" | "echo";
 export type MemoryModelKind = "embedding" | "rerank";
 export type MemoryModelSettings = { url: string; model: string; hasKey: boolean };
@@ -267,6 +300,20 @@ export const api = {
   getSession: () => jsonFetch<{ authenticated: boolean }>("/api/auth/session", { cache: "no-store" }),
   login: (password: string) => jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => jsonFetch("/api/auth/logout", { method: "POST" }),
+
+  getPushVapid: () => jsonFetch<{ publicKey: string }>("/api/push/vapid", { cache: "no-store" }),
+  subscribePush: (subscription: PushSubscriptionJSON) =>
+    jsonFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
+  unsubscribePush: (endpoint: string) =>
+    jsonFetch("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
+  pushPresence: (visible: boolean) =>
+    jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible }) }),
+  testPush: () =>
+    jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
+  getProactive: () => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store" }),
+  updateProactive: (settings: Partial<ProactiveSettings>) =>
+    jsonFetch<ProactiveStatus>("/api/proactive/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
   // 聊天历史
   getHistory: () => jsonFetch<{ messages: any[] }>("/api/chat/history"),

@@ -11,7 +11,7 @@ import { accentFamily } from "./color";
 export type ThemeKind = "glass" | "real";
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif";
 export type WidgetSize = "s" | "m" | "l";
-export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens";
+export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive";
 export type GlassParams = { refract: number; tint: number; blur: number; edge: number; shine: number; wobble: number };
 
 export type WidgetItem = {
@@ -83,6 +83,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   favorites: { n: "收藏本", i: "heart", href: "/favorites" },
   worldbook: { n: "世界书", i: "globe", href: "/worldbook" },
   tokens: { n: "tokens", i: "chart", href: "/tokens" },
+  proactive: { n: "主动消息", i: "spark", href: "/proactive" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
   clock: { n: "时钟", i: "clock", d: "指针、翻页、数字", c: ["#9fd2ff", "#6aa8f0"] },
