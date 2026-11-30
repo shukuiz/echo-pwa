@@ -16,7 +16,7 @@ import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { notifyReply } from "../push.js";
 
-const MAX_HISTORY = 20;
+const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
 const MAX_DELETE = 500;
 const SEARCH_PREFIX = "[[echo:search:";
 /** 前端生成的消息 id：只收短的安全字符，其它一律由后端生成 */
@@ -167,14 +167,15 @@ export default async function chatRoute(app) {
     const searchEnabled = body.call !== true && websearchEnabled();
     const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
     const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
+    const pickedSkills = skills.length ? "【这次要用到的技能】\n" + skills.map((s) => `· ${s.name}：${s.prompt}`).join("\n") : "";
     const availableSkills = (await getSkills()).filter((s) => s.enabled !== false).slice(0, 8);
     const album = await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
     const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
     const skillText = "\n\n她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" + availableSkills.map((s) => `· ${s.name}：${s.desc}`).join("\n") +
       `\n她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。` +
-      (recentMine.length ? `\n她刚往相册里存了 ${recentMine.length} 张截图。` : "") +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
       (searchEnabled ? WEBSEARCH_HINT : "");
+    const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
     const structured = body.streamFormat === "ndjson";
     // 前端带上自己的消息 id，删除 / 重新生成时前后端才对得上；regenerate = 重新生成本轮，用户消息已在记录里
     const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -227,8 +228,19 @@ export default async function chatRoute(app) {
     baseSystem += carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
     const recentText = history.slice(-6).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
-    const wb = await worldbookText(recentText).catch(() => "");
-    const system = baseSystem + (wb ? `\n\n${wb}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
+    // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
+    // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
+    const wbConst = await worldbookText("", { onlyConstant: true }).catch(() => "");
+    const wbHit = await worldbookText(recentText, { skipConstant: true }).catch(() => "");
+    const wb = [wbConst, wbHit].filter(Boolean).join("\n\n");
+    const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
+    const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
+    if (tail) {
+      const li = history.map((m) => m.role).lastIndexOf("user");
+      if (li >= 0 && typeof history[li].content === "string") {
+        history[li] = { ...history[li], content: `【这一轮的参考资料 · 不是她说的话】\n${tail}\n\n【她说】\n${history[li].content}` };
+      }
+    }
     const usageParts = {
       system: promptParts.manual + skillText + (plan.systemAppend || ""),
       memory: promptParts.memory + carried,
@@ -272,9 +284,11 @@ export default async function chatRoute(app) {
       : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
+    // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
+    let cacheKey = "echo-" + String(win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
-      ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false }
-      : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) });
+      ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
+      : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
     const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
       headers: {
@@ -319,6 +333,14 @@ export default async function chatRoute(app) {
       try {
         try {
           upstream = await send(messages, true, signal);
+          if (upstream.status === 400 && cacheKey) {
+            const peek = await upstream.clone().text().catch(() => "");
+            if (/prompt_cache_key/i.test(peek)) {
+              upstream.body?.cancel().catch(() => {});
+              cacheKey = "";
+              upstream = await send(messages, true, signal);
+            }
+          }
           if (!useResponses && upstream.status === 400) {
             const peek = await upstream.clone().text().catch(() => "");
             if (/stream_options|include_usage/i.test(peek)) {
