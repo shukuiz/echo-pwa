@@ -1,12 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./beauty.css";
+import "./ball.css";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
 import AuthGate from "@/components/AuthGate";
 import { BeautyProvider, BeautySync } from "@/lib/beauty";
 import GlassMount from "@/components/glass/GlassMount";
 import UpdateNotes from "@/components/UpdateNotes";
+import FloatingBall from "@/components/ball/FloatingBall";
 
 export const metadata: Metadata = {
   title: "echo",
@@ -39,7 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <BeautyProvider>
           <GlassMount />
-          <AuthGate><StoreProvider><BeautySync />{children}<UpdateNotes /></StoreProvider></AuthGate>
+          <AuthGate><StoreProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
       </body>

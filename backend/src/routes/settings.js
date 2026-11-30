@@ -9,6 +9,8 @@ import {
   publicConfig,
   authHeaders,
   chatModelUpstream,
+  configForModelPreset,
+  saveModelPresetSpeed,
 } from "../config.js";
 import { isMemoryModelKind, listMemoryModels, publicMemoryModels, readMemoryModels, saveMemoryModel } from "../memory-model-config.js";
 import { testMemoryModel } from "../memory-recall.js";
@@ -136,6 +138,57 @@ export default async function settingsRoute(app) {
     } catch (e) {
       return { error: "connect_failed", message: "连不上接口：" + e.message, models: [] };
     }
+  });
+
+  // 模型预设测速：发一句「你好」，量首字时间、整条时间和每秒字数（不存进聊天记录）
+  app.post("/api/model-presets/:id/test", { bodyLimit: 1024 }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    let cfg;
+    try { cfg = await configForModelPreset(String(req.params.id || "")); } catch (e) { reply.code(404); return { ok: false, message: e.message }; }
+    if (cfg.apiMode === "codex") return { ok: false, message: "Codex 用的是订阅额度，不在这里测速，省着点用 (｡•̀ᴗ-)✧" };
+    if (!cfg.apiKey) return { ok: false, message: "这个连接还没填 API Key" };
+    const base = normBase(cfg.proxyUrl);
+    if (!/^https?:\/\//i.test(base)) return { ok: false, message: "接口地址不对" };
+    const model = cfg.modelPreset.model || cfg.model;
+    const started = Date.now();
+    let first = 0, text = "";
+    try {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: "你好，用一句话打个招呼" }], stream: true, max_tokens: 80 }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok || !res.body) return { ok: false, message: `接口返回 ${res.status}` };
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data:") || t.includes("[DONE]")) continue;
+          try {
+            const d = JSON.parse(t.slice(5)).choices?.[0]?.delta || {};
+            const piece = (d.content || "") + (d.reasoning_content || d.reasoning || "");
+            if (piece && !first) first = Date.now();
+            text += d.content || "";
+          } catch {}
+        }
+      }
+    } catch (e) {
+      return { ok: false, message: e.name === "TimeoutError" ? "30 秒都没说完，太慢啦" : "连不上接口：" + e.message };
+    }
+    const totalMs = Date.now() - started;
+    const firstMs = first ? first - started : totalMs;
+    const genSecs = Math.max(0.2, (totalMs - firstMs) / 1000);
+    const speed = { firstMs, totalMs, cps: Math.round([...text].length / genSecs) };
+    await saveModelPresetSpeed(cfg.modelPreset.id, speed).catch(() => {});
+    return { ok: true, ...speed, sample: text.slice(0, 60) };
   });
 
   // 测试连接：真实请求模型接口 /models

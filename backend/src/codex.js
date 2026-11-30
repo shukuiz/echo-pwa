@@ -186,6 +186,13 @@ export class CodexBridge extends EventEmitter {
   }
 
   #onNotification(method, p) {
+    if (method === "account/rateLimits/updated" && p.rateLimits) {
+      // 滚动更新只带变了的字段：合并进上一次读到的快照
+      const prev = this.rateLimits || {};
+      const next = p.rateLimits;
+      this.rateLimits = { ...prev, ...Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null && v !== undefined)) };
+      this.rateLimitsAt = Date.now();
+    }
     if (method === "mcpServer/startupStatus/updated" && p.name) {
       this.mcp[p.name] = { status: p.status, error: p.error ? String(p.error).slice(0, 200) : "" };
     } else if (method === "account/updated" || method === "account/login/completed") {
@@ -217,6 +224,10 @@ export class CodexBridge extends EventEmitter {
       case "item/reasoning/summaryTextDelta":
         t.emit("thought", p.delta, `${p.itemId}:${p.summaryIndex ?? 0}`);
         break;
+      case "thread/tokenUsage/updated":
+        // 这一轮的用量（last = 只算这一轮；total = 整段对话累计）
+        if (p.tokenUsage?.last) t.usage = p.tokenUsage.last;
+        break;
       case "error":
         if (!p.willRetry) t.error = p.error?.message || "Codex 出错了";
         break;
@@ -233,7 +244,7 @@ export class CodexBridge extends EventEmitter {
     const t = this.turn;
     if (!t) return;
     this.turn = null;
-    t.done(result);
+    t.done({ ...result, ...(t.usage ? { usage: t.usage } : {}) });
   }
 
   /** 对话状态以内存为准，只在第一次用时读文件；写文件排队，避免旧的写入盖掉新的 */
@@ -402,6 +413,16 @@ export class CodexBridge extends EventEmitter {
     if (!t?.turnId) return false;
     await this.call("turn/interrupt", { threadId: t.threadId, turnId: t.turnId }, 10_000);
     return true;
+  }
+
+  /** Codex 额度（5 小时窗口 + 每周窗口）：读一次，之后靠 account/rateLimits/updated 通知更新 */
+  async readRateLimits({ fresh = false } = {}) {
+    if (!fresh && this.rateLimits && Date.now() - (this.rateLimitsAt || 0) < 60_000) return { rateLimits: this.rateLimits, at: this.rateLimitsAt };
+    await this.ensure();
+    const res = await this.call("account/rateLimits/read", { excludeResetCreditDetails: true }, 15_000);
+    const snap = res?.rateLimitsByLimitId?.codex || res?.rateLimits || null;
+    if (snap) { this.rateLimits = snap; this.rateLimitsAt = Date.now(); }
+    return { rateLimits: this.rateLimits || null, at: this.rateLimitsAt || 0, allowed: res?.ordinaryUsageAllowed ?? null };
   }
 
   async readAccount() {

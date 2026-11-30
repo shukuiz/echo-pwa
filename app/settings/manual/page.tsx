@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api } from "@/lib/api";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 
 type Feedback = { kind: "working" | "success" | "error"; message: string };
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
@@ -65,14 +65,14 @@ export default function ManualPage() {
   }
 
   return (
-    <PageShell title="说明书" sub={<p className="truncate text-[12px] text-mute">echo 是谁、怎么说话、有什么规矩</p>}
+    <PageShell title="说明书" sub={<p className="truncate text-[12px] text-mute"><CharName /> 是谁、怎么说话、有什么规矩</p>}
       right={
         <button type="button" onClick={save} disabled={!dirty || busy}
           className="btn-primary min-h-11 shrink-0 px-4 text-[14px] disabled:opacity-40">保存</button>
       }>
       <div className="space-y-4 pt-1">
         <div className="block-white space-y-2 rounded-[24px] p-4 text-[13px] leading-relaxed text-mute">
-          <p>这就是 echo 的 AGENTS.md。用普通 API 聊天时，每条消息都会重新读一遍，改完马上生效。</p>
+          <p>这就是 <CharName /> 的 AGENTS.md。用普通 API 聊天时，每条消息都会重新读一遍，改完马上生效。</p>
           <p>用 <b className="font-medium text-ink">Codex（ChatGPT 订阅）</b> 时，Codex 只在开始一段新对话时读一次；改完需要「开新对话」才会用上新版。</p>
         </div>
 
@@ -89,7 +89,7 @@ export default function ManualPage() {
 
         {askThread && (
           <div className="block-white space-y-3 rounded-[24px] p-4">
-            <p className="text-[14px]">要现在让 Codex 开一段新对话、读新说明书吗？echo 里的聊天记录也会带过去。</p>
+            <p className="text-[14px]">要现在让 Codex 开一段新对话、读新说明书吗？这里的聊天记录也会带过去。</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn-primary min-h-11 px-4" onClick={newThread} disabled={busy}>开新对话</button>
               <button type="button" className="btn-ghost min-h-11 px-4" onClick={() => setAskThread(false)}>先不用</button>

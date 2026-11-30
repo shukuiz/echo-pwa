@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api } from "@/lib/api";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 
 type Project = Awaited<ReturnType<typeof api.getProject>>;
 type Feedback = { kind: "working" | "success" | "error"; message: string };
@@ -44,7 +44,7 @@ export default function CodeRulesPage() {
   }
 
   return (
-    <PageShell glass title="代码规矩" sub={<p className="truncate text-[12px]" data-onwp>给写代码的 AI 看，不是 echo 人设</p>}
+    <PageShell glass title="代码规矩" sub={<p className="truncate text-[12px]" data-onwp>给写代码的 AI 看，不是 <CharName /> 的人设</p>}
       right={file?.writable ? (
         <button type="button" onClick={() => setAsk(true)} disabled={!dirty || busy}
           className="btn-primary min-h-11 shrink-0 px-4 text-[14px] disabled:opacity-40">保存</button>
@@ -52,7 +52,7 @@ export default function CodeRulesPage() {
       <div className="space-y-4 pt-1">
         <div className="g card coderules-note" data-cssg data-tint="0.1">
           <p>这是仓库里的 <b>AGENTS.md</b>，Codex、Claude Code 这些帮你写代码的 AI 开工前会先读它：项目怎么组织、分支怎么开、测试怎么跑。</p>
-          <p>echo 是谁、怎么说话，在 设置 → <b>说明书</b> 里改，和这里互不影响。</p>
+          <p><CharName /> 是谁、怎么说话，在 设置 → <b>说明书</b> 里改，和这里互不影响。</p>
           {file && <p className="mono">{file.repo} · {file.branch} · 版本 {file.version.slice(0, 7)}</p>}
         </div>
 

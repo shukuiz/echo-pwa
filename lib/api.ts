@@ -84,6 +84,20 @@ export type ResumePreview = { selection: ResumeSelection; counts: Record<string,
 export type SwitchResult = { window: ChatWindow; previous: ChatWindow; shadow: { status: "saved" | "skipped" | "empty"; title?: string }; continuity: { mode: string; status: string; items: number } };
 export type ResumeCandidate = { id: string; kind: "event" | "scene"; title: string; body_md: string; date: string };
 
+// ---------- tokens 日志 / Codex 额度 / 世界书 / 模型预设 ----------
+export type UsageParts = { system: number; memory: number; worldbook: number; history: number; output: number };
+export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number };
+export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; call?: boolean };
+export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
+export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
+export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean };
+export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number };
+export type ModelPreset = {
+  id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;
+  speed?: { firstMs: number; totalMs: number; cps: number; at: number };
+};
+export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
+
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
 
 export class ApiError extends Error {
@@ -185,6 +199,8 @@ export async function chatStream(
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onNote?: (text: string) => void;
+    /** 这一轮的 tokens 用量（回复写完时到） */
+    onUsage?: (usage: Usage) => void;
     /** 前端自己的消息 id：后端按这个存，之后删除 / 重新生成才对得上 */
     ids?: { user?: string; echo?: string };
     /** 重新生成本轮：用户消息已经在记录里，后端不再存一遍 */
@@ -220,6 +236,7 @@ export async function chatStream(
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "note") opts.onNote?.(event.text);
+    if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
     if (event.type === "error") throw Object.assign(new ApiError(event.text || "回复中途出错了", 502, "reply_error"), { kind: event.kind, actions: event.actions });
   };
   while (true) {
@@ -372,6 +389,20 @@ export const api = {
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
   deleteFile: (id: string) => jsonFetch(`/api/files/${id}`, { method: "DELETE" }),
+  updateFile: (id: string, patch: { name?: string; content?: string }) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
+
+  // tokens 日志 / Codex 额度
+  getUsage: (days = 7) => jsonFetch<{ rows: UsageRow[] }>(`/api/usage?days=${days}`, { cache: "no-store" }),
+  codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
+
+  // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
+  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[] }>("/api/worldbooks", { cache: "no-store" }),
+  setActiveWorldbooks: (ids: string[]) => jsonFetch<{ ok: true; active: string[] }>("/api/worldbooks/active", { method: "PUT", body: JSON.stringify({ ids }) }),
+
+  // 模型预设
+  saveModelPresets: (modelPresets: ModelPreset[]) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ modelPresets }) }),
+  useModelPreset: (id: string) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ useModelPreset: id }) }),
+  testModelPreset: (id: string) => jsonFetch<SpeedResult>(`/api/model-presets/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" }),
 };
 
 export type AlbumItem = { id:string; who:'mine'|'echo'; title?:string; at:number; size:number; source:string };

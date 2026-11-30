@@ -111,6 +111,7 @@ export async function startGeneration(opts: {
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
+      onUsage: (u) => patchIf(echoId, genId, () => ({ usage: u })),
       onDelta: (d) => { streamLen += d.length; patchIf(echoId, genId, (m) => ({ text: m.text + d })); },
     });
     const cur = liveGen();

@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { Toggle } from "@/components/Chrome";
 import { api, type EchoSettings, type VoiceSettings as VoiceCfg } from "@/lib/api";
 import { playBlob, stopPlaying } from "@/lib/wav";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 
 type Feedback = { kind: "working" | "success" | "error"; message: string };
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
@@ -115,7 +115,7 @@ export default function VoiceSettings({ onChange }: { onChange?: (next: EchoSett
       <div className="flex min-h-11 items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[15px]">语音</p>
-          <p className="text-[12px] text-mute">让 echo 读出回复，也能按住说话（MiniMax）</p>
+          <p className="text-[12px] text-mute">让 <CharName /> 读出回复，也能按住说话（MiniMax）</p>
         </div>
         <Toggle label="启用语音" on={enabled} onChange={(v) => { setEnabled(v); setSave(null); }} />
       </div>
@@ -216,7 +216,7 @@ export default function VoiceSettings({ onChange }: { onChange?: (next: EchoSett
 
       <div className="flex items-start justify-between gap-3 border-t border-line pt-3">
         <div className="min-w-0">
-          <p className="text-[15px]">让 echo 偶尔主动发语音</p>
+          <p className="text-[15px]">让 <CharName /> 偶尔主动发语音</p>
           <p className="mt-1 text-[12px] text-mute">聊天里它觉得合适的时候，会自己念一句给你听</p>
         </div>
         <Toggle label="主动语音" on={settings.proactiveVoice !== false} onChange={(v) => set("settings", (s) => ({ ...s, proactiveVoice: v }))} />

@@ -1,6 +1,8 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders } from "../config.js";
-import { buildSystemPrompt } from "../prompt.js";
+import { buildSystemPromptParts } from "../prompt.js";
+import { worldbookText } from "../worldbooks.js";
+import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat } from "../chat-store.js";
 import { generations, cleanGenId } from "../generations.js";
@@ -213,10 +215,22 @@ export default async function chatRoute(app) {
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
-    let baseSystem = await buildSystemPrompt();
+    const promptParts = await buildSystemPromptParts();
+    let baseSystem = promptParts.text;
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
-    if (!serein && win?.context) baseSystem += "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context;
-    const system = baseSystem + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
+    const carried = !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
+    baseSystem += carried;
+    // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
+    const recentText = history.slice(-6).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    const wb = await worldbookText(recentText).catch(() => "");
+    const system = baseSystem + (wb ? `\n\n${wb}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
+    const usageParts = {
+      system: promptParts.manual + skillText + (plan.systemAppend || ""),
+      memory: promptParts.memory + carried,
+      worldbook: wb,
+      history: history.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n"),
+    };
+    let realUsage = null;
     const messages = [{ role: "system", content: system }, ...history];
 
     // 落盘：保存这次的用户消息到聊天记录
@@ -251,9 +265,11 @@ export default async function chatRoute(app) {
     const responsesReasoning = plan.mode === "off" && t.saved
       ? undefined
       : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
+    // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
+    let askUsage = true;
     const requestBody = (withThinking) => JSON.stringify(useResponses
       ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false }
-      : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true });
+      : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}) });
     const send = (withThinking) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
       headers: {
@@ -269,6 +285,10 @@ export default async function chatRoute(app) {
     let note = "";
     try {
       upstream = await send(true);
+      if (!useResponses && upstream.status === 400) {
+        const peek = await upstream.clone().text().catch(() => "");
+        if (/stream_options|include_usage/i.test(peek)) { askUsage = false; upstream = await send(true); }
+      }
       // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
       if (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)) {
         const detail = await upstream.text().catch(() => "");
@@ -355,6 +375,8 @@ export default async function chatRoute(app) {
         return;
       }
       if (!json || typeof json !== "object") return;
+      const u = usageFromPayload(json);
+      if (u) realUsage = u;
       gen.touch();
       const { thought, content } = chatDeltas(json);
       if (thought) emit({ thought });
@@ -411,6 +433,14 @@ export default async function chatRoute(app) {
       await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
     }
     // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
+    if (status !== "error" && (gen.text || gen.reasoning)) {
+      gen.usage = buildUsage({
+        parts: { ...usageParts, output: gen.reasoning + gen.text }, real: realUsage, model, via: "api",
+        firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
+      });
+      if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
+      logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
+    }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     gen.finish(status, error);
 
@@ -453,6 +483,7 @@ async function saveEchoMessage(gen, { status, error }) {
         id, role: "echo", text: gen.text, ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
+        ...(gen.usage ? { usage: gen.usage } : {}),
         ...(error ? { errorKind: error.kind, errorMessage: error.message } : {}),
       });
     });
@@ -532,10 +563,13 @@ async function codexChat(req, reply, cfg) {
   };
   reply.raw.on("close", onClose);
 
+  // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
+  const wb = await worldbookText(text, { onlyTriggered: true }).catch(() => "");
+  const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;
   try {
     result = await bridge.runTurn({
-      text: (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + text, images, regenerate,
+      text: prefix + text, images, regenerate,
       cfg: { model: settings.model, effort: settings.effort, showThinking },
       handlers: {
         onContent: (t) => write("content", t),
@@ -560,6 +594,17 @@ async function codexChat(req, reply, cfg) {
   if (note && !error) write("note", note);
 
   const status = stopped ? "stopped" : error ? "error" : "done";
+  if (status !== "error" && (gen.text || gen.reasoning)) {
+    const u = result.usage;
+    gen.usage = buildUsage({
+      parts: { system: skillText, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text },
+      real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
+      model: settings.model || "Codex", via: "codex",
+      firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
+    });
+    if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
+    logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
+  }
   if (!call) await saveEchoMessage(gen, { status, error });
   gen.finish(status, error);
 

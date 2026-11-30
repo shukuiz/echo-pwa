@@ -9,7 +9,7 @@ import {
   IconCode, IconHand, IconMusic, IconRetry, IconSend, IconStar, IconStop, IconWand,
   IconClip, IconMic, IconChevron, IconClock, IconSpark, IconTool, IconImage, IconCheck, IconFolder,
 } from "@/components/Icons";
-import { Card, Msg, uid, useStore } from "@/lib/store";
+import { Card, Msg, charNameOf, uid, useStore } from "@/lib/store";
 import { fileKindLabel, Think } from "@/lib/mock";
 import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type ReplyAction } from "@/lib/api";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
@@ -19,6 +19,7 @@ import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, getVoiceBlob, playBlob, seekVoice, startRecording, stopPlaying, unlockAudio, voicePlaybackState, type Recorder } from "@/lib/wav";
 import { renderChatShot } from "@/lib/shot";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
+import FilePreview, { FileChip, fileKey, keepFileText, type PreviewFile } from "@/components/chat/FilePreview";
 import { inlineTr, splitTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
@@ -116,6 +117,7 @@ export default function ChatPage() {
 
 function Chat() {
   const { messages, set, toast, settings } = useStore();
+  const cn = charNameOf(settings);
   const params = useSearchParams();
   const router = useRouter();
   const [input, setInput] = useState("");
@@ -148,6 +150,13 @@ function Chat() {
   const [speaking, setSpeaking] = useState<string | null>(null);
   // 打电话：全屏通话页；callLog = 正在看的那次通话记录
   const [calling, setCalling] = useState<false | "in" | "out">(false);
+  // 文件预览：气泡里的附件 / TA 发来的文件卡片点开
+  const [preview, setPreview] = useState<PreviewFile | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setPreview((e as CustomEvent<PreviewFile>).detail);
+    window.addEventListener("echo-file-preview", on);
+    return () => window.removeEventListener("echo-file-preview", on);
+  }, []);
   const [ringing, setRinging] = useState(false);
   const [callLog, setCallLog] = useState<Msg["call"] | null>(null);
   // 语音气泡里展开了文字的那些消息（长按「转文字」）
@@ -164,7 +173,7 @@ function Chat() {
   const presetDone = useRef(false);
   const liveMsg = streamingId ? messages.find((m) => m.id === streamingId) : undefined;
   // 还没出第一个字时显示「正在想」
-  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning ? (live.polling ? "echo 还在写，正在接上…" : "echo 正在想…") : null;
+  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning ? (live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
   const busy = !!live || !!work;
   const workOpen = !!work && !work.collapsed;
 
@@ -255,6 +264,7 @@ function Chat() {
       ...(files.length ? { files } : {}),
     };
     set("messages", (ms) => [...ms, userMsg]);
+    files.forEach((f, i) => void keepFileText(fileKey(userMsg.id, i), f.text));
     doChat([...messagesRef.current, userMsg]);
     setSkillId(null);
   }
@@ -367,7 +377,7 @@ function Chat() {
       .filter((m) => (m.text || "").trim() || m.images?.length || m.files?.length)
       .map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || (m.images?.length ? "（发了图片）" : "（发了文件）") }));
     try {
-      setShot({ id, img: renderChatShot(rows) });
+      setShot({ id, img: renderChatShot(rows, { split: bubbleParts, name: cn }) });
     } catch {
       toast("这张没画出来，再试一次");
     }
@@ -376,7 +386,7 @@ function Chat() {
   /** 通话记录：聊天里留一张卡片（谁打给谁、多久、未接） */
   function logCall(c: { dir: "in" | "out"; dur: number; turns: { role: "user" | "echo"; text: string }[]; missed?: boolean }) {
     const id = uid();
-    const text = c.missed ? "echo 打来的电话 · 未接" : `通话 ${Math.floor(c.dur / 60)}:${String(c.dur % 60).padStart(2, "0")}`;
+    const text = c.missed ? `${cn} 打来的电话 · 未接` : `通话 ${Math.floor(c.dur / 60)}:${String(c.dur % 60).padStart(2, "0")}`;
     set("messages", (ms) => [...ms, { id, role: c.dir === "out" ? "user" : "echo", text, call: { dur: c.dur, turns: c.turns, dir: c.dir, missed: c.missed }, at: Date.now(), status: "done" }]);
     api.saveCallLog({ id, text, ...c }).catch(() => {});
   }
@@ -389,7 +399,7 @@ function Chat() {
       .map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || (m.images?.length ? "（发了图片）" : "（发了文件）") }));
     if (!rows.length) return;
     try {
-      setShot({ id: ids[ids.length - 1], img: renderChatShot(rows), multi: true });
+      setShot({ id: ids[ids.length - 1], img: renderChatShot(rows, { split: bubbleParts, name: cn }), multi: true });
       setSel(null); setAnchor(null);
     } catch {
       toast("这张没画出来，再试一次");
@@ -401,7 +411,7 @@ function Chat() {
     if (!shot?.img) return;
     try {
       await albumSave({ who, dataUrl: shot.img, title: "聊天截图", source: "chat-shot" });
-      toast(who === "mine" ? "存进你的相册了 ✿" : "存进 echo 的相册了 ✿");
+      toast(who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`);
       setShot(null);
     } catch {
       toast("没存上，等下再试");
@@ -439,9 +449,9 @@ function Chat() {
         const before = a.count ? a.count - 1 : 10;
         const rows = (before > 0 ? messages.filter((m) => m.id !== echoId).slice(-before) : []).map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || "" }));
         try {
-          const img = renderChatShot([...rows, { role: "echo", text }]);
+          const img = renderChatShot([...rows, { role: "echo", text }], { split: bubbleParts, name: cn });
           albumSave({ who: a.who, dataUrl: img, title: "聊天截图", source: "chat-shot" })
-            .then(() => toast(a.who === "mine" ? "存进你的相册了 ✿" : "存进 echo 的相册了 ✿"))
+            .then(() => toast(a.who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`))
             .catch(() => {});
         } catch {}
       } else if (a.kind === "memory") {
@@ -456,7 +466,9 @@ function Chat() {
       } else if (a.kind === "file") {
         const id = uid();
         set("files", (fs) => [...fs, { id, kind: "preset" as const, name: a.name, content: a.content, at: Date.now(), via: "echo" }]);
-        toast(`echo 发了个文件：${a.name}`);
+        // 聊天里也放一张文件卡片，点开就能看
+        set("messages", (ms) => ms.map((m) => (m.id === echoId && !m.card ? { ...m, card: { type: "file", fileId: id, name: a.name, kind: "preset", preview: a.content.slice(0, 200), content: a.content } } : m)));
+        toast(`${cn} 发了个文件：${a.name}`);
       }
     }
   }
@@ -549,7 +561,7 @@ function Chat() {
     setMenu(null);
     const picked = byIds(ids).filter((m) => m.text.trim());
     if (!picked.length) return;
-    const text = picked.length === 1 ? picked[0].text.trim() : picked.map((m) => `${m.role === "user" ? "我" : "echo"}：${m.text.trim()}`).join("\n");
+    const text = picked.length === 1 ? picked[0].text.trim() : picked.map((m) => `${m.role === "user" ? "我" : cn}：${m.text.trim()}`).join("\n");
     try {
       const { item, mode } = await createMemory({
         kind: "scene", title: picked[0].text.replace(/\s+/g, " ").trim().slice(0, 14), text,
@@ -742,7 +754,7 @@ function Chat() {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
             rows={1}
-            placeholder={confirm ? "请先在上方确认…" : recording ? "正在听…" : transcribing ? "正在认字…" : "跟 echo 说点什么…"}
+            placeholder={confirm ? "请先在上方确认…" : recording ? "正在听…" : transcribing ? "正在认字…" : "说点什么…"}
             className="ec-input block max-h-32 min-h-[38px] w-full resize-none bg-transparent px-1.5 py-1.5 text-input text-[color:var(--g-ink)] outline-none placeholder:text-[color:var(--g-mute)]"
           />
           <div className="mt-0.5 flex items-center gap-1.5">
@@ -802,18 +814,18 @@ function Chat() {
     <PageShell
       glass
       page="chat"
-      title={winTitle ? `echo · ${winTitle}` : "echo"}
+      title={winTitle ? `${cn} · ${winTitle}` : cn}
       footer={selectBar || composer}
       right={
         <>
         <div className="ec-nav-btn chip ec-navcap">
-        <button type="button" className={`ec-capbtn press ${busy ? "opacity-50" : ""}`} aria-label="和 echo 打电话"
-          onClick={() => { if (busy) { toast("echo 还在回复，等这条说完再打"); return; } unlockAudio(); setCalling("out"); }}>
+        <button type="button" className={`ec-capbtn press ${busy ? "opacity-50" : ""}`} aria-label={`和 ${cn} 打电话`}
+          onClick={() => { if (busy) { toast(`${cn} 还在回复，等这条说完再打`); return; } unlockAudio(); setCalling("out"); }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M6.6 3.5h2.6l1.4 4.2-2 1.4a12 12 0 0 0 6.3 6.3l1.4-2 4.2 1.4v2.6a1.9 1.9 0 0 1-2 1.9A16.6 16.6 0 0 1 4.7 5.5a1.9 1.9 0 0 1 1.9-2z" /></svg>
         </button>
         <span className="ec-capsep" aria-hidden />
         <Link href="/chat/window" className={`ec-capbtn ec-capwin press ${busy ? "opacity-50" : ""}`} aria-label="换窗" aria-disabled={busy}
-          onClick={(e) => { if (busy) { e.preventDefault(); toast("echo 还在回复，等这条说完再换窗"); } }}>
+          onClick={(e) => { if (busy) { e.preventDefault(); toast(`${cn} 还在回复，等这条说完再换窗`); } }}>
           <GIcon n="win" s={17} />换窗
         </Link>
         </div>
@@ -839,7 +851,7 @@ function Chat() {
           <div className="block-white flex items-center gap-3 rounded-[26px] p-3 pl-4">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sakura/40 text-rose"><IconHand size={20} /></span>
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] text-mute">echo 想要执行</p>
+              <p className="text-[13px] text-mute">{cn} 想要执行</p>
               <p className="truncate text-[15px] font-medium">{confirm.action}</p>
             </div>
             <button onClick={() => answer(false)} className="press rounded-capsule bg-orb/15 px-3.5 py-2 text-[15px] text-ink">不同意</button>
@@ -864,7 +876,7 @@ function Chat() {
 
       <div className="space-y-1 pt-2">
         {messages.length === 0 && (
-          <p className="ec-empty pt-20 text-center" data-onwp>和 echo 说点什么吧 ( ˘ᵕ˘ )</p>
+          <p className="ec-empty pt-20 text-center" data-onwp aria-hidden />
         )}
         {messages.map((m, index) => {
           const prev = messages[index - 1];
@@ -872,7 +884,7 @@ function Chat() {
           const groupFirst = !sameGroup;
           const showGroupTime = groupFirst && !!prev && m.at - prev.at > 5 * 60 * 1000;
           return (
-          <div key={m.id} id={"msg-" + m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
+          <div key={m.id} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel?.includes(m.id) ? "picked" : ""}`}
             onClick={sel && selectable(m) ? () => toggle(m.id) : undefined}>
             {sel && selectable(m) && (
@@ -888,7 +900,7 @@ function Chat() {
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">{m.call.dir === "out" ? <path d="M7 17L17 7M9 7h8v8" /> : <path d="M17 7L7 17M7 9v8h8" />}</svg>
                   </span>
                   <span className="ec-cc">
-                    <b>{m.call.dir === "out" ? "你打给 echo" : "echo 打来的电话"}</b>
+                    <b>{m.call.dir === "out" ? `你打给 ${cn}` : `${cn} 打来的电话`}</b>
                     <small className={m.call.missed ? "miss" : ""}>{m.call.missed ? "未接" : `${m.text} · 点开看记录`}</small>
                   </span>
                   {m.call.missed && <span className="ec-callback">回拨</span>}
@@ -1003,6 +1015,7 @@ function Chat() {
       {ringing && (
         <IncomingCall
           avatar={settings.avatarEcho}
+          name={cn}
           onAccept={() => { setRinging(false); setCalling("in"); }}
           onDecline={(missed) => { setRinging(false); logCall({ dir: "in", dur: 0, turns: [], missed: true }); if (!missed) toast("挂掉了，它会知道你在忙"); }}
         />
@@ -1012,6 +1025,7 @@ function Chat() {
         <CallScreen
           greet={calling === "in"}
           avatar={settings.avatarEcho}
+          name={cn}
           history={messages.filter((m) => m.text && !m.call).slice(-16).map((m) => ({ role: m.role === "user" ? "user" : "echo", text: m.text }))}
           toast={toast}
           onEnd={({ dur, turns }) => {
@@ -1023,6 +1037,8 @@ function Chat() {
         />
       )}
 
+      {preview && <FilePreview file={{ ...preview, who: cn }} onClose={() => setPreview(null)} toast={toast} />}
+
       {callLog && (
         <>
           <div className="gmask" onClick={() => setCallLog(null)} />
@@ -1030,7 +1046,7 @@ function Chat() {
             <div className="grab" />
             <div className="sh-h"><b>通话记录 · {Math.floor(callLog.dur / 60)}:{String(callLog.dur % 60).padStart(2, "0")}</b></div>
             <div className="ec-calllog">
-              {callLog.turns.map((t, i) => <p key={i} className={t.role === "user" ? "me" : ""}><b>{t.role === "user" ? "我" : "echo"}</b>{t.text}</p>)}
+              {callLog.turns.map((t, i) => <p key={i} className={t.role === "user" ? "me" : ""}><b>{t.role === "user" ? "我" : cn}</b>{t.text}</p>)}
             </div>
           </div>
         </>
@@ -1045,10 +1061,10 @@ function Chat() {
             {shot.img ? (
               <>
                 <img src={shot.img} alt="聊天截图预览" className="mx-auto max-h-[46vh] w-auto rounded-[18px] object-contain" />
-                <p className="hint" style={{ marginTop: 8, marginBottom: 10 }}>我的相册 echo 看不到图，只知道你截了图</p>
+                <p className="hint" style={{ marginTop: 8, marginBottom: 10 }}>我的相册 {cn} 看不到图，只知道你截了图</p>
                 <div className="addl">
                   <button className="gbtn" onClick={() => saveShot("mine")}>我的相册</button>
-                  <button className="gbtn" onClick={() => saveShot("echo")}>echo 的相册</button>
+                  <button className="gbtn" onClick={() => saveShot("echo")}>{cn} 的相册</button>
                   {!shot.multi && <button className="gbtn" onClick={() => buildShot(shot.id, 10)}>换个范围</button>}
                 </div>
               </>
@@ -1331,13 +1347,11 @@ function Bubble({ voiceTextOpen, m, quiet, latest, selecting, split, translateTh
           </div>
         )}
         {!!m.files?.length && (
-          <div className={`mb-1.5 flex flex-wrap gap-1.5 ${mine ? "justify-end" : ""}`}>
+          <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
             {m.files.map((f, i) => (
-              <span key={i} className="ec-file flex max-w-[240px] items-center gap-1.5 rounded-xl bg-tile px-2.5 py-1.5 text-[12px] text-mute">
-                <IconFolder size={13} className="shrink-0" />
-                <span className="truncate text-ink">{f.name}</span>
-                <span className="shrink-0">{f.chars > 1000 ? `${Math.round(f.chars / 1000)}k字` : `${f.chars}字`}</span>
-              </span>
+              <FileChip key={i} mine={mine} name={f.name}
+                sub={`${f.chars > 1000 ? `${Math.round(f.chars / 1000)}k 字` : `${f.chars} 字`} · 点开预览`}
+                onOpen={() => window.dispatchEvent(new CustomEvent("echo-file-preview", { detail: { name: f.name, text: f.text || undefined, key: fileKey(m.id, i), from: mine ? "me" : "ta", chars: f.chars } }))} />
             ))}
           </div>
         )}
@@ -1448,7 +1462,7 @@ function ResultCard({ card }: { card: Card }) {
           </div>
         </div>
         <pre className="mx-3 mt-2 max-h-28 overflow-hidden whitespace-pre-wrap rounded-xl bg-fog px-3 py-2 font-mono text-[12px] leading-5 text-ink/80">{card.preview}</pre>
-        <Link href={`/files?open=${card.fileId}`} className="press m-3 block rounded-capsule bg-sakura/40 py-2 text-center text-[15px] text-rose">在文件柜打开</Link>
+        <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("echo-file-preview", { detail: { name: card.name, text: card.content || card.preview, from: "ta" } }))} className="press m-3 block w-[calc(100%-24px)] rounded-capsule bg-sakura/40 py-2 text-center text-[15px] text-rose">点开预览</button>
       </div>
     );
 

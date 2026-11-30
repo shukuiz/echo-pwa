@@ -2,13 +2,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
-import { api, ECHO_AUTH_ENABLED, type MemoryExtra, type ReplyAction, type ReplyErrorKind, type ThinkingSettings } from "./api";
+import { api, ECHO_AUTH_ENABLED, type MemoryExtra, type ModelPreset, type ReplyAction, type ReplyErrorKind, type ThinkingSettings, type Usage } from "./api";
 
 export type Role = "user" | "echo";
 export type Card =
   | { type: "images"; items: { title: string; from: string; to: string }[] }
   | { type: "music"; tracks: { title: string; artist: string; dur: string }[] }
-  | { type: "file"; fileId: string; name: string; kind: FileKind; preview: string }
+  | { type: "file"; fileId: string; name: string; kind: FileKind; preview: string; content?: string }
   | { type: "diff"; file: string; lines: { t: "+" | "-" | " "; s: string }[] }
   | { type: "translate"; source: string; target: string };
 
@@ -40,6 +40,8 @@ export type Msg = {
   voice?: { dur: number; pending?: boolean; part?: number };
   /** 通话记录：聊天里显示「通话 3:12」，点开看文字 */
   call?: { dur: number; turns: { role: "user" | "echo"; text: string }[]; dir?: "in" | "out"; missed?: boolean };
+  /** 这一轮花了多少 tokens（后端算好随回复一起回来） */
+  usage?: Usage;
 };
 
 export type FileKind = "worldbook" | "preset" | "miniapp" | "script";
@@ -92,6 +94,11 @@ export type Settings = {
   /** 让 echo 偶尔主动发语音（暗号 [[echo:voice]]） */
   proactiveVoice: boolean;
   tools: Record<string, boolean>;
+  /** 角色名：界面上所有写「echo」的地方都换成它，没填就显示「TA」 */
+  charName: string;
+  /** 模型预设（连接 + 模型 + 备注 + 测速结果），存在后端 */
+  modelPresets: ModelPreset[];
+  activeModelPresetId: string;
 };
 
 type State = {
@@ -133,6 +140,9 @@ const defaultState: State = {
     mute: false,
     proactiveVoice: true,
     tools: { translate: true, media: true, worldbook: true, miniapp: true, script: true },
+    charName: "",
+    modelPresets: [],
+    activeModelPresetId: "",
   },
 };
 
@@ -221,6 +231,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             errorKind: typeof m.errorKind === "string" ? m.errorKind : undefined,
             errorMessage: typeof m.errorMessage === "string" ? m.errorMessage : undefined,
             status: (m.status === "streaming" ? "stopped" : m.status ?? "done") as Msg["status"],
+            usage: m.usage && typeof m.usage === "object" && typeof m.usage.in === "number" ? m.usage : undefined,
             call: m.call && typeof m.call === "object" && Array.isArray(m.call.turns) ? { dur: Number(m.call.dur) || 0, turns: m.call.turns, dir: m.call.dir === "in" ? "in" : "out", missed: !!m.call.missed } : undefined,
             at: m.at ?? Date.now(),
           })),
@@ -261,6 +272,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           translateShow: cfg.translateShow === "tap" || cfg.translateShow === "off" ? cfg.translateShow : "below",
           mute: cfg.mute ?? prev.settings.mute,
           tools: cfg.tools ?? prev.settings.tools,
+          charName: typeof cfg.charName === "string" ? cfg.charName : prev.settings.charName,
+          modelPresets: Array.isArray(cfg.modelPresets) ? cfg.modelPresets : prev.settings.modelPresets,
+          activeModelPresetId: typeof cfg.activeModelPresetId === "string" ? cfg.activeModelPresetId : prev.settings.activeModelPresetId,
         },
       });
     }).catch(() => {});
@@ -305,6 +319,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       )}
     </StoreCtx.Provider>
   );
+}
+
+/** 角色名：设置里填了就用它，没填显示「TA」 */
+export function charNameOf(s: Pick<Settings, "charName">) {
+  return (s.charName || "").trim() || "TA";
+}
+
+/** 在 JSX 文字里显示角色名 */
+export function CharName() {
+  const { settings } = useStore();
+  return <>{charNameOf(settings)}</>;
 }
 
 export function useStore() {

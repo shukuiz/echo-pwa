@@ -18,6 +18,8 @@ import projectRoute from "./src/routes/project.js";
 import codexRoute from "./src/routes/codex.js";
 import windowsRoute from "./src/routes/windows.js";
 import albumRoute from "./src/routes/album.js";
+import usageRoute from "./src/routes/usage.js";
+import worldbooksRoute from "./src/routes/worldbooks.js";
 import { codexBridge } from "./src/codex.js";
 
 const app = Fastify({
@@ -53,6 +55,8 @@ await app.register(projectRoute);
 await app.register(codexRoute);
 await app.register(windowsRoute);
 await app.register(albumRoute);
+await app.register(usageRoute);
+await app.register(worldbooksRoute);
 
 const PORT = Number(process.env.ECHO_PORT || 8787);
 const HOST = process.env.ECHO_HOST || "0.0.0.0";
