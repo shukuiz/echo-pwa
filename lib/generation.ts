@@ -93,9 +93,9 @@ export async function startGeneration(opts: {
   const controller = new AbortController();
   ac = controller;
   streamLen = 0;
-  const recent = opts.history
-    .filter((m) => m.text || m.files?.length || (m.images && m.images.length))
-    .slice(-20);
+  // 按 10 条一块滚动（每次发 20~29 条）：开头 10 轮才变一次，上游缓存才命中得上
+  const usable = opts.history.filter((m) => m.text || m.files?.length || (m.images && m.images.length));
+  const recent = usable.slice(Math.max(0, Math.floor((usable.length - 20) / 10) * 10));
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }

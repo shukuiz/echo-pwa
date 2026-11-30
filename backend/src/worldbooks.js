@@ -48,7 +48,7 @@ export async function activeBookIds() {
  * 这一轮要注入的世界书文字。recent = 最近几条聊天的原文（用来匹配关键词）
  * onlyTriggered = 只带被关键词碰到的（Codex 自己记得上下文，常驻条目只在开窗时给一次就够）
  */
-export async function worldbookText(recent, { onlyTriggered = false } = {}) {
+export async function worldbookText(recent, { onlyTriggered = false, onlyConstant = false, skipConstant = false } = {}) {
   const ids = await activeBookIds();
   if (!ids.length) return "";
   const books = (await loadBooks()).filter((b) => ids.includes(b.id));
@@ -59,7 +59,10 @@ export async function worldbookText(recent, { onlyTriggered = false } = {}) {
     const picked = b.entries.filter((e) => {
       if (!e.enabled) return false;
       const hit = e.keys.length > 0 && e.keys.some((k) => hay.includes(k.toLowerCase()));
-      return onlyTriggered ? hit : (hit || e.constant || !e.keys.length);
+      const always = e.constant || !e.keys.length;
+      if (onlyConstant) return always; // 常驻：每轮都一样，放系统提示里好命中缓存
+      if (skipConstant) return hit && !always; // 只要这轮新碰到的
+      return onlyTriggered ? hit : (hit || always);
     });
     for (const e of picked) {
       const line = `· ${e.title ? e.title + "：" : ""}${e.content.trim()}`;
