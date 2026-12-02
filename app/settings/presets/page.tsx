@@ -1,10 +1,11 @@
 "use client";
 // 模型预设：把「哪个连接 + 哪个模型 + 一句备注」存成一个名字，悬浮球里一点就换；每个预设可以测速
+import { uid, type ModelPreset } from "@/lib/model";
 import { useState } from "react";
 import { PageShell } from "@/components/Chrome";
-import { api, type ModelPreset } from "@/lib/api";
+import { api } from "@/lib/api";
 import { OFFICIAL_LABEL, mergeCfg, sourceLabel } from "@/lib/presets";
-import { uid, useStore } from "@/lib/store";
+import { useStore } from "@/lib/store";
 import { fmtMs } from "@/lib/tokens";
 
 type Draft = ModelPreset & { isNew?: boolean };

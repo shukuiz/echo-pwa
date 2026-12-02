@@ -3,104 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
 import { fileCardFromActions, parseEchoActions } from "./echo-actions";
-import { api, ECHO_AUTH_ENABLED, type MemoryExtra, type ModelPreset, type ReplyAction, type ReplyErrorKind, type ThinkingSettings, type Usage } from "./api";
-
-export type Role = "user" | "echo";
-export type Card =
-  | { type: "images"; items: { title: string; from: string; to: string }[] }
-  | { type: "music"; tracks: { title: string; artist: string; dur: string }[] }
-  | { type: "file"; fileId: string; name: string; kind: FileKind; preview: string; content?: string }
-  | { type: "diff"; file: string; lines: { t: "+" | "-" | " "; s: string }[] }
-  | { type: "translate"; source: string; target: string };
-
-export type Msg = {
-  id: string;
-  role: Role;
-  text: string;
-  status?: "streaming" | "done" | "error" | "stopped";
-  errorMessage?: string;
-  /** 出错原因分类和可以做的事（重试 / 去设置 / 重新登录） */
-  errorKind?: ReplyErrorKind;
-  actions?: ReplyAction[];
-  /** 这次生成的请求 ID：只有同一个 ID 的进度能改这条消息 */
-  genId?: string;
-  /** 生成这条时用的模型 / 连接 */
-  model?: string;
-  via?: string;
-  reasoning?: string;
-  /** 后端的小提示（比如思考参数被接口拒绝后已去掉重试） */
-  note?: string;
-  at: number;
-  card?: Card;
-  /** 用户发的图片（base64 dataURL）：只随这一次请求走，绝不写入 localStorage */
-  images?: string[];
-  /** 用户发的文件：只留名字、字数和抽出来的文字，同样不落盘 */
-  files?: { name: string; chars: number; text: string }[];
-  think?: { text: string; tags: { kind: "memory" | "tool" | "hand"; label: string }[] };
-  /** 语音条：这条回复带一条可反复播放的语音；音频在内存缓存（不落盘），刷新后需重新生成 */
-  voice?: { dur: number; pending?: boolean; part?: number };
-  /** 通话记录：聊天里显示「通话 3:12」，点开看文字 */
-  call?: { dur: number; turns: { role: "user" | "echo"; text: string }[]; dir?: "in" | "out"; missed?: boolean };
-  /** 这一轮花了多少 tokens（后端算好随回复一起回来） */
-  usage?: Usage;
-};
-
-export type FileKind = "worldbook" | "preset" | "miniapp" | "script";
-export type FileItem = { id: string; kind: FileKind; name: string; content: string; at: number; via: string };
-
-export type MemoryTab = "persona" | "text" | "summary";
-export type MemoryItem = {
-  id: string;
-  tab: MemoryTab;
-  title: string;
-  text: string;
-  pinned: boolean;
-  updatedAt: number;
-  createdAt?: number;
-} & MemoryExtra;
-
-export type Reminder = {
-  id: string;
-  text: string;
-  time: number;
-  done: boolean;
-  pinned: boolean;
-};
-
-export type Hand = "codex" | "claude";
-export type ApiPreset = { id: string; name: string; url: string; hasKey: boolean; keyMask: string; model?: string; thinking?: ThinkingSettings };
-export type Settings = {
-  avatarMe: string;
-  avatarEcho: string;
-  apiKey: string;
-  apiMode: "official" | "custom" | "codex";
-  provider: string;
-  presets: ApiPreset[];
-  activePresetId: string;
-  officialKeyMasks: Record<string, string>;
-  proxyUrl: string;
-  anthropicWorkspaceId: string;
-  codexEnabled: boolean;
-  claudeEnabled: boolean;
-  defaultHand: Hand;
-  model: string;
-  models: string[];
-  quietThink: boolean;
-  showStatusBar: boolean;
-  splitBubbles: boolean;
-  /** 展开思考框时自动把英文思考翻成中文（免费接口，失败就显示原文） */
-  thinkTranslate: boolean;
-  translateShow: "below" | "tap" | "off";
-  mute: boolean;
-  /** 让 echo 偶尔主动发语音（暗号 [[echo:voice]]） */
-  proactiveVoice: boolean;
-  tools: Record<string, boolean>;
-  /** 角色名：界面上所有写「echo」的地方都换成它，没填就显示「TA」 */
-  charName: string;
-  /** 模型预设（连接 + 模型 + 备注 + 测速结果），存在后端 */
-  modelPresets: ModelPreset[];
-  activeModelPresetId: string;
-};
+import { api, ECHO_AUTH_ENABLED } from "./api";
+import { uid, type Card, type FileItem, type MemoryItem, type Msg, type Reminder, type Settings } from "./model";
 
 type State = {
   theme: "light" | "dark";
@@ -157,8 +61,6 @@ type Ctx = State & {
 };
 
 const StoreCtx = createContext<Ctx | null>(null);
-
-export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(defaultState);

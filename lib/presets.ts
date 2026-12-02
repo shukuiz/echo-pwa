@@ -1,6 +1,6 @@
 // 模型预设：把后端回来的设置合进前端 store（换预设 = 换连接 + 换模型）
-import type { EchoSettings, ModelPreset } from "./api";
-import type { Settings } from "./store";
+import type { ModelPreset, Settings } from "./model";
+import type { EchoSettings } from "./api";
 
 export function mergeCfg(s: Settings, cfg: EchoSettings): Settings {
   return {

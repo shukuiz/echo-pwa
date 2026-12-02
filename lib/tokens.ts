@@ -1,5 +1,5 @@
 // tokens 日志的颜色、名字和格式（悬浮球、tokens app、一轮明细共用）
-import type { Usage, UsageParts } from "./api";
+import type { Usage, UsageParts } from "./model";
 
 export const PARTS: { key: keyof UsageParts; label: string; color: string; hint: string }[] = [
   { key: "history", label: "聊天历史", color: "#6e88ae", hint: "最近的聊天记录" },

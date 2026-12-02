@@ -9,6 +9,7 @@
     "serve": "node scripts/serve.js",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "check:architecture": "node scripts/check-architecture.cjs",
     "test:beauty": "python3 scripts/beauty-save-test.py"
   },
   "dependencies": {

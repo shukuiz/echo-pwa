@@ -42,6 +42,8 @@ flowchart LR
 - 后端相对模块导入未发现静态环。后端层逆向依赖有 `chat-store → windows-store` 同时取窗口索引和通用原子写盘，以及 `config → codex` 为设置默认值载入进程桥。前者只有索引依赖具有业务意义。
 - SW 顶层脚本独立运行。网络与通知协议交互是一条业务链，不是模块循环。
 
+机器检查补充发现后端运行时的 `proactive → push → import(proactive)` 环。A1 将已完成回复的推送编排放到 `reply-notification`，让基础推送仅负责订阅和发送。前端共享实体迁到 `lib/model.ts`。目前模块图无循环。
+
 ## 状态所有权
 
 | 状态 | 权威写入者、位置与读取者 |

@@ -1,4 +1,4 @@
-import type { Card } from "./store";
+import type { Card } from "./model";
 
 // echo 的「小动作」：模型在回复末尾写暗号，前端解析后由调用方决定如何处理
 // [[echo:voice]] / [[echo:shot:mine|echo]] / [[echo:memory:kind|标题|内容]] / [[echo:file:名字]] + ```代码块```

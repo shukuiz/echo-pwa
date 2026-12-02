@@ -1,4 +1,4 @@
-import type { Settings } from "./store";
+import type { MemoryExtra, MemoryKind, ModelPreset, ReplyAction, ReplyErrorKind, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage } from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
 // 后端地址可用 NEXT_PUBLIC_ECHO_API 覆盖，默认本机 8787（开发/同机部署）
@@ -39,17 +39,11 @@ export type ProactiveStatus = {
   }[];
 };
 
-export type ApiRole = "user" | "echo";
 export type MemoryModelKind = "embedding" | "rerank";
 export type MemoryModelSettings = { url: string; model: string; hasKey: boolean };
 type MemoryModelConfig = Record<MemoryModelKind, MemoryModelSettings>;
 // ---------- 思考（每个连接单独一份，后端 backend/src/thinking.js） ----------
-export type ThinkMode = "off" | "native" | "cot";
-export type ThinkFormat = "auto" | "openai" | "anthropic" | "gemini" | "deepseek";
-export type ThinkEffort = "minimal" | "low" | "medium" | "high";
-export type ThinkingSettings = { nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string };
 export type ThinkingPlan = { mode: ThinkMode; format: Exclude<ThinkFormat, "auto">; extras: Record<string, unknown>; systemAppend: string; defaults: ThinkingSettings };
-
 // ---------- Codex（ChatGPT 订阅，后端 backend/src/codex.js） ----------
 export type CodexEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
 export type CodexSettings = { model: string; effort: CodexEffort; showThinking: boolean };
@@ -88,9 +82,6 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 };
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
-/** 带 HTTP 状态码的错误：记忆本要区分 503（还没配置）和别的失败；status 0 = 根本没连上后端 */
-export type ReplyErrorKind = "login" | "quota" | "network" | "param" | "timeout" | "busy" | "other";
-export type ReplyAction = "retry" | "settings" | "relogin" | "continue";
 export type GenSnapshot = {
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: "streaming" | "done" | "error" | "stopped"; text: string; reasoning: string; note: string;
@@ -118,21 +109,16 @@ export type SwitchResult = { window: ChatWindow; previous: ChatWindow; shadow: {
 export type ResumeCandidate = { id: string; kind: "event" | "scene"; title: string; body_md: string; date: string };
 
 // ---------- tokens 日志 / Codex 额度 / 世界书 / 模型预设 ----------
-export type UsageParts = { system: number; memory: number; worldbook: number; history: number; output: number };
-export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number };
 export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; call?: boolean };
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
 export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean };
 export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number };
-export type ModelPreset = {
-  id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;
-  speed?: { firstMs: number; totalMs: number; cps: number; at: number };
-};
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
 
+/** status 0 表示没有连上后端。 */
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -195,31 +181,14 @@ async function blobFetch(path: string, opts: RequestInit = {}): Promise<Blob> {
 // ---------- 收藏本 ----------
 export type EchoSkill = { id:string; name:string; desc:string; prompt:string; builtin:boolean; enabled:boolean; at:number };
 
-export type FavoriteMsg = { id: string; role: ApiRole; text: string; at: number };
+export type FavoriteMsg = { id: string; role: Role; text: string; at: number };
 export type Favorite = { id: string; title: string; note: string; source: string; messages: FavoriteMsg[]; createdAt: number };
 
 // ---------- 记忆本（字段对齐 Serein：Scene / Event / 喜好 + 人设；见 docs/MEMORY_GATEWAY.md） ----------
-export type MemoryKind = "scene" | "event" | "preference" | "persona";
-export type MemoryStatus = "active" | "archived";
-export type PreferenceInfo = { subject: "user" | "ai" | "both"; polarity: "like" | "dislike"; keywords: string[]; reason: string };
-export type MemorySource = { type: "chat" | "manual" | "import"; messageIds: string[] };
-/** 记忆条目上可选的扩展字段（旧后端不认识也不会坏，只是不保存） */
-export type MemoryExtra = {
-  version?: number; shared?: boolean; readonly?: boolean; summaryEditable?: boolean; origin?: string;
-  kind?: MemoryKind;
-  cues?: string[];          // 召回线索，1–8 条，每条 ≤80 字（Serein write_scene 的 cues）
-  domain?: string;          // 主域 / 分类
-  status?: MemoryStatus;    // 归档后不进提示词、不参加召回
-  favorite?: boolean;
-  importance?: number;      // 1–5
-  date?: string;            // YYYY-MM-DD，记忆发生的日子
-  preference?: PreferenceInfo;
-  source?: MemorySource;
-};
 export type RecallHit = { id: string; tab?: string; kind?: MemoryKind; title: string; text: string; score: number };
 
 export interface ChatMsgInput {
-  role: ApiRole;
+  role: Role;
   text: string;
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];
@@ -317,7 +286,7 @@ export const api = {
 
   // 聊天历史
   getHistory: () => jsonFetch<{ messages: any[] }>("/api/chat/history"),
-  saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: "user" | "echo"; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
+  saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
   /** 进行中 / 刚结束的回复（回到聊天页时接上） */

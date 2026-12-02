@@ -1,11 +1,12 @@
 "use client";
 // tokens 日志：今天 / 7 天 / 30 天的趋势（输入蓝、输出青）、Codex 额度、花在哪几块、每一轮；?msg= 打开某一轮的明细
+import type { Usage } from "@/lib/model";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/parts";
-import { api, type Usage, type UsageRow } from "@/lib/api";
+import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
 import { PARTS, dayKey, fmtK, fmtMs, totalOf } from "@/lib/tokens";
 

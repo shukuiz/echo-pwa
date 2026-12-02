@@ -1,5 +1,6 @@
 "use client";
 
+import { uid, type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import ChatCss from "@/components/chat/ChatCss";
@@ -9,9 +10,9 @@ import {
   IconCode, IconHand, IconMusic, IconRetry, IconSend, IconStar, IconStop, IconWand,
   IconClip, IconMic, IconChevron, IconClock, IconSpark, IconTool, IconImage, IconCheck, IconFolder,
 } from "@/components/Icons";
-import { Card, Msg, charNameOf, uid, useStore } from "@/lib/store";
+import { charNameOf, useStore } from "@/lib/store";
 import { fileKindLabel, Think } from "@/lib/mock";
-import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type ReplyAction } from "@/lib/api";
+import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT } from "@/lib/api";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";

@@ -1,11 +1,12 @@
 "use client";
 
+import type { MemoryItem, PreferenceInfo } from "@/lib/model";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import GlassPage from "@/components/glass/GlassPage";
 import { GIcon } from "@/components/glass/Wall";
-import { exportBackup, MemoryItem, useStore } from "@/lib/store";
-import { api, type PreferenceInfo } from "@/lib/api";
+import { exportBackup, useStore } from "@/lib/store";
+import { api } from "@/lib/api";
 import {
   createMemory, deleteMemory, KIND_META, KINDS, kindOf, MemoryDraft, MemoryKind, updateMemory,
 } from "@/lib/memory";

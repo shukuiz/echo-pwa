@@ -1,8 +1,8 @@
 // 记忆本数据层：页面只和这里打交道，换成 Serein 网关时只改这一层（见 docs/MEMORY_GATEWAY.md）
 // 现在：读写走 echo 后端已有的 /api/memory（store.json），召回测试走 POST /api/memory/recall；
 // 后端连不上（本地开发 / 离线、且没开登录）时，记忆在本机改、召回用关键词模拟，页面会标出「本机模拟」。
-import { api, ApiError, ECHO_AUTH_ENABLED, type MemoryExtra, type MemoryKind, type RecallHit } from "./api";
-import type { MemoryItem, MemoryTab } from "./store";
+import type { MemoryExtra, MemoryKind, MemoryItem, MemoryTab } from "./model";
+import { api, ApiError, ECHO_AUTH_ENABLED, type RecallHit } from "./api";
 
 export type { MemoryKind, RecallHit };
 

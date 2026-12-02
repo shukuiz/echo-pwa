@@ -14,7 +14,7 @@ import { codexBridge, gentleCodexError } from "../codex.js";
 import { getSkills } from "../skills.js";
 import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
-import { notifyReply } from "../push.js";
+import { notifyReply } from "../reply-notification.js";
 
 const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
 const MAX_DELETE = 500;

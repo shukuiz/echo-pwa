@@ -3,9 +3,10 @@
 // 设置 → 思考：每个连接单独一份。关 / 原生思考 / 强制思考（CoT）。
 // 原生：看得到、改得了生成的参数（强度 / 预算）和附加参数 JSON，下面是后端算出的「最终请求附加内容」预览；
 // 强制 CoT：提示词原文就在这里，可以改，可以「恢复默认」，后端原样使用。
+import type { ThinkEffort, ThinkFormat, ThinkMode, ThinkingSettings } from "@/lib/model";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
-import { api, type EchoSettings, type ThinkEffort, type ThinkFormat, type ThinkMode, type ThinkingPlan, type ThinkingSettings } from "@/lib/api";
+import { api, type EchoSettings, type ThinkingPlan } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
 export type ThinkTarget = { key: string; name: string; kind: "official" | "custom"; provider: string; id?: string; model: string; current: boolean };

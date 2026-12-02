@@ -4,10 +4,10 @@
 // - 每次生成有自己的请求 ID（genId）；只有带同一个 ID 的进度才能改那条消息，旧请求晚到也不会盖掉重试后的回复
 // - 后端不因断开连接而取消；流断了就改成按 genId 轮询，回到聊天页时从 /api/chat/active 接上
 // - 「停止」走 POST /api/chat/stop，真正让后端停下
+import { uid, type Msg } from "./model";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
-import { uid, type Msg } from "./store";
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };

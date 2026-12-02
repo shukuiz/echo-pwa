@@ -1,4 +1,4 @@
-import type { Card, FileItem, FileKind, MemoryItem, Msg, Reminder } from "./store";
+import type { Card, FileItem, FileKind, MemoryItem, Msg, Reminder } from "./model";
 import type { Favorite } from "./api";
 
 export type Think = NonNullable<Msg["think"]>;
