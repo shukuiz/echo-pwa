@@ -1,9 +1,9 @@
 "use client";
-// 悬浮球：哪一页都在，拖到左右两边贴住；点开是三页面板
+// 悬浮球：哪一页都在，拖到左右两边贴住；点开是四个标签页
 //   日志：这一窗每条对话花了多少 tokens（用 Codex 时顶上是额度）
 //   预设：一点就换模型预设
 //   世界书：这一窗注入哪几本
-import type { Msg } from "@/lib/model";
+import type { ModelPreset, Msg } from "@/lib/model";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,13 +11,14 @@ import { api, type Worldbook } from "@/lib/api";
 import { useBeauty } from "@/lib/beauty";
 import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
 import { sourceLabel, speedText } from "@/lib/presets";
-import { applyModelPreset } from "@/lib/settings-sync";
 import { charNameOf, useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
 import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import BallFace from "./BallFace";
+import ModelTab from "./ModelTab";
+import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 
-type Tab = "log" | "preset" | "book";
+type Tab = "log" | "preset" | "book" | "model";
 const HIDE_ON = ["/login"];
 
 export default function FloatingBall() {
@@ -91,19 +92,37 @@ export default function FloatingBall() {
 }
 
 function BallPanel({ tab, setTab, onClose }: { tab: Tab; setTab: (t: Tab) => void; onClose: () => void }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = panel.current;
+    if (!viewport || !element || tab !== "model") return;
+    const resize = () => {
+      const inset = Math.max(0, document.documentElement.clientHeight - viewport.height - viewport.offsetTop);
+      const keyboard = viewport.scale === 1 && inset > 64 && element.contains(document.activeElement);
+      element.style.setProperty("--ep-ball-keyboard", keyboard ? `${inset}px` : "0px");
+    };
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      element.style.removeProperty("--ep-ball-keyboard");
+    };
+  }, [tab]);
   return (
     <>
       <div className="ball-mask" onClick={onClose} />
-      <div className="ball-panel" role="dialog" aria-label="悬浮球">
+      <div ref={panel} className="ball-panel ep-surface" role="dialog" aria-label="悬浮球">
         <div className="ball-tabs">
-          {([["log", "日志"], ["preset", "预设"], ["book", "世界书"]] as const).map(([k, l]) => (
+          {([["log", "日志"], ["preset", "预设"], ["book", "世界书"], ["model", "模型"]] as const).map(([k, l]) => (
             <button key={k} type="button" className={`ball-tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>
           ))}
           <span className="flex-1" />
           <button type="button" className="ball-tab" aria-label="关闭" onClick={onClose}>✕</button>
         </div>
         <div className="ball-body">
-          {tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : <BookTab onClose={onClose} />}
+          {tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : tab === "book" ? <BookTab onClose={onClose} /> : <ModelTab />}
         </div>
       </div>
     </>
@@ -170,36 +189,31 @@ function LogTab({ onClose }: { onClose: () => void }) {
 }
 
 function PresetTab({ onClose }: { onClose: () => void }) {
-  const { settings, set, toast } = useStore();
-  const [busy, setBusy] = useState("");
-  async function use(id: string) {
-    if (busy || id === settings.activeModelPresetId) return;
-    setBusy(id);
-    try {
-      const cfg = await api.useModelPreset(id);
-      set("settings", (s) => applyModelPreset(s, cfg));
-      toast(`换成「${settings.modelPresets.find((p) => p.id === id)?.name}」了`);
-    } catch (e) {
-      toast((e as Error).message || "没换成");
-    } finally {
-      setBusy("");
-    }
+  const { settings, toast, chatWindowId } = useStore();
+  const selected = useWindowModel(chatWindowId);
+  const chosen = selected ?? { model: settings.model, connection: currentConnection(settings) };
+  function use(preset: ModelPreset) {
+    const connection = connectionForPreset(preset);
+    const saved = settings.presets.find((item) => item.id === preset.presetId);
+    if (preset.mode === "custom" && !saved) { toast("这个预设用的连接已经删掉了"); return; }
+    setWindowModel(chatWindowId, { connection, model: preset.model || saved?.model || "" });
+    toast(`换成「${preset.name}」了`);
   }
   return (
     <>
       <div className="ball-sec">点一下就换<small>这一窗生效</small></div>
       {settings.modelPresets.length === 0 && <p className="tk-empty">还没有模型预设，去「管理预设」存几个常用的</p>}
       {settings.modelPresets.map((p) => {
-        const on = p.id === settings.activeModelPresetId;
+        const on = chosen.connection === connectionForPreset(p) && (p.model ? chosen.model === p.model : selected ? !chosen.model : p.id === settings.activeModelPresetId);
         const sp = speedText(p);
         return (
-          <button key={p.id} type="button" className={`mp-item ${on ? "on" : ""}`} onClick={() => use(p.id)} disabled={!!busy}>
+          <button key={p.id} type="button" className={`mp-item ${on ? "on" : ""}`} onClick={() => use(p)}>
             <span className="t">
               <b>{p.name}</b><em>{p.model || "默认模型"}</em>
               <small>{p.note || sourceLabel(p, settings)}</small>
             </span>
             <span className="mp-speed">
-              {busy === p.id ? "切换中…" : on ? "使用中" : sp ? <><i className={(p.speed?.firstMs || 0) > 1500 ? "slow" : ""} />{sp}</> : ""}
+              {on ? "使用中" : sp ? <><i className={(p.speed?.firstMs || 0) > 1500 ? "slow" : ""} />{sp}</> : ""}
             </span>
           </button>
         );

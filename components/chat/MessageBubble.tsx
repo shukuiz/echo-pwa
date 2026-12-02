@@ -1,5 +1,6 @@
 "use client";
 
+import { StickerImage, useMessageExpression } from "./StickerImage";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   IconChevron, IconClock, IconCode, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool, IconWand,
@@ -225,6 +226,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 
 export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecting, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = m.role === "user";
+  const expression = useMessageExpression(m);
   const [zoom, setZoom] = useState<string | null>(null);
   const hasImages = !!(m.images && m.images.length);
   const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), selecting || m.status === "streaming");
@@ -235,7 +237,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
     ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} at={m.at} /></div>
     : null;
   // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡
-  const parts = m.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(m.text) : [m.text]) : [];
+  const parts = expression.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(expression.text) : [expression.text]) : [];
   const multi = parts.length > 1;
   const translation = !mine && m.card?.type === "translate" ? m.card.target : null;
   const [showTranslation, setShowTranslation] = useState(translateShow === "below");
@@ -243,7 +245,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
     mine ? "me float-right rounded-[22px] rounded-br-md" : "ai rounded-[22px] rounded-bl-md"
   }${multi ? " animate-rise" : ""}`;
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
-  if (!m.text && !m.card && !hasImages && m.status !== "error") {
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && m.status !== "error") {
     return (thoughts || paper) && (
       <div className="pt-2">
         {thoughts}
@@ -253,7 +255,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
       </div>
     );
   }
-  if (m.status === "error" && !m.text) {
+  if (m.status === "error" && !expression.text && !expression.sticker && !expression.unavailable) {
     return (
       <div className="pt-2">
         {thoughts}
@@ -312,6 +314,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
           ); })}
         </div>}
         {mine && <div className="clear-both" />}
+        {expression.sticker && <div {...press} className="ep-message-sticker" data-part="0"><StickerImage sticker={expression.sticker} /></div>}
+        {expression.unavailable && <p {...press} className="ep-message-sticker-missing" data-onwp>表情包不在这台设备上</p>}
         {translation && translateShow !== "off" && (
           translateShow === "tap" && !showTranslation ? (
             <button type="button" onClick={() => setShowTranslation(true)} className="mt-1 min-h-11 px-2 text-left text-[13px] text-mute">看翻译</button>

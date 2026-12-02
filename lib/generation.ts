@@ -9,6 +9,9 @@ import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 
+import { expressionContext, forgetStickerMessage, stickerSnapshot } from "./stickers";
+import { parseStickerMarkers, stickerKey, type StickerRef } from "./sticker-contract";
+
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };
 
@@ -34,11 +37,13 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
   const parsed = s.status === "streaming" ? undefined : parseEchoActions(s.text);
+  const expression = parseStickerMarkers(parsed?.text ?? s.text, s.status === "streaming");
   patchIf(echoId, s.genId, (m) => {
     // 接续时只恢复展示数据，动作仍由流式结束路径处理。
     const card = !m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined;
     return {
-      text: parsed?.text ?? s.text,
+      text: expression.text,
+      expression: expression.name || undefined,
       ...(card ? { card } : {}),
       reasoning: s.reasoning || undefined,
       innerVoice: s.innerVoice,
@@ -76,7 +81,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 }
 
 export async function startGeneration(opts: {
-  set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; skillIds?: string[];
+  set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; currentSticker?: StickerRef;
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onActions?: (actions: EchoAction[], ctx: { text: string; echoId: string }) => void;
 }) {
@@ -86,7 +91,8 @@ export async function startGeneration(opts: {
   const echoId = opts.echoId ?? uid();
   const model = opts.model || "";
   if (opts.echoId) {
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, text: "", reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    void forgetStickerMessage(echoId).catch(() => {});
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -95,45 +101,62 @@ export async function startGeneration(opts: {
   ac = controller;
   streamLen = 0;
   // 按 10 条一块滚动（每次发 20~29 条）：开头 10 轮才变一次，上游缓存才命中得上
-  const usable = opts.history.filter((m) => m.text || m.files?.length || (m.images && m.images.length));
+  const library = stickerSnapshot();
+  const expressions = expressionContext(library);
+  let streamText = "";
+  const usable = opts.history.filter((m) => m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
   const recent = usable.slice(Math.max(0, Math.floor((usable.length - 20) / 10) * 10));
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }
   const textOf = (m: Msg, i: number) => {
+    if (m.sticker) return "【她发了一张表情包】";
+    if (m.expression) return [m.text, "【echo 发了一张表情包】"].filter(Boolean).join("\n");
     if (!m.files?.length) return m.text;
     if (i !== lastUser) {
       return [m.text, ...m.files.map((f) => `【附件：${f.name}（前面发过，内容略）】`)].filter(Boolean).join("\n");
     }
     return [m.text, ...m.files.filter((f) => f.text).map((f) => `【附件：${f.name}】\n${f.text}`)].filter(Boolean).join("\n\n");
   };
-  const input = recent.map((m, i) => ({
-    role: m.role,
-    text: textOf(m, i),
-    ...(m.images && m.images.length ? { images: m.images } : {}),
-  }));
+  const input = recent.map((m, i) => {
+    const item = m.sticker ? (i === lastUser && opts.currentSticker) || library.stickers.find((s) => s.id === library.messages[m.id]) : undefined;
+    return {
+      role: m.role,
+      text: textOf(m, i),
+      ...(m.sticker ? { sticker: { name: item?.name || "", tags: item?.tags || [] } } : {}),
+      ...(m.expression || (m.role === "echo" && library.messages[m.id]) ? { usedSticker: true } : {}),
+      ...(m.images && m.images.length ? { images: m.images } : {}),
+    };
+  });
   const userId = [...opts.history].reverse().find((m) => m.role === "user")?.id;
   try {
     await api.chatStream(input, {
-      model: opts.model, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
+      model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),
+      onFinalText: (text) => {
+        streamText = text;
+        streamLen = text.length;
+        patchIf(echoId, genId, () => ({ text: parseStickerMarkers(text, true).text }));
+      },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
       onInnerVoice: (text, content) => {
-        if (content !== undefined) streamLen = content.length;
-        patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: content } : {}) }));
+        if (content !== undefined) { streamText = content; streamLen = content.length; }
+        patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: parseStickerMarkers(content, true).text } : {}) }));
       },
       onUsage: (u) => patchIf(echoId, genId, () => ({ usage: u })),
-      onDelta: (d) => { streamLen += d.length; patchIf(echoId, genId, (m) => ({ text: m.text + d })); },
+      onDelta: (d) => { streamText += d; streamLen = streamText.length; patchIf(echoId, genId, () => ({ text: parseStickerMarkers(streamText, true).text })); },
     });
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return; // 已经改成轮询接手了
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
-      const parsed = parseEchoActions(m.text);
-      if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: parsed.text, echoId });
-      return { ...m, text: parsed.text, status: m.status === "stopped" ? "stopped" : "done" };
+      const parsed = parseEchoActions(streamText);
+      const expression = parseStickerMarkers(parsed.text);
+      const name = expressions.stickerRate !== "off" && expressions.stickers.find((s) => stickerKey(s.name) === stickerKey(expression.name));
+      if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: expression.text, echoId });
+      return { ...m, text: expression.text, expression: name ? name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
     }));
     setLive(null);
   } catch (e) {
@@ -172,7 +195,7 @@ export async function resumeGenerations(set: SetMessages) {
     set((ms) => {
       known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
       if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, role: "echo", text: s.text, reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
+        return [...ms, { id: s.messageId, role: "echo", text: parseStickerMarkers(s.text, true).text, reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")

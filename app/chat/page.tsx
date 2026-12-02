@@ -9,10 +9,10 @@ import ChatCss from "@/components/chat/ChatCss";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import {
-  IconHand, IconSend, IconStop, IconClip, IconMic, IconChevron, IconImage, IconCheck, IconFolder,
+  IconHand, IconSend, IconStop, IconMic, IconChevron, IconFolder,
 } from "@/components/Icons";
 import { charNameOf, useStore } from "@/lib/store";
-import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT } from "@/lib/api";
+import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill } from "@/lib/api";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
@@ -23,6 +23,13 @@ import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
 import FilePreview, { fileKey, keepFileText, type PreviewFile } from "@/components/chat/FilePreview";
 import { focusWidgetReply } from "@/components/chat/reply-focus";
 import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
+import ExpressionPanel from "@/components/chat/ExpressionPanel";
+import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
+import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
+import { StickerImage } from "@/components/chat/StickerImage";
+import { rememberStickerMessage, recognizeOnSend, useStickers, type Sticker } from "@/lib/stickers";
+import { suggestStickers } from "@/lib/sticker-contract";
+import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
@@ -91,6 +98,7 @@ function Chat() {
   const params = useSearchParams();
   const router = useRouter();
   const [input, setInput] = useState("");
+  const [dismissedSuggestions, setDismissedSuggestions] = useState("");
   const live = useLiveGen();
   const streamingId = live?.echoId ?? null;
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -99,20 +107,27 @@ function Chat() {
   const [sel, setSel] = useState<string[] | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [askDel, setAskDel] = useState<string[] | null>(null);
-  const [modelMenu, setModelMenu] = useState(false);
+  const model = availableWindowModel(useWindowModel(chatWindowId), settings);
+  const library = useStickers();
+  const [panel, setPanel] = useState<"expression" | "attachment" | null>(null);
+  const [keyboardPending, setKeyboardPending] = useState(false);
+  const keyboardTimer = useRef<ReturnType<typeof setTimeout>>();
+  const insertion = useRef({ start: 0, end: 0 });
+  const pendingCaret = useRef<number | null>(null);
   const [displayMenu, setDisplayMenu] = useState(false);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   // 文件：只留文件名和抽出来的文字，原文不落盘
   const [pendingFiles, setPendingFiles] = useState<{ name: string; chars: number; text: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [attachMenu, setAttachMenu] = useState(false);
   // 截图：先选范围，再预览，最后选存哪本相册
   const [shot, setShot] = useState<{ id: string; img?: string; multi?: boolean } | null>(null);
-  const [skills, setSkills] = useState<any[]>([]);
+  const [skills, setSkills] = useState<EchoSkill[]>([]);
   const [skillId, setSkillId] = useState<string | null>(null);
-  useEffect(() => { api.getSkills().then(x => setSkills(x.skills)).catch(() => {}); }, []);
+  useEffect(() => { api.getSkills().then(({ skills }) => setSkills(skills.filter((skill) => !skill.builtin))).catch(() => {}); }, []);
   useEffect(() => { const id = params.get("skill"); if (id) setSkillId(id); }, [params]);
+  const selectedSkill = skills.find((skill) => skill.id === skillId && skill.enabled !== false);
   const [recording, setRecording] = useState(false);
   const [recLevel, setRecLevel] = useState(0);
   const recRef = useRef<Recorder | null>(null);
@@ -159,6 +174,10 @@ function Chat() {
     if (!field) return;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
+    if (pendingCaret.current !== null) {
+      field.setSelectionRange(pendingCaret.current, pendingCaret.current);
+      pendingCaret.current = null;
+    }
   }, [input]);
 
   useLayoutEffect(() => {
@@ -197,7 +216,7 @@ function Chat() {
     messagesRef.current = messages;
   }, [messages]);
 
-  useEffect(() => () => clearAll(), []);
+  useEffect(() => () => { clearAll(); clearTimeout(keyboardTimer.current); }, []);
 
   // 回到聊天页、从后台切回来：接上后端还在写的回复（离开页面不会取消生成）
   useEffect(() => {
@@ -243,26 +262,29 @@ function Chat() {
   }
 
   /** 把最近 20 条消息发给后端，流式逐字回显；模型在这一刻定下，生成中途换模型不影响这一条 */
-  function doChat(history: Msg[], errId?: string, regenerate = false) {
+  function doChat(history: Msg[], errId?: string, regenerate = false, currentSticker?: Sticker) {
     void startGeneration({
-      set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: settings.model,
-      skillIds: skillId ? [skillId] : [],
+      set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, currentSticker,
+      skillIds: selectedSkill ? [selectedSkill.id] : [],
       onActions: (acts, ctx) => runEchoActions(acts, ctx),
     });
   }
 
-  function sendText(raw: string, imgs: string[] = [], files: { name: string; chars: number; text: string }[] = []) {
+  function sendText(raw: string, imgs: string[] = [], files: { name: string; chars: number; text: string }[] = [], sticker?: Sticker) {
     const text = raw.trim();
-    if ((!text && imgs.length === 0 && files.length === 0) || live) return;
+    if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm) return;
     followLatest.current = true;
     const userMsg: Msg = {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
       ...(imgs.length ? { images: imgs } : {}),
       ...(files.length ? { files } : {}),
+      ...(sticker ? { sticker: true } : {}),
     };
     set("messages", (ms) => [...ms, userMsg]);
     files.forEach((f, i) => void keepFileText(fileKey(userMsg.id, i), f.text));
-    doChat([...messagesRef.current, userMsg]);
+    if (sticker) void rememberStickerMessage(userMsg.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
+    doChat([...messagesRef.current, userMsg], undefined, false, sticker);
+    if (sticker) void recognizeOnSend(sticker.id);
     setSkillId(null);
   }
 
@@ -273,9 +295,45 @@ function Chat() {
     const files = pendingFiles;
     sendText(input, imgs, files);
     setInput("");
+    insertion.current = { start: 0, end: 0 };
     setPendingImages([]);
     setPendingFiles([]);
-    setModelMenu(false);
+  }
+
+  function togglePanel(next: "expression" | "attachment") {
+    clearTimeout(keyboardTimer.current);
+    setKeyboardPending(false);
+    const textarea = inputRef.current;
+    if (panel === next) {
+      setPanel(null);
+      if (next === "expression" && textarea) {
+        if (window.matchMedia("(pointer: coarse)").matches) {
+          setKeyboardPending(true);
+          keyboardTimer.current = setTimeout(() => setKeyboardPending(false), 420);
+        }
+        textarea.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (textarea && document.activeElement === textarea) {
+      insertion.current = { start: textarea.selectionStart, end: textarea.selectionEnd };
+    }
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setPanel(next);
+  }
+
+  function insertFace(face: string) {
+    const { start, end } = insertion.current;
+    setInput((previous) => previous.slice(0, start) + face + previous.slice(end));
+    const next = start + face.length;
+    insertion.current = { start: next, end: next };
+    pendingCaret.current = next;
+  }
+
+  function sendSticker(sticker: Sticker) {
+    if (busy || confirm || !sticker.blob) return;
+    unlockAudio();
+    sendText("", [], [], sticker);
   }
 
   async function onPickImages(e: React.ChangeEvent<HTMLInputElement>) {
@@ -296,7 +354,7 @@ function Chat() {
   async function onPickFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
-    setAttachMenu(false);
+    setPanel(null);
     if (!files.length) return;
     const room = 3 - pendingFiles.length;
     if (room <= 0) { toast("最多 3 个文件"); return; }
@@ -672,38 +730,18 @@ function Chat() {
       </div>
     </div>
   );
+  const suggestions = !panel && !busy && dismissedSuggestions !== input && library.preferences.recommendations
+    ? suggestStickers(library.stickers.filter((sticker) => sticker.blob), input) : [];
   const composer = (
-      <div className="ec-composer relative z-30 shrink-0 px-3">
-      {/* 模型选择 */}
-      {modelMenu && (
-        <>
-          <div className="fixed inset-0 z-20" onClick={() => setModelMenu(false)} />
-          <div className="absolute inset-x-0 bottom-full mb-2 z-30 mx-auto w-full max-w-[430px] px-3">
-            <div className="ml-auto w-full max-w-[260px] animate-pop rounded-[22px] bg-tile p-2 shadow-soft">
-              <p className="px-3 py-1.5 text-[12px] text-mute">当前模型</p>
-              <div className="model-list-scroll" tabIndex={0} aria-label="聊天模型列表">
-              {settings.models.map((md) => (
-                <button
-                  key={md}
-                  onClick={() => {
-                    set("settings", (s) => ({ ...s, model: md })); setModelMenu(false);
-                    if (live && md !== live.model) toast("这条还用原来的模型写完，新模型从下一条开始 ✿");
-                  }}
-                  className={`flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left font-mono text-[14px] ${md === settings.model ? "bg-sakura/25 text-rose" : "text-ink"}`}
-                >
-                  <span className="min-w-0 break-all">{md}</span>
-                  {md === settings.model && <IconCheck size={16} />}
-                </button>
-              ))}
-              </div>
-              <Link href="/settings" className="block px-3 pb-1 pt-2 text-[12px] text-mute">去设置里添加模型 ›</Link>
-            </div>
-          </div>
-        </>
-      )}
-
+    <div className="ec-composer relative z-30 shrink-0">
+      <div className="relative px-3">
+        {suggestions.length > 0 && <div className="ep-surface ep-suggestions" aria-label="推荐表情">
+          {suggestions.map((sticker) => <button key={sticker.id} type="button" aria-label={sticker.name || "发送推荐表情"}
+            onPointerDown={(e) => e.preventDefault()} onClick={() => { setDismissedSuggestions(input); sendSticker(sticker); }}><StickerImage sticker={sticker} /></button>)}
+        </div>}
         <div className="g cbar px-3 pb-2.5 pt-2" data-cssg data-tint="0.08" style={{ "--r": "28px" } as React.CSSProperties}>
           <input ref={imgInputRef} type="file" accept="image/*" multiple onChange={onPickImages} className="hidden" />
+          <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={onPickImages} className="hidden" />
           <input ref={fileInputRef} type="file" multiple onChange={onPickFiles}
             accept=".txt,.md,.markdown,.pdf,.docx,.csv,.json,.log,.yml,.yaml,.html,.htm,.xml,.srt,.vtt" className="hidden" />
           {recording && (
@@ -742,39 +780,33 @@ function Chat() {
               ))}
             </div>
           )}
-          {skillId && <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-sakura/50 px-2 py-1 text-xs text-rose">技能 · {skills.find(s=>s.id===skillId)?.name || skillId}<button onClick={()=>setSkillId(null)}>×</button></div>}
+          {selectedSkill && <div className="ep-skill-token">{selectedSkill.name}<button type="button" aria-label="取消技能" onClick={() => setSkillId(null)}><ExpressionIcon name="close" size={16} /></button></div>}
           <textarea
             ref={inputRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onFocus={() => { if (panel) setPanel(null); }}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setDismissedSuggestions("");
+              insertion.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+            }}
+            onSelect={(e) => {
+              const field = e.currentTarget;
+              insertion.current = { start: field.selectionStart, end: field.selectionEnd };
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
+            aria-label="聊天输入"
             rows={1}
             placeholder={confirm ? "请先在上方确认…" : recording ? "正在听…" : transcribing ? "正在认字…" : "说点什么…"}
             className="ec-input block max-h-32 min-h-[38px] w-full resize-none bg-transparent px-1.5 py-1.5 text-input text-[color:var(--g-ink)] outline-none placeholder:text-[color:var(--g-mute)]"
           />
           <div className="mt-0.5 flex items-center gap-1.5">
-            <div className="relative shrink-0">
-              <button aria-label="附件" onClick={() => setAttachMenu((v) => !v)} className="ec-btn chip press grid h-9 w-9 place-items-center rounded-full">
-                <IconClip size={18} />
-              </button>
-              {attachMenu && (
-                <>
-                  <div className="fixed inset-0 z-20" onClick={() => setAttachMenu(false)} />
-                  <div className="absolute bottom-full left-0 z-30 mb-2 w-[280px] animate-pop overflow-hidden rounded-[18px] bg-tile p-2 shadow-soft"><div className="px-2 pb-1 text-xs text-mute">这一条要带上的东西</div>
-                    <button type="button" onClick={() => { setAttachMenu(false); imgInputRef.current?.click(); }}
-                      className="press flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-[14px]">
-                      <IconImage size={16} /> 图片
-                    </button>
-                    <button type="button" onClick={() => { setAttachMenu(false); fileInputRef.current?.click(); }}
-                      className="press flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-[14px]">
-                      <IconFolder size={16} /> 文件（PDF / Word / 文本）
-                    </button>{skills.slice(0,8).map((sk) => <button key={sk.id} type="button" onClick={() => { setSkillId(sk.id); setAttachMenu(false); }} className="press flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-[14px]">技能 · {sk.name}</button>)}
-                  </div>
-                </>
-              )}
-            </div>
+            <button type="button" aria-label="打开＋抽屉" aria-expanded={panel === "attachment"} onPointerDown={(e) => e.preventDefault()}
+              onClick={() => togglePanel("attachment")} className="ec-btn chip press ep-composer-button">
+              <ExpressionIcon name="plus" />
+            </button>
             <button
               aria-label="按住说话"
               onPointerDown={(e) => { e.preventDefault(); void beginRecord(); }}
@@ -782,29 +814,38 @@ function Chat() {
               onPointerCancel={() => void endRecord(true)}
               onContextMenu={(e) => e.preventDefault()}
               disabled={transcribing || busy}
-              className={`ec-btn chip press grid h-9 w-9 shrink-0 touch-none place-items-center rounded-full ${recording ? "bg-rose text-white" : ""} disabled:opacity-50`}
+              className={`ec-btn chip press ep-composer-button touch-none ${recording ? "bg-rose text-white" : ""} disabled:opacity-50`}
             >
               {transcribing ? <span className="text-[11px]">听…</span> : <IconMic size={18} />}
             </button>
-            <button
-              onClick={() => setModelMenu((v) => !v)}
-              className="ec-btn chip press flex h-9 min-w-0 flex-1 items-center justify-between gap-1 rounded-capsule px-3 font-mono text-[13px]"
-            >
-              <span className="truncate">{settings.model}</span>
-              <IconChevron size={14} className={`shrink-0 transition ${modelMenu ? "" : "rotate-180"}`} />
+            <span className="flex-1" />
+            <button type="button" aria-label={panel === "expression" ? "切回键盘" : "打开表情"}
+              aria-expanded={panel === "expression"} onPointerDown={(e) => e.preventDefault()} onClick={() => togglePanel("expression")}
+              className="ec-btn chip press ep-composer-button">
+              <ExpressionIcon name={panel === "expression" ? "keyboard" : "heart"} />
             </button>
             {busy ? (
-              <button aria-label="停止生成" onClick={stop} data-state="stop" className="ec-send press grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-cream">
+              <button aria-label="停止生成" onClick={stop} data-state="stop" className="ec-send press ep-composer-button bg-ink text-cream">
                 <IconStop size={18} />
               </button>
             ) : (
-              <button aria-label="发送" data-state="send" onClick={send} disabled={(!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || !!confirm} className="ec-send press grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
+              <button aria-label="发送" data-state="send" onClick={send} disabled={(!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || !!confirm} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
                 <IconSend size={18} />
               </button>
             )}
           </div>
         </div>
       </div>
+      {panel && <section className={`ep-surface ep-composer-panel ${panel === "attachment" ? "ep-attachment-panel" : ""}`}
+        aria-label={panel === "expression" ? "表情面板" : "＋抽屉"}>
+        {panel === "expression" ? <ExpressionPanel send={sendSticker} insert={insertFace} toast={toast} /> :
+          <AttachmentDrawer photo={() => { setPanel(null); imgInputRef.current?.click(); }}
+            camera={() => { setPanel(null); cameraRef.current?.click(); }}
+            file={() => { setPanel(null); fileInputRef.current?.click(); }}
+            skills={skills} onSkills={setSkills} select={(skill) => { setSkillId(skill.id); setPanel(null); }} />}
+      </section>}
+      {keyboardPending && !panel && <div className="ep-keyboard-spacer" aria-hidden="true" />}
+    </div>
   );
 
   return (
@@ -1020,6 +1061,7 @@ function Chat() {
 
       {calling && (
         <CallScreen
+          model={model}
           greet={calling === "in"}
           avatar={settings.avatarEcho}
           name={cn}
