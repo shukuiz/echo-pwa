@@ -426,7 +426,8 @@ test("旧美化数据保留主题、移除记录、图标顺序与本地媒体",
   const { items, ...fields } = before;
   for (const [key, value] of Object.entries(fields)) assert.deepEqual(after[key], value, key);
   assert.deepEqual(after.items.slice(0, items.length), items);
-  assert.equal(after.desktop.tint.color, "#A8899A");
+  assert.equal(after.desktop.tint.color, "#FAEFEF");
+  assert.equal(after.desktop.tint.opacity, 23);
   assert.equal(after.items.some((it) => it.app === "settings" || it.app === "album"), false);
   assert.deepEqual(migrateBeauty(after), after);
 });
@@ -486,4 +487,16 @@ test("世界书导入保留可选作者，未署名的旧格式仍然可读", ()
   assert.equal(parseJSONBook(json, "book.json").author, "真理");
   assert.equal(parseText("作者：真理\n\n正文", "book.txt").author, "真理");
   assert.equal(parseText("无署名正文", "legacy.txt").author, undefined);
+});
+
+test("图标预设可选内嵌壁纸，旧的自选壁纸引用仍兼容", () => {
+  const { defaultTint, encodeIconPreset, decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems, migrateBeauty } = loadModule("beauty-data");
+  const inline = "data:image/jpeg;base64,d2FsbA==";
+  const preset = { id: "wall", name: "备用", tint: defaultTint(), icons: {}, folders: [], items: [], removed: [], wallpaper: "wp:user" };
+  const text = encodeIconPreset(preset, new Map([["wp:user", inline]]));
+  assert.equal(decodeIconPreset(text, APPIDS, cleanHomeItems).wallpaper, inline);
+  assert.throws(() => decodeIconPreset(text.replace(inline, "wp:not-portable"), APPIDS, cleanHomeItems), /壁纸/);
+  assert.equal(migrateBeauty({ wp: "user" }).wallpaperKey, undefined);
+  assert.equal(migrateBeauty({ wp: "user", wallpaperKey: "wp:version-1" }).wallpaperKey, "wp:version-1");
 });

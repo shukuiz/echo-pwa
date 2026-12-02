@@ -257,7 +257,7 @@ export default function HomeScreen() {
   const due = reminders.filter((r) => !r.done && r.time > 0 && r.time <= now.getTime()).length;
 
   return (
-    <WallScreen gl={liquid} fixed className={`home desk-home ${editing ? "editing" : ""} ${tint.solid ? "desk-opaque" : ""} ${tint.reduceTransparency ? "desk-reduce" : ""} ${!tint.highlights ? "desk-upper" : ""} ${tint.photos ? "desk-tint-photos" : ""}`}>
+    <WallScreen gl={liquid} fixed className={`home desk-home ${editing ? "editing" : ""} ${tint.solid ? "desk-opaque" : ""} ${b.theme === "real" && b.mat === "solid" ? "desk-real-solid" : ""} ${tint.reduceTransparency ? "desk-reduce" : ""} ${!tint.highlights ? "desk-upper" : ""} ${tint.photos && tint.strength > 0 ? "desk-tint-photos" : ""} ${tint.strength === 0 ? "desk-neutral" : ""}`}>
       <div className="desk-top">
         {editing && <div className="desk-edit-bar">
           <button onClick={() => setAdding(true)}>＋ 添加</button>
@@ -274,6 +274,7 @@ export default function HomeScreen() {
           ))}
         </div>
       </div>
+      <div className="desk-drag-tip">拖到另一个图标上停一下 → 合成文件夹</div>
       <div className="hdots desk-dots" ref={dotsRef} aria-hidden />
       <Dock icons={icons} onEdit={(app) => { setEditing(true); setMenu(app); }} />
       {menu && <>

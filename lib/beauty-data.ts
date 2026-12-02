@@ -24,6 +24,7 @@ export type Beauty = {
   /** 玻璃画质：auto = iPhone 均衡、其它高清；css = 省电（只用 CSS 毛玻璃） */
   quality: "auto" | "hd" | "balanced" | "css";
   wp: "default" | "user";
+  wallpaperKey?: string | null;
   inkMode: "auto" | "custom";
   inkColor: string;
   meInkMode: "follow" | "custom";
@@ -101,6 +102,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-favorites", kind: "app", app: "favorites" },
   { id: "a-tokens", kind: "app", app: "tokens" },
   { id: "a-files", kind: "app", app: "files" },
+  { id: "a-album", kind: "app", app: "album" },
   { id: "a-proactive", kind: "app", app: "proactive" },
 ];
 
@@ -114,7 +116,7 @@ export const defaultBeauty = (): Beauty => ({
   inkMode: "auto", inkColor: "#ffffff", meInkMode: "follow", meInkColor: "#3a2630",
   items: seedItems(), removed: [], desktop: {
     ...defaultDesktop(), referenceWall: true,
-    folders: [{ id: "f-desk", name: "小抽屉", members: ["a-favorites", "a-tokens", "a-files"] }],
+    folders: [{ id: "f-desk", name: "小抽屉", members: ["a-favorites", "a-tokens", "a-files", "a-album"] }],
   }, savedAt: 0,
 });
 
@@ -207,7 +209,17 @@ export function migrateBeauty(raw: unknown): Beauty {
   const onHome = new Set(b.items.filter((i): i is AppItem => i.kind === "app").map((i) => i.app));
   b.removed = b.removed.filter((a, i, arr) => !onHome.has(a) && arr.indexOf(a) === i);
   for (const a of APPIDS) if (!DOCK_ONLY.has(a) && !onHome.has(a) && !b.removed.includes(a)) b.items.push({ id: "a-" + a + "-" + nid(), kind: "app", app: a });
+  if (r.wallpaperKey === null || (typeof r.wallpaperKey === "string" && /^wp:[a-z\d-]{1,64}$/i.test(r.wallpaperKey))) {
+    b.wallpaperKey = r.wallpaperKey;
+  }
   b.desktop = cleanDesktop(r.desktop, b.items, APPIDS, cleanHomeItems);
+  if (!r.desktop && r.theme === "real") {
+    if (isHex(r.icon) && r.icon.toLowerCase() !== d.icon.toLowerCase()) b.desktop.tint.color = r.icon.toUpperCase();
+    if (typeof r.iconA === "number" && r.iconA !== d.iconA) {
+      b.desktop.tint.opacity = b.iconA;
+      b.desktop.tint.solid = b.iconA === 100;
+    }
+  }
   return b;
 }
 

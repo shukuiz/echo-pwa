@@ -3,14 +3,19 @@
   --ds-td: 120,92,108;
   --ds-a: .62;
   --ds-strength: 1;
+  --ds-wall-mid: 90,70,82;
+  --ds-wall-end: 70,55,64;
 }
 
 html.desk-wall #g-wall { overflow: hidden; }
-html.desk-wall-blur #g-wall { transform: scale(1.06); filter: blur(7px) grayscale(.4); }
+html.desk-wall-blur #g-wall::before {
+  content: ""; position: absolute; inset: -30px;
+  background: var(--g-wpimg) center / cover; filter: blur(7px) grayscale(.4);
+}
 html.desk-wall-color #g-wall::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(180deg, rgba(var(--ds-td),calc(.55 * var(--ds-strength))),
-    rgba(90,70,82,calc(.62 * var(--ds-strength))) 60%,rgba(70,55,64,calc(.7 * var(--ds-strength))));
+    rgba(var(--ds-wall-mid),calc(.62 * var(--ds-strength))) 60%,rgba(var(--ds-wall-end),calc(.7 * var(--ds-strength))));
 }
 
 .desk-home {
@@ -241,6 +246,24 @@ html.desk-light .desk-dock { --dock-base: rgba(104,98,102,.36); }
 .ball-wrap.ball-inner { overflow: hidden; }
 .ball-wrap.ball-inner .ball-face { filter: grayscale(1); }
 .ball-wrap.ball-inner .ball-glass { background: radial-gradient(circle at 40% 35%,var(--ios-ball-light),var(--ios-ball-mid) 60%,var(--ios-ball-dark)); backdrop-filter: none; -webkit-backdrop-filter: none; }
-html.desk-light #g-wall::after { background: none; }
 html.desk-light .desk-label { color: #3b3439; text-shadow: none; }
 html.desk-light .desk-dock { box-shadow: 0 10px 30px rgba(60,40,55,.14); }
+
+.desk-real-solid .desk-widget:not(.desk-media-widget):not(.desk-solid-widget) {
+  background: linear-gradient(160deg, rgb(var(--ds-t)),rgb(var(--ds-td)));
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.desk-drag-tip {
+  display: none; position: absolute; left: 50%; bottom: 168px; transform: translateX(-50%); z-index: 6;
+  width: max-content; max-width: 90%; padding: 7px 13px; border-radius: 14px;
+  background: rgba(40,25,35,.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  color: #fff; text-align: center; font-size: .75rem; font-weight: 600; pointer-events: none;
+}
+.desk-grouping .desk-drag-tip { display: block; }
+.desk-reduce :is(.gsheet,.desk-folder-name,.desk-folder-hint,.desk-eject,.desk-drag-tip) {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.desk-reduce .gsheet { background: var(--ds-sheet); }
+.desk-reduce :is(.desk-folder-name,.desk-folder-hint,.desk-eject,.desk-drag-tip) { background: rgb(var(--ds-td)); }
+.desk-home .sh-h button, .desk-home .szs button { min-height: 44px; min-width: 44px; }
+.desk-neutral .desk-image-tinted img { filter: none; }

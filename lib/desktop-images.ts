@@ -1,6 +1,6 @@
 import { APPIDS, cleanHomeItems } from "./beauty-data";
 import { decodeIconPreset, encodeIconPreset, type AppIcon, type IconPreset } from "./desktop";
-import { delBlobs, getBlob, putBlob } from "./idb";
+import { delBlobs, downscale, getBlob, putBlob } from "./idb";
 
 function readImage(file: Blob): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
@@ -42,14 +42,25 @@ function dataUrl(blob: Blob) {
   });
 }
 
-export async function exportDesktopPreset(preset: IconPreset) {
+export async function storeDesktopWallpaper(file: Blob) {
+  await readImage(file);
+  const key = "wp:" + crypto.randomUUID();
+  await putBlob(key, await downscale(file, 1600, 0.86));
+  return key;
+}
+
+export async function exportDesktopPreset(preset: IconPreset, wallpaper?: string) {
   const images = new Map<string, string>();
   for (const icon of Object.values(preset.icons)) {
     if (!icon.image || images.has(icon.image)) continue;
     const blob = await getBlob(icon.image);
     if (blob) images.set(icon.image, await dataUrl(blob));
   }
-  return encodeIconPreset(preset, images);
+  if (wallpaper) {
+    const blob = await getBlob(wallpaper);
+    if (blob) images.set(wallpaper, await dataUrl(blob));
+  }
+  return encodeIconPreset({ ...preset, wallpaper }, images);
 }
 
 export async function importDesktopPreset(file: File): Promise<IconPreset> {
@@ -62,6 +73,10 @@ export async function importDesktopPreset(file: File): Promise<IconPreset> {
       const blob = await (await fetch(icon.image)).blob();
       icon.image = await storeIcon(await squareIcon(blob));
       added.push(icon.image);
+    }
+    if (preset.wallpaper) {
+      preset.wallpaper = await storeDesktopWallpaper(await (await fetch(preset.wallpaper)).blob());
+      added.push(preset.wallpaper);
     }
   } catch (error) {
     await delBlobs(added);

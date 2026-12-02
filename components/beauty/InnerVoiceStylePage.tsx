@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { PageShell } from "@/components/Chrome";
+import { NativePage } from "@/components/NativePage";
 import InnerVoiceNote from "@/components/chat/InnerVoiceNote";
 import { useBeauty } from "@/lib/beauty";
 import { DEFAULT_INNER_VOICE_STYLE, readInnerVoiceStyle, type InnerVoiceStyle } from "@/lib/inner-voice-style";
@@ -62,7 +62,7 @@ export default function InnerVoiceStylePage() {
   }
 
   return (
-    <PageShell title="心声纸条">
+    <NativePage title="心声纸条" back="/beauty" backLabel="美化">
       <section className="cs-page">
         <div>
           <h2 className="cs-label">实时预览</h2>
@@ -88,6 +88,6 @@ export default function InnerVoiceStylePage() {
           : notice || (dirty ? "编辑框里的改动还未应用。" : "")}</p>
         <Link className="cs-chat" href="/chat">去看聊天页 →</Link>
       </section>
-    </PageShell>
+    </NativePage>
   );
 }

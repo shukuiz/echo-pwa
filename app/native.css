@@ -223,3 +223,117 @@ html .ios-page, html .ios-page :is(input,textarea,button,select) { font-family: 
 .ios-entry + .ios-entry { border-top: .5px solid var(--ios-separator); }
 .ios-entry-fields { display: grid; gap: 6px; padding: 4px 16px 12px; }
 .ios-main > .ios-segments:first-of-type { margin-top: 14px; }
+.ios-beauty-preview {
+  background: var(--ios-card); border-radius: 12px; padding: 14px; margin-top: 12px;
+  display: flex; gap: 10px; align-items: flex-end; flex-direction: column;
+}
+.ios-beauty-preview p { background: var(--ios-action); color: var(--ios-action-text); border-radius: 18px; max-width: 75%; padding: 8px 13px; font-size: .9375rem; }
+.ios-beauty-preview p:first-child { align-self: flex-start; background: var(--ios-bubble); color: var(--ios-text); }
+.ios-selection .ios-row-text { padding: 10px 0; }
+.ios-group-title.ios-group-title-inset { padding-left: 4px; }
+.ios-beauty-slider { margin-top: 10px; }
+.ios-range-row { gap: 12px; }
+.ios-range-row output { color: var(--ios-secondary); font-size: .9375rem; text-align: right; min-width: 2.6rem; }
+.ios-range-row input[type="range"] {
+  appearance: none; flex: 1; min-width: 44px; min-height: 44px; width: 100%;
+  background: linear-gradient(to right,var(--ios-action) var(--ios-range-value),var(--ios-separator) var(--ios-range-value)) center / 100% 4px no-repeat;
+}
+.ios-range-row input::-webkit-slider-thumb {
+  appearance: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ios-thumb); box-shadow: 0 2px 6px var(--ios-thumb-shadow);
+}
+.ios-range-row input::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--ios-thumb); box-shadow: 0 2px 6px var(--ios-thumb-shadow); }
+.ios-disclosure summary { cursor: pointer; list-style: none; }
+.ios-disclosure summary::-webkit-details-marker { display: none; }
+.ios-wallpapers { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.ios-wallpaper { width: 88px; border: 2px solid transparent; border-radius: 12px; display: grid; padding: 4px; gap: 4px; font-size: .875rem; }
+.ios-wallpaper[aria-pressed="true"] { border-color: var(--ios-text); }
+.ios-wallpaper img { border-radius: 8px; width: 100%; height: 110px; object-fit: cover; }
+.ios-color-field { width: 7ch; min-height: 44px; color: var(--ios-secondary); background: transparent; font-variant-numeric: tabular-nums; }
+.desk-settings .ios-group-title { padding-left: 4px; margin-top: 14px; }
+.desk-settings .ios-group { border-radius: 14px; }
+.desk-swatches { padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 0; }
+.desk-swatches button, .desk-color-picker { min-width: 38px; min-height: 44px; display: grid; place-items: center; position: relative; }
+.desk-swatches button span, .desk-color-picker span { width: 28px; height: 28px; border-radius: 50%; }
+.desk-swatches button[aria-pressed="true"] span { outline: 2px solid var(--ios-control-secondary); outline-offset: 2px; }
+.desk-color-picker span { background: conic-gradient(red,yellow,lime,cyan,blue,magenta,red); }
+.desk-color-picker input { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+.desk-color-picker:focus-within { outline: 2px solid var(--ios-text); }
+.desk-opacity { padding: 0 16px 8px; }
+.desk-opacity .ios-segments { margin-top: 0; }
+.desk-presets { display: flex; gap: 10px; overflow: auto; padding: 12px 14px; scrollbar-width: none; }
+.desk-preset {
+  flex: 0 0 92px; border-radius: 14px; overflow: hidden; background: var(--ios-card);
+  box-shadow: inset 0 0 0 .7px var(--ios-separator); font-size: .75rem; text-align: center;
+}
+.desk-preset[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ios-text); }
+.desk-preset > span:last-child { display: block; padding: 6px 4px; }
+.desk-preset-dots {
+  display: grid; grid-template-columns: repeat(3,16px); padding: 12px; justify-content: center; gap: 6px;
+  background: color-mix(in srgb,var(--preset-color) 13%,transparent);
+}
+.desk-preset-dots i { width: 16px; height: 16px; border-radius: 6px; background: var(--preset-color); }
+.desk-preset-add { display: grid; place-items: center; }
+.desk-preset-detail { padding: 8px 14px; }
+.desk-preset-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.desk-preset-actions button { flex: 1; background: var(--ios-card); box-shadow: inset 0 0 0 .7px var(--ios-separator); }
+.ios-page {
+  color-scheme: light;
+  --fog: var(--ios-bg-rgb);
+  --cream: var(--ios-card-rgb);
+  --tile: var(--ios-card-rgb);
+  --ink: var(--ios-text-rgb);
+  --mute: var(--ios-secondary-rgb);
+  --orb: var(--ios-secondary-rgb);
+  --line: var(--ios-separator-rgb);
+  --accent: var(--ios-text-rgb);
+  --accent-ink: var(--ios-action-text);
+}
+:root {
+  --ios-bg-rgb: 242 242 247; --ios-card-rgb: 255 255 255; --ios-text-rgb: 0 0 0;
+  --ios-secondary-rgb: 108 108 112; --ios-separator-rgb: 218 218 223;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ios-bg-rgb: 0 0 0; --ios-card-rgb: 28 28 30; --ios-text-rgb: 255 255 255;
+    --ios-secondary-rgb: 152 152 159; --ios-separator-rgb: 56 56 60;
+  }
+  .ios-page { color-scheme: dark; }
+}
+html .ios-page :is(.glass,.glass-strong,.block-white,.tk-card,.gsheet) {
+  background: var(--ios-card); color: var(--ios-text); border-radius: 12px; box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.ios-page :is(.tk-empty,.cs-notice) { color: var(--ios-secondary); }
+.ios-page .cs-page :is(.cs-label,.cs-actions button,.cs-preset button,.cs-chat) { font-size: .875rem; }
+.ios-page .cs-editor { font-family: ui-monospace,monospace; }
+.ios-page .cs-chat { display: flex; align-items: center; min-height: 44px; }
+.ios-page .cs-actions button:first-child { background: var(--ios-action); color: var(--ios-action-text); }
+.ios-page .cs-preset button[aria-pressed="true"] { background: var(--ios-selected); color: var(--ios-selected-text); }
+.ios-page :is(.bg-sakura\/30,.bg-sakura\/40,.bg-sakura\/50) { background: var(--ios-fill); }
+.ios-page .orb { background: var(--ios-icon-bg); color: var(--ios-icon-fg); }
+.ios-page .settings-drawer summary::-webkit-details-marker { display: none; }
+.ios-settings-profile { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+.ios-profile-avatar { width: 54px; height: 54px; flex: none; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--ios-fill); font-size: 1.375rem; }
+.ios-profile-name { min-height: 44px; width: 100%; text-align: left; font-weight: 600; }
+body:has(.ios-sheet-wrap,.desk-dim) .ball-wrap { visibility: hidden; }
+.desk-swatches button, .desk-color-picker { min-width: 44px; }
+.ios-search { position: relative; isolation: isolate; background: transparent; }
+.ios-search::before { content: ""; position: absolute; inset: 4px 0; border-radius: inherit; background: var(--ios-fill); z-index: -1; }
+.ios-segments { position: relative; isolation: isolate; background: transparent; padding: 0 2px; }
+.ios-segments::before { content: ""; position: absolute; inset: 5px 0; border-radius: inherit; background: var(--ios-fill); z-index: -2; }
+.ios-segments > button { position: relative; isolation: isolate; }
+.ios-segments > button[aria-pressed="true"] { background: none; }
+.ios-segments > button[aria-pressed="true"]::before {
+  content: ""; position: absolute; inset: 7px 0; border-radius: inherit; background: var(--ios-selected); z-index: -1;
+}
+.ios-search + .ios-segments { margin-top: 3px; }
+.ios-page.winpage { --g-chip: var(--ios-fill); }
+.ios-page.winpage .ios-card { margin-top: 12px; }
+.ios-page.winpage .ios-card h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; color: var(--ios-text); font-size: .9375rem; font-weight: 600; }
+.ios-page.winpage .btgl i { background: var(--ios-switch-off); }
+.ios-page.winpage .btgl input:checked + i { background: var(--ios-switch-on); }
+.ios-page.winpage .stepper input { background: var(--ios-fill); }
+.ios-page.winpage .wbtn { background: var(--ios-fill); }
+.ios-page.winpage .wmsg .bub { color: var(--ios-text); background: var(--ios-card); border-radius: 20px; }
+.ios-page.winpage .wmsg .bub.me { color: var(--ios-action-text); background: var(--ios-action); }
+.ios-page.winpage :is(.shadow details,.pv) { border-color: var(--ios-separator); }

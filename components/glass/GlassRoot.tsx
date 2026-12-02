@@ -19,7 +19,8 @@ export default function GlassRoot() {
   const desktop = usePathname() === "/";
   const { tint, referenceWall } = b.desktop;
   const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
-  const userWp = useBlobUrl(ready && b.wp === "user" ? "wp:user" : undefined);
+  const userWallpaperKey = b.wallpaperKey === null ? undefined : b.wallpaperKey ?? "wp:user";
+  const userWp = useBlobUrl(ready && b.wp === "user" ? userWallpaperKey : undefined);
   const [note, setNote] = useState("");
   // 液态玻璃退到省电时的轻提示：几秒后自己消失，点一下也能关
   useEffect(() => {
@@ -33,11 +34,11 @@ export default function GlassRoot() {
   useEffect(() => { if (ready) engine.setLook(b); }, [b, ready]);
   useEffect(() => {
     if (!ready) return;
-    if (b.wp === "user") {
-      if (userWp) engine.setWallpaper(userWp);
-      else blobUrl("wp:user").then((url) => { if (!url) engine.setWallpaper(fallback); });
-    } else engine.setWallpaper(fallback);
-  }, [b.wp, userWp, ready, fallback]);
+    if (b.wp !== "user" || !userWallpaperKey) { engine.setWallpaper(fallback); return; }
+    let current = true;
+    blobUrl(userWallpaperKey).then((url) => { if (current) engine.setWallpaper(url || fallback); });
+    return () => { current = false; };
+  }, [b.wp, userWallpaperKey, ready, fallback]);
   useEffect(() => {
     const html = document.documentElement;
     for (const [key, value] of Object.entries(desktopColors(tint))) html.style.setProperty(key, String(value));

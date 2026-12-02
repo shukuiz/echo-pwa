@@ -6,7 +6,7 @@ import { engine, Entry, Rect } from "@/components/glass/engine";
 type Cell = { el: HTMLElement; g: HTMLElement };
 type Pos = { p: number; r: number; c: number; w: number; h: number; k: number };
 type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; t?: ReturnType<typeof setTimeout> };
-type Drag = { hover?: { id: string; since: number }; el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
+type Drag = { original: DesktopTile[]; hover?: { id: string; since: number }; el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
 
 export type GridCallbacks = {
   tap: (id: string) => void;
@@ -79,7 +79,13 @@ export class HomeGrid {
     engine.setHome({ entries: this.entries, dragged: this.dragged, restRect: this.restRect, sync: this.sync });
     this.off.push(() => engine.setHome(null));
   }
-  detach() { this.off.forEach((f) => f()); this.off = []; this.PG.anim = null; if (this.press?.t) clearTimeout(this.press.t); }
+  detach() {
+    this.off.forEach((f) => f());
+    this.off = [];
+    this.PG.anim = null;
+    if (this.press?.t) clearTimeout(this.press.t);
+    if (this.drag?.edgeT) clearTimeout(this.drag.edgeT);
+  }
 
   private el(id: string) { return this.pages.querySelector<HTMLElement>(`.it[data-id="${CSS.escape(id)}"]`); }
 
@@ -299,8 +305,9 @@ export class HomeGrid {
 
   startDrag(e: PointerEvent) {
     const p = this.press!, el = p.el!, r = el.getBoundingClientRect(); // .it 本身不旋转（抖动在 .jig 上）
-    this.drag = { el, id: p.id!, offX: e.clientX - r.left, offY: e.clientY - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: 0, lastKey: "", edgeT: 0, edgeDir: 0, onSettle: null };
+    this.drag = { el, id: p.id!, original: this.items, offX: e.clientX - r.left, offY: e.clientY - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: 0, lastKey: "", edgeT: 0, edgeDir: 0, onSettle: null };
     el.classList.add("dragging");
+    this.pager.closest(".desk-home")?.classList.toggle("desk-grouping", this.items.some((tile) => tile.id === p.id && tile.kind === "app"));
     this.moveDrag(e); this.dragTick();
   }
   // 每帧把拖着的小组件钉在手指下：翻页动画中页面在动，它不跟着跑
@@ -375,16 +382,18 @@ export class HomeGrid {
     this.el(this.drag.hover.id)?.classList.remove("folder-target");
     this.drag.hover = undefined;
   }
-  endDrag(allowGroup = true) {
+  endDrag(dropped = true) {
     const d = this.drag!;
-    const target = allowGroup && d.hover && performance.now() - d.hover.since >= 550 ? d.hover.id : null;
-    if (allowGroup && d.hover && !target) { d.lastKey = ""; d.last = 0; this.hitTest(false); }
+    const target = dropped && d.hover && performance.now() - d.hover.since >= 550 ? d.hover.id : null;
+    if (dropped && d.hover && !target) { d.lastKey = ""; d.last = 0; this.hitTest(false); }
     this.clearHover();
     this.drag = null; clearTimeout(d.edgeT as ReturnType<typeof setTimeout>);
+    this.pager.closest(".desk-home")?.classList.remove("desk-grouping");
     d.el.classList.remove("dragging");
+    if (!dropped) this.items = d.original;
     const b = this.itemBox(d.id); if (b) d.el.style.transform = `translate(${b.x}px,${b.y}px)`;
     this.layout();
     if (target) this.cb.group(this.items, d.id, target);
-    else this.cb.commit(this.items);
+    else if (dropped) this.cb.commit(this.items);
   }
 }

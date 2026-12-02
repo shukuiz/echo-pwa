@@ -149,7 +149,7 @@ export default function MemoryBook() {
           await deleteMemory(id, m.version);
           set("memory", (items) => items.filter((item) => item.id !== id));
         } else {
-          await updateMemory(id, { status: change, version: m.version });
+          await updateMemory(id, { status: change, version: m.version }, true);
           set("memory", (items) => items.map((item) => item.id === id ? { ...item, status: change } : item));
         }
         complete();

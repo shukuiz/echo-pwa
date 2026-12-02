@@ -44,7 +44,7 @@ export type DesktopFolder = { id: string; name: string; members: string[] };
 export type FolderTile = { kind: "folder"; id: string; folder: DesktopFolder; apps: AppItem[] };
 export type DesktopTile = HomeItem | FolderTile;
 export type DesktopDesign = { tint: DesktopTint; icons: DesktopIcons; folders: DesktopFolder[] };
-export type IconPreset = DesktopDesign & { id: string; name: string; items: HomeItem[]; removed: AppId[] };
+export type IconPreset = DesktopDesign & { id: string; name: string; items: HomeItem[]; removed: AppId[]; wallpaper?: string };
 export type Desktop = DesktopDesign & { presets: IconPreset[]; activePreset?: string; referenceWall?: boolean };
 
 export const defaultTint = (): DesktopTint => ({
@@ -81,6 +81,7 @@ export function desktopName(raw: unknown, fallback = "") {
 }
 
 const imageKey = /^desk-icon:[a-z\d-]{1,64}$/i;
+const wallpaperKey = /^wp:[a-z\d-]{1,64}$/i;
 const inlineImage = /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/]+={0,2}$/i;
 const validId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 40;
 
@@ -121,9 +122,12 @@ function cleanPreset(raw: unknown, appIds: readonly AppId[], cleanItems: CleanIt
   const r = record(raw);
   if (!validId(r.id) || !desktopName(r.name) || !Array.isArray(r.items)) return null;
   const items = cleanItems(r.items);
+  const wallpaper = typeof r.wallpaper === "string" && (portable
+    ? r.wallpaper.length <= 4_000_000 && inlineImage.test(r.wallpaper) : wallpaperKey.test(r.wallpaper)) ? r.wallpaper : undefined;
   return {
     id: r.id, name: desktopName(r.name), items, tint: cleanTint(r.tint), folders: cleanFolders(r.folders, items),
     icons: cleanIcons(r.icons, appIds, portable),
+    ...(wallpaper ? { wallpaper } : {}),
     removed: Array.isArray(r.removed) ? appIds.filter((id) => (r.removed as unknown[]).includes(id)) : [],
   };
 }
@@ -148,14 +152,18 @@ export function encodeIconPreset(preset: IconPreset, images: ReadonlyMap<string,
     if (icon.image && !images.has(icon.image)) throw new Error("找不到预设中的图标图片");
     icons[app] = { ...icon, image: icon.image && images.get(icon.image) };
   }
-  return JSON.stringify({ format: "echo-desktop-preset", version: 1, preset: { ...preset, icons } }, null, 2);
+  const wallpaper = preset.wallpaper && images.get(preset.wallpaper);
+  if (preset.wallpaper && !wallpaper) throw new Error("找不到预设中的壁纸");
+  return JSON.stringify({ format: "echo-desktop-preset", version: 1, preset: { ...preset, icons, wallpaper } }, null, 2);
 }
 
 export function decodeIconPreset(text: string, appIds: readonly AppId[], cleanItems: CleanItems): IconPreset {
   const r = record(JSON.parse(text));
   const preset = cleanPreset(r.preset, appIds, cleanItems, true);
   if (r.format !== "echo-desktop-preset" || r.version !== 1 || !preset) throw new Error("无法识别这个图标预设");
-  const originalIcons = record(record(r.preset).icons);
+  const original = record(r.preset);
+  if (original.wallpaper !== undefined && !preset.wallpaper) throw new Error("预设中的壁纸格式不正确");
+  const originalIcons = record(original.icons);
   for (const app of appIds) {
     if (record(originalIcons[app]).image !== undefined && !preset.icons[app]?.image) throw new Error("预设中的图标图片格式不正确");
   }

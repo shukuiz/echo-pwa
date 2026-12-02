@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import GlassPage from "@/components/glass/GlassPage";
+import { NativePage } from "@/components/NativePage";
 import { GIcon } from "@/components/glass/Wall";
 import { api, ApiError, type LatestShadow, type ResumeCandidate, type ResumePreview, type ResumeSelection, type WindowList } from "@/lib/api";
 import { useStore, CharName } from "@/lib/store";
@@ -82,18 +82,18 @@ export default function WindowSwitchPage() {
   const busy = !!step || !!live;
 
   return (
-    <GlassPage title="换窗" className="winpage"
+    <NativePage title="换窗" className="winpage"
       sub={<small className="mute">{active ? `${active.title} → 第 ${active.n + 1} 窗` : "一窗一段对话"}</small>}
-      right={<Link href="/chat/windows" className="chip ib" aria-label="历史窗口"><GIcon n="book" s={19} /></Link>}>
+      right={<Link href="/chat/windows" className="ios-icon-button" aria-label="历史窗口"><GIcon n="book" s={19} /></Link>}>
 
-      <section className="g card win-lead" data-cssg data-tint="0.1">
+      <section className="ios-card win-lead">
         <p className="poem">一窗是一段连续的对话。换窗时，<CharName /> 先把这一窗写成<b>窗影</b>，旧窗口收进「历史窗口」只读保存，新的一窗从窗影和你挑的资料接上。</p>
         {list && <p className="meta">{list.modeLabel}{list.serein ? "" : " · 还没接上 Serein"}</p>}
         {live && <p className="warn"><CharName /> 还在回复，等这条说完再换窗</p>}
         {err && <p className="warn" role="alert">{err}</p>}
       </section>
 
-      <section className="g card" data-cssg data-tint="0.08">
+      <section className="ios-card">
         <h3><GIcon n="star" s={16} />最新窗影 · 只读</h3>
         {!shadow ? <p className="hint" style={{ marginTop: 0 }}>还没有窗影。换窗时 <CharName /> 会写第一篇。</p> : (
           <div className="shadow">
@@ -113,7 +113,7 @@ export default function WindowSwitchPage() {
         )}
       </section>
 
-      <section className="g card" data-cssg data-tint="0.08">
+      <section className="ios-card">
         <h3><GIcon n="layers" s={16} />带上哪些资料</h3>
         <Toggle label="最新窗影" sub="上一窗的我眼中的你 / 我眼中的自己 / 这一窗发生的事" on={sel.latest_shadow} onChange={(v) => upd({ latest_shadow: v })} />
         <Counted label="最近 Event" on={sel.recent_events} n={sel.recent_event_limit} onOn={(v) => upd({ recent_events: v })} onN={(n) => upd({ recent_event_limit: n })} />
@@ -128,7 +128,7 @@ export default function WindowSwitchPage() {
       </section>
 
       {preview && (
-        <section className="g card" data-cssg data-tint="0.08" aria-label="资料预览">
+        <section className="ios-card" aria-label="资料预览">
           <h3><GIcon n="eye" s={16} />预览 · {preview.items.length} 条 · 约 {preview.chars.toLocaleString()} 字</h3>
           {preview.items.length === 0 && <p className="hint" style={{ marginTop: 0 }}>按现在的选择，没有要带上的资料。</p>}
           {Object.entries(grouped).map(([sec, items]) => (
@@ -145,7 +145,7 @@ export default function WindowSwitchPage() {
         </section>
       )}
 
-      <section className="g card win-go" data-cssg data-tint="0.12">
+      <section className="ios-card win-go">
         <label className="btgl" style={{ marginTop: 0 }}>
           <span>先不写窗影<small>（只换窗，不让 <CharName /> 写这一窗）</small></span>
           <input type="checkbox" checked={noShadow} onChange={(e) => setNoShadow(e.target.checked)} /><i />
@@ -175,7 +175,7 @@ export default function WindowSwitchPage() {
       )}
 
       {pick && <Picker ids={sel.selected_ids} onClose={() => setPick(false)} onSave={(ids) => { upd({ selected_ids: ids, selected_memories: ids.length > 0 }); setPick(false); }} />}
-    </GlassPage>
+    </NativePage>
   );
 }
 

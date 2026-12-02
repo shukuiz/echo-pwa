@@ -8,7 +8,13 @@ type UndoOperation = {
   restore: () => void;
   onError?: (error: unknown) => void;
 };
-type Pending = UndoOperation & { timer: ReturnType<typeof setTimeout> };
+type Pending = UndoOperation & { timer: ReturnType<typeof setTimeout>; finish: () => Promise<void> };
+
+const waiting = new Set<Pending>();
+
+function finishOnExit(event: PageTransitionEvent) {
+  if (!event.persisted) waiting.forEach((operation) => { void operation.finish(); });
+}
 
 export function useUndo() {
   const pending = useRef<Pending[]>([]);
@@ -18,18 +24,25 @@ export function useUndo() {
 
   function remove(operation: Pending) {
     clearTimeout(operation.timer);
+    waiting.delete(operation);
+    if (!waiting.size) window.removeEventListener("pagehide", finishOnExit);
     pending.current = pending.current.filter((item) => item !== operation);
     if (active.current) setVisible(pending.current.at(-1));
   }
 
   function enqueue(operation: UndoOperation) {
-    // Leave the existing resource untouched until the undo window closes, retaining its ID and metadata.
-    const timer = setTimeout(async () => {
+    // Keep the server record and ID available while undo is offered.
+    async function finish() {
+      if (!waiting.has(item)) return;
       remove(item);
       try { await operation.commit(); }
       catch (error) { operation.restore(); operation.onError?.(error); }
-    }, 5000);
-    const item = { ...operation, timer };
+    }
+
+    const timer = setTimeout(() => { void finish(); }, 5000);
+    const item = { ...operation, timer, finish };
+    if (!waiting.size) window.addEventListener("pagehide", finishOnExit);
+    waiting.add(item);
     pending.current.push(item);
     setVisible(item);
   }
