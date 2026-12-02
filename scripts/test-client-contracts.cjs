@@ -13,6 +13,7 @@ function loadModule(name, globals = {}) {
   });
   const exports = {};
   new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
+    if (specifier === "postcss" || specifier === "postcss-selector-parser") return require(specifier);
     assert.match(specifier, /^\.\/[a-z-]+$/);
     return loadModule(specifier.slice(2));
   }, ...Object.values(globals));
@@ -240,6 +241,83 @@ test("历史消息优先使用落盘卡片并按原有规则读取通话与用�
   assert.deepEqual(message.call, { turns, dur: 12, dir: "out", missed: true });
   assert.equal(hydrateHistoryMessage({ role: "echo", usage: { in: "8" }, call: { turns: null } }).usage, undefined);
   assert.equal(hydrateHistoryMessage({ role: "echo", call: { turns: null } }).call, undefined);
+});
+
+test("心声 CSS 的选择器逐项限定在纸条内，过滤危险声明和全局规则", () => {
+  const { scopeInnerVoiceCss } = loadModule("inner-voice-template");
+  const css = scopeInnerVoiceCss(String.raw`
+    @import url("other.css");
+    @font-face { font-family: other; src: url("other.woff2"); }
+    :root, .letter > p, .iv-note > strong {
+      color: #543;
+      background-image: url("j\61vascript:alert(1)");
+      width: expre\73 sion(alert(1));
+      b\65havior: url("other.htc");
+      user-select: none;
+    }
+    .iv-note + .outside, :scope ~ body, :root || td { display: none; }
+    @media (min-width: 320px) {
+      @supports (display: grid) {
+        p, a:is(.first, .second) { display: grid; }
+      }
+    }
+  `);
+  assert.equal(css, [
+    ".iv-note,.iv-note .letter>p,.iv-note>strong{color:#543;}",
+    "@media (min-width: 320px){@supports (display: grid){.iv-note p,.iv-note a:is(.first,.second){display:grid;}}}",
+  ].join("\n"));
+  assert.equal(scopeInnerVoiceCss(css), css);
+  assert.equal(scopeInnerVoiceCss("p { broken"), "");
+});
+
+test("心声 HTML 只保留安全节点、属性与链接，内嵌样式也限定作用域", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  // 这些节点对应浏览器解析后的 template.content，链接实体在此时已解码。
+  const text = (textContent) => ({ nodeType: 3, textContent });
+  const tag = (localName, attrs = {}, childNodes = [], namespaceURI = "http://www.w3.org/1999/xhtml") => ({
+    nodeType: 1, localName, namespaceURI, childNodes,
+    attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+    textContent: childNodes.map((node) => node.textContent).join(""),
+  });
+  const template = compileInnerVoiceTemplate({ childNodes: [
+    tag("style", { onload: "bad()" }, [text('@import "other.css"; p { color: #678; }')]),
+    ...["script", "iframe", "object", "embed", "form", "template"].map((name) => tag(name, {}, [text("不显示")])),
+    tag("svg", {}, [tag("script", {}, [text("不显示")])], "http://www.w3.org/2000/svg"),
+    tag("article", { class: 'letter" x="1', onclick: "bad()", onmouseover: "bad()", id: "app" }, [
+      tag("header", { title: "{{name}}" }, [text("{{name}} · {{time}}")]),
+      tag("a", { href: "JaVaScript:bad()" }, [text("链接一")]),
+      tag("a", { href: "java\tscript:bad()" }, [text("链接二")]),
+      tag("a", { href: "https://example.invalid/?x=1&y=2", target: "app" }, [text("链接三")]),
+      tag("img", { src: "javascript:bad()", onerror: "bad()", srcset: "other.jpg", alt: "插图" }),
+      tag("div", { style: 'color:#654;background-image:url("javascript:bad()");' }, [text("{{content}}")]),
+    ]),
+  ] });
+  assert.equal(template.css, ".iv-note p{color:#678;}");
+  assert.equal(template.source, '<style>\n.iv-note p{color:#678;}\n</style>\n' +
+    '<article class="letter&quot; x=&quot;1"><header title="{{name}}">{{name}} · {{time}}</header>' +
+    '<a>链接一</a><a>链接二</a><a href="https://example.invalid/?x=1&amp;y=2">链接三</a>' +
+    '<img alt="插图"><div style="color:#654;">{{content}}</div></article>');
+  assert.equal(compileInnerVoiceTemplate({ childNodes: [tag("script", {}, [text("{{content}}")])] }), undefined);
+});
+
+test("心声占位符只填文字位置，正文转义后按段落排版", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  const template = compileInnerVoiceTemplate({ childNodes: [{ nodeType: 3, textContent: "{{name}} {{time}}\n{{content}}" }] });
+  assert.equal(template.render({
+    text: '<img src=x onerror=bad()> & "引号"\r\n换行\r\n \r\n</style><script>bad()</script> {{time}}',
+    name: '<b>角色</b>', time: "'21:08'",
+  }), "&lt;b&gt;角色&lt;/b&gt; &#39;21:08&#39;\n" +
+    "<p>&lt;img src=x onerror=bad()&gt; &amp; &quot;引号&quot;<br>换行</p>" +
+    "<p>&lt;/style&gt;&lt;script&gt;bad()&lt;/script&gt; {{time}}</p>");
+});
+
+test("旧美化备份可以省略纸条样式，恢复默认与保存源代码使用同一设置形状", () => {
+  const { DEFAULT_INNER_VOICE_STYLE, readInnerVoiceStyle } = loadModule("inner-voice-style");
+  assert.equal(readInnerVoiceStyle(undefined), undefined);
+  assert.deepEqual(readInnerVoiceStyle({ ...DEFAULT_INNER_VOICE_STYLE }), { css: "", html: "" });
+  const custom = { css: ".iv-note{color:teal}", html: "<div>{{content}}</div>" };
+  assert.deepEqual(readInnerVoiceStyle(JSON.parse(JSON.stringify(custom))), custom);
+  assert.equal(readInnerVoiceStyle({ css: "\0".repeat(40_000) }), undefined);
 });
 
 function loadWorker(overrides = {}) {
