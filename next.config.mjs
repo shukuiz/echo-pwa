@@ -1,6 +1,6 @@
-/** @type {import('next').NextConfig} */
-const backendPort = process.env.ECHO_BACKEND_PORT || "8787";
+import { API_REWRITE_SOURCE, backendPort } from "./scripts/backend-port.cjs";
 
+/** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
   async rewrites() {
@@ -8,8 +8,8 @@ const nextConfig = {
     // 浏览器侧不接触后端地址和 Key。
     return [
       {
-        source: "/api/:path*",
-        destination: `http://127.0.0.1:${backendPort}/api/:path*`,
+        source: API_REWRITE_SOURCE,
+        destination: `http://127.0.0.1:${backendPort()}${API_REWRITE_SOURCE}`,
       },
     ];
   },
