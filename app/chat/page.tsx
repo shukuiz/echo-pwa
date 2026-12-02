@@ -1,6 +1,6 @@
 "use client";
 
-import { uid, type Card, type Msg, type ReplyAction } from "@/lib/model";
+import { fileKindLabel, uid, type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import ChatCss from "@/components/chat/ChatCss";
@@ -11,7 +11,6 @@ import {
   IconClip, IconMic, IconChevron, IconClock, IconSpark, IconTool, IconImage, IconCheck, IconFolder,
 } from "@/components/Icons";
 import { charNameOf, useStore } from "@/lib/store";
-import { fileKindLabel, Think } from "@/lib/mock";
 import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT } from "@/lib/api";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
@@ -1180,7 +1179,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
   );
 }
 
-function ThinkLine({ think, defaultOpen = false, live = false, translate = true }: { think: Think; defaultOpen?: boolean; live?: boolean; translate?: boolean }) {
+function ThinkLine({ think, defaultOpen = false, live = false, translate = true }: { think: NonNullable<Msg["think"]>; defaultOpen?: boolean; live?: boolean; translate?: boolean }) {
   const [expanded, setExpanded] = useState<boolean>();
   const open = expanded ?? defaultOpen;
   const box = useRef<HTMLParagraphElement>(null);

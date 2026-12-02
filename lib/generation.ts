@@ -24,8 +24,8 @@ const setLive = (v: LiveGen | null) => { live = v; emit(); };
 export function useLiveGen() {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => live, () => null);
 }
-export const liveGen = () => live;
-export const newGenId = () => "g" + uid() + uid();
+const liveGen = () => live;
+const newGenId = () => "g" + uid() + uid();
 
 /** 只改「这条消息 + 这次生成」 */
 function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
@@ -124,11 +124,9 @@ export async function startGeneration(opts: {
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return; // 已经改成轮询接手了
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
-    let finalText: string | null = null;
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
       const parsed = parseEchoActions(m.text);
-      finalText = parsed.text;
       if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: parsed.text, echoId });
       return { ...m, text: parsed.text, status: m.status === "stopped" ? "stopped" : "done" };
     }));

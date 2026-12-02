@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
@@ -487,5 +487,3 @@ export function codexBridge() {
   return shared;
 }
 export function setCodexBridgeForTests(bridge) { shared = bridge; }
-export const codexAvailable = (bin = process.env.ECHO_CODEX_BIN || "codex") =>
-  bin.includes("/") ? existsSync(bin) : (process.env.PATH || "").split(":").some((d) => existsSync(path.join(d, bin)));

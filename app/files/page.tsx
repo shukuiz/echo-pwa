@@ -1,12 +1,11 @@
 "use client";
 
-import type { FileItem, FileKind } from "@/lib/model";
+import { fileKindLabel, type FileItem, type FileKind } from "@/lib/model";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageShell, Sheet } from "@/components/Chrome";
 import { IconCode, IconCopy, IconTrash, IconWand, IconBook } from "@/components/Icons";
 import { useStore, CharName } from "@/lib/store";
-import { fileKindLabel } from "@/lib/mock";
 
 type Tab = "all" | "text" | "miniapp";
 const tabs: { id: Tab; label: string }[] = [

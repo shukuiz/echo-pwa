@@ -40,6 +40,13 @@ export type Msg = {
 };
 
 export type FileKind = "worldbook" | "preset" | "miniapp" | "script";
+export const fileKindLabel: Record<FileKind, string> = {
+  worldbook: "世界书",
+  preset: "预设",
+  miniapp: "小应用",
+  script: "脚本",
+};
+
 export type FileItem = { id: string; kind: FileKind; name: string; content: string; at: number; via: string };
 
 export type MemoryTab = "persona" | "text" | "summary";

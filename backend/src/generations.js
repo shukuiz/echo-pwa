@@ -2,8 +2,7 @@
 // - 前端离开聊天页、切到后台、网络断一下，后端照样生成完并落盘；回来时按 genId 接上进度
 // - 只有「停止」按钮（POST /api/chat/stop）才真正取消上游
 // - 首字超时 / 中途卡住 / 总时长上限：到点自动结束，保留已生成的文字
-import { DEFAULT_TIMEOUTS as DEFAULT_TIMEOUTS_LOCAL } from "./timeouts.js";
-export { DEFAULT_TIMEOUTS, normTimeouts } from "./timeouts.js";
+import { DEFAULT_TIMEOUTS } from "./timeouts.js";
 const KEEP_FINISHED_MS = 10 * 60_000;
 
 /** 前端生成的请求 ID：只收短的安全字符 */
@@ -21,7 +20,7 @@ class Generation {
     this.listeners = new Set();
     this.abort = abort || (() => {});
     this.now = now;
-    const t = timeouts || DEFAULT_TIMEOUTS_LOCAL;
+    const t = timeouts || DEFAULT_TIMEOUTS;
     this.limits = { first: firstTokenSeconds ?? t.firstToken, stall: t.stall, total: t.total };
     // 测试里把「一秒」缩短（ECHO_TIMEOUT_UNIT_MS），线上就是 1000
     this.unit = Number(process.env.ECHO_TIMEOUT_UNIT_MS) || 1000;
@@ -76,7 +75,7 @@ class Generation {
   }
 }
 
-export class Generations {
+class Generations {
   constructor() { this.map = new Map(); }
   start(opts) {
     this.prune();
@@ -98,4 +97,3 @@ export class Generations {
 
 let shared;
 export function generations() { shared ||= new Generations(); return shared; }
-export function setGenerationsForTests(g) { shared = g; }

@@ -10,7 +10,7 @@
 | 本地合约散落 | 布局内联脚本重复两个存储 key，主题 meta 色散在布局与 Store；PWA 注册路径和鉴权的 worker 版本判断各写一次 | A3 |
 | 视觉 token 散落 | `beauty.css` 两处硬编码同一 ZhiSong 字体栈。Tailwind、CSS、玻璃主题及 settings 原生页也有颜色字体间距字面量，不能凭数值相同断定同一角色 | A8；只收敛语义相同项 |
 | 通用文件操作在领域层 | 窗口仓储导出原子 JSON 写入，聊天依赖它；记忆模型另有单独的 0600 原子写入，普通写入和 auth 同步保存的失效语义不同 | A7；保留每个调用者既有格式/模式与写入语义 |
-| 死代码 | `mock.ts` 的 `planReply`、工具探测、快捷语、工作台配置只被该已断链片段引用；当前聊天进 `startGeneration`。`dropVoice`、`codexAvailable`、`setGenerationsForTests` 无调用，`generations` 的超时重导出只有测试经过 | A2；保留离线 seed、功能入口、落盘可兼容字段 |
+| 死代码 | `mock.ts` 的 `planReply`、工具探测、快捷语、工作台配置只被该已断链片段引用；当前聊天进 `startGeneration`。`dropVoice`、`codexAvailable`、`setGenerationsForTests` 无调用，`generations` 的超时重导出已无调用 | A2；保留离线 seed、功能入口、落盘可兼容字段 |
 | 刻意并存：聊天与状态 | API/Codex（即使 Codex 读 Serein 工具也保持分支）、NDJSON/纯文本、直连/登录同源、云端/本机回退、活动窗/存档、单次流/接续轮询 | 外部契约或真实使用；统一共同内部过程 |
 | 刻意并存：领域规则 | Serein 聊天连续性与记忆页面归属分别按地址和带保留名的连接查询；窗口活跃的连接与记忆 SQLite 共享是两开关。聊天气泡、截图、复制对分段与格式时机有各自选择 | A6 仅收敛真正共享的默认值和逻辑；PENDING 记录合并策略 |
 | 错误、日志与鉴权 | Fastify 鉴权在全局请求钩子；流 hijack 有自己的回包路径；普通 API 通过 `ApiError` 暴露请求失败。生成分类、附件和语音错误按不同业务返回；proactive、usage、Codex 健康信息的消费方不同 | A5 核对流式路径；保留可读提示、状态码、日志边界 |
