@@ -5,17 +5,17 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function loadModule(name) {
+function loadModule(name, globals = {}) {
   const file = path.join(__dirname, "..", "lib", name + ".ts");
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
   });
   const exports = {};
-  new Function("exports", "require", outputText)(exports, (specifier) => {
+  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
     assert.match(specifier, /^\.\/[a-z-]+$/);
     return loadModule(specifier.slice(2));
-  });
+  }, ...Object.values(globals));
   return exports;
 }
 
@@ -55,6 +55,74 @@ test("推送和主动消息请求按是否有正文设置 JSON 请求头", async
     assert.equal(options.headers.get("content-type"), body ? "application/json" : null);
     assert.equal(options.body, body && JSON.stringify(body));
   }
+});
+
+test("DOCX 导入识别 Word 标题、加粗标题与括号标题，作者说明默认关闭", async () => {
+  // Node 没有 DOMParser，用与下方实际 DOCX 对应的 Word XML 节点测试浏览器读取逻辑。
+  const node = (localName, children = [], textContent = children.map((n) => n.textContent).join(""), val = null) => ({
+    localName, textContent,
+    getAttributeNS: () => val,
+    getElementsByTagNameNS: (ns, name) => children.flatMap((child) => [
+      ...(name === "*" || child.localName === name ? [child] : []), ...child.getElementsByTagNameNS(ns, name),
+    ]),
+  });
+  const paragraph = (text, { style, bold } = {}) => node("p", [
+    ...(style ? [node("pPr", [node("pStyle", [], "", style)])] : []),
+    node("r", [...(bold ? [node("rPr", [node("b")])] : []), node("t", [], text)]),
+  ]);
+  const long = "人物原文".repeat(3000);
+  const paragraphs = [
+    paragraph("小森林", { style: "Heading1" }),
+    paragraph("食用指南", { style: "Heading2" }), paragraph("阅读前请注意。"),
+    paragraph("角色设定", { bold: true }), paragraph(long),
+    paragraph("【场景】"), paragraph("深秋。"),
+    paragraph("【禁】二改二传"), paragraph("她走进森林。"),
+  ];
+  const { markdownToDocx } = loadModule("docx");
+  const { parseWorldbookFile } = loadModule("worldbook", { DOMParser: class {
+    parseFromString(xml, type) {
+      assert.equal(type, "application/xml");
+      assert.match(xml, /w:pStyle w:val="Heading2"/);
+      assert.match(xml, /<w:b\/><\/w:rPr><w:t[^>]*>角色设定<\/w:t>/);
+      assert.ok(xml.includes(long));
+      return node("document", paragraphs);
+    }
+  } });
+  const docx = markdownToDocx([
+    "# 小森林", "## 食用指南", "阅读前请注意。", "**角色设定**", long, "【场景】", "深秋。", "【禁】二改二传", "她走进森林。",
+  ].join("\n"));
+  const book = await parseWorldbookFile(new File([docx], "原名.docx", { type: docx.type }));
+  assert.equal(book.title, "小森林");
+  assert.equal(book.format, "DOCX");
+  assert.ok(book.sectioned);
+  assert.deepEqual(book.entries.map((e) => [e.title, e.enabled, e.authorNote]), [
+    ["食用指南", false, true], ["角色设定", true, undefined], ["场景", true, undefined],
+    ["【禁】二改二传", false, true], ["", true, undefined],
+  ]);
+  assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  assert.equal(book.entries[1].content, long);
+  assert.equal(book.entries.at(-1).content, "她走进森林。");
+});
+
+test("TXT 和 Markdown 共用标题拆分，说明保留且标为默认关闭", async () => {
+  const { parseWorldbookFile } = loadModule("worldbook");
+  const content = "# 书名\r\n## **免责声明**\r\n一行声明。\r\n### 补充\r\n另一行。\r\n## 角色\r\n主角是她。\r\n【更新日志】\r\n更新了设定。\r\n__地点__\r\n森林。";
+  for (const [extension, format] of [["txt", "TXT"], ["md", "MD"]]) {
+    const book = await parseWorldbookFile(new File([content], `测试.${extension}`));
+    assert.equal(book.format, format);
+    assert.equal(book.title, "书名");
+    assert.deepEqual(book.entries.map((e) => [e.title, e.enabled]), [
+      ["免责声明", false], ["补充", false], ["角色", true], ["更新日志", false], ["地点", true],
+    ]);
+    assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  }
+});
+
+test("世界书使用量标签展示全部、截断和超限未注入", () => {
+  const { worldbookInjectionLabel } = loadModule("tokens");
+  assert.equal(worldbookInjectionLabel({ status: "all", injectedTokens: 108 }), "全部（108 token）");
+  assert.equal(worldbookInjectionLabel({ status: "partial", injectedTokens: 42, totalTokens: 90 }), "截断（42/90 token）");
+  assert.equal(worldbookInjectionLabel({ status: "over_limit" }), "未注入（超上限）");
 });
 
 test("首屏使用旧存储 key 与主题、字体类名", () => {
