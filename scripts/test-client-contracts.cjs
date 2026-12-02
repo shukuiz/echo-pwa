@@ -615,9 +615,9 @@ test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
   assert.ok(!defaultBeauty().items.some((item) => item.type === "glassclock"));
   assert.deepEqual(newWidget("glassclock", "l").glassClock, DEFAULT_GLASS_CLOCK);
   const glassClock = cleanGlassClock({ size: 170, stretch: .8, width: 1.4, weight: "regular", spacing: -15,
-    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: false });
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: true, frost: 101 });
   assert.deepEqual(glassClock, { size: 160, stretch: 1, width: 1.2, weight: "regular", spacing: -10,
-    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: false });
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: true, frost: 100 });
   const clock = { ...newWidget("glassclock", "m"), glassClock, page: 3, op: null };
   const items = [...old.items, clock];
   const raw = { ...old, items, desktop: { presets: [{ id: "clock", name: "时钟", items }] } };
@@ -625,14 +625,49 @@ test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
   assert.deepEqual(after.items, items);
   assert.deepEqual(after.desktop.presets[0].items, items);
   assert.deepEqual(cleanHomeItems([{ ...clock, glassClock: null, page: -1 }]), [{ ...clock, page: undefined, glassClock: DEFAULT_GLASS_CLOCK }].map(({ page, ...item }) => item));
-  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 4);
-  assert.equal(glassClockRows(358, 93.5, 16, 3, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 2, DEFAULT_GLASS_CLOCK), 2);
   assert.equal(glassClockRows(358, 93.5, 16, 7, { ...DEFAULT_GLASS_CLOCK, date: false, size: 60, stretch: 1 }), 2);
   const time = new Date(2026, 11, 3, 1, 46);
   assert.equal(glassClockTime(time, 12), "1:46");
   assert.equal(glassClockTime(time, 24), "01:46");
   assert.equal(glassClockTime(new Date(2026, 11, 3, 0, 9), 12), "12:09");
   assert.equal(glassClockDate(time), "周四 3日");
+});
+
+test("旧玻璃时钟自动采用新外观，保留时间偏好并兼容预设", () => {
+  const { APPIDS, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { DEFAULT_GLASS_CLOCK, cleanGlassClock } = loadModule("glassclock");
+  const preferences = { size: 110, weight: "thin", align: "right", hours: 24, date: false, decoration: "✿" };
+  const glassClock = { ...preferences, stretch: 2.5, width: 1.1, spacing: 15, tint: 0, refract: 91, shine: 100, dispersion: true };
+  const expected = { ...DEFAULT_GLASS_CLOCK, ...preferences };
+  const items = [{ ...newWidget("glassclock", "m"), glassClock }];
+  const migrated = migrateBeauty({ items, removed: APPIDS, desktop: { presets: [{ id: "saved", name: "旧时钟", items }] } });
+  assert.deepEqual(migrated.items[0].glassClock, expected);
+  assert.deepEqual(migrated.desktop.presets[0].items[0].glassClock, expected);
+  assert.deepEqual(cleanGlassClock(expected), expected);
+  const turnedOff = { ...expected, frost: 0, dispersion: true, tint: 100, stretch: 2.2, width: .5, spacing: 0 };
+  assert.deepEqual(cleanGlassClock(turnedOff), turnedOff);
+});
+
+test("四位时间太宽时只收字距和字宽，拉长后的字高保持", () => {
+  const { DEFAULT_GLASS_CLOCK, glassClockInkHeight, glassClockLayout } = loadModule("glassclock");
+  const metrics = Array.from({ length: 10 }, () => ({ width: 51, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 47 }));
+  const settings = { ...DEFAULT_GLASS_CLOCK, stretch: 2, width: .7 };
+  const height = glassClockInkHeight(300, 320, settings);
+  const layout = (w) => glassClockLayout("12:43", w, 320, height, metrics, 76, 4, settings);
+  const wide = layout(520), tight = layout(360), narrow = layout(190);
+  assert.equal(height, 240);
+  assert.equal(tight.height, wide.height);
+  assert.equal(narrow.height, wide.height);
+  assert.equal(narrow.sy, wide.sy);
+  assert.equal(narrow.baseline, wide.baseline);
+  assert.ok(tight.width <= 360);
+  assert.ok(tight.sx < wide.sx);
+  assert.equal(narrow.sx / narrow.sy, .5);
+  assert.equal(narrow.dot * 2, height * .06);
+  assert.deepEqual(narrow.colonY, [narrow.top + height * .36, narrow.top + height * .70]);
+  assert.ok(Math.abs(narrow.top - (narrow.dateTop + 22) - height * .06) < .001);
 });
 
 test("升级后保留旧桌面与美化备份，并保留两种音乐卡片尺寸", () => {

@@ -68,7 +68,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
           const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
-              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1:46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
+              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
@@ -99,7 +99,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
 
 function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; onChange: (settings: GlassClockSettings) => void }) {
   const set = <K extends keyof GlassClockSettings>(key: K, value: GlassClockSettings[K]) => onChange({ ...settings, [key]: value });
-  const slider = (key: "size" | "stretch" | "width" | "spacing" | "refract" | "tint" | "shine", name: string,
+  const slider = (key: "size" | "stretch" | "width" | "spacing" | "frost" | "tint", name: string,
     min: number, max: number, step: number, unit = "") => (
     <label className="brow clock-slider"><span>{name}</span>
       <input type="range" min={min} max={max} step={step} value={settings[key]} onChange={(e) => set(key, +e.target.value)} />
@@ -112,7 +112,7 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
       <h4>数字</h4>
       {slider("size", "大小", 60, 160, 1, "%")}
       {slider("stretch", "拉长", 1, 2.6, .05, "×")}
-      {slider("width", "字宽", .6, 1.2, .01, "×")}
+      {slider("width", "字宽", .5, 1.2, .01, "×")}
       {slider("spacing", "字距", -10, 20, 1)}
       <h4>粗细</h4>
       <Seg value={settings.weight} opts={[["thin", "细"], ["regular", "常规"], ["bold", "粗"]]} onChange={(v) => set("weight", v)} />
@@ -126,9 +126,8 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
     </div>
     <div className="sec">
       <h4>玻璃</h4>
-      {slider("refract", "折射", 0, 100, 1, "%")}
+      {slider("frost", "磨砂", 0, 100, 1, "%")}
       {slider("tint", "染色", 0, 100, 1, "%")}
-      {slider("shine", "高光", 0, 100, 1, "%")}
       <label className="tgl"><span>色散</span><input type="checkbox" checked={settings.dispersion} onChange={(e) => set("dispersion", e.target.checked)} /><i /></label>
     </div>
   </>;

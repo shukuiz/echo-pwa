@@ -10,6 +10,8 @@ npm run build && npm start   # 生产（Service Worker 只在生产模式注册�
 ```
 手机上用 Safari 打开 → 分享 → 添加到主屏幕，即以独立 App 方式运行。
 
+玻璃时钟使用 Oswald 数字子集，版权归 The Oswald Project Authors，按 [SIL Open Font License 1.1](public/fonts/OFL.txt) 分发。
+
 ### 单端口运行
 
 分别安装前后端依赖（`npm install` 和 `npm --prefix backend install`），再运行
