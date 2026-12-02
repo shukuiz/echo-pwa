@@ -1,5 +1,5 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
-import { getConfig, authHeaders } from "../config.js";
+import { getConfig, authHeaders, configForChatModel } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
 import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
@@ -17,6 +17,7 @@ import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../sk
 import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { createChatReply } from "../chat-reply.js";
+import { expressionPrompt, filterStickerReply, stickerFreeText, userStickerContext } from "../expressions.js";
 import { notifyReply } from "../reply-notification.js";
 
 const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
@@ -153,7 +154,9 @@ export default async function chatRoute(app) {
       reply.code(409);
       return { error: "switching", message: "正在换窗，稍等一下再发", kind: "busy", actions: ["retry"] };
     }
-    const cfg = await getConfig();
+    const body = req.body || {};
+    const cfg = body.modelConnection ? await configForChatModel(body.modelConnection, body.model).catch(() => null) : await getConfig();
+    if (!cfg) return reply.code(400).send({ message: "这一个窗口使用的模型连接已不可用" });
     if (cfg.apiMode === "codex") return codexChat(req, reply, cfg);
     if (!cfg.apiKey) {
       reply.code(400);
@@ -165,7 +168,6 @@ export default async function chatRoute(app) {
       return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", kind: "param", actions: ["settings"] };
     }
 
-    const body = req.body || {};
     const searchEnabled = body.call !== true && websearchEnabled();
     const skills = await getEnabledSkills();
     const pickedSkills = selectedSkillsHint(skills, body.skillIds);
@@ -199,7 +201,7 @@ export default async function chatRoute(app) {
       .slice(0, 4);
     let history = incoming.slice(-MAX_HISTORY).map((m) => ({
       role: m.role === "user" ? "user" : "assistant",
-      content: m.role === "user" ? String(m.text ?? m.content ?? "") : stripThink(m.text ?? m.content ?? ""),
+      content: m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripThink(m.text ?? m.content ?? ""),
     }));
 
     // 窗口：Serein 网关按 X-Serein-Window-ID 区分窗口；新窗口的第一条带 /resume（Serein 的开窗续接命令）
@@ -209,7 +211,7 @@ export default async function chatRoute(app) {
     if (serein && win?.resume) {
       const r = win.resume;
       const lastUserText = history.at(-1)?.role === "user" ? history.at(-1).content : "";
-      if (r.pending && lastUserText && !regenerate) resumeAnchor = { text: lastUserText };
+      if (r.pending && lastUserText && !regenerate) resumeAnchor = { text: lastUserMsg?.sticker ? "发了一张表情包" : lastUserText };
       const anchorText = resumeAnchor?.text ?? r.anchorText;
       if (anchorText) {
         // 锚点那条永远排在最前面（system 后面），带着 /resume：Serein 靠这段前缀认出同一窗、继续带上接续资料
@@ -236,7 +238,7 @@ export default async function chatRoute(app) {
     const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
-    const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
+    const tail = [wbHit, pickedSkills, albumNote, expressionPrompt(body)].filter(Boolean).join("\n\n");
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     if (tail && lastUserIndex >= 0) {
@@ -543,6 +545,7 @@ export default async function chatRoute(app) {
       return fail(error, errorStatus);
     }
 
+    stream.finalText(filterStickerReply(gen.text, body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
     if (resumeAnchor && status === "done" && gen.text) {
@@ -556,11 +559,11 @@ export default async function chatRoute(app) {
       });
       gen.usage.worldbooks = worldbooks.details;
       stream.usage(gen.usage);
-      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
+      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     if (body.call !== true && status === "done" && gen.text) {
-      notifyReply({ text: gen.text, genId: gen.genId }).catch(() => {});
+      notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
     }
     gen.finish(status, error);
 
@@ -582,9 +585,10 @@ async function saveUserMessage({ incoming, userId, regenerate }) {
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   if (!lastUser || incoming[incoming.length - 1]?.role !== "user" || regenerate) return;
   try {
+    const sticker = userStickerContext(lastUser) !== null;
     await mutateChat((chat) => {
       if (userId && chat.messages.some((m) => m.id === userId)) return false;
-      chat.messages.push({ id: userId || uid(), role: "user", text: lastUser.text, at: Date.now() });
+      chat.messages.push({ id: userId || uid(), role: "user", text: sticker ? "" : lastUser.text, ...(sticker ? { sticker: true } : {}), at: Date.now() });
     });
   } catch {}
 }
@@ -624,9 +628,9 @@ async function codexChat(req, reply, cfg) {
   const regenerate = body.regenerate === true;
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
-  const text = String(lastUser?.text ?? lastUser?.content ?? "").slice(0, 64_000);
+  const text = (userStickerContext(lastUser) ?? String(lastUser?.text ?? lastUser?.content ?? "")).slice(0, 64_000);
   const pickedSkills = selectedSkillsHint(await getEnabledSkills(), body.skillIds);
-  const skillText = pickedSkills ? pickedSkills + "\n\n" : "";
+  const skillText = [pickedSkills, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   if (!text.trim() && !images.length) {
     reply.code(400);
@@ -661,7 +665,7 @@ async function codexChat(req, reply, cfg) {
     result = await bridge.runTurn({
       text: prefix + text, images, regenerate,
       ...(paperPrompt ? {
-        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)), win?.context) },
+        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), win?.context) },
         shouldStop: () => gen.stopRequested || !!gen.timeout,
       } : {}),
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -688,6 +692,7 @@ async function codexChat(req, reply, cfg) {
   const note = result.note || "";
   if (note && !error) stream.delta("note", note);
 
+  stream.finalText(filterStickerReply(gen.text, body));
   const status = stopped ? "stopped" : error ? "error" : "done";
   if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
     const u = result.usage;
@@ -699,11 +704,11 @@ async function codexChat(req, reply, cfg) {
     });
     gen.usage.worldbooks = worldbooks.details;
     stream.usage(gen.usage);
-    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
+    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
   if (!call && status === "done" && gen.text) {
-    notifyReply({ text: gen.text, genId: gen.genId }).catch(() => {});
+    notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
   }
   gen.finish(status, error);
 
