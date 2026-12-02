@@ -203,6 +203,7 @@ export default function BeautyPage() {
       </div>
       <div className="bscroll" data-gclip>
         <Link className="g bc-entry" href="/beauty/chat-css" data-cssg>聊天美化 →</Link>
+        <Link className="g bc-entry" href="/beauty/inner-voice" data-cssg>心声纸条 →</Link>
         <Group id="style" icon="layers" title="风格" open={open.has("style")} onToggle={toggle}
           summary={glass ? "液态玻璃" : `仿真 · ${b.mat === "frost" ? "磨砂" : "实色"}`}>
           <div className="opts">

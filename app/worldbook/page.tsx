@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api, type Worldbook, type WorldbookEntry } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { fmtK } from "@/lib/tokens";
+import type { WorldbookInjection } from "@/lib/model";
+import { fmtK, worldbookInjectionLabel } from "@/lib/tokens";
 import { parseWorldbookFile, type ParsedBook } from "@/lib/worldbook";
 
 const FILTERS = ["全部", "JSON", "PNG", "TXT", "MD", "DOCX"] as const;
@@ -16,6 +17,12 @@ export default function WorldbookPage() {
   const { toast } = useStore();
   const [books, setBooks] = useState<Worldbook[] | null>(null);
   const [active, setActive] = useState<string[]>([]);
+  const [injection, setInjection] = useState<WorldbookInjection[]>();
+  const [savingActive, setSavingActive] = useState(false);
+  const [limit, setLimit] = useState<number>();
+  const [defaultLimit, setDefaultLimit] = useState<number>();
+  const [draftLimit, setDraftLimit] = useState("");
+  const [savingLimit, setSavingLimit] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("全部");
   const [q, setQ] = useState("");
   const [pending, setPending] = useState<Pending[] | null>(null);
@@ -23,8 +30,30 @@ export default function WorldbookPage() {
   const [open, setOpen] = useState<Worldbook | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = () => api.getWorldbooks().then((r) => { setBooks(r.books); setActive(r.active); }).catch(() => setBooks([]));
+  const load = () => api.getWorldbooks().then((r) => {
+    setBooks(r.books);
+    setActive(r.active);
+    setInjection(r.injection);
+    setLimit(r.tokenLimit);
+    setDefaultLimit(r.defaultTokenLimit);
+    setDraftLimit(String(r.tokenLimit ?? ""));
+  }).catch(() => setBooks([]));
   useEffect(() => { void load(); }, []);
+
+  async function saveLimit(value: number) {
+    setSavingLimit(true);
+    try {
+      const { worldbookTokenLimit } = await api.saveSettings({ worldbookTokenLimit: value });
+      if (worldbookTokenLimit === undefined) throw new Error("请先更新 Echo 后端");
+      setLimit(worldbookTokenLimit);
+      setDraftLimit(String(worldbookTokenLimit));
+      toast("上限存好了");
+    } catch (e) {
+      toast((e as Error).message || "没存上");
+    } finally {
+      setSavingLimit(false);
+    }
+  }
 
   async function pick(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []).slice(0, 20);
@@ -44,7 +73,7 @@ export default function WorldbookPage() {
     let ok = 0;
     for (const b of pending.filter((x) => !x.error && x.entries.length)) {
       try {
-        await api.addFile({ kind: "worldbook", name: b.title, via: "导入", content: JSON.stringify({ title: b.title, format: b.format, entries: b.entries }) });
+        await api.addFile({ kind: "worldbook", name: b.title, via: "导入", content: JSON.stringify({ title: b.title, format: b.format, entries: b.entries, sectioned: b.sectioned }) });
         ok++;
       } catch {}
     }
@@ -56,17 +85,36 @@ export default function WorldbookPage() {
 
   async function toggle(id: string) {
     const next = active.includes(id) ? active.filter((x) => x !== id) : [...active, id];
-    setActive(next);
-    try { await api.setActiveWorldbooks(next); } catch (e) { setActive(active); toast((e as Error).message || "没存上"); }
+    setSavingActive(true);
+    try { setActive((await api.setActiveWorldbooks(next)).active); }
+    catch (e) { toast((e as Error).message || "没存上"); }
+    finally { setSavingActive(false); }
   }
 
-  const list = useMemo(() => (books || [])
-    .filter((b) => filter === "全部" || short(b.format) === filter || b.format.toUpperCase().includes(filter))
-    .filter((b) => !q.trim() || b.title.includes(q.trim()) || b.entries.some((e) => e.title.includes(q.trim()) || e.keys.some((k) => k.includes(q.trim()))))
-    .sort((a, b) => Number(active.includes(b.id)) - Number(active.includes(a.id)) || b.at - a.at), [books, filter, q, active]);
+  const list = useMemo(() => {
+    const order = new Map(active.map((id, index) => [id, index]));
+    return (books || [])
+      .filter((b) => filter === "全部" || short(b.format) === filter || b.format.toUpperCase().includes(filter))
+      .filter((b) => !q.trim() || b.title.includes(q.trim()) || b.entries.some((e) => e.title.includes(q.trim()) || e.keys.some((k) => k.includes(q.trim()))))
+      .sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size) || b.at - a.at);
+  }, [books, filter, q, active]);
+  const nextLimit = Number(draftLimit);
+  const validLimit = /^\d+$/.test(draftLimit) && Number.isSafeInteger(nextLimit);
 
   return (
     <PageShell title="世界书" sub={books ? `手机里的 ${books.length} 本` : undefined}>
+      {limit !== undefined && (
+        <form className="tk-card mb-3" onSubmit={(e) => { e.preventDefault(); if (validLimit && nextLimit !== limit) void saveLimit(nextLimit); }}>
+          <label htmlFor="worldbook-limit" className="mb-2 block text-[14px] font-semibold">世界书每轮上限（token）</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input id="worldbook-limit" className="tk-input min-w-[7rem] flex-1" inputMode="numeric" value={draftLimit} disabled={savingLimit} onChange={(e) => setDraftLimit(e.target.value)} />
+            <button type="submit" className="tk-btn" disabled={savingLimit || !validLimit || limit === nextLimit}>保存</button>
+            {defaultLimit !== undefined && (
+              <button type="button" className="tk-btn ghost" disabled={savingLimit || (limit === defaultLimit && draftLimit === String(defaultLimit))} onClick={() => void saveLimit(defaultLimit)}>恢复默认</button>
+            )}
+          </div>
+        </form>
+      )}
       <input className="tk-input mb-3" placeholder="搜索标题、条目或关键词…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1">
         {FILTERS.map((f) => (
@@ -78,17 +126,23 @@ export default function WorldbookPage() {
 
       {books === null ? <p className="tk-card tk-empty">正在读…</p> : list.length === 0 ? (
         <p className="tk-card tk-empty">{books.length ? "没有符合的" : "还没有世界书。从「文件」导入吧，可以一次选好几本"}</p>
-      ) : list.map((b) => (
-        <div key={b.id} className="mp-item" style={{ padding: "12px 12px" }}>
-          <span className="wb-ic" style={{ width: 40, height: 46 }}>{short(b.format)}</span>
-          <button type="button" className="t text-left" onClick={() => setOpen(b)}>
-            <b>{b.title}</b>
-            <small>{b.format} · {b.entries.length} 条 · 约 {fmtK(b.tokens)} tokens</small>
-            {active.includes(b.id) && <small style={{ color: "var(--tk-cyan)", opacity: 1 }}>这一窗已注入</small>}
-          </button>
-          <button type="button" className={`tk-switch ${active.includes(b.id) ? "on" : ""}`} aria-label={`这一窗注入 ${b.title}`} aria-pressed={active.includes(b.id)} onClick={() => toggle(b.id)} />
-        </div>
-      ))}
+      ) : list.map((b) => {
+        const selected = active.includes(b.id);
+        const detail = injection?.find((entry) => entry.id === b.id);
+        return (
+          <div key={b.id} className="mp-item" style={{ padding: "12px 12px" }}>
+            <span className="wb-ic" style={{ width: 40, height: 46 }}>{short(b.format)}</span>
+            <button type="button" className="t text-left" onClick={() => setOpen(b)}>
+              <b>{b.title}</b>
+              <small>{b.format} · {b.entries.length} 条 · 约 {fmtK(b.tokens)} tokens</small>
+              <small style={selected ? { color: "var(--tk-cyan)", opacity: 1 } : undefined}>
+                {detail ? `最近一轮 · ${worldbookInjectionLabel(detail)}` : selected ? "已勾选 · 等下一轮" : "未勾选"}
+              </small>
+            </button>
+            <button type="button" className={`tk-switch ${selected ? "on" : ""}`} aria-label={`这一窗注入 ${b.title}`} aria-pressed={selected} disabled={savingActive} onClick={() => toggle(b.id)} />
+          </div>
+        );
+      })}
 
       <button type="button" className="tk-btn mb-6 mt-2 w-full" onClick={() => fileRef.current?.click()}>从「文件」导入（可多选）</button>
       <input ref={fileRef} type="file" multiple hidden accept=".json,.png,.txt,.md,.markdown,.docx,application/json,image/png,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={pick} />
@@ -111,6 +165,7 @@ export default function WorldbookPage() {
                         <input className="tk-input font-semibold" style={{ minHeight: 36 }} value={b.title} onChange={(e) => setPending(pending.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
                       </label>
                       <p className="mt-2 text-[12px]" style={{ color: "var(--tk-cyan)" }}>解析出 {b.entries.length} 条 · {b.entries.filter((e) => e.constant).length} 条常驻{b.entries.some((e) => e.keys.length) ? " · 其余聊到关键词才带" : ""}</p>
+                      {b.entries.some((e) => e.authorNote) && <p className="tk-sub mt-1">{b.entries.filter((e) => e.authorNote).length} 条作者说明已默认关闭</p>}
                       {b.note && <p className="tk-sub mt-1">{b.note}</p>}
                     </>
                   )}
@@ -140,7 +195,7 @@ function BookSheet({ book, onClose, onSaved }: { book: Worldbook; onClose: () =>
 
   async function save() {
     try {
-      await api.updateFile(book.id, { name: title.trim() || book.title, content: JSON.stringify({ title: title.trim() || book.title, format: book.format, entries }) });
+      await api.updateFile(book.id, { name: title.trim() || book.title, content: JSON.stringify({ title: title.trim() || book.title, format: book.format, entries, sectioned: book.sectioned }) });
       toast("存好了"); onSaved();
     } catch (e) { toast((e as Error).message || "没存上"); }
   }
@@ -164,7 +219,7 @@ function BookSheet({ book, onClose, onSaved }: { book: Worldbook; onClose: () =>
                 <button type="button" className="tk-row-head" onClick={() => setOpenI(isOpen ? null : i)}>
                   <span className="t">
                     <span className="font-semibold">{e.title || e.content.slice(0, 18)}</span>
-                    <small>{e.constant ? "常驻" : e.keys.length ? `关键词：${e.keys.join("、")}` : "常驻"} · {fmtK([...e.content].length)} 字</small>
+                    <small>{e.authorNote ? `作者说明 · ${e.enabled ? "已开启" : "已关闭"} · ` : ""}{e.constant ? "常驻" : e.keys.length ? `关键词：${e.keys.join("、")}` : "常驻"} · {fmtK([...e.content].length)} 字</small>
                   </span>
                   <i className="tk-chev" />
                 </button>

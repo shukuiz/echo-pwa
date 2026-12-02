@@ -2,17 +2,21 @@
 // GET /api/worldbooks          所有世界书（标题、格式、条目）+ 这一窗注入了哪几本
 // PUT /api/worldbooks/active   { ids } 这一窗要注入的世界书
 // 导入 / 删除走 /api/files（kind = worldbook）
-import { loadBooks, activeBookIds } from "../worldbooks.js";
-import { patchActiveWindow } from "../windows-store.js";
-import { estTokens } from "../usage.js";
+import { DEFAULT_WORLDBOOK_TOKEN_LIMIT, loadBooks, activeBookIds } from "../worldbooks.js";
+import { activeWindow, patchActiveWindow } from "../windows-store.js";
+import { estTokens, latestWorldbookUsage } from "../usage.js";
+import { getRawConfig } from "../config.js";
 
 export default async function worldbooksRoute(app) {
   app.get("/api/worldbooks", async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
-    const [books, active] = await Promise.all([loadBooks(), activeBookIds()]);
+    const [books, window, cfg] = await Promise.all([loadBooks(), activeWindow().catch(() => null), getRawConfig()]);
     return {
-      active: active.filter((id) => books.some((b) => b.id === id)),
+      active: activeBookIds(window).filter((id) => books.some((b) => b.id === id)),
       books: books.map((b) => ({ ...b, tokens: estTokens(b.entries.map((e) => e.content).join("\n")) })),
+      tokenLimit: cfg.worldbookTokenLimit,
+      defaultTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
+      injection: await latestWorldbookUsage(window?.id),
     };
   });
 

@@ -1,12 +1,13 @@
 "use client";
 import { useEffect } from "react";
 
-const WORKER_URL = "/sw.js?v=4";
+const WORKER_VERSION_QUERY = "?v=4";
+const WORKER_URL = `/sw.js${WORKER_VERSION_QUERY}`;
 
 export async function waitForPrivateWorker() {
   if (!("serviceWorker" in navigator)) return;
   const workers = navigator.serviceWorker;
-  const isSafe = () => !workers.controller || new URL(workers.controller.scriptURL).search === "?v=4";
+  const isSafe = () => !workers.controller || new URL(workers.controller.scriptURL).search === WORKER_VERSION_QUERY;
   if (isSafe()) return;
 
   await workers.register(WORKER_URL);

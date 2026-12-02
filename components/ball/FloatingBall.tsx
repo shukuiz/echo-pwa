@@ -3,13 +3,15 @@
 //   日志：这一窗每条对话花了多少 tokens（用 Codex 时顶上是额度）
 //   预设：一点就换模型预设
 //   世界书：这一窗注入哪几本
+import type { Msg } from "@/lib/model";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Worldbook } from "@/lib/api";
 import { saveBall, useBall } from "@/lib/ball";
-import { mergeCfg, sourceLabel, speedText } from "@/lib/presets";
-import { charNameOf, useStore, type Msg } from "@/lib/store";
+import { sourceLabel, speedText } from "@/lib/presets";
+import { applyModelPreset } from "@/lib/settings-sync";
+import { charNameOf, useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
 import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import BallFace from "./BallFace";
@@ -168,7 +170,7 @@ function PresetTab({ onClose }: { onClose: () => void }) {
     setBusy(id);
     try {
       const cfg = await api.useModelPreset(id);
-      set("settings", (s) => mergeCfg(s, cfg));
+      set("settings", (s) => applyModelPreset(s, cfg));
       toast(`换成「${settings.modelPresets.find((p) => p.id === id)?.name}」了`);
     } catch (e) {
       toast((e as Error).message || "没换成");

@@ -1,7 +1,7 @@
 // 当前窗口的聊天记录读写：所有写入排队进行（也和换窗归档排在同一条队里），避免互相覆盖
 // chat.json 记着自己属于哪一窗（windowId）；和登记表里的当前窗口对不上，说明已经归档过了，当作新窗口的空记录
-import { paths, readJSON, DATA_DIR } from "./storage.js";
-import { loadIndex, writeAtomic } from "./windows-store.js";
+import { paths, readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
+import { loadIndex } from "./windows-store.js";
 
 let queue = Promise.resolve();
 const file = () => paths.chat(DATA_DIR);
@@ -28,7 +28,7 @@ export function mutateChat(fn) {
   return withChatLock(async () => {
     const chat = await load();
     const out = await fn(chat);
-    if (out !== false) await writeAtomic(file(), chat);
+    if (out !== false) await writeJSONAtomic(file(), chat);
     return out;
   });
 }

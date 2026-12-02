@@ -1,6 +1,7 @@
 "use client";
+import type { Usage } from "@/lib/model";
 import { useEffect, useState } from "react";
-import { api, type CodexLimits, type Usage } from "@/lib/api";
+import { api, type CodexLimits } from "@/lib/api";
 import { PARTS, fmtK, resetText } from "@/lib/tokens";
 
 export function Ring({ value, color, size = 44 }: { value: number; color: string; size?: number }) {

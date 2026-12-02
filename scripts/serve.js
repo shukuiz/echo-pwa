@@ -1,12 +1,14 @@
 // 单端口发布入口：在本机启动轻量后端 + Next 前端，公网只暴露 Next 端口。
 // Next 通过 rewrites 把 /api/* 转发给本机后端，浏览器侧不接触后端地址和 Key。
 const { spawn } = require("node:child_process");
+const { readFile } = require("node:fs/promises");
 const http = require("node:http");
 const path = require("node:path");
+const { assertBackendRewrite, backendPort } = require("./backend-port.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const BACKEND_DIR = path.join(ROOT, "backend");
-const BACKEND_PORT = Number(process.env.ECHO_BACKEND_PORT || 8788);
+const BACKEND_PORT = backendPort();
 const PUBLIC_PORT = Number(process.env.PORT || 3000);
 
 let backend = null;
@@ -95,6 +97,10 @@ process.on("SIGTERM", () => shutdown(0));
 process.on("SIGINT", () => shutdown(0));
 
 (async () => {
+  const manifest = await readFile(path.join(ROOT, ".next", "routes-manifest.json"), "utf8")
+    .then(JSON.parse)
+    .catch(() => { throw new Error("无法读取构建的路由清单，请先运行 npm run build"); });
+  assertBackendRewrite(manifest, BACKEND_PORT);
   startBackend();
   await waitHealth();
   console.log(`[serve] 后端就绪 ${BACKEND_PORT}，启动前端 ${PUBLIC_PORT}`);

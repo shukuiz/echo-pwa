@@ -1,20 +1,23 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
-import { worldbookText } from "../worldbooks.js";
+import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat } from "../chat-store.js";
 import { generations, cleanGenId } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
-import { isSereinGateway, isSwitching } from "../windows.js";
+import { isSereinGateway, normalizeBaseUrl } from "../connection.js";
+import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
-import { codexBridge, gentleCodexError } from "../codex.js";
-import { getSkills } from "../skills.js";
-import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
+import { codexBridge, codexHistoryItems, gentleCodexError } from "../codex.js";
+import { innerVoicePrompt } from "../inner-voice.js";
+import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
+import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
-import { notifyReply } from "../push.js";
+import { createChatReply } from "../chat-reply.js";
+import { notifyReply } from "../reply-notification.js";
 
 const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
 const MAX_DELETE = 500;
@@ -23,7 +26,6 @@ const SEARCH_PREFIX = "[[echo:search:";
 const clientId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null);
 
 /** 归一化 base url：去掉末尾斜杠 */
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
 const plainText = (value) => typeof value === "string" ? value : "";
 
 function chatDeltas(payload) {
@@ -157,7 +159,7 @@ export default async function chatRoute(app) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
     }
-    const base = normBase(cfg.proxyUrl);
+    const base = normalizeBaseUrl(cfg.proxyUrl);
     if (!/^https?:\/\//i.test(base)) {
       reply.code(400);
       return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", kind: "param", actions: ["settings"] };
@@ -165,14 +167,12 @@ export default async function chatRoute(app) {
 
     const body = req.body || {};
     const searchEnabled = body.call !== true && websearchEnabled();
-    const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
-    const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
-    const pickedSkills = skills.length ? "【这次要用到的技能】\n" + skills.map((s) => `· ${s.name}：${s.prompt}`).join("\n") : "";
-    const availableSkills = (await getSkills()).filter((s) => s.enabled !== false).slice(0, 8);
+    const skills = await getEnabledSkills();
+    const pickedSkills = selectedSkillsHint(skills, body.skillIds);
     const album = await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
     const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
-    const skillText = "\n\n她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" + availableSkills.map((s) => `· ${s.name}：${s.desc}`).join("\n") +
-      `\n她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。` +
+    const skillText = "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
+      `\n${ALBUM_HINT}` +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
       (searchEnabled ? WEBSEARCH_HINT : "");
     const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
@@ -221,31 +221,34 @@ export default async function chatRoute(app) {
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
+    const innerVoice = plan.mode === "innerVoice";
     const promptParts = await buildSystemPromptParts();
     let baseSystem = promptParts.text;
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
     const carried = !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
     baseSystem += carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
-    const recentText = history.slice(-6).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    const historyText = history.map((m) => m.content).join("\n");
+    const recentText = history.slice(-6).map((m) => m.content).join("\n");
+    const lastUserIndex = history.map((m) => m.role).lastIndexOf("user");
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
-    const wbConst = await worldbookText("", { onlyConstant: true }).catch(() => "");
-    const wbHit = await worldbookText(recentText, { skipConstant: true }).catch(() => "");
-    const wb = [wbConst, wbHit].filter(Boolean).join("\n\n");
+    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
+    const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
     const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
-    if (tail) {
-      const li = history.map((m) => m.role).lastIndexOf("user");
-      if (li >= 0 && typeof history[li].content === "string") {
-        history[li] = { ...history[li], content: `【这一轮的参考资料 · 不是她说的话】\n${tail}\n\n【她说】\n${history[li].content}` };
-      }
+    const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
+    const tailEnd = "\n\n【她说】\n";
+    if (tail && lastUserIndex >= 0) {
+      const message = history[lastUserIndex];
+      history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
     }
     const usageParts = {
-      system: promptParts.manual + skillText + (plan.systemAppend || ""),
+      system: promptParts.manual + skillText + (plan.systemAppend || "") +
+        (tail && lastUserIndex >= 0 ? tailIntro + pickedSkills + albumNote + tailEnd : ""),
       memory: promptParts.memory + carried,
-      worldbook: wb,
-      history: history.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n"),
+      worldbook: worldbooks.text,
+      history: historyText,
     };
     let realUsage = null;
     const messages = [{ role: "system", content: system }, ...history];
@@ -264,14 +267,11 @@ export default async function chatRoute(app) {
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
     }
-    reply.header("X-Echo-Gen-Id", gen.genId);
-    // 旧客户端：点「停止生成」或断网 = 断开连接，同步取消上游，避免网关继续生成并计费
-    const onClientClose = () => {
-      if (!detached && !reply.raw.writableFinished) { gen.stopRequested = true; upstreamAbort.abort(); }
-    };
-    reply.raw.on("close", onClientClose);
+    // 旧客户端断线即停止。API 纯文本连接会用空写入冲刷思考首帧的响应头。
+    const stream = createChatReply(reply, gen, {
+      structured, detached, innerVoice, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
+    });
     const fail = (error, status) => {
-      reply.raw.off("close", onClientClose);
       gen.finish("error", error);
       reply.code(status);
       return { error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId, detail: error.detail };
@@ -279,9 +279,10 @@ export default async function chatRoute(app) {
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
     const t = cfg.thinking || {};
-    const responsesReasoning = plan.mode === "off" && t.saved
+    const native = plan.mode === "native" || (innerVoice && t.innerVoiceNative);
+    const responsesReasoning = (plan.mode === "off" && t.saved) || (innerVoice && !native)
       ? undefined
-      : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
+      : { summary: "auto", ...(native ? { effort: t.effort } : {}) };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
@@ -299,29 +300,6 @@ export default async function chatRoute(app) {
       body: requestBody(messages, withThinking),
       signal,
     });
-
-    // 响应头延迟到第一段正文再发：开头就出错时还能返回带原因的错误码
-    let headersSent = false;
-    const live = () => !reply.raw.destroyed && !reply.raw.writableEnded;
-    const sendHeaders = () => {
-      if (headersSent || !live()) return;
-      headersSent = true;
-      reply.hijack();
-      reply.raw.writeHead(200, {
-        ...reply.getHeaders(),
-        "Content-Type": structured ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
-        "Cache-Control": "no-store, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      });
-    };
-
-    const writeDelta = (type, text) => {
-      gen.push(type, text);
-      if (!live()) return; // 前端离开了：后端照样往下写，回来时按 genId 接上
-      sendHeaders();
-      if (headersSent && live()) reply.raw.write(structured ? JSON.stringify({ type, text }) + "\n" : type === "content" ? text : "");
-    };
 
     const runRound = async ({ messages, intercept }) => {
       const roundAbort = new AbortController();
@@ -400,9 +378,9 @@ export default async function chatRoute(app) {
         let notePending = structured ? note : "";
         if (!structured && note) gen.note = note;
         const emit = ({ thought, content }) => {
-          if (notePending && (thought || content)) { writeDelta("note", notePending); notePending = ""; }
-          if (thought) writeDelta("reasoning", thought);
-          if (content) writeDelta("content", content);
+          if (notePending && (thought || content)) { stream.delta("note", notePending); notePending = ""; }
+          if (thought) stream.delta("reasoning", thought);
+          if (content) stream.delta("content", content);
         };
 
         const emitContent = (content) => {
@@ -497,7 +475,8 @@ export default async function chatRoute(app) {
         const tail = splitter.flush();
         if (gen.stopRequested) {
           gen.reasoning += tail.thought;
-          gen.text += held + tail.content;
+          if (innerVoice) emit({ content: held + tail.content });
+          else gen.text += held + tail.content;
         } else {
           if (tail.thought) emit({ thought: tail.thought });
           if (signal.aborted || result.interrupted || result.streamError) {
@@ -509,7 +488,7 @@ export default async function chatRoute(app) {
           }
           if (tail.unclosed && !gen.text && structured && !result.streamError && !gen.timeout) {
             note = "模型的思考没写完就停下了，这次没有正文 (；´д｀)";
-            writeDelta("note", note);
+            stream.delta("note", note);
           }
         }
         return result;
@@ -524,16 +503,17 @@ export default async function chatRoute(app) {
       round = await runRound({ messages, intercept: searchEnabled });
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
         searched = true;
-        if (structured) writeDelta("note", `正在搜索：${round.searchQuery}…`);
+        if (structured) stream.delta("note", `正在搜索：${round.searchQuery}…`);
         const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
         if (!gen.stopRequested && !gen.timeout) {
           const searchText = formatResults(round.searchQuery, results);
-          usageParts.search = searchText;
+          const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
+          usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
           round = await runRound({
             messages: [
               messages[0],
               { role: "system", content: searchText },
-              { role: "system", content: "现在根据搜索结果直接回复她，不要再写搜索暗号" },
+              { role: "system", content: searchHint },
               ...messages.slice(1),
             ],
             intercept: false,
@@ -541,11 +521,12 @@ export default async function chatRoute(app) {
         }
       }
     } finally {
-      reply.raw.off("close", onClientClose);
+      stream.stopWatchingClose();
     }
+    stream.finishInnerVoice();
 
     const stopped = gen.stopRequested;
-    if (!searched && round.beforeStream && stopped && !headersSent && live()) {
+    if (!searched && round.beforeStream && stopped && stream.canSendJsonError()) {
       gen.finish("stopped");
       reply.code(499);
       return { error: "stopped", message: "已停止" };
@@ -558,7 +539,7 @@ export default async function chatRoute(app) {
     else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
 
     const errorStatus = gen.timeout ? 504 : round.httpStatus || 502;
-    if (error && !searched && round.beforeStream && !headersSent && live()) {
+    if (error && !searched && round.beforeStream && stream.canSendJsonError()) {
       return fail(error, errorStatus);
     }
 
@@ -568,13 +549,14 @@ export default async function chatRoute(app) {
       await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
     }
     // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-    if (status !== "error" && (gen.text || gen.reasoning)) {
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
       gen.usage = buildUsage({
-        parts: { ...usageParts, output: gen.reasoning + gen.text }, real: realUsage, model, via: "api",
+        parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
       });
-      if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
-      logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
+      gen.usage.worldbooks = worldbooks.details;
+      stream.usage(gen.usage);
+      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     if (body.call !== true && status === "done" && gen.text) {
@@ -582,21 +564,16 @@ export default async function chatRoute(app) {
     }
     gen.finish(status, error);
 
-    if (error && !headersSent && live()) {
+    if (error && stream.canSendJsonError()) {
       // 还没输出正文：直接返回错误，前端显示原因并可重试
       reply.code(errorStatus);
       reply.send({
         error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId,
         ...(round.beforeStream && error.detail !== undefined ? { detail: error.detail } : {}),
       });
-    } else if (error && live()) {
-      // 已输出部分正文：新客户端收到一行 error；旧客户端断开连接进入「失败可重试」
-      if (structured) { reply.raw.write(JSON.stringify({ type: "error", text: error.message, kind: error.kind, actions: error.actions }) + "\n"); reply.raw.end(); }
-      else reply.raw.destroy(new Error(error.message));
-    } else if (live()) {
-      sendHeaders();
-      reply.raw.end();
-    } else if (!headersSent) reply.hijack(); // 前端早就走了：结果已落盘，不用再回
+    } else {
+      stream.finish(error);
+    }
   });
 }
 
@@ -614,7 +591,7 @@ async function saveUserMessage({ incoming, userId, regenerate }) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.text && !gen.reasoning) return;
+  if (!gen.text && !gen.reasoning && !gen.innerVoice) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
@@ -622,6 +599,7 @@ async function saveEchoMessage(gen, { status, error }) {
       gen.messageId = id;
       chat.messages.push({
         id, role: "echo", text: gen.text, ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
         ...(gen.usage ? { usage: gen.usage } : {}),
@@ -647,9 +625,8 @@ async function codexChat(req, reply, cfg) {
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const text = String(lastUser?.text ?? lastUser?.content ?? "").slice(0, 64_000);
-  const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
-  const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
-  const skillText = skills.length ? "【这次要用到的技能】\n" + skills.map(s => `· ${s.name}：${s.prompt}`).join("\n") + "\n\n" : "";
+  const pickedSkills = selectedSkillsHint(await getEnabledSkills(), body.skillIds);
+  const skillText = pickedSkills ? pickedSkills + "\n\n" : "";
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   if (!text.trim() && !images.length) {
     reply.code(400);
@@ -662,6 +639,7 @@ async function codexChat(req, reply, cfg) {
   }
   const settings = cfg.codex || {};
   const showThinking = settings.showThinking !== false;
+  const paperPrompt = innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
   if (!call) await saveUserMessage({ incoming, userId, regenerate });
@@ -671,58 +649,34 @@ async function codexChat(req, reply, cfg) {
     genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: win?.id,
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
-  reply.header("X-Echo-Gen-Id", gen.genId);
+  const stream = createChatReply(reply, gen, {
+    structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+  });
 
-  let headersSent = false;
-  const live = () => !reply.raw.destroyed && !reply.raw.writableEnded;
-  const sendHeaders = () => {
-    if (headersSent || !live()) return;
-    headersSent = true;
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      ...reply.getHeaders(),
-      "Content-Type": structured ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
-      "Cache-Control": "no-store, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-  };
-  const write = (type, chunk) => {
-    gen.push(type, chunk);
-    if (!live()) return;
-    sendHeaders();
-    if (!headersSent || !live()) return;
-    if (structured) reply.raw.write(JSON.stringify({ type, text: chunk }) + "\n");
-    else if (type === "content") reply.raw.write(chunk);
-  };
-
-  // 旧客户端：断开 = 停止
-  const onClose = () => {
-    if (detached || reply.raw.writableFinished) return;
-    gen.stopRequested = true;
-    bridge.interrupt().catch(() => {});
-  };
-  reply.raw.on("close", onClose);
-
-  // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
-  const wb = await worldbookText(text, { onlyTriggered: true }).catch(() => "");
+  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit });
+  const wb = worldbooks.text;
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;
   try {
     result = await bridge.runTurn({
       text: prefix + text, images, regenerate,
+      ...(paperPrompt ? {
+        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)), win?.context) },
+        shouldStop: () => gen.stopRequested || !!gen.timeout,
+      } : {}),
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
-        onContent: (t) => write("content", t),
-        onThought: (t) => { if (showThinking) write("reasoning", t); else gen.touch(); },
+        onContent: (t) => stream.delta("content", t),
+        onThought: (t) => { if (showThinking) stream.delta("reasoning", t); else gen.touch(); },
         onActivity: () => gen.touch(),
       },
     });
   } catch (e) {
     result = { status: "failed", error: e.message, code: e.code };
   } finally {
-    reply.raw.off("close", onClose);
+    stream.stopWatchingClose();
   }
+  stream.finishInnerVoice();
   const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
   let error = null;
   if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds, via: "codex" });
@@ -732,19 +686,20 @@ async function codexChat(req, reply, cfg) {
     if (error.kind === "other") error.message = gentleCodexError(result.error);
   }
   const note = result.note || "";
-  if (note && !error) write("note", note);
+  if (note && !error) stream.delta("note", note);
 
   const status = stopped ? "stopped" : error ? "error" : "done";
-  if (status !== "error" && (gen.text || gen.reasoning)) {
+  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
     const u = result.usage;
     gen.usage = buildUsage({
-      parts: { system: skillText, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text },
+      parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
       real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
       model: settings.model || "Codex", via: "codex",
       firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
     });
-    if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
-    logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
+    gen.usage.worldbooks = worldbooks.details;
+    stream.usage(gen.usage);
+    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
   if (!call && status === "done" && gen.text) {
@@ -752,17 +707,9 @@ async function codexChat(req, reply, cfg) {
   }
   gen.finish(status, error);
 
-  if (error && !headersSent && live()) {
+  if (error && stream.canSendJsonError()) {
     reply.code(error.kind === "busy" ? 409 : gen.timeout ? 504 : 502);
     return reply.send({ error: "codex", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId });
   }
-  if (error && live()) {
-    if (structured) { reply.raw.write(JSON.stringify({ type: "error", text: error.message, kind: error.kind, actions: error.actions }) + "\n"); reply.raw.end(); }
-    else { reply.raw.destroy(new Error(error.message)); }
-    return;
-  }
-  if (live()) {
-    sendHeaders();
-    reply.raw.end();
-  } else if (!headersSent) reply.hijack();
+  stream.finish(error);
 }

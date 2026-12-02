@@ -6,7 +6,9 @@
 // 美化页用「草稿」：改动立刻预览，点「保存」才落盘；桌面编辑、设置页的重点色仍是自动保存。
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
 import { accentFamily } from "./color";
+import { readInnerVoiceStyle, type InnerVoiceStyle } from "./inner-voice-style";
 
 export type ThemeKind = "glass" | "real";
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif";
@@ -57,10 +59,10 @@ export type Beauty = {
   meInkColor: string;
   items: HomeItem[];
   removed: AppId[];
+  innerVoiceStyle?: InnerVoiceStyle;
   savedAt: number;            // 上次保存的时间：本地和云端谁新用谁
 };
 
-export const BEAUTY_KEY = "echo-beauty-v1";
 
 export const TINTS: [string, string][] = [["雾白", "#f3f6fa"], ["冰蓝", "#bfe2ff"], ["樱粉", "#ffc9d8"], ["薄荷", "#bdeedb"], ["奶茶", "#dfc4a8"], ["墨色", "#2b303b"]];
 export const ICOLS: [string, string][] = [["雾白", "#f7f8fb"], ["奶白", "#fbf5ea"], ["樱粉", "#ffe6ee"], ["冰蓝", "#e5f1ff"], ["薄荷", "#e3f6ed"], ["雾紫", "#eee8ff"]];
@@ -210,6 +212,8 @@ export function migrateBeauty(raw: unknown): Beauty {
     removed: Array.isArray(r.removed) ? (r.removed.filter((a) => APPIDS.includes(a as AppId)) as AppId[]) : [],
     savedAt: num(r.savedAt, 0, 1e15, 0),
   };
+  const innerVoiceStyle = readInnerVoiceStyle(r.innerVoiceStyle);
+  if (innerVoiceStyle) b.innerVoiceStyle = innerVoiceStyle;
   if (Array.isArray(r.items)) {
     const seen = new Set<string>();
     const items = r.items.map((it) => cleanItem(it, seen)).filter((x): x is HomeItem => !!x);
@@ -224,7 +228,7 @@ export function migrateBeauty(raw: unknown): Beauty {
 
 export function loadBeauty(): Beauty {
   try {
-    const raw = localStorage.getItem(BEAUTY_KEY);
+    const raw = localStorage.getItem(BEAUTY_STORAGE_KEY);
     return raw ? migrateBeauty(JSON.parse(raw)) : defaultBeauty();
   } catch {
     return defaultBeauty();
@@ -234,11 +238,11 @@ export function loadBeauty(): Beauty {
 /** 比较用：去掉 savedAt，只看真正的外观字段 */
 const sig = (b: Beauty) => JSON.stringify({ ...b, savedAt: 0 });
 function writeLocal(b: Beauty) {
-  try { localStorage.setItem(BEAUTY_KEY, JSON.stringify(b)); return true; } catch { return false; }
+  try { localStorage.setItem(BEAUTY_STORAGE_KEY, JSON.stringify(b)); return true; } catch { return false; }
 }
 
 function readBack(b: Beauty) {
-  try { return localStorage.getItem(BEAUTY_KEY) === JSON.stringify(b); } catch { return false; }
+  try { return localStorage.getItem(BEAUTY_STORAGE_KEY) === JSON.stringify(b); } catch { return false; }
 }
 
 export type SaveResult = { local: boolean; cloud: "ok" | "offline" | "skipped" };
@@ -253,7 +257,7 @@ type Ctx = {
   beginDraft: () => void;
   /** 离开美化页：keep=false 时丢掉没保存的改动，回到上次保存的样子 */
   endDraft: (keep?: boolean) => void;
-  save: () => Promise<SaveResult>;
+  save: (patch?: Pick<Beauty, "innerVoiceStyle">) => Promise<SaveResult>;
   discard: () => void;
   /** 登录后从后端拉美化备份（BeautySync 调用，AuthGate 之外不能请求私有接口） */
   syncCloud: () => Promise<void>;
@@ -348,9 +352,9 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
     setDirty(false);
   }, []);
 
-  const save = useCallback(async (): Promise<SaveResult> => {
+  const save = useCallback(async (patch?: Pick<Beauty, "innerVoiceStyle">): Promise<SaveResult> => {
     clearTimeout(saveT.current);
-    let next = { ...bRef.current, savedAt: Math.max(Date.now(), (savedRef.current.savedAt || 0) + 1) };
+    let next = { ...bRef.current, ...patch, savedAt: Math.max(Date.now(), (savedRef.current.savedAt || 0) + 1) };
     // 写完再读回来对一遍：iOS 存储满 / 无痕时 setItem 可能不报错却没写进去
     const local = persist(next) && readBack(next);
     setState(next);

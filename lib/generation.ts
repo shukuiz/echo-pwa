@@ -4,10 +4,10 @@
 // - 每次生成有自己的请求 ID（genId）；只有带同一个 ID 的进度才能改那条消息，旧请求晚到也不会盖掉重试后的回复
 // - 后端不因断开连接而取消；流断了就改成按 genId 轮询，回到聊天页时从 /api/chat/active 接上
 // - 「停止」走 POST /api/chat/stop，真正让后端停下
+import { uid, type Msg } from "./model";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
-import { uid, type Msg } from "./store";
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };
@@ -24,8 +24,8 @@ const setLive = (v: LiveGen | null) => { live = v; emit(); };
 export function useLiveGen() {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => live, () => null);
 }
-export const liveGen = () => live;
-export const newGenId = () => "g" + uid() + uid();
+const liveGen = () => live;
+const newGenId = () => "g" + uid() + uid();
 
 /** 只改「这条消息 + 这次生成」 */
 function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
@@ -41,6 +41,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
       text: parsed?.text ?? s.text,
       ...(card ? { card } : {}),
       reasoning: s.reasoning || undefined,
+      innerVoice: s.innerVoice,
       note: s.note || undefined,
       model: s.model || undefined,
       status: s.status,
@@ -85,7 +86,7 @@ export async function startGeneration(opts: {
   const echoId = opts.echoId ?? uid();
   const model = opts.model || "";
   if (opts.echoId) {
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, text: "", reasoning: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, text: "", reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -118,17 +119,19 @@ export async function startGeneration(opts: {
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
+      onInnerVoice: (text, content) => {
+        if (content !== undefined) streamLen = content.length;
+        patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: content } : {}) }));
+      },
       onUsage: (u) => patchIf(echoId, genId, () => ({ usage: u })),
       onDelta: (d) => { streamLen += d.length; patchIf(echoId, genId, (m) => ({ text: m.text + d })); },
     });
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return; // 已经改成轮询接手了
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
-    let finalText: string | null = null;
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
       const parsed = parseEchoActions(m.text);
-      finalText = parsed.text;
       if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: parsed.text, echoId });
       return { ...m, text: parsed.text, status: m.status === "stopped" ? "stopped" : "done" };
     }));
@@ -169,11 +172,11 @@ export async function resumeGenerations(set: SetMessages) {
     set((ms) => {
       known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
       if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, role: "echo", text: s.text, reasoning: s.reasoning || undefined, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
+        return [...ms, { id: s.messageId, role: "echo", text: s.text, reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, text: s.text, reasoning: s.reasoning || m.reasoning, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, text: s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {

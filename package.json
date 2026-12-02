@@ -9,10 +9,15 @@
     "serve": "node scripts/serve.js",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "check:architecture": "node scripts/check-architecture.cjs",
+    "test:contracts": "node scripts/test-client-contracts.cjs",
+    "verify": "npm run check:architecture && npm run test:contracts && npm run typecheck && npm run lint && npm run build && npm --prefix backend test",
     "test:beauty": "python3 scripts/beauty-save-test.py"
   },
   "dependencies": {
     "next": "14.2.15",
+    "postcss": "8.4.39",
+    "postcss-selector-parser": "6.1.6",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
@@ -23,7 +28,6 @@
     "autoprefixer": "10.4.19",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.15",
-    "postcss": "8.4.39",
     "tailwindcss": "3.4.6",
     "typescript": "5.5.3"
   }

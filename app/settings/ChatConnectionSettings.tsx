@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings } from "@/lib/api";
+import { applyChatConnection } from "@/lib/settings-sync";
 import { useStore } from "@/lib/store";
 import MemoryModelSettingsSection from "./MemoryModelSettings";
 import ThinkingSettingsSection, { type ThinkTarget } from "./ThinkingSettings";
@@ -239,19 +240,7 @@ export default function ChatConnectionSettings() {
 
   function applyConfig(next: EchoSettings, message: string) {
     setConfig(next);
-    set("settings", (current) => ({
-      ...current,
-      apiKey: "",
-      apiMode: next.apiMode,
-      provider: next.provider,
-      presets: next.presets,
-      activePresetId: next.activePresetId,
-      officialKeyMasks: next.officialKeyMasks,
-      proxyUrl: next.proxyUrl,
-      anthropicWorkspaceId: next.anthropicWorkspaceId,
-      model: next.model,
-      models: next.models,
-    }));
+    set("settings", (current) => applyChatConnection(current, next));
     setEditor(null);
     setSettingsStatus({ kind: "success", message });
     setTestStatus(null);
@@ -415,8 +404,8 @@ export default function ChatConnectionSettings() {
       </SettingsDrawer>
       {config && (
         <ThinkingSettingsSection config={config} onSaved={(next) => setConfig(next)}
-          targets={connections.filter((c): c is ApiConnection => c.kind !== "codex" && (c.kind === "custom" || !!c.keyMask || connectionIsCurrent(c, config))).map((c): ThinkTarget => ({
-            key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : "custom",
+          targets={connections.filter((c) => c.kind !== "official" || !!c.keyMask || connectionIsCurrent(c, config)).map((c): ThinkTarget => ({
+            key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : c.kind,
             id: c.kind === "custom" ? c.id : undefined, model: c.model, current: connectionIsCurrent(c, config),
           }))} />
       )}

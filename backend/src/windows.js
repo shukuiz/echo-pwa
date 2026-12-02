@@ -3,6 +3,7 @@
 // - Codex：开一条新线程，先用 thread/inject_items 预装续接资料（docs/codex-continuity-packet.md）
 // - 其它接口：把续接资料放进这一窗的系统提示
 // 任何一步失败都不丢旧聊天：窗影写失败会停下来问她（重试 / 不写直接换），续接失败旧窗口照旧是当前窗口
+import { isSereinGateway, normalizeBaseUrl } from "./connection.js";
 import { getConfig, authHeaders } from "./config.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { codexBridge } from "./codex.js";
@@ -10,25 +11,14 @@ import { generations } from "./generations.js";
 import { readChat, withChatLock } from "./chat-store.js";
 import { stripThink } from "./thinking.js";
 import path from "node:path";
-import { paths, readJSON, DATA_DIR } from "./storage.js";
+import { paths, readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 import {
-  loadIndex, saveIndex, windowFile, writeAtomic, newSereinWindowId, validWindowId,
+  loadIndex, saveIndex, windowFile, newSereinWindowId, validWindowId,
 } from "./windows-store.js";
 import {
   SereinError, writeShadow, readResume, patchSereinSettings, codexItemsFromResume, resumeAsText,
 } from "./serein-client.js";
 
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
-export const LOCAL_SEREIN_GATEWAY = "http://127.0.0.1:18217/v1";
-
-/** 当前聊天连接是不是 Serein 网关 */
-export function isSereinGateway(cfg, env = process.env) {
-  if (cfg.apiMode !== "custom") return false;
-  const url = normBase(cfg.proxyUrl);
-  const trusted = normBase(env.ECHO_SEREIN_API_BASE);
-  const local = normBase(env.ECHO_SEREIN_GATEWAY_URL || LOCAL_SEREIN_GATEWAY);
-  return url === local || (!!trusted && url === trusted);
-}
 export const continuityMode = (cfg) => cfg.apiMode === "codex" ? "codex" : isSereinGateway(cfg) ? "resume" : "prompt";
 
 // ---------- 续接选择：默认每类 10 条，1–50 ----------
@@ -93,7 +83,7 @@ function windowTranscript(messages) {
 }
 
 async function draftShadowViaApi(cfg, win, messages) {
-  const base = normBase(cfg.proxyUrl);
+  const base = normalizeBaseUrl(cfg.proxyUrl);
   if (!cfg.apiKey || !/^https?:\/\//i.test(base)) throw new Error("当前聊天连接还没设置好，写不了窗影");
   const serein = isSereinGateway(cfg);
   // 写窗影的请求放在 <attachment> 里：Serein 把它当作客户端附带的上下文，不会当成她说的话归档进原话
@@ -186,6 +176,7 @@ export async function switchWindow(opts = {}, deps = {}) {
             const items = codexItemsFromResume(packet);
             const r = await (deps.codexStart || ((c, it) => codexBridge().startContinuityThread(c, it)))(cfg.codex || {}, items);
             next.codexThreadId = r.threadId;
+            if (cfg.codex?.thinking?.mode === "innerVoice") next.context = resumeAsText(packet);
             continuity = { mode, status: "injected", items: packet.items.length, threadId: r.threadId };
           } else {
             next.context = resumeAsText(packet);
@@ -201,7 +192,7 @@ export async function switchWindow(opts = {}, deps = {}) {
     await withChatLock(async () => {
       const current = await readJSON(paths.chat(DATA_DIR), { messages: [] });
       const msgs = current.windowId && current.windowId !== prev.id ? [] : (current.messages || []);
-      await writeAtomic(windowFile(prev.id), { windowId: prev.id, messages: msgs, archivedAt: Date.now() });
+      await writeJSONAtomic(windowFile(prev.id), { windowId: prev.id, messages: msgs, archivedAt: Date.now() });
       const check = await readJSON(windowFile(prev.id), null);
       if (!check || (check.messages || []).length !== msgs.length) throw Object.assign(new Error("归档没写成功，旧聊天还在原处"), { stage: "archive", statusCode: 500 });
       Object.assign(prev, { archivedAt: Date.now(), messageCount: msgs.length, ...(shadow.status === "saved" ? { shadow: { title: shadow.title, id: shadow.id, revision: shadow.revision, sections: shadow.sections, savedAt: Date.now() } } : {}) });
@@ -210,7 +201,7 @@ export async function switchWindow(opts = {}, deps = {}) {
       idx.activeId = next.id;
       idx.selection = selection;
       await saveIndex(idx);
-      await writeAtomic(paths.chat(DATA_DIR), { windowId: next.id, messages: [] });
+      await writeJSONAtomic(paths.chat(DATA_DIR), { windowId: next.id, messages: [] });
     });
     return { window: publicWindow(next), previous: publicWindow(prev), shadow: { status: shadow.status, title: shadow.title }, continuity };
   } finally {

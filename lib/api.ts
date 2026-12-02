@@ -1,4 +1,7 @@
-import type { Settings } from "./store";
+import type {
+  Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
+  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
+} from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
 // 后端地址可用 NEXT_PUBLIC_ECHO_API 覆盖，默认本机 8787（开发/同机部署）
@@ -39,20 +42,11 @@ export type ProactiveStatus = {
   }[];
 };
 
-export type ApiRole = "user" | "echo";
-export type MemoryModelKind = "embedding" | "rerank";
-export type MemoryModelSettings = { url: string; model: string; hasKey: boolean };
-type MemoryModelConfig = Record<MemoryModelKind, MemoryModelSettings>;
 // ---------- 思考（每个连接单独一份，后端 backend/src/thinking.js） ----------
-export type ThinkMode = "off" | "native" | "cot";
-export type ThinkFormat = "auto" | "openai" | "anthropic" | "gemini" | "deepseek";
-export type ThinkEffort = "minimal" | "low" | "medium" | "high";
-export type ThinkingSettings = { nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string };
 export type ThinkingPlan = { mode: ThinkMode; format: Exclude<ThinkFormat, "auto">; extras: Record<string, unknown>; systemAppend: string; defaults: ThinkingSettings };
-
 // ---------- Codex（ChatGPT 订阅，后端 backend/src/codex.js） ----------
 export type CodexEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
-export type CodexSettings = { model: string; effort: CodexEffort; showThinking: boolean };
+export type CodexSettings = { model: string; effort: CodexEffort; showThinking: boolean; thinking?: ThinkingSettings };
 export type CodexModel = { id: string; name: string; description: string; efforts: CodexEffort[]; defaultEffort: string; isDefault: boolean; images: boolean };
 export type CodexLogin = { loginId: string; url: string; code: string; startedAt: number; error?: string };
 export type CodexStatus = {
@@ -76,6 +70,7 @@ export type VoiceSettings = {
 };
 
 export type EchoSettings = Omit<Settings, "apiKey"> & {
+  worldbookTokenLimit?: number;
   codex?: CodexSettings;
   voice?: VoiceSettings;
   thoughtTranslationReady?: boolean;
@@ -88,15 +83,29 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 };
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
-/** 带 HTTP 状态码的错误：记忆本要区分 503（还没配置）和别的失败；status 0 = 根本没连上后端 */
-export type ReplyErrorKind = "login" | "quota" | "network" | "param" | "timeout" | "busy" | "other";
-export type ReplyAction = "retry" | "settings" | "relogin" | "continue";
 export type GenSnapshot = {
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
-  status: "streaming" | "done" | "error" | "stopped"; text: string; reasoning: string; note: string;
+  status: ReplyStatus; text: string; reasoning: string; note: string;
+  innerVoice?: string;
   errorKind?: ReplyErrorKind; errorMessage?: string; actions?: ReplyAction[];
   startedAt: number; firstAt: number; lastAt: number; finishedAt: number;
 };
+/** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
+export type HistoryMessage = Pick<Msg, "role"> &
+  Partial<Pick<Msg, "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+    id?: string | null;
+    text?: string | null;
+    status?: ReplyStatus | null;
+    card?: Card | null;
+    usage?: Usage | null;
+    call?: {
+      turns?: NonNullable<Msg["call"]>["turns"] | null;
+      dur?: unknown;
+      dir?: unknown;
+      missed?: unknown;
+    } | null;
+  };
+
 // ---------- 换窗（后端 backend/src/windows.js，资料来自 Serein） ----------
 export type ResumeSelection = {
   latest_shadow: boolean; recent_events: boolean; recent_event_limit: number; recent_scenes: boolean; recent_scene_limit: number;
@@ -118,21 +127,16 @@ export type SwitchResult = { window: ChatWindow; previous: ChatWindow; shadow: {
 export type ResumeCandidate = { id: string; kind: "event" | "scene"; title: string; body_md: string; date: string };
 
 // ---------- tokens 日志 / Codex 额度 / 世界书 / 模型预设 ----------
-export type UsageParts = { system: number; memory: number; worldbook: number; history: number; output: number };
-export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number };
 export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; call?: boolean };
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
-export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean };
-export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number };
-export type ModelPreset = {
-  id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;
-  speed?: { firstMs: number; totalMs: number; cps: number; at: number };
-};
+export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };
+export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
 
+/** status 0 表示没有连上后端。 */
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -195,43 +199,27 @@ async function blobFetch(path: string, opts: RequestInit = {}): Promise<Blob> {
 // ---------- 收藏本 ----------
 export type EchoSkill = { id:string; name:string; desc:string; prompt:string; builtin:boolean; enabled:boolean; at:number };
 
-export type FavoriteMsg = { id: string; role: ApiRole; text: string; at: number };
+export type FavoriteMsg = { id: string; role: Role; text: string; at: number };
 export type Favorite = { id: string; title: string; note: string; source: string; messages: FavoriteMsg[]; createdAt: number };
 
 // ---------- 记忆本（字段对齐 Serein：Scene / Event / 喜好 + 人设；见 docs/MEMORY_GATEWAY.md） ----------
-export type MemoryKind = "scene" | "event" | "preference" | "persona";
-export type MemoryStatus = "active" | "archived";
-export type PreferenceInfo = { subject: "user" | "ai" | "both"; polarity: "like" | "dislike"; keywords: string[]; reason: string };
-export type MemorySource = { type: "chat" | "manual" | "import"; messageIds: string[] };
-/** 记忆条目上可选的扩展字段（旧后端不认识也不会坏，只是不保存） */
-export type MemoryExtra = {
-  version?: number; shared?: boolean; readonly?: boolean; summaryEditable?: boolean; origin?: string;
-  kind?: MemoryKind;
-  cues?: string[];          // 召回线索，1–8 条，每条 ≤80 字（Serein write_scene 的 cues）
-  domain?: string;          // 主域 / 分类
-  status?: MemoryStatus;    // 归档后不进提示词、不参加召回
-  favorite?: boolean;
-  importance?: number;      // 1–5
-  date?: string;            // YYYY-MM-DD，记忆发生的日子
-  preference?: PreferenceInfo;
-  source?: MemorySource;
-};
 export type RecallHit = { id: string; tab?: string; kind?: MemoryKind; title: string; text: string; score: number };
 
 export interface ChatMsgInput {
-  role: ApiRole;
+  role: Role;
   text: string;
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];
 }
 
 /** 流式聊天：onDelta 每次收到增量文本；signal 用于停止生成 */
-export async function chatStream(
+async function chatStream(
   messages: ChatMsgInput[],
   opts: {
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onNote?: (text: string) => void;
+    onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
     onUsage?: (usage: Usage) => void;
     /** 前端自己的消息 id：后端按这个存，之后删除 / 重新生成才对得上 */
@@ -268,6 +256,7 @@ export async function chatStream(
     if (event.type === "reasoning_translated") opts.onReasoningTranslated?.(event.text);
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
+    if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
     if (event.type === "error") throw Object.assign(new ApiError(event.text || "回复中途出错了", 502, "reply_error"), { kind: event.kind, actions: event.actions });
@@ -294,9 +283,6 @@ export async function chatStream(
 }
 
 export const api = {
-  base: API_BASE,
-
-  health: () => fetch(`${API_BASE}/api/health`).then((r) => r.json()),
   getSession: () => jsonFetch<{ authenticated: boolean }>("/api/auth/session", { cache: "no-store" }),
   login: (password: string) => jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => jsonFetch("/api/auth/logout", { method: "POST" }),
@@ -316,8 +302,8 @@ export const api = {
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
   // 聊天历史
-  getHistory: () => jsonFetch<{ messages: any[] }>("/api/chat/history"),
-  saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: "user" | "echo"; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
+  getHistory: () => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history"),
+  saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
   /** 进行中 / 刚结束的回复（回到聊天页时接上） */
@@ -333,7 +319,7 @@ export const api = {
 
   // 换窗 / 历史窗口
   getWindows: () => jsonFetch<WindowList>("/api/windows", { cache: "no-store" }),
-  getWindow: (id: string) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: any[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  getWindow: (id: string) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: HistoryMessage[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store" }),
   latestShadow: () => jsonFetch<{ shadow: LatestShadow }>("/api/windows/shadow/latest", { cache: "no-store" }),
   previewResume: (selection: ResumeSelection) => jsonFetch<ResumePreview>("/api/windows/preview", { method: "POST", body: JSON.stringify({ selection }) }),
   resumeCandidates: (q: string, kind = "") => jsonFetch<{ items: ResumeCandidate[]; total: number }>(`/api/windows/candidates?q=${encodeURIComponent(q)}&kind=${kind}`, { cache: "no-store" }),
@@ -372,9 +358,6 @@ export const api = {
   testConnection: () => jsonFetch<{ ok: boolean; message: string }>("/api/settings/test", { method: "POST" }),
   listChatModels: (draft: ChatModelDraft) =>
     jsonFetch<{ models: string[] }>("/api/settings/chat-models", { method: "POST", body: JSON.stringify(draft) }),
-  // 拉取模型列表（走后端 /models，可选搜索）
-  getModels: (q?: string) => jsonFetch<{ models: string[]; error?: string; message?: string }>(`/api/models${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-
   // Codex（ChatGPT 订阅）
   codexStatus: () => jsonFetch<CodexStatus>("/api/codex/status", { cache: "no-store" }),
   codexModels: () => jsonFetch<{ models: CodexModel[] }>("/api/codex/models", { cache: "no-store" }),
@@ -403,17 +386,10 @@ export const api = {
   resetManual: () => jsonFetch<ManualFile>("/api/manual/reset", { method: "POST" }),
 
   // 记忆
-  getMemoryModels: () => jsonFetch<MemoryModelConfig>("/api/settings/memory-models", { cache: "no-store" }),
-  saveMemoryModel: (kind: MemoryModelKind, settings: { url: string; model: string; apiKey?: string }) =>
-    jsonFetch<MemoryModelConfig>(`/api/settings/memory-models/${kind}`, { method: "PUT", body: JSON.stringify(settings) }),
-  listMemoryModels: (kind: MemoryModelKind, settings: { url: string; apiKey?: string }) =>
-    jsonFetch<{ models: string[] }>(`/api/settings/memory-models/${kind}/models`, { method: "POST", body: JSON.stringify(settings) }),
-  testMemoryModel: (kind: MemoryModelKind) =>
-    jsonFetch<{ ok: boolean; message: string }>(`/api/settings/memory-models/${kind}/test`, { method: "POST" }),
   saveSummary: (id:string,text:string,version:number) => jsonFetch(`/api/memory/${encodeURIComponent(id)}/summary`,{method:"PUT",body:JSON.stringify({text,version})}),
   getProject: () => jsonFetch<{repo:string; branch:string; version:string; text:string; writable:boolean}>("/api/project/instructions", {cache:"no-store"}),
   saveProject: (text:string,version:string) => jsonFetch<{version:string;commit:string}>("/api/project/instructions", {method:"PUT",body:JSON.stringify({text,version})}),
-  getMemory: () => jsonFetch<{ shared?: boolean; memory: any[]; reminders: any[] }>("/api/memory"),
+  getMemory: () => jsonFetch<{ shared?: boolean; memory: MemoryItem[]; reminders: Reminder[] }>("/api/memory"),
   addMemory: (m: { tab?: string; title?: string; text: string; pinned?: boolean } & MemoryExtra) =>
     jsonFetch("/api/memory", { method: "POST", body: JSON.stringify(m) }),
   updateMemory: (id: string, patch: Record<string, unknown>) =>
@@ -431,8 +407,6 @@ export const api = {
   deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE" }),
 
   // 文件
-  getFiles: () => jsonFetch<{ files: any[] }>("/api/files"),
-  getFile: (id: string) => jsonFetch(`/api/files/${id}`),
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
   deleteFile: (id: string) => jsonFetch(`/api/files/${id}`, { method: "DELETE" }),
@@ -443,7 +417,7 @@ export const api = {
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
 
   // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
-  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[] }>("/api/worldbooks", { cache: "no-store" }),
+  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number; injection?: WorldbookInjection[] }>("/api/worldbooks", { cache: "no-store" }),
   setActiveWorldbooks: (ids: string[]) => jsonFetch<{ ok: true; active: string[] }>("/api/worldbooks/active", { method: "PUT", body: JSON.stringify({ ids }) }),
 
   // 模型预设

@@ -1,0 +1,29 @@
+import type { HistoryMessage } from "./api";
+import { fileCardFromActions, parseEchoActions } from "./echo-actions";
+import { uid, type Msg } from "./model";
+
+export function hydrateHistoryMessage(m: HistoryMessage): Msg {
+  const id = m.id ?? uid();
+  const rawText = m.text ?? "";
+  const parsed = m.role === "echo" ? parseEchoActions(rawText) : undefined;
+  const card = m.card ?? (parsed && fileCardFromActions(parsed.actions, id));
+
+  return {
+    id,
+    role: m.role,
+    text: parsed?.text ?? rawText,
+    ...(card ? { card } : {}),
+    reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
+    innerVoice: typeof m.innerVoice === "string" ? m.innerVoice : undefined,
+    note: typeof m.note === "string" ? m.note : undefined,
+    genId: typeof m.genId === "string" ? m.genId : undefined,
+    model: typeof m.model === "string" ? m.model : undefined,
+    via: typeof m.via === "string" ? m.via : undefined,
+    errorKind: typeof m.errorKind === "string" ? m.errorKind : undefined,
+    errorMessage: typeof m.errorMessage === "string" ? m.errorMessage : undefined,
+    status: m.status === "streaming" ? "stopped" : m.status ?? "done",
+    usage: m.usage && typeof m.usage === "object" && typeof m.usage.in === "number" ? m.usage : undefined,
+    call: m.call && typeof m.call === "object" && Array.isArray(m.call.turns) ? { dur: Number(m.call.dur) || 0, turns: m.call.turns, dir: m.call.dir === "in" ? "in" : "out", missed: !!m.call.missed } : undefined,
+    at: m.at ?? Date.now(),
+  };
+}

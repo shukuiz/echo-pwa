@@ -1,13 +1,14 @@
 "use client";
 // tokens 日志：今天 / 7 天 / 30 天的趋势（输入蓝、输出青）、Codex 额度、花在哪几块、每一轮；?msg= 打开某一轮的明细
+import type { Usage } from "@/lib/model";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/parts";
-import { api, type Usage, type UsageRow } from "@/lib/api";
+import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
-import { PARTS, dayKey, fmtK, fmtMs, totalOf } from "@/lib/tokens";
+import { PARTS, dayKey, fmtK, fmtMs, totalOf, worldbookInjectionLabel } from "@/lib/tokens";
 
 export default function TokensPage() {
   return <Suspense><Tokens /></Suspense>;
@@ -187,7 +188,7 @@ function TurnDetail({ u, text, at, who }: { u?: Usage; text: string; at?: number
           <div className="min-w-0 flex-1">
             <p className="tk-sub">{u.model || u.via || ""}</p>
             <p className="tk-big">{fmtK(totalOf(u))}</p>
-            <p className="tk-sub">tokens{u.firstMs ? ` · 首字 ${fmtMs(u.firstMs)}` : ""}{u.real ? "" : " · 估算"}</p>
+            <p className="tk-sub">tokens{u.firstMs ? ` · 首字 ${fmtMs(u.firstMs)}` : ""}{u.estimateReason === "input_underreported" ? " · 接口没报准，按估算" : u.real ? "" : " · 估算"}</p>
           </div>
           <svg viewBox="0 0 44 44" className="h-[92px] w-[92px] -rotate-90">
             {PARTS.map((p) => {
@@ -218,6 +219,16 @@ function TurnDetail({ u, text, at, who }: { u?: Usage; text: string; at?: number
                     <Ring value={(v / sum) * 100} color={p.color} size={40} />
                     <p className="tk-sub">占这一轮的 {Math.round((v / sum) * 100)}%。{p.key === "memory" ? "用 Serein 网关时，它自己召回的记忆卡在网关那边，不算在这里。" : p.key === "history" && u.via === "codex" ? "Codex 自己保管整段对话，这里是它这一轮读进去的上下文。" : ""}</p>
                   </div>
+                  {p.key === "worldbook" && u.worldbooks && (
+                    <ul className="mt-2 space-y-1">
+                      {u.worldbooks.map((book) => (
+                        <li key={book.id} className="flex flex-wrap justify-between gap-x-2 text-[13px]">
+                          <span>{book.title}</span><small className="tk-sub">{worldbookInjectionLabel(book)}</small>
+                        </li>
+                      ))}
+                      {!u.worldbooks.length && <li className="tk-sub">这一轮没有勾选世界书</li>}
+                    </ul>
+                  )}
                 </div>
               )}
             </div>

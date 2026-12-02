@@ -17,3 +17,5 @@ export const ECHO_ACTIONS_HINT = `
 
 // 打电话时用：短、口语、不带小动作
 export const CALL_HINT = "现在是在打电话：用口语回答，一到三句，简短自然，不要用列表、符号、表情和动作描写。";
+
+export const ALBUM_HINT = "她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。";

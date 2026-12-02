@@ -3,6 +3,7 @@
    html 上的状态类：th-glass / th-real / mat-solid / tintme / nog / wall-on / wall-gl / f-song / f-ipa
    引擎写的属性：data-cssg（这块走 CSS 毛玻璃）、data-ink="d|l"（深/浅字） */
 :root {
+  --echo-font-zhisong: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif;
   /* 重点色家族：默认值 = DEFAULT_ACCENT 派生的结果（lib/color.ts accentFamily），JS 加载后按设置覆盖 */
   --hl: #b4637a; --hl-rgb: 180 99 122; --hl-ink: #171417; --hl-deep: #903f56; --hl-deep-ink: #fff; --hl-soft: #f2e3e7; --hl-soft-ink: #ab526c;
   --hl-alt: #c67170; --hl-alt-ink: #171417; --hl-alt2: #bc84a3; --hl-alt2-ink: #171417; --hl-glow: rgba(180,99,122,.5); --hl-glow-soft: rgba(180,99,122,.25);
@@ -17,7 +18,7 @@
 
 /* 字体：默认苹方；霞鹜新致宋只在选中时由 GlassRoot 注入 @font-face */
 html.f-song body, html.f-song input, html.f-song textarea, html.f-song button, html.f-song select {
-  font-family: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif;
+  font-family: var(--echo-font-zhisong);
 }
 html.f-ipa body, html.f-ipa input, html.f-ipa textarea, html.f-ipa button, html.f-ipa select {
   font-family: "IPAexMincho", "IPAex明朝", "IPAmjMincho", "IPAmj明朝", "Songti SC", serif;
@@ -384,7 +385,8 @@ html.dark .gmenu { background: rgba(40,42,50,.8); color: #eef1f6; }
 .score b { font-size: 12px; font-variant-numeric: tabular-nums; }
 .linkcard { display: flex !important; align-items: center; gap: 8px; font-size: 14px; min-height: 52px; }
 .memsheet .fld.big { height: 140px; }
-.memsheet .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.memsheet .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.memsheet .row2 > label { min-width: 0; }
 .memsheet .row2 h4 { margin-bottom: 6px; }
 .memsheet .seg button { min-height: 40px; }
 .memsheet .sh-h { position: sticky; top: -10px; z-index: 2; margin: 0 -18px 12px; padding: 6px 18px 8px; background: rgba(247,248,251,.96); }
@@ -453,7 +455,7 @@ html.th-real .bty .pv .pvicn { border-radius: 13px; }
 /* ================= 更新公告 ================= */
 .unotes { font-family: inherit; }
 .unotes .sh-h { margin-bottom: 4px; }
-.unotes .sh-h b { font-family: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif; font-size: 21px; }
+.unotes .sh-h b { font-family: var(--echo-font-zhisong); font-size: 21px; }
 .unotes .uv { font-size: 12px; color: #8a93a1; font-variant-numeric: tabular-nums; }
 .ulead { font-size: 14px; color: var(--hl-text-d); margin: 2px 0 12px; font-weight: 600; }
 .ulist { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; counter-reset: u; }
@@ -554,3 +556,28 @@ html.dark .ulead { color: var(--hl-text-l); }
   padding: 8px 16px;
   font-weight: 600;
 }
+.ec-inner-voice { width: min(100%, 30rem); margin-bottom: 6px; }
+.ec-inner-voice > summary { display: flex; align-items: center; gap: 4px; width: fit-content; min-height: 44px; cursor: pointer; list-style: none; font-size: 12.5px; }
+.ec-inner-voice > summary::-webkit-details-marker { display: none; }
+.ec-inner-voice:not([open]) > summary svg { transform: rotate(-90deg); }
+.ec-inner-voice .ec-inner-voice-paper, :where(.iv-note-custom) {
+  margin: -3px 0 4px;
+  padding: 10px 14px;
+  border: 1px solid #e4d8c6;
+  border-radius: 5px 5px 13px 5px;
+  background: #fff9ed;
+  color: #544338;
+  box-shadow: 0 2px 5px #39271318;
+  text-shadow: none;
+  font-family: "ZhiSong", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  font-size: 14px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dark .ec-inner-voice .ec-inner-voice-paper, :where(.dark .iv-note-custom) { background: #392f28; color: #f0e3d1; border-color: #655344; }
+.iv-note-frame { contain: paint; margin: -4px; padding: 4px; }
+:where(.iv-note-template) { white-space: normal; }
+:where(.iv-note-template p + p) { margin-top: .65em; }

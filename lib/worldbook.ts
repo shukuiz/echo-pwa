@@ -2,19 +2,12 @@
 // 解析都在手机上做，存进文件柜的是统一格式：{ title, format, entries: [{ title, keys, content, constant, enabled }] }
 import type { WorldbookEntry } from "./api";
 
-export type ParsedBook = { title: string; format: string; entries: WorldbookEntry[]; note?: string };
+export type ParsedBook = { title: string; format: string; entries: WorldbookEntry[]; sectioned?: true; note?: string };
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, "").trim() || "世界书";
 const ext = (name: string) => (name.split(".").pop() || "").toLowerCase();
 const clean = (s: unknown) => (typeof s === "string" ? s.replace(/\r\n/g, "\n").trim() : "");
 const asKeys = (v: unknown) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,，]/) : []).map((k) => String(k).trim()).filter(Boolean).slice(0, 30);
-
-/** 短的设定全部常驻；长的按条目标题当关键词，聊到才带（省 tokens），之后可以在世界书 app 里改 */
-function autoConstant(entries: WorldbookEntry[]): WorldbookEntry[] {
-  const chars = entries.reduce((s, e) => s + e.content.length, 0);
-  if (chars <= 4000) return entries.map((e) => ({ ...e, constant: true }));
-  return entries.map((e) => (e.keys.length || !e.title ? { ...e, constant: !e.title && !e.keys.length } : { ...e, keys: [e.title] }));
-}
 
 // ---------- JSON ----------
 function fromEntriesLike(list: unknown[]): WorldbookEntry[] {
@@ -107,65 +100,75 @@ export async function parsePNGCard(buf: ArrayBuffer, fileName: string): Promise<
 }
 
 // ---------- 文本类：TXT / MD / DOCX 都变成「标题 + 段落」再分条 ----------
-type Block = { heading?: string; level?: number; text: string };
+type Block = { heading?: string; level?: number; text: string; standalone?: boolean };
+const AUTHOR_NOTE = /^(?:食用(?:指南|说明)|使用说明|阅读须知|作者(?:属性|说明|的话|声明|备注|前言)|免责声明|(?:更新|修订)(?:日志|记录|说明)|版权声明|转载声明|禁(?:止)?\s*(?:二改|二传|转载)|仅供自用)(?:$|[\s：:（(、，,/／]|二改|二传)/;
+const FORMATTED_HEADING = /^(?:【([^】]+)】|\*\*(.+?)\*\*|__(.+?)__)[：:]?$/;
+const unwrapHeading = (text: string) => text.replace(FORMATTED_HEADING, (_, a, b, c) => a || b || c).trim();
+const isAuthorNote = (title: string) => title === "禁" || AUTHOR_NOTE.test(unwrapHeading(title.replace(/^【禁】\s*/, "禁")));
+const shortHeading = (text: string) => text.length <= 48 && !/[。！？.!?]$/.test(text);
+
+function textBlock(line: string): Block {
+  const text = line.trim();
+  const markdown = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$/.exec(text);
+  if (markdown) return { heading: unwrapHeading(markdown[2]), level: markdown[1].length, text: "" };
+  const title = FORMATTED_HEADING.test(text) && unwrapHeading(text);
+  if (title && shortHeading(title)) return { heading: title, level: 2, text: "" };
+  // 单行声明保留原文，后面的正文另起一条。
+  if (isAuthorNote(text) && (/[:：]\s*\S/.test(text) || /^(?:【禁】|禁(?:止)?\s*(?:二改|二传|转载))/.test(text))) {
+    return { heading: text.split(/[:：]/, 1)[0].slice(0, 48), level: 2, text, standalone: true };
+  }
+  const label = /^【([^】]+)】\s*[：:]?\s*[^：:\s]/.exec(text)?.[1];
+  if (label && isAuthorNote(label)) return { heading: label, level: 2, text, standalone: true };
+  if (isAuthorNote(text) && shortHeading(text)) return { heading: text, level: 2, text: "" };
+  return { text: line };
+}
 
 function blocksToBook(blocks: Block[], fileName: string, format: string): ParsedBook {
   let title = "";
   const first = blocks.find((b) => b.heading || b.text.trim());
-  // 第一行是一级标题 / 很短的一行：当书名
-  if (first?.heading && (first.level ?? 1) <= 1) { title = first.heading; blocks = blocks.slice(blocks.indexOf(first) + 1); }
+  if (first?.heading && first.level === 1 && !isAuthorNote(first.heading) && blocks.filter((b) => b.level === 1).length === 1) {
+    title = first.heading;
+    blocks = blocks.slice(blocks.indexOf(first) + 1);
+  }
   const entries: WorldbookEntry[] = [];
-  let cur: WorldbookEntry | null = null;
-  const hasHeadings = blocks.some((b) => b.heading);
+  let heading = "";
+  let lines: string[] = [];
+  let authorLevel: number | undefined;
+  const hasHeadings = blocks.some((b) => b.heading && !b.standalone);
+  const flush = () => {
+    const authorNote = authorLevel !== undefined;
+    const content = lines.join("\n").trim() || (authorNote && heading ? heading : "");
+    if (content) entries.push({ title: heading, keys: [], content, constant: true, enabled: !authorNote, ...(authorNote ? { authorNote } : {}) });
+    lines = [];
+    heading = "";
+  };
   for (const b of blocks) {
-    if (b.heading) {
-      if (cur?.content) entries.push(cur);
-      cur = { title: b.heading, keys: [], content: "", constant: false, enabled: true };
-    } else if (hasHeadings) {
-      cur ||= { title: "", keys: [], content: "", constant: false, enabled: true };
-      cur.content = (cur.content ? cur.content + "\n" : "") + b.text;
-    } else if (b.text.trim()) {
-      // 没有标题：按空行分段，每段一条；段落第一行很短就当条目名
-      const lines = b.text.trim().split("\n");
-      const head = lines.length > 1 && lines[0].length <= 16 && !/[。！？.!?，,]$/.test(lines[0]) ? lines.shift()!.replace(/[:：]$/, "") : "";
-      entries.push({ title: head, keys: [], content: lines.join("\n").trim(), constant: false, enabled: true });
+    if (b.standalone) {
+      flush();
+      entries.push({ title: b.heading || "作者说明", keys: [], content: b.text, constant: true, enabled: false, authorNote: true });
+    } else if (b.heading) {
+      flush();
+      const level = b.level ?? 2;
+      if (authorLevel !== undefined && level <= authorLevel) authorLevel = undefined;
+      if (isAuthorNote(b.heading)) authorLevel = level;
+      heading = b.heading;
+    } else if (!hasHeadings && !b.text.trim()) {
+      flush();
+    } else {
+      lines.push(b.text);
     }
   }
-  if (cur?.content) entries.push(cur);
-  if (!title) {
-    const t0 = entries[0];
-    if (!hasHeadings && t0 && !t0.title && t0.content.length <= 20 && entries.length > 1 && !/[。！？.!?]$/.test(t0.content)) { title = t0.content; entries.shift(); }
-  }
-  const final = entries.map((e) => ({ ...e, content: e.content.trim() })).filter((e) => e.content);
-  if (!final.length) throw new Error("文件里没有文字");
-  return { title: title || baseName(fileName), format, entries: autoConstant(final) };
+  flush();
+  if (!entries.length) throw new Error("文件里没有文字");
+  return { title: title || baseName(fileName), format, entries, sectioned: true };
 }
 
 export function parseText(text: string, fileName: string, format = "TXT"): ParsedBook {
-  const paras = text.replace(/\r\n/g, "\n").split(/\n\s*\n/).map((t) => ({ text: t }));
-  return blocksToBook(paras, fileName, format);
+  return blocksToBook(text.split(/\r\n?|\n/).map(textBlock), fileName, format);
 }
 
 export function parseMarkdown(text: string, fileName: string): ParsedBook {
-  const blocks: Block[] = [];
-  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-    const h = /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
-    if (h) blocks.push({ heading: h[2].trim(), level: h[1].length, text: "" });
-    else if (line.trim()) blocks.push({ text: line.replace(/^\s*[-*+]\s+/, "· ") });
-    else blocks.push({ text: "" });
-  }
-  // 只有一个一级标题时它是书名，二级标题分条；没有二级标题就按一级分
-  const h1 = blocks.filter((b) => b.heading && b.level === 1).length;
-  if (h1 > 1) blocks.forEach((b) => { if (b.heading && b.level === 1) b.level = 2; });
-  const joined: Block[] = [];
-  for (const b of blocks) {
-    if (b.heading) joined.push(b);
-    else if (joined.length && !joined[joined.length - 1].heading && b.text) joined[joined.length - 1].text += "\n" + b.text;
-    else joined.push({ text: b.text });
-  }
-  const hasSub = joined.some((b) => b.heading && (b.level ?? 1) >= 2);
-  if (!hasSub) return parseText(text.replace(/^#{1,6}\s+/gm, ""), fileName, "MD");
-  return blocksToBook(joined.filter((b) => b.heading || b.text.trim()), fileName, "MD");
+  return parseText(text, fileName, "MD");
 }
 
 /** DOCX = zip；读 word/document.xml，标题样式（Heading / 标题）分条 */
@@ -175,23 +178,32 @@ export async function parseDocx(buf: ArrayBuffer, fileName: string): Promise<Par
   const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
   const blocks: Block[] = [];
   for (const p of Array.from(doc.getElementsByTagNameNS(W, "p"))) {
-    const text = Array.from(p.getElementsByTagNameNS(W, "t")).map((t) => t.textContent || "").join("");
-    const style = p.getElementsByTagNameNS(W, "pStyle")[0]?.getAttributeNS(W, "val") || p.getElementsByTagNameNS(W, "pStyle")[0]?.getAttribute("w:val") || "";
-    const m = /(?:heading|标题|title)\s*(\d)?/i.exec(style);
-    if (m && text.trim()) blocks.push({ heading: text.trim(), level: /title/i.test(style) ? 1 : Number(m[1] || 1), text: "" });
-    else blocks.push({ text });
+    const children = Array.from(p.getElementsByTagNameNS(W, "*"));
+    const text = children.map((node) => {
+      if (node.localName === "t") return node.textContent || "";
+      if (node.localName === "br" || node.localName === "cr") return "\n";
+      return node.localName === "tab" ? "\t" : "";
+    }).join("");
+    const style = p.getElementsByTagNameNS(W, "pStyle")[0]?.getAttributeNS(W, "val") || "";
+    const styled = /^(?:heading|标题|title)\s*(\d)?$/i.exec(style);
+    const outline = p.getElementsByTagNameNS(W, "outlineLvl")[0]?.getAttributeNS(W, "val");
+    const level = styled ? Number(styled[1] || 1) : outline && /^[0-8]$/.test(outline) ? Number(outline) + 1 : 0;
+    const title = text.trim();
+    if (title && level) {
+      blocks.push({ heading: title, level, text: "" });
+      continue;
+    }
+    const runs = Array.from(p.getElementsByTagNameNS(W, "r")).filter((r) => r.textContent?.trim());
+    for (const line of text.split("\n")) {
+      const block = textBlock(line);
+      const bold = !block.heading && line === text && title && shortHeading(title) && runs.length && runs.every((r) => {
+        const mark = r.getElementsByTagNameNS(W, "b")[0];
+        return mark && !/^(?:0|false|off)$/i.test(mark.getAttributeNS(W, "val") || "");
+      });
+      blocks.push(bold ? { heading: title, level: 2, text: "" } : block);
+    }
   }
-  const joined: Block[] = [];
-  for (const b of blocks) {
-    if (b.heading) joined.push(b);
-    else if (!b.text.trim()) joined.push({ text: "" });
-    else if (joined.length && !joined[joined.length - 1].heading && joined[joined.length - 1].text) joined[joined.length - 1].text += "\n" + b.text;
-    else joined.push({ text: b.text });
-  }
-  const h1 = joined.filter((b) => b.heading && b.level === 1).length;
-  if (h1 > 1) joined.forEach((b) => { if (b.heading && b.level === 1) b.level = 2; });
-  const out = blocksToBook(joined.filter((b) => b.heading || b.text.trim()), fileName, "DOCX");
-  return out;
+  return blocksToBook(blocks, fileName, "DOCX");
 }
 
 async function unzipEntry(buf: ArrayBuffer, want: string): Promise<string> {
@@ -231,6 +243,6 @@ export async function parseWorldbookFile(file: File): Promise<ParsedBook> {
   if (e === "json" || /^\s*[[{]/.test(text)) {
     try { return parseJSONBook(text, file.name); } catch (err) { if (e === "json") throw err; }
   }
-  if (e === "md" || e === "markdown" || /^#{1,3}\s/m.test(text)) return parseMarkdown(text, file.name);
+  if (e === "md" || e === "markdown") return parseMarkdown(text, file.name);
   return parseText(text, file.name, e ? e.toUpperCase() : "TXT");
 }

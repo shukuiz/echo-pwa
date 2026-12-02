@@ -1,7 +1,8 @@
 "use client";
 
+import type { Reminder } from "@/lib/model";
 import { useMemo, useState } from "react";
-import { Reminder, useStore } from "@/lib/store";
+import { useStore } from "@/lib/store";
 import { fmtTime, parseReminder } from "@/lib/parseTime";
 import { api } from "@/lib/api";
 import { Sheet } from "./Chrome";

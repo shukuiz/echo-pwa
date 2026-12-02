@@ -178,11 +178,6 @@ export function getVoiceBlob(id: string, part = 0): Blob | undefined {
   return voiceCache.get(`${id}:${part}`) || (part === 0 ? voiceCache.get(id) : undefined);
 }
 
-export function dropVoice(id: string) {
-  for (const k of [...voiceCache.keys()]) if (k === id || k.startsWith(`${id}:`)) voiceCache.delete(k);
-}
-
-/** 量一段音频的时长（秒）；量不到就回 0，语音条不显示数字时长 */
 export function blobDuration(blob: Blob): Promise<number> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);

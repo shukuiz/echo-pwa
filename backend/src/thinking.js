@@ -3,7 +3,9 @@
 // - 强制 CoT：在 system 末尾追加用户保存的那段提示词（原样使用），模型把思考写进 <think></think>
 // - 不管哪种模式，回复正文里的 <think>…</think> 都会被拆到「思考」里，不进正文、不进下一轮上下文
 
-export const THINK_MODES = ["off", "native", "cot"];
+import { DEFAULT_INNER_VOICE_ADDRESS, DEFAULT_INNER_VOICE_PROMPT, innerVoicePrompt } from "./inner-voice.js";
+
+export const THINK_MODES = ["off", "native", "cot", "innerVoice"];
 export const THINK_FORMATS = ["auto", "openai", "anthropic", "gemini", "deepseek"];
 export const THINK_EFFORTS = ["minimal", "low", "medium", "high"];
 export const MAX_COT = 4000;
@@ -23,6 +25,9 @@ export const DEFAULT_THINKING = Object.freeze({
   budget: 4096,
   extra: "",
   cotPrompt: DEFAULT_COT_PROMPT,
+  innerVoicePrompt: DEFAULT_INNER_VOICE_PROMPT,
+  innerVoiceAddress: DEFAULT_INNER_VOICE_ADDRESS,
+  innerVoiceNative: false,
 });
 
 const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -78,6 +83,22 @@ export function normThinking(input, prev = DEFAULT_THINKING) {
     if (t.length > MAX_COT) throw new Error(`强制思考的提示词最多 ${MAX_COT} 个字`);
     next.cotPrompt = t; // 原样保存，不做 trim 以外的任何改写
   }
+  if (input.innerVoicePrompt !== undefined) {
+    const prompt = input.innerVoicePrompt;
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_COT) {
+      throw new Error("心声提示词需要填写，最多 4000 字");
+    }
+    next.innerVoicePrompt = prompt;
+  }
+  if (input.innerVoiceAddress !== undefined) {
+    const address = input.innerVoiceAddress;
+    if (typeof address !== "string" || address.length > 40) throw new Error("心声称呼最多 40 字");
+    next.innerVoiceAddress = address.trim() || DEFAULT_INNER_VOICE_ADDRESS;
+  }
+  if (input.innerVoiceNative !== undefined) {
+    if (typeof input.innerVoiceNative !== "boolean") throw new Error("同时开启原生思考需要是布尔值");
+    next.innerVoiceNative = input.innerVoiceNative;
+  }
   return next;
 }
 
@@ -124,11 +145,13 @@ export function deepMerge(a, b) {
 export function planThinking(thinking, ctx) {
   const t = { ...DEFAULT_THINKING, ...(isPlainObject(thinking) ? thinking : {}) };
   const format = resolveFormat(t, ctx);
-  if (t.mode === "native") {
+  const voice = innerVoicePrompt(t);
+  if (t.mode === "native" || (voice && t.innerVoiceNative)) {
     let extra = {};
     try { extra = parseExtra(t.extra); } catch {}
-    return { mode: t.mode, format, extras: deepMerge(nativeParams(format, t), extra), systemAppend: t.nativeStyle || "" };
+    return { mode: t.mode, format, extras: deepMerge(nativeParams(format, t), extra), systemAppend: [t.nativeStyle, voice].filter(Boolean).join("\n\n") };
   }
+  if (voice) return { mode: t.mode, format, extras: {}, systemAppend: voice };
   if (t.mode === "cot") return { mode: t.mode, format, extras: {}, systemAppend: t.cotPrompt };
   return { mode: "off", format, extras: {}, systemAppend: "" };
 }
@@ -239,5 +262,5 @@ export function stripThink(text) {
 
 /** 上游 400 是不是在说「不认识这个参数」：只要请求里带了思考参数，400 就去掉重试一次 */
 export function shouldRetryWithoutThinking(status, plan) {
-  return status === 400 && plan.mode === "native" && Object.keys(plan.extras).length > 0;
+  return status === 400 && Object.keys(plan.extras).length > 0;
 }

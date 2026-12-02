@@ -1,4 +1,5 @@
 // 文件存储与目录初始化：数据全部落盘为纯文本/JSON，轻量无数据库
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,7 @@ const DEFAULT_TODAY = `# 今日（today.md）
 `;
 
 const DEFAULT_STORE = { memory: [], reminders: [] };
+const formatJSON = (data) => JSON.stringify(data, null, 2);
 
 async function writeIfMissing(file, content) {
   try {
@@ -84,9 +86,9 @@ export async function ensureDataTree(dataDir) {
   await writeIfMissing(paths.aboutYou(dataDir), DEFAULT_ABOUT_YOU);
   await writeIfMissing(paths.aboutUs(dataDir), DEFAULT_ABOUT_US);
   await writeIfMissing(paths.today(dataDir), DEFAULT_TODAY);
-  await writeIfMissing(paths.store(dataDir), JSON.stringify(DEFAULT_STORE, null, 2));
-  await writeIfMissing(paths.filesIndex(dataDir), JSON.stringify([], null, 2));
-  await writeIfMissing(paths.albumIndex(dataDir), JSON.stringify({ items: [] }, null, 2));
+  await writeIfMissing(paths.store(dataDir), formatJSON(DEFAULT_STORE));
+  await writeIfMissing(paths.filesIndex(dataDir), formatJSON([]));
+  await writeIfMissing(paths.albumIndex(dataDir), formatJSON({ items: [] }));
   // 初始种子：echo 人设 + 一条示例偏好，方便改一条记忆立即生效的验收
   const store = await readJSON(paths.store(dataDir), DEFAULT_STORE);
   if (!store.memory || store.memory.length === 0) {
@@ -109,7 +111,20 @@ export async function readJSON(file, fallback) {
 
 export async function writeJSON(file, data) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(data, null, 2), "utf8");
+  await fs.writeFile(file, formatJSON(data), "utf8");
+}
+
+/** 在同一目录写临时文件再改名，避免读到半份 JSON。 */
+export async function writeJSONAtomic(file, data, { mode } = {}) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(temporary, formatJSON(data), { encoding: "utf8", mode });
+    await fs.rename(temporary, file);
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 export async function readText(file, fallback = "") {

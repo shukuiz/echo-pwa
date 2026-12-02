@@ -1,5 +1,5 @@
 // tokens 日志：每一轮花了多少 tokens、花在哪几块（系统提示 / 记忆 / 世界书 / 聊天历史 / 输出）
-// 接口返回了真实用量就用真实的，没返回就按字数估算；各块的占比永远是按字数估的，再按真实总数等比缩放
+// 接口的输入用量可信时按真实总数缩放，缺失或明显偏低时用本地估算。
 import path from "node:path";
 import { readJSON, writeJSON, DATA_DIR } from "./storage.js";
 
@@ -7,11 +7,12 @@ const MAX_ROWS = 4000;
 const file = () => path.join(DATA_DIR, "memory", "usage-log.json");
 
 /** 粗估 tokens：中日韩文字大约一个字一个 token，其它字符大约 4 个一个 */
-export function estTokens(text) {
+export function estTokens(text, { roundUp = true } = {}) {
   const s = String(text || "");
   if (!s) return 0;
   const cjk = (s.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g) || []).length;
-  return Math.ceil(cjk + (s.length - cjk) / 4);
+  const estimate = cjk + (s.length - cjk) / 4;
+  return roundUp ? Math.ceil(estimate) : estimate;
 }
 
 export const PART_KEYS = ["system", "memory", "worldbook", "history", "output"];
@@ -22,14 +23,18 @@ export const PART_KEYS = ["system", "memory", "worldbook", "history", "output"];
 export function buildUsage({ parts, real, model, via, firstMs, ms }) {
   const est = Object.fromEntries(PART_KEYS.map((k) => [k, estTokens(parts?.[k])]));
   const estIn = est.system + est.memory + est.worldbook + est.history;
-  const input = real?.input > 0 ? Math.round(real.input) : estIn;
-  const output = real?.output > 0 ? Math.round(real.output) : est.output;
+  const hasInput = Number.isFinite(real?.input) && real.input > 0;
+  const underreported = hasInput && real.input < estIn * 0.2;
+  const useReportedInput = hasInput && !underreported;
+  const input = useReportedInput ? Math.round(real.input) : estIn;
+  const output = !underreported && Number.isFinite(real?.output) && real.output > 0 ? Math.round(real.output) : est.output;
   const scaleIn = estIn > 0 ? input / estIn : 0;
   const out = {
     in: input,
     out: output,
-    cached: real?.cached > 0 ? Math.round(real.cached) : 0,
-    real: !!(real?.input > 0),
+    cached: useReportedInput && Number.isFinite(real.cached) && real.cached > 0 ? Math.round(real.cached) : 0,
+    real: useReportedInput,
+    ...(underreported ? { estimateReason: "input_underreported" } : {}),
     parts: {
       system: Math.round(est.system * scaleIn),
       memory: Math.round(est.memory * scaleIn),
@@ -68,6 +73,14 @@ export function logUsage(row) {
     await writeJSON(file(), rows.slice(-MAX_ROWS));
   }).catch(() => {});
   return writing;
+}
+
+/** 最后一次有明细的回复（含通话），只读当前窗的记录。 */
+export async function latestWorldbookUsage(windowId) {
+  if (!windowId) return undefined;
+  await writing;
+  const list = await readJSON(file(), []);
+  return (Array.isArray(list) ? list : []).findLast((row) => row?.windowId === windowId && Array.isArray(row.worldbooks))?.worldbooks;
 }
 
 /** 最近 days 天的日志 + 每天合计 */

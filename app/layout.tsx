@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./beauty.css";
 import "./ball.css";
+import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
 import PushPresence from "@/components/PushPresence";
@@ -25,7 +26,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#e2e0df",
+  themeColor: THEME_COLORS.light,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -34,9 +35,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         {/* 首屏前读取主题，避免闪烁 */}
         <script
-          dangerouslySetInnerHTML={{
-            __html: `try{var s=JSON.parse(localStorage.getItem('echo-pwa-state-v3')||'{}');if(s.theme==='dark')document.documentElement.classList.add('dark')}catch(e){}try{var b=JSON.parse(localStorage.getItem('echo-beauty-v1')||'{}'),c=document.documentElement.classList;c.add(b.theme==='real'?'th-real':'th-glass');if(b.font==='song')c.add(b.songOrig?'f-ipa':'f-song')}catch(e){}`,
-          }}
+          dangerouslySetInnerHTML={{ __html: earlyThemeScript }}
         />
       </head>
       <body>

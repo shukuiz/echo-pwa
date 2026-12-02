@@ -1,8 +1,9 @@
 "use client";
 
+import type { Hand } from "@/lib/model";
 import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
 import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
-import { Hand, useStore, CharName } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
 import { DEFAULT_ACCENT, useBeauty } from "@/lib/beauty";
 import ChatConnectionSettings from "./ChatConnectionSettings";
