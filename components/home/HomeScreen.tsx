@@ -4,17 +4,21 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useRouter } from "next/navigation";
 import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
 import { api } from "@/lib/api";
+import { DEFAULT_CHAT_WIDGET, seenChatMessage, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
 import { hex2rgb } from "@/lib/color";
 import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
 import { GIcon, WallScreen } from "@/components/glass/Wall";
+import { beginWidgetReply } from "@/components/chat/reply-focus";
 import { BgImage, WidgetBody, isMedia, useNow } from "./widgets";
 import { AddSheet, WidgetSheet } from "./Sheets";
 import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
 import { MusicCard } from "@/components/music/MusicCard";
 import { Playlist } from "@/components/music/Playlist";
 import { GlassClock } from "./GlassClock";
+import { ChatWidget } from "./ChatWidget";
+import { useChatWidgetData, type ChatWidgetConversation } from "./useChatWidgetData";
 import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
@@ -35,10 +39,11 @@ function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => 
   </nav>;
 }
 
-function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, onDelete, onText, onTap, onMenu, onPlaylist }: {
+function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversation, onDelete, onText, onTap, onMenu, onPlaylist }: {
   it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; motion: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+  conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
-  onTap: (id: string) => void; onMenu: (id: string) => void; onPlaylist: () => void;
+  onTap: (id: string, reply?: boolean, keyboard?: boolean) => void; onMenu: (id: string) => void; onPlaylist: () => void;
 }) {
   const dl = useRef((-Math.random() * 0.3).toFixed(2) + "s").current;
   const del = (
@@ -73,14 +78,17 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, onDelete
   const col = hex2rgb(w.color || "#ffe3ea");
   const style = { "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
   const body = w.type === "music" ? <MusicCard mini={w.size === "s"} editing={editing} motion={motion} onPlaylist={onPlaylist} />
+    : w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
+        onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
     : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />;
-  const small = w.size === "s" && w.type !== "music";
+  const small = w.size === "s" && w.type !== "music" && w.type !== "chat";
   return (
     <div className={`it wid ${small ? "desk-small" : ""}`} data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
       <div className="jig">
         <div
-          className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""}`}
+          className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""} ${w.type === "chat" ? "desk-chat-widget" : ""}`}
           data-glass={refract ? "" : undefined}
+          data-glass-clear={w.type === "chat" ? "" : undefined}
           data-rim={rim ? "" : undefined}
           data-solid={solid ? "" : undefined}
           data-sbg={solid ? w.color || "#ffe3ea" : undefined}
@@ -112,6 +120,8 @@ export default function HomeScreen() {
   const [imports, setImports] = useState<File[] | null>(null);
   const [sentToday, setSentToday] = useState(0);
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
+  const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
+  const chatRef = useRef(chat); chatRef.current = chat;
   const tilesRef = useRef(tiles); tilesRef.current = tiles;
   const { tint, icons } = b.desktop;
   const liquid = b.theme === "glass" && !tint.reduceTransparency;
@@ -137,12 +147,29 @@ export default function HomeScreen() {
     setB((p) => ({ items: p.items.map((i) => (i.id === id && i.kind === "w" ? { ...i, ...patch } : i)) }));
   }, [setB]);
 
-  const tap = useCallback((id: string) => {
+  const tap = useCallback((id: string, reply = false, keyboard = false) => {
     const it = tilesRef.current.find((i) => i.id === id); if (!it) return;
     if (it.kind === "folder") { setFolderId(id); return; }
     const g = gridRef.current;
     if (g?.editing) { if (it.kind === "w") setWid(id); else setMenu(it.app); return; }
     if (it.kind === "app") { router.push(APPS[it.app].href); return; }
+    if (it.type === "chat") {
+      if (reply && !keyboard && !g?.takeReplyTap(id)) return;
+      const binding = it.chat?.windowId ?? null;
+      const target = chatRef.current.conversation(binding);
+      if (target.readOnly && target.windowId) {
+        router.push(`/chat/windows?id=${encodeURIComponent(target.windowId)}`);
+      } else {
+        const params = new URLSearchParams({ widget: "1" });
+        if (binding) params.set("window", binding);
+        if (reply) {
+          beginWidgetReply();
+          params.set("reply", "1");
+        }
+        router.push(`/chat?${params}`, { scroll: !reply });
+      }
+      return;
+    }
     if (it.type === "photo") pickFor(it, "photos");
     else if (it.type === "gif") pickFor(it, "gif");
     else if (it.type === "echo") router.push("/chat");
@@ -154,7 +181,7 @@ export default function HomeScreen() {
   const showMenu = useCallback((id: string) => {
     const tile = tilesRef.current.find((it) => it.id === id);
     if (tile?.kind === "app") setMenu(tile.app);
-    if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music")) setWid(id);
+    if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music" || tile.type === "chat")) setWid(id);
   }, []);
   const commit = useCallback((layout: DesktopTile[]) => {
     const items = expandTiles(layout);
@@ -253,9 +280,14 @@ export default function HomeScreen() {
     if (it.kind === "app") toast(`「${APPS[it.app].n}」挪到添加面板里啦`);
     if (wid === id) setWid(null);
   }
-  function addWidget(type: WidgetType, size: WidgetSize) {
-    const w = newWidget(type, size), g = gridRef.current, cur = g?.PG.cur ?? 0;
-    if ((type === "glassclock" || type === "music") && cur > 0 && cur <= 100) w.page = cur;
+  function addWidget(type: WidgetType, size: WidgetSize, chatStyle?: ChatWidgetStyle) {
+    const currentChat = chatStyle ? chat.conversation(null) : undefined;
+    const w = newWidget(type, size, chatStyle && currentChat ? {
+      ...DEFAULT_CHAT_WIDGET, style: chatStyle, windowId: currentChat.windowId,
+      lastSeen: seenChatMessage(currentChat.messages, currentChat.windowId),
+    } : undefined);
+    const g = gridRef.current, cur = g?.PG.cur ?? 0;
+    if ((type === "glassclock" || type === "music" || type === "chat") && cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
       const firstOnPage = p.items.findIndex((i) => g?.G.pos[i.id]?.p === cur);
       const items = p.items.slice(); items.splice(Math.max(0, firstOnPage), 0, w);
@@ -298,6 +330,7 @@ export default function HomeScreen() {
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
             <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} motion={b.motion === 1} icons={icons} onPlaylist={() => setPlaylistOpen(true)}
+              conversation={it.kind === "w" && it.type === "chat" ? chat.conversation(it.chat?.windowId ?? null) : undefined}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
           ))}
@@ -328,6 +361,8 @@ export default function HomeScreen() {
       <WidgetSheet
         w={sheetW}
         globalA={b.wA}
+        chatWindows={chat.windows}
+        activeChatWindow={chat.activeId}
         onClose={() => setWid(null)}
         onChange={(patch) => sheetW && updateItem(sheetW.id, patch)}
         onPick={(what) => sheetW && pickFor(sheetW, what)}

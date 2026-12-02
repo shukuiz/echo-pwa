@@ -302,12 +302,12 @@ export const api = {
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
   // 聊天历史
-  getHistory: () => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history"),
+  getHistory: (signal?: AbortSignal) => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history", { cache: "no-store", signal }),
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
   /** 进行中 / 刚结束的回复（回到聊天页时接上） */
-  chatActive: () => jsonFetch<{ generations: GenSnapshot[] }>("/api/chat/active", { cache: "no-store" }),
+  chatActive: (signal?: AbortSignal) => jsonFetch<{ generations: GenSnapshot[] }>("/api/chat/active", { cache: "no-store", signal }),
   chatGeneration: (genId: string) => jsonFetch<GenSnapshot>(`/api/chat/generations/${encodeURIComponent(genId)}`, { cache: "no-store" }),
   /** 「停止」：真正让后端取消这次生成 */
   chatStop: (genId: string) => jsonFetch<{ ok: true; stopped: boolean }>("/api/chat/stop", { method: "POST", body: JSON.stringify({ genId }) }),
@@ -318,8 +318,8 @@ export const api = {
     jsonFetch<{ ok: true; deleted: number }>("/api/chat/messages", { method: "DELETE", body: JSON.stringify({ ids }) }),
 
   // 换窗 / 历史窗口
-  getWindows: () => jsonFetch<WindowList>("/api/windows", { cache: "no-store" }),
-  getWindow: (id: string) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: HistoryMessage[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  getWindows: (signal?: AbortSignal) => jsonFetch<WindowList>("/api/windows", { cache: "no-store", signal }),
+  getWindow: (id: string, signal?: AbortSignal) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: HistoryMessage[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store", signal }),
   latestShadow: () => jsonFetch<{ shadow: LatestShadow }>("/api/windows/shadow/latest", { cache: "no-store" }),
   previewResume: (selection: ResumeSelection) => jsonFetch<ResumePreview>("/api/windows/preview", { method: "POST", body: JSON.stringify({ selection }) }),
   resumeCandidates: (q: string, kind = "") => jsonFetch<{ items: ResumeCandidate[]; total: number }>(`/api/windows/candidates?q=${encodeURIComponent(q)}&kind=${kind}`, { cache: "no-store" }),

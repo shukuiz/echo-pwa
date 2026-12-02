@@ -1,4 +1,6 @@
 import type { Msg } from "./model";
+import type { HistoryMessage } from "./api";
+import { parseEchoActions } from "./echo-actions";
 
 export const CHAT_WIDGET_STYLES = [
   { id: "a", name: "通知式", size: "m", dimensions: "4×2" },
@@ -21,7 +23,7 @@ export type ChatWidgetSettings = {
 export const DEFAULT_CHAT_WIDGET: ChatWidgetSettings = { style: "a", windowId: null, showMessages: true };
 
 export function chatWidgetSize(style: ChatWidgetStyle) {
-  return style === "a" || style === "b" ? "m" : "s";
+  return CHAT_WIDGET_STYLES.find(({ id }) => id === style)?.size ?? "m";
 }
 
 const validWindow = (id: unknown): id is string => typeof id === "string" && /^w[0-9a-z-]{1,40}$/.test(id);
@@ -43,6 +45,19 @@ export function cleanChatWidget(raw: unknown): ChatWidgetSettings {
 
 export function chatWidgetMessages<T extends ChatWidgetMessage>(messages: readonly T[]) {
   return messages.filter((message) => message.status !== "streaming" && message.status !== "error");
+}
+
+export function widgetHistory(messages: readonly HistoryMessage[]): ChatWidgetMessage[] {
+  return messages.map((message, index) => {
+    const text = message.text ?? "";
+    return {
+      id: message.id || `legacy:${message.at ?? 0}:${message.role}:${index}`,
+      role: message.role,
+      text: message.role === "echo" ? parseEchoActions(text).text : text,
+      at: message.at ?? 0,
+      status: message.status ?? undefined,
+    };
+  });
 }
 
 export function seenChatMessage(messages: readonly ChatWidgetMessage[], windowId: string | null): SeenMessage | undefined {

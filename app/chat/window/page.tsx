@@ -23,7 +23,7 @@ const SECTION: Record<string, string> = {
 type Fail = { stage: string; message: string };
 
 export default function WindowSwitchPage() {
-  const { ready, set, toast } = useStore();
+  const { ready, startChatWindow, toast } = useStore();
   const router = useRouter();
   const live = useLiveGen();
   const [list, setList] = useState<WindowList | null>(null);
@@ -65,7 +65,7 @@ export default function WindowSwitchPage() {
     setStep(skipShadow ? "switch" : "shadow");
     try {
       const r = await api.switchWindow({ selection: sel, skipShadow, skipContinuity: opts.skipContinuity });
-      set("messages", []);
+      startChatWindow(r.window.id);
       toast(r.shadow.status === "saved" ? `窗影写好了，${r.window.title}开始啦 ✿` : `${r.window.title}开始啦 ✿`);
       router.replace("/chat");
     } catch (e) {
