@@ -412,7 +412,7 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   const worker = loadWorker({
     caches: {
       async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
-      async keys() { return ["echo-v1", current]; },
+      async keys() { return ["echo-v1", "echo-v41", current]; },
       async delete(key) { keysRemoved.push(key); },
     },
     self: { async skipWaiting() { skipped++; }, clients: { async claim() { claimed++; } } },
@@ -422,13 +422,45 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
   assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
-  assert.deepEqual(keysRemoved, ["echo-v1"]);
+  assert.deepEqual(keysRemoved, ["echo-v1", "echo-v41"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
   await worker.dispatch("fetch", {
     request: { url: "https://echo.example/api/chat/history", method: "GET", mode: "navigate" },
     respondWith() { assert.fail("私有 API 不应进入缓存"); },
   });
+});
+
+test("Worker 遇到部署期间的字体 404 时，下次仍能取回字体", async () => {
+  const cached = new Map();
+  let status = 404;
+  let requests = 0;
+  const worker = loadWorker({
+    async fetch() { requests++; return new Response(null, { status }); },
+    caches: {
+      async match(req) { return cached.get(req.url); },
+      async open() { return { async put(req, response) { cached.set(req.url, response); } }; },
+    },
+  });
+  const request = { url: "https://echo.example/fonts/oswald-digits.woff2", method: "GET", mode: "cors" };
+  async function loadFont() {
+    let response;
+    const writes = [];
+    await worker.dispatch("fetch", {
+      request,
+      respondWith(promise) { response = promise; },
+      waitUntil(promise) { writes.push(promise); },
+    });
+    const result = await response;
+    await Promise.all(writes);
+    return result.status;
+  }
+
+  assert.equal(await loadFont(), 404);
+  status = 200;
+  assert.equal(await loadFont(), 200);
+  assert.equal(await loadFont(), 200);
+  assert.equal(requests, 2);
 });
 
 test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () => {
