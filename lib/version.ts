@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.17.1";
+export const APP_VERSION = "0.18.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "桌面玻璃可以细调了",
+    version: APP_VERSION, date: "2026-12-02", title: "玻璃时钟和音乐卡片",
+    items: [
+      { t: "玻璃大时钟", d: "长按桌面进入编辑，点「添加 → 玻璃时钟」。长按时钟可实时调大小、拉长、字宽、日期和玻璃效果。液态玻璃画质下，数字会折射壁纸。" },
+      { t: "音乐卡片", d: "在「添加」里选标准或迷你音乐卡片，打开歌单一次导入多首歌。支持切歌、收藏和锁屏控制，切到聊天也可以继续听。歌曲和歌单保存在这台设备上。" },
+      { t: "本机可用", d: "时钟和音乐都可以直接在本机使用。连接 Echo 后端后，桌面布局和时钟设置会随美化设置同步。" },
+    ],
+  },
+  {
+    version: "0.17.1", date: "2026-12-02", title: "桌面玻璃可以细调了",
     items: [
       { t: "Dock 跟随主色", d: "换桌面主色时，底部 Dock 和编辑时的页码圆点胶囊会一起换成同色系的灰色。" },
       { t: "玻璃染色和背景模糊", d: "在「美化 → 桌面」拖动滑杆，调节玻璃染色和壁纸模糊。设置可在本机使用，连接 Echo 后端后会随美化设置同步。" },

@@ -1,5 +1,9 @@
 // 液态玻璃引擎：一张全屏 WebGL 画布画壁纸和所有玻璃块（折射、边缘光、波动、染色、逐块裁剪/透明度/字色）
 // 只在浏览器里 import（GlassRoot 用 dynamic ssr:false 挂载）。
+import { TextGlassPass } from "./text-pass";
+import type { TextMask } from "./text-mask";
+import { WALL_UV } from "./wall-shader";
+import type { GlassClockSettings } from "@/lib/glassclock";
 import type { Beauty } from "@/lib/beauty";
 import {
   RGB, Sampler, WP_TSH_D, WP_TSH_L, contrast, hex2rgb, inkOfBands, inkSet, inkSetCustom, isDarkInk, mix,
@@ -37,6 +41,7 @@ export type HomeProvider = {
   restRect: (el: HTMLElement) => Rect | null; // 元素"在它那一页摆正时"的位置：字色只和这个有关
   sync?: () => void;                   // 引擎要重读位置时先让网格重量一次自己的原点（缓存的 px/py 可能过期）
 };
+type TextLook = Pick<GlassClockSettings, "refract" | "tint" | "shine" | "dispersion">;
 type Reg = { chrome: boolean; rect: DOMRect | null; clip: [number, number] | null };
 /** 画布的坐标基准：画布在屏幕上的位置和大小（CSS px）。所有玻璃坐标都先减掉 left/top 再送进着色器 */
 export type Basis = { left: number; top: number; w: number; h: number };
@@ -50,12 +55,7 @@ uniform sampler2D uTex; uniform vec2 uRes; uniform vec2 uImg; uniform vec2 uScal
 uniform vec4 uRect[${MAX}]; uniform vec4 uOpt[${MAX}]; uniform vec4 uClip[${MAX}]; uniform vec2 uPageClip; uniform int uN;
 uniform float uRefract, uTint, uBlur, uEdge, uShine, uWobble;
 uniform vec3 uTintCol, uMeCol;
-vec2 coverUV(vec2 px){
-  vec2 s = uRes / uScale; float sa = s.x/s.y, ia = uImg.x/uImg.y;
-  vec2 uv = px / s;
-  if (sa > ia) { float k = ia/sa; uv.y = uv.y*k + (1.-k)*.5; } else { float k = sa/ia; uv.x = uv.x*k + (1.-k)*.5; }
-  return clamp(uv, .001, .999);
-}
+${WALL_UV}
 float roundBox(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q,0.)) + min(max(q.x,q.y),0.) - r; }
 vec3 tap(vec2 px, float bl){
   if (bl < .5) return texture2D(uTex, coverUV(px)).rgb;
@@ -130,6 +130,8 @@ class GlassEngine {
   basis: Basis = { left: 0, top: 0, w: 0, h: 0 };
   scale: [number, number] = [1, 1]; // 缓冲区像素 / CSS 像素，横竖各算各的（不再假设 100vh == innerHeight）
   lastN = 0;
+  private textPass?: TextGlassPass;
+  private textMasks = new Map<HTMLElement, { mask?: TextMask; look: TextLook }>();
   private textureSize = { width: 1, height: 1 };
   debug = false;                    // ?glassdebug 或开发模式：每帧记录"画的位置 vs DOM 位置"给自动化测试
   debugSnap: { frame: number; basis: Basis & { bufW: number; bufH: number; canvas: Rect }; rows: DebugRow[] } | null = null;
@@ -216,6 +218,8 @@ class GlassEngine {
         const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
         for (const n of ["uTex", "uRes", "uImg", "uScale", "uTime", "uRect", "uOpt", "uClip", "uPageClip", "uN", "uRefract", "uTint", "uBlur", "uEdge", "uShine", "uWobble", "uTintCol", "uMeCol"]) this.U[n] = gl.getUniformLocation(prog, n);
         this.tex = gl.createTexture();
+        this.textPass = new TextGlassPass(gl, VS, loc);
+        this.textMasks.forEach(({ mask, look }, el) => this.textPass?.update(el, mask, look));
         this.gl = gl; this.prog = prog; this.noGL = false;
       } catch (e) {
         console.warn("WebGL 着色器失败，改用 CSS 玻璃", e);
@@ -286,6 +290,8 @@ class GlassEngine {
     this.gl = null;
     this.tex = null;
     this.prog = null;
+    this.textPass = undefined;
+    this.textMasks.forEach((_, el) => el.removeAttribute("data-clock-gl"));
     this.noGL = true;
     this.applyClasses();
     this.resize();
@@ -379,6 +385,7 @@ class GlassEngine {
   private uploadTexture(img: HTMLImageElement) {
     const gl = this.gl;
     if (!gl || !this.tex) return;
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -413,6 +420,16 @@ class GlassEngine {
     el.removeAttribute("data-cssg");
     this.needDraw = true;
     this.kick();
+  }
+  setTextMask(el: HTMLElement, mask: TextMask | undefined, look: TextLook) {
+    this.textMasks.set(el, { mask, look });
+    this.textPass?.update(el, mask, look);
+    this.invalidate();
+  }
+  removeTextMask(el: HTMLElement) {
+    this.textMasks.delete(el);
+    this.textPass?.remove(el);
+    this.invalidate();
   }
   setHome(p: HomeProvider | null) { this.home = p; this.invalidate(); }
   addTicker(f: () => boolean | void) { this.tickers.add(f); this.kick(); return () => { this.tickers.delete(f); }; }
@@ -479,7 +496,7 @@ class GlassEngine {
     this.readRegs();
     // 下面所有 x/y 都是屏幕坐标（getBoundingClientRect 那套），写进着色器前统一减掉画布原点
     const B = this.basis, ox = B.left, oy = B.top, vw = B.w, vh = B.h, list: Entry[] = [], chrome: Entry[] = [];
-    let grid: Entry[] = [];
+    const grid: Entry[] = [];
     this.regs.forEach((r, el) => {
       const q = r.rect; if (!q || !q.width) return;
       const top = Math.max(q.top, r.clip ? r.clip[0] : -1e9), bot = Math.min(q.bottom, r.clip ? r.clip[1] : 1e9);
@@ -488,8 +505,14 @@ class GlassEngine {
       const e: Entry = { el, x: q.left, y: q.top, w: q.width, h: q.height, clip: r.clip, vis: (bot - top) * (Math.min(q.right, ox + vw) - Math.max(q.left, ox)) };
       (r.chrome ? chrome : grid).push(e);
     });
-    if (this.home) grid = grid.concat(this.home.entries());
-    const dragged = this.home?.dragged?.() || null;
+    const text: Entry[] = [];
+    for (const entry of this.home?.entries() ?? []) {
+      if (entry.el.hasAttribute("data-glass-text")) text.push(entry);
+      else grid.push(entry);
+    }
+    const dragEntry = this.home?.dragged?.() || null;
+    const dragged = dragEntry?.el.hasAttribute("data-glass-text") ? null : dragEntry;
+    if (dragEntry && !dragged) text.push(dragEntry);
     chrome.sort((a, z) => z.w * z.h - a.w * a.h); // 外框（Dock）先画，里面的图标后画：着色器里后面的块盖住前面的
     const chromeN = Math.min(chrome.length, MAX - GRID_CAP); // 标题栏/Dock 最多 4 块
     const room = Math.max(0, Math.min(GRID_CAP, MAX - chromeN - (dragged ? 1 : 0)));
@@ -512,6 +535,7 @@ class GlassEngine {
       n++;
     }
     const tint = hex2rgb(b.tint).map((v) => v / 255), me = hex2rgb(b.me).map((v) => v / 255);
+    gl.useProgram(this.prog);
     gl.viewport(0, 0, cv.width, cv.height);
     const U = this.U;
     const pageClip = list.find((entry) => entry.clipX)?.clipX;
@@ -523,6 +547,7 @@ class GlassEngine {
     gl.uniform1f(U.uEdge, b.P.edge); gl.uniform1f(U.uShine, b.P.shine); gl.uniform1f(U.uWobble, b.P.wobble);
     gl.uniform3fv(U.uTintCol, tint); gl.uniform3fv(U.uMeCol, me);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!b.desktop.tint.reduceTransparency) this.textPass?.draw(text, ox, oy, this.scale, cv, this.textureSize, hex2rgb(b.desktop.tint.color));
     this.frames++; this.lastN = n;
     if (this.debug) this.snapshot(list.slice(0, n));
   }

@@ -1,5 +1,6 @@
 // 桌面网格：稠密排布、翻页（手指 1:1，rAF 写 transform，松手按速度/距离吸附）、长按编辑、拖动重排、贴边翻页
 // 和 v3 原型同一套算法；DOM 由 React 渲染，位置由这里直接写 style.transform（不经过 React，拖动时零重渲染）
+import { DEFAULT_GLASS_CLOCK, glassClockRows } from "@/lib/glassclock";
 import type { DesktopTile } from "@/lib/desktop";
 import { engine, Entry, Rect } from "@/components/glass/engine";
 
@@ -92,13 +93,19 @@ export class HomeGrid {
   // ---------- 排布 ----------
   dims(it: DesktopTile): [number, number] {
     if (it.kind !== "w") return [1, 1];
+    if (it.type === "music") return [4, it.size === "s" ? 1 : 2];
+    if (it.type === "glassclock") {
+      const { W, pad, rp, cg, rpp } = this.G;
+      return [4, glassClockRows(W - pad * 2, rp, cg, rpp, it.glassClock ?? DEFAULT_GLASS_CLOCK)];
+    }
     return it.size === "s" ? [2, 2] : it.size === "m" ? [4, 2] : [4, Math.min(4, this.G.rpp)];
   }
   pack(items: DesktopTile[]) {
     const G = this.G, occ: (string | null)[][] = [], pos: Record<string, Pos> = {}, per = G.rpp * 4;
     for (const it of items) {
       const [w, h] = this.dims(it);
-      for (let k = 0; k < 4000; k++) {
+      const start = it.kind === "w" ? (it.page ?? 0) * per : 0;
+      for (let k = start; k < start + 4000; k++) {
         const p = Math.floor(k / per), rem = k % per, r = Math.floor(rem / 4), c = rem % 4;
         if (c + w > 4 || r + h > G.rpp || (w === 2 && c % 2)) continue;
         const pg = occ[p] || (occ[p] = new Array(per).fill(null));
@@ -158,7 +165,7 @@ export class HomeGrid {
   cacheCells() {
     const G = this.G; G.cells = [];
     for (const el of Array.from(this.pages.querySelectorAll<HTMLElement>(".it"))) {
-      const g = el.querySelector<HTMLElement>("[data-glass]");
+      const g = el.querySelector<HTMLElement>("[data-glass], [data-glass-text]");
       if (g && G.pos[el.dataset.id!]) G.cells.push({ el, g });
     }
   }
@@ -266,7 +273,7 @@ export class HomeGrid {
   private onDown = (e: PointerEvent) => {
     if (e.button > 0 || !e.isPrimary) return;
     const t = e.target as Element;
-    if (t.closest(".del")) return;
+    if (t.closest(".del") || (!this.editing && t.closest("[data-home-control]"))) return;
     const el = t.closest<HTMLElement>(".it");
     this.press = { el, id: el?.dataset.id ?? null, empty: !el, x0: e.clientX, y0: e.clientY, moved: false, long: false };
     if (this.PG.anim) { this.press.moved = true; this.swStart(e); return; } // 吸附中按住 = 接住页面
@@ -372,8 +379,13 @@ export class HomeGrid {
       this.items.forEach((it, i) => { const q = G.pos[it.id]; if (it.id !== d.id && q && q.p * G.rpp * 4 + q.r * 4 + q.c < L) best = Math.max(best, i); });
       to = best + (best >= from ? 0 : 1);
     } else return;
-    if (to === from || to < 0) return;
-    const items = this.items.slice(); const [m] = items.splice(from, 1); items.splice(to, 0, m);
+    const moving = this.items[from];
+    const movableAcrossPages = moving?.kind === "w" && (moving.type === "glassclock" || moving.type === "music");
+    const oldPage = G.pos[d.id]?.p;
+    if (to < 0 || (to === from && (!movableAcrossPages || oldPage === p))) return;
+    const items = this.items.slice();
+    const [m] = items.splice(from, 1);
+    items.splice(to, 0, movableAcrossPages && oldPage !== p && p <= 100 ? { ...moving, page: p } : m);
     this.items = items;
     d.last = now; this.layout();
   }

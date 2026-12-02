@@ -14,6 +14,7 @@ import { defaultTint } from "@/lib/desktop";
 import { desktopColors } from "@/lib/desktop-color";
 import GlassMount from "@/components/glass/GlassMount";
 import UpdateNotes from "@/components/UpdateNotes";
+import { MusicProvider } from "@/components/music/MusicProvider";
 import FloatingBall from "@/components/ball/FloatingBall";
 
 export const metadata: Metadata = {
@@ -43,7 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <BeautyProvider>
           <GlassMount />
-          <AuthGate><StoreProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></StoreProvider></AuthGate>
+          <AuthGate><StoreProvider><MusicProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
         <PushPresence />
