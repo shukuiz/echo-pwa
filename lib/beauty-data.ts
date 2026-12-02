@@ -222,4 +222,3 @@ export function migrateBeauty(raw: unknown): Beauty {
   }
   return b;
 }
-
