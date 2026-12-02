@@ -7,7 +7,17 @@ import { engine, Entry, Rect } from "@/components/glass/engine";
 type Cell = { el: HTMLElement; g: HTMLElement };
 type Pos = { p: number; r: number; c: number; w: number; h: number; k: number };
 type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; reply: boolean; t?: ReturnType<typeof setTimeout> };
-type Drag = { original: DesktopTile[]; hover?: { id: string; since: number }; el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
+type Drag = {
+  original: DesktopTile[];
+  intent?: { key: string; id: string; center: boolean; since: number };
+  displaced?: string;
+  recheckAt: number;
+  el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number;
+  x: number; y: number; t: string; last: number; lastKey: string;
+  edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null;
+};
+
+const GROUP_MS = 400, GROUP_REORDER_MS = 700, REORDER_MS = 200;
 
 export type GridCallbacks = {
   tap: (id: string) => void;
@@ -87,6 +97,7 @@ export class HomeGrid {
     this.PG.anim = null;
     if (this.press?.t) clearTimeout(this.press.t);
     if (this.drag?.edgeT) clearTimeout(this.drag.edgeT);
+    this.clearIntent();
   }
 
   private el(id: string) { return this.pages.querySelector<HTMLElement>(`.it[data-id="${CSS.escape(id)}"]`); }
@@ -303,7 +314,10 @@ export class HomeGrid {
     else this.press = null;                                                     // 竖向：主页不滚动，放掉
   };
   private onUp = (e: PointerEvent) => {
-    if (this.drag) { this.endDrag(); this.press = null; return; }
+    if (this.drag) {
+      this.drag.cx = e.clientX; this.drag.cy = e.clientY;
+      this.endDrag(); this.press = null; return;
+    }
     if (this.PG.sw) { this.swEnd(e); this.press = null; return; }
     const p = this.press; if (!p) return;
     clearTimeout(p.t); this.press = null;
@@ -323,7 +337,7 @@ export class HomeGrid {
 
   startDrag(e: PointerEvent) {
     const p = this.press!, el = p.el!, r = el.getBoundingClientRect(); // .it 本身不旋转（抖动在 .jig 上）
-    this.drag = { el, id: p.id!, original: this.items, offX: e.clientX - r.left, offY: e.clientY - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: 0, lastKey: "", edgeT: 0, edgeDir: 0, onSettle: null };
+    this.drag = { el, id: p.id!, original: this.items, offX: p.x0 - r.left, offY: p.y0 - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: -Infinity, lastKey: "", recheckAt: 0, edgeT: 0, edgeDir: 0, onSettle: null };
     el.classList.add("dragging");
     this.pager.closest(".desk-home")?.classList.toggle("desk-grouping", this.items.some((tile) => tile.id === p.id && tile.kind === "app"));
     this.moveDrag(e); this.dragTick();
@@ -333,6 +347,7 @@ export class HomeGrid {
     const d = this.drag!, G = this.G;
     d.x = d.cx - G.px - this.PG.xNow - d.offX; d.y = d.cy - G.py - d.offY;
     const t = `translate(${d.x}px,${d.y}px)`; if (t !== d.t) { d.el.style.transform = t; d.t = t; }
+    if (d.recheckAt && performance.now() >= d.recheckAt) this.hitTest();
   }
   moveDrag(e: PointerEvent) {
     const d = this.drag!, G = this.G;
@@ -351,65 +366,94 @@ export class HomeGrid {
       if (n === this.G.pages && d.edgeDir > 0) { this.G.pages++; this.pages.style.width = this.G.pages * this.G.W + "px"; this.drawDots(); }
       else return;
     }
+    this.clearIntent();
+    d.recheckAt = 0;
     d.lastKey = "";
     d.onSettle = () => {
-      const dd = this.drag; if (!dd) return; dd.onSettle = null; dd.lastKey = ""; dd.last = 0; this.hitTest();
+      const dd = this.drag; if (!dd) return; dd.onSettle = null; dd.lastKey = ""; dd.last = -Infinity; this.hitTest();
       if (dd.edgeDir) dd.edgeT = setTimeout(() => this.edgeFlip(), 600);
     };
     this.goPage(n); if (!this.PG.anim) d.onSettle?.();
   }
-  hitTest(allowGroup = true) {
+  hitTest(dropping = false): string | null {
     const d = this.drag!, G = this.G, PG = this.PG;
-    const lx = d.cx - G.px + PG.cur * G.W, ly = d.cy - G.py;   // 按目标页算格子，不等动画
-    const p = Math.max(0, Math.min(G.pages - 1, Math.floor(lx / G.W)));
-    const c = Math.max(0, Math.min(3, Math.floor((lx - p * G.W - G.pad) / (G.cw + G.cg))));
-    const r = Math.max(0, Math.min(G.rpp - 1, Math.floor((ly - G.top) / G.rp)));
-    const key = `${p}-${r}-${c}`, now = performance.now();
-    const tgt = G.occ[p]?.[r * 4 + c];
-    const from = this.items.findIndex((i) => i.id === d.id);
-    const candidate = this.items.find((it) => it.id === tgt && it.id !== d.id && it.kind !== "w");
-    const face = candidate && this.el(candidate.id)?.querySelector(".desk-icon");
-    const rect = face?.getBoundingClientRect();
-    const hovered = allowGroup && this.items[from]?.kind === "app" && candidate && rect
-      && d.cx > rect.left + 5 && d.cx < rect.right - 5 && d.cy > rect.top + 5 && d.cy < rect.bottom - 5;
-    if (hovered) {
-      if (d.hover?.id !== candidate.id) {
-        this.clearHover();
-        d.hover = { id: candidate.id, since: now };
-        this.el(candidate.id)?.classList.add("folder-target");
-      }
-      return;
-    }
-    this.clearHover();
-    if (key === d.lastKey || now - d.last < 200) return;
-    d.lastKey = key;
-    let to: number;
-    if (tgt && tgt !== d.id) to = this.items.findIndex((i) => i.id === tgt);
-    else if (!tgt) { // 空格：放到这格之前最后一个之后
-      const L = p * G.rpp * 4 + r * 4 + c; let best = -1;
-      this.items.forEach((it, i) => { const q = G.pos[it.id]; if (it.id !== d.id && q && q.p * G.rpp * 4 + q.r * 4 + q.c < L) best = Math.max(best, i); });
-      to = best + (best >= from ? 0 : 1);
-    } else return;
+    d.recheckAt = 0;
+    if (d.onSettle && !dropping) return null;
+    const from = this.items.findIndex((it) => it.id === d.id);
     const moving = this.items[from];
-    const movableAcrossPages = moving?.kind === "w" && (moving.type === "glassclock" || moving.type === "music" || moving.type === "chat");
-    const oldPage = G.pos[d.id]?.p;
-    if (to < 0 || (to === from && (!movableAcrossPages || oldPage === p))) return;
+    if (!moving) return null;
+    const [w, h] = this.dims(moving);
+    const p = PG.cur, pitch = G.cw + G.cg;
+    const x = d.cx - G.px - G.pad, y = d.cy - G.py - G.top;
+    // 组件按左上角吸附，双列组件只落在第 0 或第 2 列。图标沿用手指所在格。
+    const col = moving.kind === "w" ? Math.round((x - d.offX) / (pitch * w)) * w : Math.floor(x / pitch);
+    const row = moving.kind === "w" ? Math.round((y - d.offY) / G.rp) : Math.floor(y / G.rp);
+    const c = Math.max(0, Math.min(4 - w, col)), r = Math.max(0, Math.min(G.rpp - h, row));
+    const key = `${p}-${r}-${c}`, now = performance.now();
+    const page = G.occ[p], tgt = page?.[r * 4 + c];
+    const candidate = moving.kind === "app" && tgt !== d.id ? this.items.find((it) => it.id === tgt) : undefined;
+    const cooldown = d.last + REORDER_MS;
+    if (candidate && candidate.kind !== "w") {
+      if (candidate.id === d.displaced && now < cooldown) {
+        this.clearIntent();
+        if (!dropping) d.recheckAt = cooldown;
+        return null;
+      }
+      const center = Math.abs(x - c * pitch - G.cw / 2) <= pitch * .3
+        && Math.abs(y - r * G.rp - G.rp / 2) <= G.rp * .3;
+      let intent = d.intent;
+      if (!intent || intent.key !== key || intent.id !== candidate.id || intent.center !== center) {
+        this.clearIntent();
+        intent = d.intent = { key, id: candidate.id, center, since: now };
+        if (center) this.el(candidate.id)?.classList.add("folder-target");
+      }
+      const reorderAt = intent.since + (center ? GROUP_REORDER_MS : REORDER_MS);
+      if (now < reorderAt && (center || !dropping)) {
+        if (dropping) return now - intent.since >= GROUP_MS ? candidate.id : null;
+        if (center || key !== d.lastKey) d.recheckAt = Math.max(reorderAt, cooldown);
+        return null;
+      }
+    }
+    this.clearIntent();
+    if (key === d.lastKey || (!dropping && now < cooldown)) return null;
+    d.lastKey = key;
+    let to = -1;
+    if (moving.kind === "w") {
+      // 插到整个落位范围内最靠前的占位项处，避免稠密排布把组件挤到下一排。
+      const occupied = new Set<string>();
+      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+        const id = page?.[(r + dy) * 4 + c + dx];
+        if (id && id !== d.id) occupied.add(id);
+      }
+      to = this.items.findIndex((it) => occupied.has(it.id));
+    } else if (tgt && tgt !== d.id) {
+      to = this.items.findIndex((it) => it.id === tgt);
+    }
+    if (to < 0 && !tgt) { // 空格：放到这格之前最后一个之后
+      const L = p * G.rpp * 4 + r * 4 + c; let best = -1;
+      this.items.forEach((it, i) => { const q = G.pos[it.id]; if (it.id !== d.id && q && q.k < L) best = i; });
+      to = best + (best >= from ? 0 : 1);
+    }
+    const pinPage = moving.kind === "w" && (moving.type === "glassclock" || moving.type === "music" || moving.type === "chat")
+      && (moving.page ?? 0) !== p && p <= 100;
+    if (to < 0 || (to === from && !pinPage)) return null;
     const items = this.items.slice();
     const [m] = items.splice(from, 1);
-    items.splice(to, 0, movableAcrossPages && oldPage !== p && p <= 100 ? { ...moving, page: p } : m);
+    items.splice(to, 0, pinPage ? { ...moving, page: p } : m);
     this.items = items;
-    d.last = now; this.layout();
+    d.last = now; d.displaced = candidate?.id; this.layout();
+    return null;
   }
-  private clearHover() {
-    if (!this.drag?.hover) return;
-    this.el(this.drag.hover.id)?.classList.remove("folder-target");
-    this.drag.hover = undefined;
+  private clearIntent() {
+    const intent = this.drag?.intent;
+    if (!this.drag || !intent) return;
+    if (intent.center) this.el(intent.id)?.classList.remove("folder-target");
+    this.drag.intent = undefined;
   }
   endDrag(dropped = true) {
     const d = this.drag!;
-    const target = dropped && d.hover && performance.now() - d.hover.since >= 550 ? d.hover.id : null;
-    if (dropped && d.hover && !target) { d.lastKey = ""; d.last = 0; this.hitTest(false); }
-    this.clearHover();
+    const target = dropped ? this.hitTest(true) : null;
+    this.clearIntent();
     this.drag = null; clearTimeout(d.edgeT as ReturnType<typeof setTimeout>);
     this.pager.closest(".desk-home")?.classList.remove("desk-grouping");
     d.el.classList.remove("dragging");

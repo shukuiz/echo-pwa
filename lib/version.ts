@@ -7,9 +7,11 @@ export type ChangeNote = { version: string; date: string; title: string; items: 
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "玻璃时钟更新后可重新加载字体",
+    version: APP_VERSION, date: "2026-12-02", title: "桌面拖动和玻璃时钟修复",
     items: [
       { t: "桌面玻璃时钟", d: "更新时如果玻璃时钟字体暂时没下载到，Echo 会在下次打开时重新请求，恢复窄长数字和磨砂效果。这项修复在本机生效，无需连接 Echo 后端。" },
+      { t: "大组件可拖到首排", d: "长按桌面进入编辑，把玻璃时钟等大组件拖到首排松手，图标会排到剩余位置，日期也会留在时钟组件内。" },
+      { t: "拖动合成文件夹", d: "编辑桌面时，把应用拖到另一个图标或文件夹中央，等目标放大后稍停再松手，即可建文件夹或加入已有文件夹。拖到边缘仍可换位置。这两项修复无需连接 Echo 后端。" },
     ],
   },
   {

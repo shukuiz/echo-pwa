@@ -125,7 +125,7 @@ export function GlassClock({ settings, enabled = false, sample = false }: { sett
   } as React.CSSProperties;
   const geometry = face?.geometry;
   return <div className="glass-clock" style={style}>
-    {date && <div className="glass-clock-date" style={{ top: geometry?.dateTop }}>
+    {date && <div className="glass-clock-date" style={{ top: `clamp(0px, ${geometry?.dateTop ?? 0}px, 100% - var(--clock-date))` }}>
       {sample ? "周四 3日" : glassClockDate(now)}{settings.decoration && <span>{settings.decoration}</span>}
     </div>}
     <div className="glass-clock-digits" ref={ref} role="img" aria-label={time} data-glass-text={enabled ? "" : undefined}>
