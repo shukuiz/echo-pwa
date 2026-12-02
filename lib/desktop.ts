@@ -1,4 +1,6 @@
-export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif";
+import type { GlassClockSettings } from "./glassclock";
+
+export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock";
 export type WidgetSize = "s" | "m" | "l";
 export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive" | "workbench" | "album";
 
@@ -17,6 +19,8 @@ export type WidgetItem = {
   title?: string;
   date?: string;
   op?: number | null;
+  glassClock?: GlassClockSettings;
+  page?: number;
 };
 export type AppItem = { id: string; kind: "app"; app: AppId };
 export type HomeItem = WidgetItem | AppItem;

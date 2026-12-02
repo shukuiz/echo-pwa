@@ -11,6 +11,8 @@ import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, type 
 import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { BgImage, WidgetBody, isMedia, useNow } from "./widgets";
 import { AddSheet, WidgetSheet } from "./Sheets";
+import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
+import { GlassClock } from "./GlassClock";
 import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
@@ -31,8 +33,8 @@ function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => 
   </nav>;
 }
 
-function Item({ it, editing, wA, liquid, icons, badge, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+function Item({ it, editing, wA, liquid, clockGL, icons, badge, onDelete, onText, onTap, onMenu }: {
+  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
   onTap: (id: string) => void; onMenu: (id: string) => void;
 }) {
@@ -56,6 +58,11 @@ function Item({ it, editing, wA, liquid, icons, badge, onDelete, onText, onTap, 
         {badge && badge.count > 0 && <span className="desk-badge" aria-label={badge.label}>{badge.count > 99 ? "99+" : badge.count}</span>}
         {del}
       </div>
+    </div>;
+  }
+  if (it.type === "glassclock") {
+    return <div className="it wid desk-clock" data-id={it.id}>
+      <div className="jig"><GlassClock settings={it.glassClock ?? DEFAULT_GLASS_CLOCK} enabled={clockGL} />{del}</div>
     </div>;
   }
   const w = it, solid = w.bg === "solid", im = w.bg === "image" && !!w.img && !isMedia(w), rim = isMedia(w) || im;
@@ -102,6 +109,7 @@ export default function HomeScreen() {
   const tilesRef = useRef(tiles); tilesRef.current = tiles;
   const { tint, icons } = b.desktop;
   const liquid = b.theme === "glass" && !tint.reduceTransparency;
+  const clockGL = liquid && b.quality !== "css";
   const currentFolder = tiles.find((it) => it.kind === "folder" && it.id === folderId);
   const now = useNow(60_000);
   const appOrder = orderedApps(b.items.filter((it) => it.kind === "app"));
@@ -140,6 +148,7 @@ export default function HomeScreen() {
   const showMenu = useCallback((id: string) => {
     const tile = tilesRef.current.find((it) => it.id === id);
     if (tile?.kind === "app") setMenu(tile.app);
+    if (tile?.kind === "w" && tile.type === "glassclock") setWid(id);
   }, []);
   const commit = useCallback((layout: DesktopTile[]) => {
     const items = expandTiles(layout);
@@ -173,7 +182,7 @@ export default function HomeScreen() {
     g.items = tiles;
     g.layout(first.current || !ready);
     first.current = false;
-  }, [tiles, ready, liquid]);
+  }, [tiles, ready, liquid, clockGL]);
   useLayoutEffect(() => { const grid = gridRef.current; grid?.setEditing(editing); grid?.layout(true); }, [editing]);
   // 字体/主题换了，字宽和圆角会变：等这一帧的样式生效、字体到位后再排（不靠定时器猜时间）
   useEffect(() => {
@@ -240,6 +249,7 @@ export default function HomeScreen() {
   }
   function addWidget(type: WidgetType, size: WidgetSize) {
     const w = newWidget(type, size), g = gridRef.current, cur = g?.PG.cur ?? 0;
+    if (type === "glassclock" && cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
       const firstOnPage = p.items.findIndex((i) => g?.G.pos[i.id]?.p === cur);
       const items = p.items.slice(); items.splice(Math.max(0, firstOnPage), 0, w);
@@ -281,7 +291,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} icons={icons}
+            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
           ))}

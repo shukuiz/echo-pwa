@@ -12,6 +12,7 @@ export function desktopColors(tint: DesktopTint) {
   // 70% 对应参考稿的饱和度，调整染色时只改变灰底的饱和度。
   const dockTint = `${hue} ${saturation * 0.21 * strength}%`;
   return {
+    "--ds-main": tint.color,
     "--ds-t": color.join(","),
     "--ds-td": dark.join(","),
     "--ds-wall-mid": shadow([30, 22, 26]),

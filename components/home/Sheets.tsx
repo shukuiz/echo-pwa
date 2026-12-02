@@ -5,6 +5,8 @@ import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
 import { GIcon } from "@/components/glass/Wall";
 import { isMedia } from "./widgets";
+import { DEFAULT_GLASS_CLOCK, type GlassClockSettings } from "@/lib/glassclock";
+import { GlassClock } from "./GlassClock";
 
 /** 底部面板：挂载后下一帧再加 .on，才有上滑动画 */
 export function GSheet({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
@@ -43,13 +45,14 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
       <div className="addl">
         {(Object.keys(WT) as WidgetType[]).map((k) => {
           const t = WT[k];
+          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
-              <div className="ai"><GIcon n={t.i} s={22} w={2} /></div>
+              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1:46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
-                {([["s", "小"], ["m", "中"], ["l", "大"]] as [WidgetSize, string][]).map(([s, l]) => (
-                  <button key={s} aria-label={`添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
+                {sizes.map(([s, l]) => (
+                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
                 ))}
               </div>
             </div>
@@ -74,6 +77,43 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
   );
 }
 
+function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; onChange: (settings: GlassClockSettings) => void }) {
+  const set = <K extends keyof GlassClockSettings>(key: K, value: GlassClockSettings[K]) => onChange({ ...settings, [key]: value });
+  const slider = (key: "size" | "stretch" | "width" | "spacing" | "refract" | "tint" | "shine", name: string,
+    min: number, max: number, step: number, unit = "") => (
+    <label className="brow clock-slider"><span>{name}</span>
+      <input type="range" min={min} max={max} step={step} value={settings[key]} onChange={(e) => set(key, +e.target.value)} />
+      <output>{settings[key]}{unit}</output>
+    </label>
+  );
+  return <>
+    <div className="clock-sheet-preview"><GlassClock settings={settings} sample /></div>
+    <div className="sec">
+      <h4>数字</h4>
+      {slider("size", "大小", 60, 160, 1, "%")}
+      {slider("stretch", "拉长", 1, 2.6, .05, "×")}
+      {slider("width", "字宽", .6, 1.2, .01, "×")}
+      {slider("spacing", "字距", -10, 20, 1)}
+      <h4>粗细</h4>
+      <Seg value={settings.weight} opts={[["thin", "细"], ["regular", "常规"], ["bold", "粗"]]} onChange={(v) => set("weight", v)} />
+      <h4>对齐</h4>
+      <Seg value={settings.align} opts={[["left", "左"], ["center", "中"], ["right", "右"]]} onChange={(v) => set("align", v)} />
+      <h4>时间格式</h4>
+      <Seg value={String(settings.hours)} opts={[["12", "12 小时"], ["24", "24 小时"]]} onChange={(v) => set("hours", v === "24" ? 24 : 12)} />
+      <label className="tgl"><span>日期行</span><input type="checkbox" checked={settings.date} onChange={(e) => set("date", e.target.checked)} /><i /></label>
+      {settings.date && <label className="clock-decoration">日期装饰<input className="fld" value={settings.decoration} maxLength={48}
+        placeholder="例如 ✿✿✿✿" onChange={(e) => set("decoration", Array.from(e.target.value).slice(0, 24).join(""))} /></label>}
+    </div>
+    <div className="sec">
+      <h4>玻璃</h4>
+      {slider("refract", "折射", 0, 100, 1, "%")}
+      {slider("tint", "染色", 0, 100, 1, "%")}
+      {slider("shine", "高光", 0, 100, 1, "%")}
+      <label className="tgl"><span>色散</span><input type="checkbox" checked={settings.dispersion} onChange={(e) => set("dispersion", e.target.checked)} /><i /></label>
+    </div>
+  </>;
+}
+
 export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }: {
   w: WidgetItem | null; globalA: number; onClose: () => void;
   onChange: (patch: Partial<WidgetItem>) => void;
@@ -87,6 +127,13 @@ export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }:
   const x = w || last;
   if (!x) return <GSheet open={false} onClose={onClose}>{null}</GSheet>;
   const T = WT[x.type], media = x.type === "photo" || x.type === "gif";
+  if (x.type === "glassclock") return (
+    <GSheet open={open} onClose={onClose}>
+      <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
+      <ClockSettings settings={x.glassClock ?? DEFAULT_GLASS_CLOCK} onChange={(glassClock) => onChange({ glassClock })} />
+      <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
+    </GSheet>
+  );
   const fol = x.op == null, op = Math.round(fol ? globalA : (x.op as number));
   const shell = !(isMedia(x) || (x.bg === "image" && x.img));
 

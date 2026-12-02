@@ -542,3 +542,36 @@ test("图标预设可选内嵌壁纸，旧的自选壁纸引用仍兼容", () =>
   assert.equal(migrateBeauty({ wp: "user" }).wallpaperKey, undefined);
   assert.equal(migrateBeauty({ wp: "user", wallpaperKey: "wp:version-1" }).wallpaperKey, "wp:version-1");
 });
+
+test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
+  const { APPIDS, cleanHomeItems, defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { cleanGlassClock, DEFAULT_GLASS_CLOCK, glassClockRows, glassClockTime, glassClockDate } = loadModule("glassclock");
+  const old = {
+    ...defaultBeauty(),
+    items: [{ id: "old", kind: "w", type: "clock", size: "s", style: "flip", bg: "image", img: "bg:old", op: 23 }],
+    removed: APPIDS,
+  };
+  const previous = migrateBeauty(old);
+  assert.deepEqual(previous.items, old.items);
+  assert.ok(!defaultBeauty().items.some((item) => item.type === "glassclock"));
+  assert.deepEqual(newWidget("glassclock", "l").glassClock, DEFAULT_GLASS_CLOCK);
+  const glassClock = cleanGlassClock({ size: 170, stretch: .8, width: 1.4, weight: "regular", spacing: -15,
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: false });
+  assert.deepEqual(glassClock, { size: 160, stretch: 1, width: 1.2, weight: "regular", spacing: -10,
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: false });
+  const clock = { ...newWidget("glassclock", "m"), glassClock, page: 3, op: null };
+  const items = [...old.items, clock];
+  const raw = { ...old, items, desktop: { presets: [{ id: "clock", name: "时钟", items }] } };
+  const after = migrateBeauty(JSON.parse(JSON.stringify(raw)));
+  assert.deepEqual(after.items, items);
+  assert.deepEqual(after.desktop.presets[0].items, items);
+  assert.deepEqual(cleanHomeItems([{ ...clock, glassClock: null, page: -1 }]), [{ ...clock, page: undefined, glassClock: DEFAULT_GLASS_CLOCK }].map(({ page, ...item }) => item));
+  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 4);
+  assert.equal(glassClockRows(358, 93.5, 16, 3, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 7, { ...DEFAULT_GLASS_CLOCK, date: false, size: 60, stretch: 1 }), 2);
+  const time = new Date(2026, 11, 3, 1, 46);
+  assert.equal(glassClockTime(time, 12), "1:46");
+  assert.equal(glassClockTime(time, 24), "01:46");
+  assert.equal(glassClockTime(new Date(2026, 11, 3, 0, 9), 12), "12:09");
+  assert.equal(glassClockDate(time), "周四 3日");
+});
