@@ -3,6 +3,7 @@
    html 上的状态类：th-glass / th-real / mat-solid / tintme / nog / wall-on / wall-gl / f-song / f-ipa
    引擎写的属性：data-cssg（这块走 CSS 毛玻璃）、data-ink="d|l"（深/浅字） */
 :root {
+  --echo-font-zhisong: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif;
   /* 重点色家族：默认值 = DEFAULT_ACCENT 派生的结果（lib/color.ts accentFamily），JS 加载后按设置覆盖 */
   --hl: #b4637a; --hl-rgb: 180 99 122; --hl-ink: #171417; --hl-deep: #903f56; --hl-deep-ink: #fff; --hl-soft: #f2e3e7; --hl-soft-ink: #ab526c;
   --hl-alt: #c67170; --hl-alt-ink: #171417; --hl-alt2: #bc84a3; --hl-alt2-ink: #171417; --hl-glow: rgba(180,99,122,.5); --hl-glow-soft: rgba(180,99,122,.25);
@@ -17,7 +18,7 @@
 
 /* 字体：默认苹方；霞鹜新致宋只在选中时由 GlassRoot 注入 @font-face */
 html.f-song body, html.f-song input, html.f-song textarea, html.f-song button, html.f-song select {
-  font-family: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif;
+  font-family: var(--echo-font-zhisong);
 }
 html.f-ipa body, html.f-ipa input, html.f-ipa textarea, html.f-ipa button, html.f-ipa select {
   font-family: "IPAexMincho", "IPAex明朝", "IPAmjMincho", "IPAmj明朝", "Songti SC", serif;
@@ -453,7 +454,7 @@ html.th-real .bty .pv .pvicn { border-radius: 13px; }
 /* ================= 更新公告 ================= */
 .unotes { font-family: inherit; }
 .unotes .sh-h { margin-bottom: 4px; }
-.unotes .sh-h b { font-family: "ZhiSong", "Songti SC", -apple-system, "PingFang SC", serif; font-size: 21px; }
+.unotes .sh-h b { font-family: var(--echo-font-zhisong); font-size: 21px; }
 .unotes .uv { font-size: 12px; color: #8a93a1; font-variant-numeric: tabular-nums; }
 .ulead { font-size: 14px; color: var(--hl-text-d); margin: 2px 0 12px; font-weight: 600; }
 .ulist { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; counter-reset: u; }

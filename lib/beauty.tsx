@@ -6,6 +6,7 @@
 // 美化页用「草稿」：改动立刻预览，点「保存」才落盘；桌面编辑、设置页的重点色仍是自动保存。
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
 import { accentFamily } from "./color";
 
 export type ThemeKind = "glass" | "real";
@@ -60,7 +61,6 @@ export type Beauty = {
   savedAt: number;            // 上次保存的时间：本地和云端谁新用谁
 };
 
-export const BEAUTY_KEY = "echo-beauty-v1";
 
 export const TINTS: [string, string][] = [["雾白", "#f3f6fa"], ["冰蓝", "#bfe2ff"], ["樱粉", "#ffc9d8"], ["薄荷", "#bdeedb"], ["奶茶", "#dfc4a8"], ["墨色", "#2b303b"]];
 export const ICOLS: [string, string][] = [["雾白", "#f7f8fb"], ["奶白", "#fbf5ea"], ["樱粉", "#ffe6ee"], ["冰蓝", "#e5f1ff"], ["薄荷", "#e3f6ed"], ["雾紫", "#eee8ff"]];
@@ -224,7 +224,7 @@ export function migrateBeauty(raw: unknown): Beauty {
 
 export function loadBeauty(): Beauty {
   try {
-    const raw = localStorage.getItem(BEAUTY_KEY);
+    const raw = localStorage.getItem(BEAUTY_STORAGE_KEY);
     return raw ? migrateBeauty(JSON.parse(raw)) : defaultBeauty();
   } catch {
     return defaultBeauty();
@@ -234,11 +234,11 @@ export function loadBeauty(): Beauty {
 /** 比较用：去掉 savedAt，只看真正的外观字段 */
 const sig = (b: Beauty) => JSON.stringify({ ...b, savedAt: 0 });
 function writeLocal(b: Beauty) {
-  try { localStorage.setItem(BEAUTY_KEY, JSON.stringify(b)); return true; } catch { return false; }
+  try { localStorage.setItem(BEAUTY_STORAGE_KEY, JSON.stringify(b)); return true; } catch { return false; }
 }
 
 function readBack(b: Beauty) {
-  try { return localStorage.getItem(BEAUTY_KEY) === JSON.stringify(b); } catch { return false; }
+  try { return localStorage.getItem(BEAUTY_STORAGE_KEY) === JSON.stringify(b); } catch { return false; }
 }
 
 export type SaveResult = { local: boolean; cloud: "ok" | "offline" | "skipped" };

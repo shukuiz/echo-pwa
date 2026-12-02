@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
 import { fileCardFromActions, parseEchoActions } from "./echo-actions";
 import { api, ECHO_AUTH_ENABLED } from "./api";
@@ -51,8 +52,6 @@ const defaultState: State = {
   },
 };
 
-const KEY = "echo-pwa-state-v3";
-
 type Ctx = State & {
   ready: boolean;
   set: <K extends keyof State>(key: K, value: State[K] | ((prev: State[K]) => State[K])) => void;
@@ -75,14 +74,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (ECHO_AUTH_ENABLED) {
       // 登录模式下聊天/记忆以后端为准，本地只记浅色 / 深色（以前连它也不存，刷新就回到浅色）
       try {
-        const saved = JSON.parse(localStorage.getItem(KEY) || "{}") as Partial<State>;
+        const saved = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || "{}") as Partial<State>;
         if (saved.theme === "dark" || saved.theme === "light") setState((p) => ({ ...p, theme: saved.theme as State["theme"] }));
       } catch {}
       setReady(true);
       return;
     }
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(STATE_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
         // 正在生成中的消息刷新后标记为已停止
@@ -107,7 +106,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme }
         : { ...state, messages: state.messages.map(strip) };
-      localStorage.setItem(KEY, JSON.stringify(persist));
+      localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
   }, [state, ready]);
 
@@ -198,7 +197,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", state.theme === "dark");
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute("content", state.theme === "dark" ? "#1c1b1e" : "#e2e0df");
+    meta?.setAttribute("content", THEME_COLORS[state.theme === "dark" ? "dark" : "light"]);
   }, [state.theme]);
 
   const set: Ctx["set"] = useCallback((key, value) => {

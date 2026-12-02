@@ -10,6 +10,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "check:architecture": "node scripts/check-architecture.cjs",
+    "test:contracts": "node scripts/test-client-contracts.cjs",
     "test:beauty": "python3 scripts/beauty-save-test.py"
   },
   "dependencies": {
