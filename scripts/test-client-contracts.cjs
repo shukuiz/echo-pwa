@@ -37,6 +37,65 @@ function mountTheme(script, state, beauty) {
   return classes;
 }
 
+test("聊天小组件的四种样式只接受各自尺寸，并清理无效绑定和已读游标", () => {
+  const { newWidget, cleanHomeItems } = loadModule("beauty-data");
+  const { cleanChatWidget } = loadModule("chat-widget");
+  for (const [style, size] of [["a", "m"], ["b", "m"], ["c", "s"], ["d", "s"]]) {
+    const chat = { style, windowId: "w2", showMessages: false, lastSeen: { id: "echo-5", at: 500, windowId: "w2" } };
+    const widget = newWidget("chat", "l", chat);
+    assert.equal(widget.size, size);
+    assert.deepEqual(widget.chat, chat);
+    const [restored] = cleanHomeItems([{ ...widget, size: "l", bg: "solid", page: 2 }]);
+    assert.equal(restored.size, size);
+    assert.equal(restored.bg, "glass");
+    assert.equal(restored.page, 2);
+    assert.deepEqual(restored.chat, chat);
+  }
+  assert.deepEqual(cleanChatWidget({ style: "analog", windowId: "/chat", showMessages: "false", lastSeen: { id: "", at: -1, windowId: "w1" } }),
+    { style: "a", windowId: null, showMessages: true });
+  assert.equal(cleanChatWidget({ windowId: "w2", lastSeen: { id: "echo-5", at: 500, windowId: "w1" } }).lastSeen, undefined);
+});
+
+test("加上聊天小组件后旧桌面、文件夹、预设及 TA 状态组件继续可读", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const legacy = defaultBeauty();
+  legacy.items.push({ id: "w-old-echo", kind: "w", type: "echo", size: "s", bg: "solid", color: "#ffe3ea" });
+  legacy.desktop.presets.push({ id: "preset-old", name: "旧桌面", tint: legacy.desktop.tint, folders: legacy.desktop.folders, icons: {},
+    items: legacy.items, removed: legacy.removed });
+  const before = migrateBeauty(legacy);
+  assert.equal(before.items.find((item) => item.id === "w-old-echo").type, "echo");
+  assert.ok(!before.items.some((item) => item.type === "chat"));
+  const widget = newWidget("chat", "s", { style: "d", windowId: null, showMessages: false });
+  const after = migrateBeauty({ ...legacy, items: [...legacy.items, widget] });
+  assert.deepEqual(after.items.slice(0, -1), before.items);
+  assert.deepEqual(after.items.at(-1).chat, widget.chat);
+  assert.deepEqual(after.desktop, before.desktop);
+});
+
+test("聊天小组件只累计绑定窗口中游标后的 TA 消息", () => {
+  const { chatWidgetUnread, seenChatMessage, chatWidgetTime } = loadModule("chat-widget");
+  const messages = [
+    { id: "old", role: "echo", at: 9 },
+    { id: "seen", role: "echo", at: 10 },
+    { id: "mine", role: "user", at: 11 },
+    { id: "same-time", role: "echo", at: 10, status: "done" },
+    { id: "stream", role: "echo", at: 12, status: "streaming" },
+    { id: "error", role: "echo", at: 13, status: "error" },
+    { id: "last", role: "echo", at: 14, status: "stopped" },
+  ];
+  const cursor = { id: "seen", at: 10, windowId: "w1" };
+  assert.equal(chatWidgetUnread(messages, "w1", cursor), 2);
+  assert.equal(chatWidgetUnread(messages.filter(({ id }) => id !== cursor.id), "w1", cursor), 1);
+  assert.equal(chatWidgetUnread(messages, "w2", cursor), 4);
+  assert.equal(chatWidgetUnread(messages, "w1", seenChatMessage(messages, "w1")), 0);
+  assert.equal(seenChatMessage(messages.filter(({ role }) => role === "user"), "w1"), undefined);
+  const now = new Date(2026, 11, 2, 9, 8, 30);
+  assert.equal(chatWidgetTime(now.getTime() - 59_999, now), "now");
+  assert.equal(chatWidgetTime(now.getTime() - 60_000, now), "09:07");
+  assert.equal(chatWidgetTime(+new Date(2026, 11, 1, 23, 59), now), "Yesterday");
+  assert.equal(chatWidgetTime(+new Date(2026, 10, 30, 23, 59), now), "11/30");
+});
+
 test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
   const { api } = loadModule("api");
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
