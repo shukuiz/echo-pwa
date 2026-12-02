@@ -62,3 +62,17 @@
 - `cd backend && node --test --test-concurrency=1 test/*.test.js` 共 8 组通过、6 组受阻。单独执行确认 `chat-actions`、`codex`、`memory-recall`、`reply-recovery`、`thinking`、`windows` 均在监听 `127.0.0.1` 时遇到 `EPERM`。`usage-worldbook` 单独执行 9 项全过。
 - DOCX 契约用生成的 DOCX 验证解包，并用对应的 XML 节点替身验证拆条。真机浏览器、现场三份原始 DOCX、真实上游与线上环境尚未实测。
 - 工作树 `.git/index.lock` 为只读，提交保存在从 `0561411` 起步的 `fix/echo-arch-polish` bundle 中。
+
+## 心声纸条样式（0.16.5）
+
+| 事项 | 改动与验证 | 提交 |
+|---|---|---|
+| 渲染与存储 | 当前聊天和历史窗口共用纸条。CSS 限于 `.iv-note`，HTML 只保留允许的节点与属性，正文转义后分段。折叠按钮在模板外。可选字段 `echo-beauty-v1.innerVoiceStyle` 随美化备份同步，兼容缺少此字段的旧设置 | `753a381` |
+| 美化入口 | 复用聊天美化的编辑框和文件导入组件。CSS 和 HTML 可分别编辑、导入与导出，编辑时实时预览，可一键恢复米白纸条 | `299299b` |
+| 前端契约 | 覆盖作用域、危险 CSS 与 HTML、占位符替换、正文转义和旧设置兼容 | `d844bb3` |
+| 公告和缓存 | 同一公告更新为 0.16.5，Worker 缓存升到 `echo-v36` | `adc33df` |
+| 加载 | 展开自定义纸条时再加载解析器，加载失败时显示默认纸条 | `fb65751` |
+
+- 按顺序通过 `npm run check:architecture`（142 个模块）、`npm run test:contracts`（20 项）、`npm run typecheck`、`npm run lint`、`npm run build`（24 个静态页面）。lint 和 build 有既有的 `no-img-element` 提示。
+- HTML 消毒契约使用浏览器解析后节点的替身。浏览器及 iOS 真机的文件导入导出、选中文字复制和实际跨设备备份恢复待实测。本轮只改前端，后端测试未运行。
+- 工作树的 `.git` 为只读。中文提交以 `95ba89d` 为基点保存在 `fix/echo-arch-polish` bundle 中。

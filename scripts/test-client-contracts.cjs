@@ -9,7 +9,7 @@ function loadModule(name, globals = {}) {
   const file = path.join(__dirname, "..", "lib", name + ".ts");
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
   });
   const exports = {};
   new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
