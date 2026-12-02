@@ -36,6 +36,27 @@ function mountTheme(script, state, beauty) {
   return classes;
 }
 
+test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
+  const { api } = loadModule("api");
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const subscription = { endpoint: "https://push.example/sub", keys: { p256dh: "a", auth: "b" } };
+  for (const [send, route, method, body] of [
+    [() => api.subscribePush(subscription), "/api/push/subscribe", "POST", { subscription }],
+    [() => api.unsubscribePush(subscription.endpoint), "/api/push/unsubscribe", "POST", { endpoint: subscription.endpoint }],
+    [() => api.pushPresence(false), "/api/push/presence", "POST", { visible: false }],
+    [() => api.updateProactive({ enabled: true }), "/api/proactive/settings", "PUT", { enabled: true }],
+    [api.testPush, "/api/push/test", "POST", undefined],
+    [api.runProactive, "/api/proactive/run", "POST", undefined],
+  ]) {
+    await send();
+    const [url, options] = fetch.mock.calls.at(-1).arguments;
+    assert.ok(url.endsWith(route));
+    assert.equal(options.method, method);
+    assert.equal(options.headers.get("content-type"), body ? "application/json" : null);
+    assert.equal(options.body, body && JSON.stringify(body));
+  }
+});
+
 test("首屏使用旧存储 key 与主题、字体类名", () => {
   const { earlyThemeScript } = loadModule("browser-preferences");
   assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', '{"theme":"real","font":"song"}'), ["dark", "th-real", "f-song"]);
