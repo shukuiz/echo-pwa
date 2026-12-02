@@ -45,7 +45,7 @@ export type FolderTile = { kind: "folder"; id: string; folder: DesktopFolder; ap
 export type DesktopTile = HomeItem | FolderTile;
 export type DesktopDesign = { tint: DesktopTint; icons: DesktopIcons; folders: DesktopFolder[] };
 export type IconPreset = DesktopDesign & { id: string; name: string; items: HomeItem[]; removed: AppId[] };
-export type Desktop = DesktopDesign & { presets: IconPreset[]; activePreset?: string };
+export type Desktop = DesktopDesign & { presets: IconPreset[]; activePreset?: string; referenceWall?: boolean };
 
 export const defaultTint = (): DesktopTint => ({
   color: DESKTOP_COLORS[0][1], strength: 70, opacity: 62, solid: false, highlights: true, photos: true,
@@ -138,6 +138,7 @@ export function cleanDesktop(raw: unknown, items: HomeItem[], appIds: readonly A
   return {
     tint: cleanTint(r.tint), icons: cleanIcons(r.icons, appIds), folders: cleanFolders(r.folders, items), presets,
     activePreset: presets.find(({ id }) => id === r.activePreset)?.id,
+    ...(r.referenceWall === true ? { referenceWall: true } : {}),
   };
 }
 

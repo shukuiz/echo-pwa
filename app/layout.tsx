@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./beauty.css";
 import "./ball.css";
+import "./desktop.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";

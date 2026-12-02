@@ -2,17 +2,23 @@
 
 // 全局只挂一份：CSS 壁纸底 + WebGL 画布，跟着美化设置和壁纸走。
 // 由 layout 通过 dynamic(ssr:false) 引入，服务端不会碰 WebGL / IndexedDB。
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { desktopColors } from "@/lib/desktop-color";
 import { useBeauty } from "@/lib/beauty";
 import { blobUrl, useBlobUrl } from "@/lib/idb";
 import { engine, GLASS_NOTE_EVENT } from "./engine";
 
 export const DEFAULT_WP = "/wallpapers/default.jpg";
+export const DESKTOP_WP = "/wallpapers/desktop.jpg";
 
 export default function GlassRoot() {
   const ref = useRef<HTMLCanvasElement>(null);
   const wall = useRef<HTMLDivElement>(null);
   const { b, ready } = useBeauty();
+  const desktop = usePathname() === "/";
+  const { tint, referenceWall } = b.desktop;
+  const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
   const userWp = useBlobUrl(ready && b.wp === "user" ? "wp:user" : undefined);
   const [note, setNote] = useState("");
   // 液态玻璃退到省电时的轻提示：几秒后自己消失，点一下也能关
@@ -29,9 +35,39 @@ export default function GlassRoot() {
     if (!ready) return;
     if (b.wp === "user") {
       if (userWp) engine.setWallpaper(userWp);
-      else blobUrl("wp:user").then((u) => { if (!u) engine.setWallpaper(DEFAULT_WP); });
-    } else engine.setWallpaper(DEFAULT_WP);
-  }, [b.wp, userWp, ready]);
+      else blobUrl("wp:user").then((url) => { if (!url) engine.setWallpaper(fallback); });
+    } else engine.setWallpaper(fallback);
+  }, [b.wp, userWp, ready, fallback]);
+  useEffect(() => {
+    const html = document.documentElement;
+    for (const [key, value] of Object.entries(desktopColors(tint))) html.style.setProperty(key, String(value));
+    html.classList.toggle("desk-wall", desktop);
+    html.classList.toggle("desk-wall-blur", desktop && tint.wallpaperBlur && !tint.reduceTransparency);
+    html.classList.toggle("desk-wall-color", desktop && tint.wallpaperTint);
+    return () => html.classList.remove("desk-wall", "desk-wall-blur", "desk-wall-color");
+  }, [desktop, tint]);
+  useEffect(() => {
+    const html = document.documentElement;
+    if (!desktop) return;
+    const wallpaper = new Image();
+    wallpaper.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(wallpaper, 0, 0, 16, 16);
+      const { data } = ctx.getImageData(0, 0, 16, 16);
+      let light = 0, neutral = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if ((r + g + b) / 3 >= 175) light++;
+        if (Math.max(r, g, b) - Math.min(r, g, b) < 18) neutral++;
+      }
+      html.classList.toggle("desk-light", light > 190 && neutral > 190);
+    };
+    wallpaper.src = (b.wp === "user" && userWp) || fallback;
+    return () => { wallpaper.onload = null; html.classList.remove("desk-light"); };
+  }, [b.wp, desktop, fallback, userWp]);
   // 霞鹜新致宋只在选中时才下载
   useEffect(() => {
     if (!ready || b.font !== "song" || b.songOrig || document.getElementById("zhisong-face")) return;

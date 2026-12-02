@@ -90,17 +90,18 @@ export function newWidget(type: WidgetType, size: WidgetSize): WidgetItem {
 }
 
 const seedItems = (): HomeItem[] => [
-  { id: "w-clock", kind: "w", type: "clock", size: "s", style: "analog", bg: "glass" },
   { id: "w-cal", kind: "w", type: "calendar", size: "s", bg: "glass" },
-  { id: "w-echo", kind: "w", type: "echo", size: "m", bg: "glass" },
-  { id: "w-remind", kind: "w", type: "remind", size: "s", bg: "glass" },
-  { id: "w-cd", kind: "w", type: "countdown", size: "s", title: "圣诞节", date: nextChristmas(), bg: "glass" },
-  { id: "a-chat", kind: "app", app: "chat" }, { id: "a-remind", kind: "app", app: "remind" },
-  { id: "a-files", kind: "app", app: "files" }, { id: "a-beauty", kind: "app", app: "beauty" },
-  { id: "a-memory", kind: "app", app: "memory" }, { id: "a-settings", kind: "app", app: "settings" },
+  { id: "a-chat", kind: "app", app: "chat" },
+  { id: "a-beauty", kind: "app", app: "beauty" },
+  { id: "a-remind", kind: "app", app: "remind" },
+  { id: "a-memory", kind: "app", app: "memory" },
+  { id: "a-worldbook", kind: "app", app: "worldbook" },
+  { id: "a-settings", kind: "app", app: "settings" },
+  { id: "w-desk-photo", kind: "w", type: "photo", size: "s", bg: "glass" },
   { id: "a-favorites", kind: "app", app: "favorites" },
-  { id: "w-note", kind: "w", type: "note", size: "s", text: "下雨天也要好好吃饭\n记得带伞 ☂", bg: "glass" },
-  { id: "w-photo", kind: "w", type: "photo", size: "s", photos: [], bg: "glass" },
+  { id: "a-tokens", kind: "app", app: "tokens" },
+  { id: "a-files", kind: "app", app: "files" },
+  { id: "a-proactive", kind: "app", app: "proactive" },
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -111,7 +112,10 @@ export const defaultBeauty = (): Beauty => ({
   v: 1, theme: "glass", accent: DEFAULT_ACCENT, mat: "frost", tint: "#f3f6fa", me: "#ffb6c8", bubMode: "glass", font: "sys", songOrig: false,
   preset: "mist", icon: "#f7f8fb", iconA: 88, wA: 100, P: { ...PRESETS.mist }, motion: reducedMotion() ? 0 : 1, quality: "auto", wp: "default",
   inkMode: "auto", inkColor: "#ffffff", meInkMode: "follow", meInkColor: "#3a2630",
-  items: seedItems(), removed: [], desktop: defaultDesktop(), savedAt: 0,
+  items: seedItems(), removed: [], desktop: {
+    ...defaultDesktop(), referenceWall: true,
+    folders: [{ id: "f-desk", name: "小抽屉", members: ["a-favorites", "a-tokens", "a-files"] }],
+  }, savedAt: 0,
 });
 
 // ---------- 读取 + 迁移：每个字段单独校验，坏字段退回默认，不让一次脏数据弄坏整个桌面 ----------
