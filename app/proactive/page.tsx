@@ -353,11 +353,11 @@ export default function ProactivePage() {
               <div className="grid grid-cols-2 gap-3">
                 <label className="min-w-0 space-y-1">
                   <span className="text-sm text-mute">免打扰开始</span>
-                  <input className="field w-full min-w-0" type="time" value={draft.quietStart} onChange={(event) => edit("quietStart", event.target.value)} />
+                  <input className="field px-2 sm:px-4" type="time" value={draft.quietStart} onChange={(event) => edit("quietStart", event.target.value)} />
                 </label>
                 <label className="min-w-0 space-y-1">
                   <span className="text-sm text-mute">免打扰结束</span>
-                  <input className="field w-full min-w-0" type="time" value={draft.quietEnd} onChange={(event) => edit("quietEnd", event.target.value)} />
+                  <input className="field px-2 sm:px-4" type="time" value={draft.quietEnd} onChange={(event) => edit("quietEnd", event.target.value)} />
                 </label>
               </div>
 

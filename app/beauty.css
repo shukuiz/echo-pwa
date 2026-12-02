@@ -385,7 +385,8 @@ html.dark .gmenu { background: rgba(40,42,50,.8); color: #eef1f6; }
 .score b { font-size: 12px; font-variant-numeric: tabular-nums; }
 .linkcard { display: flex !important; align-items: center; gap: 8px; font-size: 14px; min-height: 52px; }
 .memsheet .fld.big { height: 140px; }
-.memsheet .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.memsheet .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.memsheet .row2 > label { min-width: 0; }
 .memsheet .row2 h4 { margin-bottom: 6px; }
 .memsheet .seg button { min-height: 40px; }
 .memsheet .sh-h { position: sticky; top: -10px; z-index: 2; margin: 0 -18px 12px; padding: 6px 18px 8px; background: rgba(247,248,251,.96); }
