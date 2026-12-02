@@ -1,5 +1,5 @@
 // echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v41"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v42"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
 
 self.addEventListener("install", (e) => {
@@ -10,23 +10,28 @@ self.addEventListener("activate", (e) => {
     caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
   );
 });
+
+async function fetchAndCache(event) {
+  const response = await fetch(event.request);
+  if (response.ok) {
+    const copy = response.clone();
+    event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {}));
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
     e.respondWith(
-      fetch(req)
-        .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return res; })
-        .catch(() => caches.match(req).then((r) => r || caches.match("/")))
+      fetchAndCache(e).catch(() => caches.match(req).then((r) => r || caches.match("/")))
     );
     return;
   }
   e.respondWith(
-    caches.match(req).then((hit) =>
-      hit ||
-      fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); return res; })
-    )
+    caches.match(req).then((hit) => hit || fetchAndCache(e))
   );
 });
 

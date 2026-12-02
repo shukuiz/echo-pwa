@@ -5,19 +5,22 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function loadModule(name, globals = {}) {
-  const file = path.join(__dirname, "..", "lib", name + ".ts");
+function loadTypeScript(file, globals, requireModule) {
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
   });
   const exports = {};
-  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
+  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, requireModule, ...Object.values(globals));
+  return exports;
+}
+
+function loadModule(name, globals = {}) {
+  return loadTypeScript(path.join(__dirname, "..", "lib", name + ".ts"), globals, (specifier) => {
     if (specifier === "postcss" || specifier === "postcss-selector-parser") return require(specifier);
     assert.match(specifier, /^\.\/[a-z-]+$/);
     return loadModule(specifier.slice(2));
-  }, ...Object.values(globals));
-  return exports;
+  });
 }
 
 function mountTheme(script, state, beauty) {
@@ -412,7 +415,7 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   const worker = loadWorker({
     caches: {
       async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
-      async keys() { return ["echo-v1", current]; },
+      async keys() { return ["echo-v1", "echo-v41", current]; },
       async delete(key) { keysRemoved.push(key); },
     },
     self: { async skipWaiting() { skipped++; }, clients: { async claim() { claimed++; } } },
@@ -422,13 +425,45 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
   assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
-  assert.deepEqual(keysRemoved, ["echo-v1"]);
+  assert.deepEqual(keysRemoved, ["echo-v1", "echo-v41"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
   await worker.dispatch("fetch", {
     request: { url: "https://echo.example/api/chat/history", method: "GET", mode: "navigate" },
     respondWith() { assert.fail("私有 API 不应进入缓存"); },
   });
+});
+
+test("Worker 遇到部署期间的字体 404 时，下次仍能取回字体", async () => {
+  const cached = new Map();
+  let status = 404;
+  let requests = 0;
+  const worker = loadWorker({
+    async fetch() { requests++; return new Response(null, { status }); },
+    caches: {
+      async match(req) { return cached.get(req.url); },
+      async open() { return { async put(req, response) { cached.set(req.url, response); } }; },
+    },
+  });
+  const request = { url: "https://echo.example/fonts/oswald-digits.woff2", method: "GET", mode: "cors" };
+  async function loadFont() {
+    let response;
+    const writes = [];
+    await worker.dispatch("fetch", {
+      request,
+      respondWith(promise) { response = promise; },
+      waitUntil(promise) { writes.push(promise); },
+    });
+    const result = await response;
+    await Promise.all(writes);
+    return result.status;
+  }
+
+  assert.equal(await loadFont(), 404);
+  status = 200;
+  assert.equal(await loadFont(), 200);
+  assert.equal(await loadFont(), 200);
+  assert.equal(requests, 2);
 });
 
 test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () => {
@@ -548,6 +583,199 @@ test("拖入文件夹保留应用身份、占用一个格子，移出后自动�
   assert.deepEqual(desktopTiles(expandTiles(tiles), [tiles[0].folder]), tiles);
   assert.deepEqual(ungroupTile(tiles, "fold", "three").map((tile) => tile.id), ["one", "three", "two"]);
   assert.deepEqual(cleanFolders([{ id: "fold", name: "", members: ["one", "one", "missing"] }], items), []);
+});
+
+function mountHomeGrid(items) {
+  let now = 1_000;
+  const engine = { invalidate() {}, requestFrame() {} };
+  const { HomeGrid } = loadTypeScript(path.join(__dirname, "../components/home/grid.ts"), {
+    performance: { now: () => now },
+    CSS: { escape: (id) => id },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  }, (specifier) => {
+    if (specifier === "@/components/glass/engine") return { engine };
+    assert.equal(specifier, "@/lib/glassclock");
+    return loadModule("glassclock");
+  });
+  const elements = new Map(items.map(({ id }) => {
+    const classes = new Set();
+    const el = {
+      dataset: { id },
+      style: {},
+      classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
+      closest: (selector) => selector === ".it" ? el : null,
+      querySelector: () => null,
+      getBoundingClientRect: () => {
+        const box = grid.itemBox(id);
+        return { left: grid.G.px + grid.PG.xNow + box.x, top: grid.G.py + box.y };
+      },
+    };
+    return [id, el];
+  }));
+  const pager = { clientWidth: 390, clientHeight: 660, getBoundingClientRect: () => ({ left: 13, top: 96 }), closest: () => null };
+  const pages = {
+    style: {},
+    querySelectorAll: () => elements.values(),
+    querySelector: (selector) => elements.get(selector.match(/data-id="([^"]+)"/)[1]),
+  };
+  const { groupTiles } = loadModule("desktop");
+  const drops = [];
+  const grid = new HomeGrid(pager, pages, { children: [] }, {
+    commit: (layout) => drops.push({ layout }),
+    group: (layout, source, target) => drops.push({ source, target, layout: groupTiles(layout, source, target, "new-folder") }),
+  });
+  grid.items = items;
+  grid.editing = true;
+  grid.layout(true);
+  return {
+    grid, drops,
+    highlighted: (id) => elements.get(id).classList.contains("folder-target"),
+    at: (id, fx = .5, fy = .5) => {
+      const { x, y, w, h } = grid.itemBox(id);
+      return { clientX: grid.G.px + grid.PG.xNow + x + w * fx, clientY: grid.G.py + y + h * fy };
+    },
+    down: (id, point) => grid.onDown({ ...point, target: elements.get(id), button: 0, isPrimary: true }),
+    move: (point) => grid.onMove(point),
+    up: (point) => grid.onUp(point),
+    wait: (ms) => { now += ms; grid.tick(); },
+  };
+}
+
+const gridApp = (id) => ({ id, kind: "app", app: "chat" });
+const tileIds = (tiles) => tiles.map(({ id }) => id);
+
+test("从玻璃时钟中间抓住拖到首排，重新打包后依然由时钟占满首排", () => {
+  const { DEFAULT_GLASS_CLOCK, glassClockInkHeight, glassClockLayout } = loadModule("glassclock");
+  const settings = { ...DEFAULT_GLASS_CLOCK, size: 140, stretch: 1.9 };
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass", glassClock: settings };
+  const apps = ["one", "two", "three", "four"].map(gridApp);
+  const home = mountHomeGrid([...apps, clock]);
+  const { grid } = home;
+  assert.equal(grid.G.pos.clock.r, 1);
+  const grab = home.at("clock", .77, .55);
+  const drop = { ...grab, clientY: grab.clientY - grid.G.rp };
+  assert.ok(drop.clientY > grid.G.py + grid.G.top + grid.G.rp, "手指在首排下面时，组件左上角已到首排");
+  home.down("clock", grab);
+  home.move(drop);
+  assert.ok(apps.every(({ id }) => !home.highlighted(id)));
+  home.up(drop);
+  assert.deepEqual(tileIds(home.drops[0].layout), ["clock", "one", "two", "three", "four"]);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.deepEqual(packed.occ[0].slice(0, 4), Array(4).fill("clock"));
+  assert.equal(packed.pos.clock.r, 0);
+  for (const { id } of apps) assert.ok(packed.pos[id].r >= packed.pos.clock.h);
+  const { w, h } = grid.itemBox("clock");
+  const oversized = { ...settings, size: 160, stretch: 2.6 };
+  const height = glassClockInkHeight(w, h, oversized);
+  const metrics = Array(10).fill({ width: 51, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 47 });
+  const { dateTop, top } = glassClockLayout("1:42", w, h, height, metrics, 76, 4, oversized);
+  assert.ok(dateTop >= 0 && dateTop + 22 <= top && top + height <= h);
+});
+
+test("大组件贴边翻页后可落到新页面的首排", () => {
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass" };
+  const home = mountHomeGrid([clock, gridApp("one")]);
+  const grab = home.at("clock");
+  const { grid } = home;
+  const edge = { ...grab, clientX: grid.G.px + grid.G.W - 10 };
+  home.down("clock", grab);
+  home.move(edge);
+  grid.edgeFlip();
+  assert.equal(grid.PG.cur, 1);
+  assert.equal(grid.G.pos.clock.p, 0);
+  home.wait(280);
+  home.up(edge);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.equal(packed.pos.clock.p, 1);
+  assert.equal(packed.pos.clock.r, 0);
+});
+
+test("第二页的时钟移到本页首排时不会回填到上一页", () => {
+  const { DEFAULT_GLASS_CLOCK } = loadModule("glassclock");
+  const photo = { id: "photo", kind: "w", type: "photo", size: "l", bg: "glass" };
+  const music = { id: "music", kind: "w", type: "music", size: "m", bg: "glass", page: 1 };
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass",
+    glassClock: { ...DEFAULT_GLASS_CLOCK, size: 60, stretch: 1, date: false } };
+  const apps = Array.from({ length: 8 }, (_, i) => gridApp(`app-${i}`));
+  const home = mountHomeGrid([photo, music, ...apps, clock]);
+  const { grid } = home;
+  grid.goPage(1, true);
+  home.wait(0);
+  assert.equal(grid.G.pos.clock.p, 1);
+  assert.equal(grid.G.pos.clock.r, 2);
+  const grab = home.at("clock");
+  const top = { ...grab, clientY: grab.clientY - 2 * grid.G.rp };
+  home.down("clock", grab);
+  home.move(top);
+  home.up(top);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.equal(packed.pos.clock.p, 1);
+  assert.equal(packed.pos.clock.r, 0);
+});
+
+test("应用经过格子边缘再悬停中央，保持顺序直到松手合并", () => {
+  const items = ["one", "two", "three"].map(gridApp);
+  const home = mountHomeGrid(items);
+  home.down("one", home.at("one"));
+  home.move(home.at("two", .5, .1));
+  home.wait(100);
+  const center = home.at("two", .5, .8);
+  home.move(center);
+  assert.ok(home.highlighted("two"));
+  home.wait(450);
+  assert.strictEqual(home.grid.items, items);
+  assert.deepEqual(home.drops, []);
+  home.up(center);
+  assert.equal(home.drops[0].target, "two");
+  assert.deepEqual(home.drops[0].layout[0].folder.members, ["two", "one"]);
+  assert.ok(!home.highlighted("two"));
+
+  const add = mountHomeGrid(home.drops[0].layout);
+  const folder = add.at("new-folder");
+  add.down("three", add.at("three"));
+  add.move(folder);
+  add.wait(400);
+  add.up(folder);
+  assert.equal(add.drops[0].target, "new-folder");
+  assert.deepEqual(add.drops[0].layout[0].folder.members, ["two", "one", "three"]);
+});
+
+test("应用悬停未到合并时间即松手时保持顺序，停满 700ms 则重排", () => {
+  const items = ["one", "two", "three"].map(gridApp);
+  const quick = mountHomeGrid(items);
+  const center = quick.at("two");
+  quick.down("one", quick.at("one"));
+  quick.move(center);
+  quick.wait(399);
+  quick.up(center);
+  assert.deepEqual(quick.drops, [{ layout: items }]);
+
+  const slow = mountHomeGrid(items);
+  slow.down("one", slow.at("one"));
+  slow.move(center);
+  slow.wait(699);
+  assert.strictEqual(slow.grid.items, items);
+  slow.wait(1);
+  assert.deepEqual(tileIds(slow.grid.items), ["two", "one", "three"]);
+  assert.ok(!slow.highlighted("two"));
+});
+
+test("停在格子边缘会重排，刚移走的图标在冷却期内不高亮", () => {
+  const home = mountHomeGrid(["one", "two", "three"].map(gridApp));
+  home.down("one", home.at("one"));
+  home.move(home.at("two", .1, .5));
+  assert.ok(!home.highlighted("two"));
+  home.wait(199);
+  assert.deepEqual(tileIds(home.grid.items), ["one", "two", "three"]);
+  home.wait(1);
+  assert.deepEqual(tileIds(home.grid.items), ["two", "one", "three"]);
+  const movedIcon = home.at("two");
+  home.move(movedIcon);
+  home.wait(199);
+  assert.ok(!home.highlighted("two"));
+  home.wait(1);
+  assert.ok(home.highlighted("two"));
 });
 
 test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色，可重新导入", () => {

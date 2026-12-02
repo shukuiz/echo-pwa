@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.18.2";
+export const APP_VERSION = "0.18.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "玻璃时钟换上磨砂数字",
+    version: APP_VERSION, date: "2026-12-02", title: "桌面拖动和玻璃时钟修复",
+    items: [
+      { t: "桌面玻璃时钟", d: "更新时如果玻璃时钟字体暂时没下载到，Echo 会在下次打开时重新请求，恢复窄长数字和磨砂效果。这项修复在本机生效，无需连接 Echo 后端。" },
+      { t: "大组件可拖到首排", d: "长按桌面进入编辑，把玻璃时钟等大组件拖到首排松手，图标会排到剩余位置，日期也会留在时钟组件内。" },
+      { t: "拖动合成文件夹", d: "编辑桌面时，把应用拖到另一个图标或文件夹中央，等目标放大后稍停再松手，即可建文件夹或加入已有文件夹。拖到边缘仍可换位置。这两项修复无需连接 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.18.2", date: "2026-12-02", title: "玻璃时钟换上磨砂数字",
     items: [
       { t: "桌面玻璃时钟", d: "桌面上的玻璃时钟自动换成窄长的紧缩字体，配上细亮边和两个小圆点。液态玻璃模式下，数字中间是磨砂，边缘会轻轻折射壁纸。" },
       { t: "调节磨砂", d: "长按玻璃时钟，在设置里拖动「磨砂」和「染色」，可以调字面的朦胧程度和颜色。外观在本机直接生效，连接 Echo 后端后可随桌面设置同步。" },
