@@ -1,6 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { DATA_DIR, paths } from "./storage.js";
+import { DATA_DIR, paths, writeJSONAtomic } from "./storage.js";
 
 const prefixes = { embedding: "ECHO_EMBEDDING", rerank: "ECHO_RERANK" };
 const file = path.join(paths.settings(DATA_DIR), "memory-models.json");
@@ -76,10 +76,7 @@ export async function saveMemoryModel(kind, body, env = process.env) {
     const previous = effectiveProvider(overrides, kind, env);
     // Retain an omitted key only for the exact same provider endpoint.
     overrides[kind] = { url, model, key: key?.trim() ?? (previous?.url === url ? previous.key || "" : "") };
-    await mkdir(path.dirname(file), { recursive: true });
-    const temporary = file + ".tmp";
-    await writeFile(temporary, JSON.stringify(overrides, null, 2), { encoding: "utf8", mode: 0o600 });
-    await rename(temporary, file);
+    await writeJSONAtomic(file, overrides, { mode: 0o600 });
     return publicMemoryModels({
       embedding: effectiveProvider(overrides, "embedding", env),
       rerank: effectiveProvider(overrides, "rerank", env),

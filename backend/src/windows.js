@@ -11,9 +11,9 @@ import { generations } from "./generations.js";
 import { readChat, withChatLock } from "./chat-store.js";
 import { stripThink } from "./thinking.js";
 import path from "node:path";
-import { paths, readJSON, DATA_DIR } from "./storage.js";
+import { paths, readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 import {
-  loadIndex, saveIndex, windowFile, writeAtomic, newSereinWindowId, validWindowId,
+  loadIndex, saveIndex, windowFile, newSereinWindowId, validWindowId,
 } from "./windows-store.js";
 import {
   SereinError, writeShadow, readResume, patchSereinSettings, codexItemsFromResume, resumeAsText,
@@ -191,7 +191,7 @@ export async function switchWindow(opts = {}, deps = {}) {
     await withChatLock(async () => {
       const current = await readJSON(paths.chat(DATA_DIR), { messages: [] });
       const msgs = current.windowId && current.windowId !== prev.id ? [] : (current.messages || []);
-      await writeAtomic(windowFile(prev.id), { windowId: prev.id, messages: msgs, archivedAt: Date.now() });
+      await writeJSONAtomic(windowFile(prev.id), { windowId: prev.id, messages: msgs, archivedAt: Date.now() });
       const check = await readJSON(windowFile(prev.id), null);
       if (!check || (check.messages || []).length !== msgs.length) throw Object.assign(new Error("归档没写成功，旧聊天还在原处"), { stage: "archive", statusCode: 500 });
       Object.assign(prev, { archivedAt: Date.now(), messageCount: msgs.length, ...(shadow.status === "saved" ? { shadow: { title: shadow.title, id: shadow.id, revision: shadow.revision, sections: shadow.sections, savedAt: Date.now() } } : {}) });
@@ -200,7 +200,7 @@ export async function switchWindow(opts = {}, deps = {}) {
       idx.activeId = next.id;
       idx.selection = selection;
       await saveIndex(idx);
-      await writeAtomic(paths.chat(DATA_DIR), { windowId: next.id, messages: [] });
+      await writeJSONAtomic(paths.chat(DATA_DIR), { windowId: next.id, messages: [] });
     });
     return { window: publicWindow(next), previous: publicWindow(prev), shadow: { status: shadow.status, title: shadow.title }, continuity };
   } finally {
