@@ -70,6 +70,7 @@ export type VoiceSettings = {
 };
 
 export type EchoSettings = Omit<Settings, "apiKey"> & {
+  worldbookTokenLimit?: number;
   codex?: CodexSettings;
   voice?: VoiceSettings;
   thoughtTranslationReady?: boolean;
@@ -416,7 +417,7 @@ export const api = {
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
 
   // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
-  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[] }>("/api/worldbooks", { cache: "no-store" }),
+  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number }>("/api/worldbooks", { cache: "no-store" }),
   setActiveWorldbooks: (ids: string[]) => jsonFetch<{ ok: true; active: string[] }>("/api/worldbooks/active", { method: "PUT", body: JSON.stringify({ ids }) }),
 
   // 模型预设

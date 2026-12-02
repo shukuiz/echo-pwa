@@ -2,9 +2,12 @@
 // 注入规则：常驻条目（constant / 没写关键词）一直带；有关键词的，最近几条聊天里出现过才带
 import fs from "node:fs/promises";
 import { paths, readJSON, safeJoin, DATA_DIR } from "./storage.js";
-import { activeWindow } from "./windows-store.js";
+import { estTokens } from "./usage.js";
 
-const MAX_INJECT_CHARS = 16_000;
+export const DEFAULT_WORLDBOOK_TOKEN_LIMIT = 100_000;
+export const isWorldbookTokenLimit = (value) => Number.isSafeInteger(value) && value >= 0;
+const INTRO = "【世界书 · 设定资料，照着这里的设定说话，不用提到它】\n";
+const estimate = (text) => estTokens(text, { roundUp: false });
 
 /** 解析存下来的正文；老的纯文本世界书当成一条常驻条目 */
 export function parseBook(meta, content) {
@@ -17,13 +20,13 @@ export function parseBook(meta, content) {
       entries: data.entries.filter((e) => e && typeof e.content === "string" && e.content.trim()).map((e) => ({
         title: String(e.title || "").slice(0, 80),
         keys: Array.isArray(e.keys) ? e.keys.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim()).slice(0, 30) : [],
-        content: e.content.slice(0, 8000),
+        content: e.content,
         constant: e.constant === true,
         enabled: e.enabled !== false,
       })),
     };
   }
-  return { title: meta.name || "世界书", format: "TXT", entries: content.trim() ? [{ title: "", keys: [], content: content.slice(0, 8000), constant: true, enabled: true }] : [] };
+  return { title: meta.name || "世界书", format: "TXT", entries: content.trim() ? [{ title: "", keys: [], content, constant: true, enabled: true }] : [] };
 }
 
 export async function loadBooks() {
@@ -39,41 +42,57 @@ export async function loadBooks() {
   return out;
 }
 
-export async function activeBookIds() {
-  const w = await activeWindow().catch(() => null);
-  return Array.isArray(w?.worldbooks) ? w.worldbooks.filter((x) => typeof x === "string") : [];
+export function activeBookIds(window) {
+  return Array.isArray(window?.worldbooks) ? window.worldbooks.filter((x) => typeof x === "string") : [];
 }
 
-/**
- * 这一轮要注入的世界书文字。recent = 最近几条聊天的原文（用来匹配关键词）
- * onlyTriggered = 只带被关键词碰到的（Codex 自己记得上下文，常驻条目只在开窗时给一次就够）
- */
-export async function worldbookText(recent, { onlyTriggered = false, onlyConstant = false, skipConstant = false } = {}) {
-  const ids = await activeBookIds();
-  if (!ids.length) return "";
-  const books = (await loadBooks()).filter((b) => ids.includes(b.id));
+/** 按勾选顺序装入完整条目。普通 API 可把常驻条目留在系统提示的缓存前缀里。 */
+export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false } = {}) {
+  const byId = new Map(books.map((book) => [book.id, book]));
   const hay = String(recent || "").toLowerCase();
-  const chunks = [];
-  let chars = 0;
-  for (const b of books) {
-    const picked = b.entries.filter((e) => {
-      if (!e.enabled) return false;
-      const hit = e.keys.length > 0 && e.keys.some((k) => hay.includes(k.toLowerCase()));
-      const always = e.constant || !e.keys.length;
-      if (onlyConstant) return always; // 常驻：每轮都一样，放系统提示里好命中缓存
-      if (skipConstant) return hit && !always; // 只要这轮新碰到的
-      return onlyTriggered ? hit : (hit || always);
-    });
-    for (const e of picked) {
-      const line = `· ${e.title ? e.title + "：" : ""}${e.content.trim()}`;
-      if (chars + line.length > MAX_INJECT_CHARS) break;
-      chunks.push({ book: b.title, line });
-      chars += line.length;
+  const groups = [[], []];
+  const details = [];
+  let used = 0;
+  let full = false;
+  for (const id of new Set(ids)) {
+    const book = byId.get(id);
+    if (!book) continue;
+    const header = `《${book.title}》\n`;
+    const lines = [[], []];
+    const wanted = [0, 0];
+    let sent = 0;
+    for (const entry of book.entries) {
+      if (!entry.enabled) continue;
+      const always = entry.constant || !entry.keys.length;
+      if (!always && !entry.keys.some((key) => hay.includes(key.toLowerCase()))) continue;
+      const group = split && !always ? 1 : 0;
+      const line = `· ${entry.title ? entry.title + "：" : ""}${entry.content.trim()}`;
+      const cost = estimate((wanted[group] ? "\n" : header) + line);
+      wanted[group] += cost;
+      if (full) continue;
+      // 两个提示块之间也有空行；整轮只在比较上限时取整。
+      const separator = lines[group].length ? "" : groups[group].length ? "\n\n" : (used ? "\n\n" : "") + INTRO;
+      const next = used + estimate(separator) + cost;
+      if (Math.ceil(next) > limit) {
+        full = true;
+        continue;
+      }
+      lines[group].push(line);
+      sent += cost;
+      used = next;
     }
+    lines.forEach((entries, group) => {
+      if (entries.length) groups[group].push(header + entries.join("\n"));
+    });
+    const total = wanted[0] + wanted[1];
+    const status = total === 0 ? "no_match" : sent === total ? "all" : sent ? "partial" : "over_limit";
+    details.push({ id, title: book.title, status, injectedTokens: Math.ceil(sent), totalTokens: Math.ceil(total) });
   }
-  if (!chunks.length) return "";
-  const byBook = new Map();
-  for (const c of chunks) byBook.set(c.book, [...(byBook.get(c.book) || []), c.line]);
-  return "【世界书 · 设定资料，照着这里的设定说话，不用提到它】\n" +
-    [...byBook].map(([title, lines]) => `《${title}》\n${lines.join("\n")}`).join("\n\n");
+  const [constant, triggered] = groups.map((group) => group.length ? INTRO + group.join("\n\n") : "");
+  return { constant, triggered, text: [constant, triggered].filter(Boolean).join("\n\n"), details };
+}
+
+export async function worldbookContext(window, recent, options) {
+  const ids = activeBookIds(window);
+  return packWorldbooks(ids.length ? await loadBooks() : [], ids, recent, options);
 }

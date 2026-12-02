@@ -6,6 +6,7 @@ import { DEFAULT_CODEX, normCodex } from "./codex.js";
 import { DEFAULT_TIMEOUTS, normTimeouts } from "./timeouts.js";
 import { normalizeBaseUrl, sereinMemorySettings } from "./connection.js";
 import { DEFAULT_VOICE, normVoice, publicVoice } from "./voice.js";
+import { DEFAULT_WORLDBOOK_TOKEN_LIMIT, isWorldbookTokenLimit } from "./worldbooks.js";
 
 // 官方接口地址：官方 API 模式下固定使用，不需要用户填写
 // Anthropic 走官方 OpenAI 兼容层（https://api.anthropic.com/v1/），复用同一套 /chat/completions 转发
@@ -22,6 +23,7 @@ const DEFAULT_CONFIG = {
   codex: { ...DEFAULT_CODEX }, // Codex 连接：{ model, effort, showThinking }
   voice: { ...DEFAULT_VOICE }, // 语音：{ enabled, baseUrl, apiKey, groupId, ttsModel, asrModel, voiceId, speed }
   timeouts: { ...DEFAULT_TIMEOUTS }, // 回复等待（秒）：{ firstToken, codexFirstToken, stall, total }
+  worldbookTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
   provider: "openai", // 官方模式下的厂商：openai | deepseek | anthropic
   officialKeys: {}, // { openai: "sk-…", deepseek: "…", anthropic: "…" } 各官方 Key 分开保存，切换不丢
   officialModels: {},
@@ -126,7 +128,8 @@ function migrate(raw) {
 export async function getRawConfig() {
   const raw = await readJSON(paths.config(DATA_DIR), {});
   const stored = migrate(raw);
-  return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }) };
+  return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }),
+    worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT };
 }
 
 /** 当前生效的上游：官方厂商或选中的自定义预设 */
@@ -200,6 +203,10 @@ export async function applySettingsPatch(body) {
     if (body.codex !== undefined) next.codex = normCodex(body.codex, next.codex);
     if (body.voice !== undefined) next.voice = normVoice(body.voice, next.voice);
     if (body.timeouts !== undefined) next.timeouts = normTimeouts(body.timeouts, next.timeouts);
+    if (body.worldbookTokenLimit !== undefined) {
+      if (!isWorldbookTokenLimit(body.worldbookTokenLimit)) throw new Error("世界书每轮上限要填非负整数");
+      next.worldbookTokenLimit = body.worldbookTokenLimit;
+    }
     if (OFFICIAL_PROVIDERS.includes(body.provider)) next.provider = body.provider;
     if (typeof body.activePresetId === "string") {
       if (body.activePresetId && !next.presets.some((p) => p.id === body.activePresetId)) throw new Error("连接不存在");

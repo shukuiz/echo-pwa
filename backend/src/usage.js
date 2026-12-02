@@ -7,11 +7,12 @@ const MAX_ROWS = 4000;
 const file = () => path.join(DATA_DIR, "memory", "usage-log.json");
 
 /** 粗估 tokens：中日韩文字大约一个字一个 token，其它字符大约 4 个一个 */
-export function estTokens(text) {
+export function estTokens(text, { roundUp = true } = {}) {
   const s = String(text || "");
   if (!s) return 0;
   const cjk = (s.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g) || []).length;
-  return Math.ceil(cjk + (s.length - cjk) / 4);
+  const estimate = cjk + (s.length - cjk) / 4;
+  return roundUp ? Math.ceil(estimate) : estimate;
 }
 
 export const PART_KEYS = ["system", "memory", "worldbook", "history", "output"];

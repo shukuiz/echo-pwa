@@ -1,7 +1,7 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
-import { worldbookText } from "../worldbooks.js";
+import { worldbookContext, packWorldbooks } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat } from "../chat-store.js";
@@ -228,25 +228,28 @@ export default async function chatRoute(app) {
     const carried = !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
     baseSystem += carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
-    const recentText = history.slice(-6).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    const historyText = history.map((m) => m.content).join("\n");
+    const recentText = history.slice(-6).map((m) => m.content).join("\n");
+    const lastUserIndex = history.map((m) => m.role).lastIndexOf("user");
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
-    const wbConst = await worldbookText("", { onlyConstant: true }).catch(() => "");
-    const wbHit = await worldbookText(recentText, { skipConstant: true }).catch(() => "");
-    const wb = [wbConst, wbHit].filter(Boolean).join("\n\n");
+    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 })
+      .catch(() => packWorldbooks([], [], ""));
+    const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
     const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
-    if (tail) {
-      const li = history.map((m) => m.role).lastIndexOf("user");
-      if (li >= 0 && typeof history[li].content === "string") {
-        history[li] = { ...history[li], content: `【这一轮的参考资料 · 不是她说的话】\n${tail}\n\n【她说】\n${history[li].content}` };
-      }
+    const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
+    const tailEnd = "\n\n【她说】\n";
+    if (tail && lastUserIndex >= 0) {
+      const message = history[lastUserIndex];
+      history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
     }
     const usageParts = {
-      system: promptParts.manual + skillText + (plan.systemAppend || ""),
+      system: promptParts.manual + skillText + (plan.systemAppend || "") +
+        (tail && lastUserIndex >= 0 ? tailIntro + pickedSkills + albumNote + tailEnd : ""),
       memory: promptParts.memory + carried,
-      worldbook: wb,
-      history: history.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n"),
+      worldbook: worldbooks.text,
+      history: historyText,
     };
     let realUsage = null;
     const messages = [{ role: "system", content: system }, ...history];
@@ -649,8 +652,9 @@ async function codexChat(req, reply, cfg) {
     structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
-  // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
-  const wb = await worldbookText(text, { onlyTriggered: true }).catch(() => "");
+  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit })
+    .catch(() => packWorldbooks([], [], ""));
+  const wb = worldbooks.text;
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;
   try {

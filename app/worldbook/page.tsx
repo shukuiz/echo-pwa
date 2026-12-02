@@ -16,6 +16,10 @@ export default function WorldbookPage() {
   const { toast } = useStore();
   const [books, setBooks] = useState<Worldbook[] | null>(null);
   const [active, setActive] = useState<string[]>([]);
+  const [limit, setLimit] = useState<number>();
+  const [defaultLimit, setDefaultLimit] = useState<number>();
+  const [draftLimit, setDraftLimit] = useState("");
+  const [savingLimit, setSavingLimit] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("全部");
   const [q, setQ] = useState("");
   const [pending, setPending] = useState<Pending[] | null>(null);
@@ -23,8 +27,29 @@ export default function WorldbookPage() {
   const [open, setOpen] = useState<Worldbook | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = () => api.getWorldbooks().then((r) => { setBooks(r.books); setActive(r.active); }).catch(() => setBooks([]));
+  const load = () => api.getWorldbooks().then((r) => {
+    setBooks(r.books);
+    setActive(r.active);
+    setLimit(r.tokenLimit);
+    setDefaultLimit(r.defaultTokenLimit);
+    setDraftLimit(String(r.tokenLimit ?? ""));
+  }).catch(() => setBooks([]));
   useEffect(() => { void load(); }, []);
+
+  async function saveLimit(value: number) {
+    setSavingLimit(true);
+    try {
+      const { worldbookTokenLimit } = await api.saveSettings({ worldbookTokenLimit: value });
+      if (worldbookTokenLimit === undefined) throw new Error("请先更新 Echo 后端");
+      setLimit(worldbookTokenLimit);
+      setDraftLimit(String(worldbookTokenLimit));
+      toast("上限存好了");
+    } catch (e) {
+      toast((e as Error).message || "没存上");
+    } finally {
+      setSavingLimit(false);
+    }
+  }
 
   async function pick(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files || []).slice(0, 20);
@@ -64,9 +89,23 @@ export default function WorldbookPage() {
     .filter((b) => filter === "全部" || short(b.format) === filter || b.format.toUpperCase().includes(filter))
     .filter((b) => !q.trim() || b.title.includes(q.trim()) || b.entries.some((e) => e.title.includes(q.trim()) || e.keys.some((k) => k.includes(q.trim()))))
     .sort((a, b) => Number(active.includes(b.id)) - Number(active.includes(a.id)) || b.at - a.at), [books, filter, q, active]);
+  const nextLimit = Number(draftLimit);
+  const validLimit = /^\d+$/.test(draftLimit) && Number.isSafeInteger(nextLimit);
 
   return (
     <PageShell title="世界书" sub={books ? `手机里的 ${books.length} 本` : undefined}>
+      {limit !== undefined && (
+        <form className="tk-card mb-3" onSubmit={(e) => { e.preventDefault(); if (validLimit && nextLimit !== limit) void saveLimit(nextLimit); }}>
+          <label htmlFor="worldbook-limit" className="mb-2 block text-[14px] font-semibold">世界书每轮上限（token）</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input id="worldbook-limit" className="tk-input min-w-[7rem] flex-1" inputMode="numeric" value={draftLimit} disabled={savingLimit} onChange={(e) => setDraftLimit(e.target.value)} />
+            <button type="submit" className="tk-btn" disabled={savingLimit || !validLimit || limit === nextLimit}>保存</button>
+            {defaultLimit !== undefined && (
+              <button type="button" className="tk-btn ghost" disabled={savingLimit || (limit === defaultLimit && draftLimit === String(defaultLimit))} onClick={() => void saveLimit(defaultLimit)}>恢复默认</button>
+            )}
+          </div>
+        </form>
+      )}
       <input className="tk-input mb-3" placeholder="搜索标题、条目或关键词…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1">
         {FILTERS.map((f) => (
