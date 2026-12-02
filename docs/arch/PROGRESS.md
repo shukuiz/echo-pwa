@@ -46,3 +46,19 @@
 - 串行通过 `check:architecture`、`test:contracts`（13 项）、`typecheck`、`lint`、`build`。生成 23 个静态页面，lint 保留已有的图片提示。
 - 后端 8 组通过，包含新增推送与心声契约。聊天动作、Codex、记忆召回、回复接续、思考和换窗共 6 组在监听 `127.0.0.1` 时遇到 `EPERM`。真实推送、上游 Codex 和 iOS 真机显示待实测。
 - 当前工作树的 `.git/index.lock` 写入被只读挂载阻止。五笔中文提交保存于本地临时副本，通过 Git bundle 交付。
+
+## 世界书注入修复（0.16.4）
+
+| 事项 | 改动与验证 | 提交 |
+|---|---|---|
+| 每轮额度 | 默认 100000 token，世界书页可保存和恢复默认。普通 API 的常驻与关键词条目共用预算，Codex 每轮也带常驻条目。按勾选顺序取完整条目。模拟三本共 7.84 万字的书，默认额度下全部读取 | `1a58210` |
+| 逐本状态 | 世界书页读取当前窗口最近一轮的注入结果。「这一轮 → 世界书」能展开逐本估算用量。Fastify 注入测试核对了发给上游的内容、流式用量、聊天落盘和列表明细 | `6f27085` |
+| 文档导入 | DOCX、TXT、MD 按标题拆成常驻条目。作者说明默认关闭，可手动开启。旧文档读取时识别仍保留的标题线索，保存后保留手动开关。长条目与旧纯文本不再受 8000 字裁剪 | `13d4d85` |
+| 用量兜底 | 接口实报输入低于本地估算的 20% 时显示本地估算。模拟接口只报 11 token，验证 `real:false`、逐块数字和估算原因 | `b5db86f` |
+| 回归契约 | 覆盖三本长书、跨提示块共用预算、按条目截断、超限明细、旧文件读写、DOCX 导入和接口用量兜底 | `ddf3f4b` |
+| 公告和缓存 | 版本更新到 0.16.4，首页和设置共用公告，Worker 缓存升为 `echo-v35` | `3257a95` |
+
+- 按顺序通过 `npm run check:architecture`（136 个模块）、`npm run test:contracts`（16 项）、`npm run typecheck`、`npm run lint`、`npm run build`（23 个静态页面）。lint 和 build 有既有的图片提示。
+- `cd backend && node --test --test-concurrency=1 test/*.test.js` 共 8 组通过、6 组受阻。单独执行确认 `chat-actions`、`codex`、`memory-recall`、`reply-recovery`、`thinking`、`windows` 均在监听 `127.0.0.1` 时遇到 `EPERM`。`usage-worldbook` 单独执行 9 项全过。
+- DOCX 契约用生成的 DOCX 验证解包，并用对应的 XML 节点替身验证拆条。真机浏览器、现场三份原始 DOCX、真实上游与线上环境尚未实测。
+- 工作树 `.git/index.lock` 为只读，提交保存在从 `0561411` 起步的 `fix/echo-arch-polish` bundle 中。
