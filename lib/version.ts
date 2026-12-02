@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.4";
+export const APP_VERSION = "0.16.5";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "世界书翻开啦 ✿",
+    version: APP_VERSION, date: "2026-12-02", title: "心声纸条可以换样式啦 ✿",
+    items: [
+      { t: "心声纸条", d: "去「美化 → 心声纸条」，贴上或导入 CSS、HTML 模板，先看看效果，再点「应用」。想换回米白纸条，点「恢复默认」就好。本机可直接用，连接 Echo 后端后会随美化设置备份同步。" },
+    ],
+  },
+  {
+    version: "0.16.4", date: "2026-12-02", title: "世界书翻开啦 ✿",
     items: [
       { t: "世界书", d: "打开「世界书」就能调每轮上限，看看哪本读了多少。文档按标题分条，作者说明先收起来，想读随时打开。点「这一轮 → 世界书」也能看逐本用量。需要更新并接通 Echo 后端。" },
     ],
