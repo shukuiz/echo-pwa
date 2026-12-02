@@ -411,3 +411,71 @@ test("发布记录与界面公告共享当前版本的文案", () => {
   assert.deepEqual(release.changes, latest.items.map((item) => item.d));
   assert.ok(release.version.startsWith(latest.date.replaceAll("-", ".") + "."));
 });
+
+test("旧美化数据保留主题、移除记录、图标顺序与本地媒体", () => {
+  const { migrateBeauty } = loadModule("beauty-data");
+  const before = {
+    v: 1, theme: "real", mat: "solid", accent: "#123456", icon: "#FAEFEF", iconA: 23, wA: 35,
+    wp: "user", font: "song", savedAt: 1234, removed: ["settings", "beauty"],
+    items: [
+      { id: "photo-old", kind: "w", type: "photo", size: "s", bg: "image", img: "bg:old", photos: ["ph:old"], op: 33 },
+      { id: "fav-old", kind: "app", app: "favorites" },
+    ],
+  };
+  const after = migrateBeauty(before);
+  const { items, ...fields } = before;
+  for (const [key, value] of Object.entries(fields)) assert.deepEqual(after[key], value, key);
+  assert.deepEqual(after.items.slice(0, items.length), items);
+  assert.equal(after.desktop.tint.color, "#A8899A");
+  assert.equal(after.items.some((it) => it.app === "settings" || it.app === "album"), false);
+  assert.deepEqual(migrateBeauty(after), after);
+});
+
+test("桌面染色字段逐个迁移并限制数值", () => {
+  const { migrateBeauty } = loadModule("beauty-data");
+  const d = migrateBeauty({ desktop: { tint: {
+    color: "#8e9fb8", strength: 220, opacity: -2, solid: true, highlights: false, photos: false,
+    wallpaperBlur: false, wallpaperTint: false, reduceTransparency: true,
+  } } }).desktop.tint;
+  assert.deepEqual(d, {
+    color: "#8E9FB8", strength: 100, opacity: 0, solid: true, highlights: false, photos: false,
+    wallpaperBlur: false, wallpaperTint: false, reduceTransparency: true,
+  });
+  const { cleanTint } = loadModule("desktop");
+  assert.equal(cleanTint({ color: "url(x)", opacity: "10" }).opacity, 62);
+  assert.equal(cleanTint({ color: "url(x)" }).color, "#A8899A");
+});
+
+test("拖入文件夹保留应用身份、占用一个格子，移出后自动解散", () => {
+  const { desktopTiles, expandTiles, groupTiles, ungroupTile, cleanFolders } = loadModule("desktop");
+  const items = [
+    { id: "one", kind: "app", app: "chat" },
+    { id: "two", kind: "app", app: "beauty" },
+    { id: "three", kind: "app", app: "favorites" },
+  ];
+  const tiles = groupTiles(items, "three", "one", "fold");
+  assert.deepEqual(tiles.map((tile) => tile.id), ["fold", "two"]);
+  assert.deepEqual(tiles[0].folder.members, ["one", "three"]);
+  assert.deepEqual(desktopTiles(expandTiles(tiles), [tiles[0].folder]), tiles);
+  assert.deepEqual(ungroupTile(tiles, "fold", "three").map((tile) => tile.id), ["one", "three", "two"]);
+  assert.deepEqual(cleanFolders([{ id: "fold", name: "", members: ["one", "one", "missing"] }], items), []);
+});
+
+test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色，可重新导入", () => {
+  const { defaultTint, encodeIconPreset, decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems } = loadModule("beauty-data");
+  const inline = "data:image/png;base64,aW1hZ2U=";
+  const preset = {
+    id: "blue", name: "冷雾蓝", tint: { ...defaultTint(), color: "#8E9FB8" },
+    icons: { chat: { name: "信箱", image: "desk-icon:blue", followTint: false } },
+    folders: [{ id: "fold", name: "小抽屉", members: ["chat", "fav"] }],
+    items: [{ id: "chat", kind: "app", app: "chat" }, { id: "fav", kind: "app", app: "favorites" }],
+    removed: ["memory"],
+  };
+  const text = encodeIconPreset(preset, new Map([["desk-icon:blue", inline]]));
+  assert.deepEqual(decodeIconPreset(text, APPIDS, cleanHomeItems), {
+    ...preset, icons: { chat: { name: "信箱", image: inline, followTint: false } },
+  });
+  assert.throws(() => encodeIconPreset(preset, new Map()), /找不到/);
+  assert.throws(() => decodeIconPreset(text.replace("image/png", "image/svg+xml"), APPIDS, cleanHomeItems), /格式/);
+});
