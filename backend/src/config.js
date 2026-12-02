@@ -156,6 +156,28 @@ export async function getConfig() {
   return { ...raw, provider: up.kind, proxyUrl: up.proxyUrl, apiKey: up.apiKey, thinking: activeThinking(raw, up) };
 }
 
+/** Per-request window selection uses configured connections without changing the global default. */
+export async function configForChatModel(connection, model) {
+  if (typeof connection !== "string" || typeof model !== "string" || model.length > 200) throw Error("模型参数不对");
+  const raw = await getRawConfig();
+  const preset = raw.presets.find((item) => "custom:" + item.id === connection);
+  const provider = OFFICIAL_PROVIDERS.find((item) => "official:" + item === connection);
+  if (connection === "codex") {
+    raw.apiMode = "codex";
+    raw.codex = normCodex({ ...raw.codex, model });
+  } else if (preset) {
+    raw.apiMode = "custom";
+    raw.activePresetId = preset.id;
+    raw.model = model || preset.model || raw.model;
+  } else if (provider) {
+    raw.apiMode = "official";
+    raw.provider = provider;
+    raw.model = model || raw.officialModels[provider] || raw.model;
+  } else throw Error("连接不存在");
+  const up = activeUpstream(raw);
+  return { ...raw, provider: up.kind, proxyUrl: up.proxyUrl, apiKey: up.apiKey, thinking: activeThinking(raw, up) };
+}
+
 /** 合并写入原始配置 */
 export async function saveRawConfig(next) {
   const clean = { ...next };

@@ -1,15 +1,56 @@
 "use client";
-import {useEffect,useState} from "react";
-import {useRouter} from "next/navigation";
-import {PageShell,Sheet} from "@/components/Chrome";
-import {api,type EchoSkill} from "@/lib/api";
-import { CharName } from "@/lib/store";
-const fallback: EchoSkill[] = [["write-world","写预设 / 世界书","帮她写人设、世界观和条目"],["translate","翻译总结","翻译内容并总结要点"],["find-media","找图找歌","按氛围推荐图片和歌单"],["mini-app","写小应用","写一个打开就能用的小工具"],["summarize-chat","总结这段聊天","压缩最近聊天的重点"]].map(([id,name,desc],i)=>({id,name,desc,prompt:desc,builtin:true,enabled:true,at:5-i}));
-export default function WorkbenchPage(){
- const router=useRouter(); const [skills,setSkills]=useState<EchoSkill[]>(fallback); const [editing,setEditing]=useState<EchoSkill|null>(null); const [menu,setMenu]=useState<EchoSkill|null>(null); const [form,setForm]=useState({name:"",desc:"",prompt:""});
- useEffect(()=>{api.getSkills().then(x=>setSkills(x.skills)).catch(()=>{});},[]);
- function editSkill(s:EchoSkill){setEditing(s);setForm({name:s.name,desc:s.desc,prompt:s.prompt});setMenu(null);}
- async function toggle(s:EchoSkill){const x=await api.saveSkill({...s,enabled:!s.enabled});setSkills(a=>a.map(v=>v.id===x.id?x:v));setMenu(null);}
- async function remove(s:EchoSkill){if(s.builtin)return;await api.deleteSkill(s.id);setSkills(a=>a.filter(v=>v.id!==s.id));setMenu(null);}
- return <PageShell title="技能库"><p className="mb-4 mt-1 text-mute">点一下带回聊天，<CharName /> 就按这个套路做</p><button className="mb-4 w-full rounded-2xl bg-rose p-3 text-left" onClick={()=>{setEditing({id:"",name:"",desc:"",prompt:"",builtin:false,enabled:true,at:Date.now()});setForm({name:"",desc:"",prompt:""});}}>＋ 新建技能</button><div className="space-y-3">{skills.map(s=><div key={s.id} className="block-white flex items-center rounded-block p-4"><button className="min-w-0 flex-1 text-left" onClick={()=>editSkill(s)}><b className="block text-[17px] font-semibold">{s.name}</b><span className="text-[13px] text-mute">{s.desc}</span></button><button className="mr-2 rounded-capsule bg-sakura/40 px-3 py-1.5 text-[13px] text-rose" onClick={()=>router.push(`/chat?skill=${s.id}`)}>用一下</button><button className="rounded-full px-2 text-xl text-mute" onClick={()=>setMenu(s)}>⋯</button></div>)}</div>{menu&&<Sheet open onClose={()=>setMenu(null)} title={menu.name}><div className="space-y-2"><button className="block-white w-full rounded-xl p-3 text-left" onClick={()=>editSkill(menu)}>编辑</button><button className="block-white w-full rounded-xl p-3 text-left" onClick={()=>toggle(menu)}>{menu.enabled?"停用":"启用"}</button><button disabled={menu.builtin} className="block-white w-full rounded-xl p-3 text-left disabled:text-mute" onClick={()=>remove(menu)}>删除{menu.builtin?"（内置技能只能停用）":""}</button></div></Sheet>}{editing&&<Sheet open onClose={()=>setEditing(null)} title={editing.id?"编辑技能":"新建技能"}><div className="space-y-3"><input className="ec-input w-full rounded-xl p-3" placeholder="名字" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/><input className="ec-input w-full rounded-xl p-3" placeholder="一句话" value={form.desc} onChange={e=>setForm({...form,desc:e.target.value})}/><textarea className="ec-input min-h-40 w-full rounded-xl p-3" placeholder="指令正文" value={form.prompt} onChange={e=>setForm({...form,prompt:e.target.value})}/><button className="w-full rounded-xl bg-rose p-3" onClick={async()=>{const x=await api.saveSkill({...editing,...form});setSkills(a=>editing.id?a.map(v=>v.id===x.id?x:v):[x,...a]);setEditing(null);}}>保存</button></div></Sheet>}</PageShell>;
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { NativePage } from "@/components/NativePage";
+import SkillImport from "@/components/chat/SkillImport";
+import { api, type EchoSkill } from "@/lib/api";
+import { exportSkill } from "@/lib/skill-import";
+import { downloadFile } from "@/lib/stickers";
+
+export default function Workbench() {
+  const [skills, setSkills] = useState<EchoSkill[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [editing, setEditing] = useState<EchoSkill>();
+  const [deleting, setDeleting] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.getSkills().then(({ skills }) => setSkills(skills.filter((s) => !s.builtin))).catch((e) => setError(e.message)); }, []);
+  async function edit() {
+    if (!editing || !editing.name.trim() || busy) return;
+    setBusy(true); setError("");
+    try {
+      const { skills } = await api.saveSkill(editing);
+      setSkills(skills.filter((s) => !s.builtin)); setEditing(undefined);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function remove(id: string) {
+    setBusy(true); setError("");
+    try { await api.deleteSkill(id); setSkills((list) => list.filter((s) => s.id !== id)); setDeleting(""); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <NativePage title="我的技能" className="ep-settings">
+    <section className="ep-page-card ep-surface ep-form">
+      {importing ? <SkillImport onBack={() => setImporting(false)} onDone={(next) => { setSkills(next); setImporting(false); }} /> : <>
+        <button className="ep-item" type="button" onClick={() => setImporting(true)}>＋ 导入技能</button>
+        {skills.map((skill) => <div key={skill.id} className="ep-item">
+          <strong>{skill.name}</strong>
+          <small>{skill.desc}</small>
+          {editing?.id === skill.id ? <form className="ep-field-row" onSubmit={(e) => { e.preventDefault(); void edit(); }}>
+            <input className="ep-field" aria-label="技能名称" value={editing.name} maxLength={80} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+            <button type="submit" disabled={busy || !editing.name.trim()}>保存</button><button type="button" onClick={() => setEditing(undefined)}>取消</button>
+          </form> : deleting === skill.id ? <div className="ep-field-row"><span>删除这项技能？</span><button type="button" disabled={busy} onClick={() => void remove(skill.id)}>删除</button><button type="button" onClick={() => setDeleting("")}>取消</button></div>
+            : <div className="ep-menu-actions">
+              <Link href={`/chat?skill=${encodeURIComponent(skill.id)}`}>使用</Link>
+              <button type="button" onClick={() => setEditing(skill)}>改名</button>
+              <button type="button" onClick={() => downloadFile(exportSkill(skill), `${skill.name.replace(/[\\/:*?"<>|]/g, "_")}-SKILL.md`)}>导出</button>
+              <button type="button" onClick={() => setDeleting(skill.id)}>删除</button>
+            </div>}
+        </div>)}
+        {error && <p role="alert">{error}</p>}
+      </>}
+    </section>
+  </NativePage>;
 }

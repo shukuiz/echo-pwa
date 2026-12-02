@@ -1,3 +1,4 @@
+import { parseStickerMarkers } from "./sticker-contract";
 import type { HistoryMessage } from "./api";
 import { fileCardFromActions, parseEchoActions } from "./echo-actions";
 import { uid, type Msg } from "./model";
@@ -6,12 +7,15 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
   const id = m.id ?? uid();
   const rawText = m.text ?? "";
   const parsed = m.role === "echo" ? parseEchoActions(rawText) : undefined;
+  const expression = parsed && parseStickerMarkers(parsed.text);
   const card = m.card ?? (parsed && fileCardFromActions(parsed.actions, id));
 
   return {
     id,
     role: m.role,
-    text: parsed?.text ?? rawText,
+    text: expression?.text ?? rawText,
+    ...(expression?.name ? { expression: expression.name } : {}),
+    ...(m.sticker ? { sticker: true } : {}),
     ...(card ? { card } : {}),
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
     innerVoice: typeof m.innerVoice === "string" ? m.innerVoice : undefined,

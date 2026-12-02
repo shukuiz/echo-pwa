@@ -1083,3 +1083,116 @@ test("钥匙串图标沿用桌面注册与迁移，尊重用户移出的图标",
   assert.equal(migrateBeauty(legacy).items.at(-1).app, "keychain");
   assert.deepEqual(migrateBeauty({ ...legacy, removed: ["keychain"] }).items.map((item) => item.id), legacy.items.map((item) => item.id));
 });
+
+test("表情导入从文本、Markdown、CSV、嵌套 JSON 和 HTML 提取链接", () => {
+  const { extractImageLinks, stickerName } = loadModule("sticker-import");
+  const a = "https://img.example/happy.png";
+  const b = "https://assets.example/sad.gif?t=2&k=1";
+  for (const [source, format] of [
+    [`好开心 ${a}\n${b}`, "txt"],
+    [`![开心](${a})\n[哭哭](${b})`, "md"],
+    [`name,url\n开心,"${a}"\n哭哭,"${b}"`, "csv"],
+    [JSON.stringify({ entries: [[{ url: a }], { content: `哭哭： ${b}` }] }), "json"],
+    [`<IMG SRC="${a}"><a href='${b.replace("&", "&amp;")}'>哭哭</a>`, "html"],
+  ]) assert.deepEqual(extractImageLinks(source, format), [a, b]);
+  assert.deepEqual(extractImageLinks("https://example.org/direct"), ["https://example.org/direct"]);
+  assert.deepEqual(extractImageLinks('<img src="//img.example/happy.png#hi">', "html"), [a]);
+  assert.deepEqual(extractImageLinks(`${a}#one\n${a}#two`), [a]);
+  assert.equal(stickerName("https://img.example/IMG_0958.jpg"), "");
+  assert.equal(stickerName("https://img.example/%E5%BC%80%E5%BF%83.gif"), "开心");
+});
+
+test("表情导入先对 URL 去重，再对图片字节算 SHA-256", async () => {
+  const { sha256, uniqueStickers } = loadModule("sticker-import");
+  const hash = await sha256(new Blob(["same picture"]));
+  assert.equal(hash, await sha256(new Blob(["same picture"], { type: "image/gif" })));
+  assert.notEqual(hash, await sha256(new Blob(["another picture"])));
+  const known = [{ url: "https://img.example/a.png", hash }];
+  const other = { url: "https://img.example/d.png", hash: await sha256(new Blob(["another picture"])) };
+  assert.deepEqual(uniqueStickers([
+    { url: known[0].url, hash: "changed" }, { url: "https://img.example/b.png", hash }, other,
+    { url: "https://img.example/e.png", hash: other.hash }, { url: other.url },
+  ], known), [other]);
+});
+
+test("表情标记从正文剥离，流式半个标记不闪出", () => {
+  const { parseStickerMarkers } = loadModule("sticker-contract");
+  assert.deepEqual(parseStickerMarkers("你好 [表情:开心]"), { text: "你好", name: "开心" });
+  assert.deepEqual(parseStickerMarkers("来啦[表情：未知][表情:猫猫]"), { text: "来啦", name: "未知" });
+  assert.deepEqual(parseStickerMarkers("[表情：不存在]"), { text: "", name: "不存在" });
+  assert.deepEqual(parseStickerMarkers("正文[表", true), { text: "正文", name: "" });
+  assert.deepEqual(parseStickerMarkers("正文[表情:开", true), { text: "正文", name: "" });
+  assert.deepEqual(parseStickerMarkers("正文 [原文]"), { text: "正文 [原文]", name: "" });
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const m = hydrateHistoryMessage({ id: "a", role: "echo", text: "你好 [表情:开心]" });
+  assert.equal(m.text, "你好");
+  assert.equal(m.expression, "开心");
+  assert.equal(hydrateHistoryMessage({ id: "u", role: "user", sticker: true }).sticker, true);
+});
+
+test("识图结果保留用户手动修改，并回填建议分组", () => {
+  const { applyRecognition } = loadModule("sticker-contract");
+  const result = { name: "偷偷乐", tags: ["开心", "害羞"], group: "日常" };
+  const manual = { id: "a", name: "", tags: [], manualName: true, manualTags: true };
+  assert.deepEqual(applyRecognition(manual, result), { ...manual, suggestedGroup: "日常", recognized: true });
+  assert.deepEqual(applyRecognition({ name: "照片", tags: [], manualTags: true }, result), {
+    name: "偷偷乐", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
+  });
+});
+
+test("颜文字库过滤 emoji、组合旗标和罕见字形，中文英文都能搜", () => {
+  const { isKaomoji } = loadModule("sticker-contract");
+  const { KAOMOJI, searchKaomoji } = loadModule("kaomoji");
+  for (const face of ["(๑^‿^๑)", "(◕‿◕)", "♡(•ω•)♡", "(｡•́︿•̀｡)"]) assert.ok(isKaomoji(face), face);
+  for (const face of ["(❤_❤)", "(^_^)🙂", "(・∀・)🇨🇳", "(1️⃣)", "♡𓍢♡", "(\u200D_)", "(\uFE0F_)", "abc"]) assert.equal(isKaomoji(face), false, face);
+  assert.equal(KAOMOJI.length, 10);
+  assert.ok(KAOMOJI.flatMap((g) => g.faces).length >= 240);
+  assert.deepEqual(searchKaomoji("伤心", "", [], []), searchKaomoji("crying", "", [], []));
+  assert.ok(searchKaomoji("猫猫", "", [], []).includes("(=^･ω･^=)"));
+});
+
+test("技能读取 SKILL.md 的 YAML 头，导出后可重新导入", async () => {
+  const { parseSkill, exportSkill } = loadModule("skill-import");
+  const data = parseSkill('---\nname: "整理笔记"\ndescription: >-\n  把笔记按主题整理\n  并补齐索引\n---\n# 任务\n\n整理成 Markdown\n');
+  assert.deepEqual(data, { name: "整理笔记", desc: "把笔记按主题整理 并补齐索引", prompt: "# 任务\n\n整理成 Markdown" });
+  assert.deepEqual(parseSkill(await exportSkill(data).text()), data);
+  assert.throws(() => parseSkill("---\nname: only\n---\n"), /指令正文/);
+});
+
+test("ZIP 图片包支持存储与 Deflate 文件，跳过非图片条目", async () => {
+  const { deflateRawSync } = require("node:zlib");
+  const { fileSources } = loadModule("sticker-import");
+  const local = [];
+  const directory = [];
+  let offset = 0;
+  for (const [name, content, compress] of [["开心.png", "image-one", true], ["难过.gif", "image-two", false], ["README.txt", "readme", false]]) {
+    const nameBytes = Buffer.from(name);
+    const raw = Buffer.from(content);
+    const payload = compress ? deflateRawSync(raw) : raw;
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50);
+    head.writeUInt16LE(compress ? 8 : 0, 8);
+    head.writeUInt32LE(payload.length, 18);
+    head.writeUInt32LE(raw.length, 22);
+    head.writeUInt16LE(nameBytes.length, 26);
+    local.push(head, nameBytes, payload);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50);
+    central.writeUInt16LE(compress ? 8 : 0, 10);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    directory.push(central, nameBytes);
+    offset += head.length + nameBytes.length + payload.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(3, 8);
+  end.writeUInt16LE(3, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  const images = await fileSources(new File([...local, ...directory, end], "表情.zip"));
+  assert.deepEqual(images.map((item) => item.name), ["开心", "难过"]);
+  assert.deepEqual(await Promise.all(images.map((item) => item.blob.text())), ["image-one", "image-two"]);
+});
