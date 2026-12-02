@@ -3,6 +3,7 @@ import "./globals.css";
 import "./beauty.css";
 import "./ball.css";
 import "./desktop.css";
+import "./native.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
@@ -24,8 +25,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
   themeColor: THEME_COLORS.light,
 };

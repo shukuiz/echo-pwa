@@ -1,6 +1,6 @@
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
-  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
+  FileItem, ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
 } from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
@@ -131,7 +131,7 @@ export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; c
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
 export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };
-export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
+export type Worldbook = { id: string; at: number; via?: string; title: string; author?: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
@@ -407,9 +407,11 @@ export const api = {
   deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE" }),
 
   // 文件
+  listFiles: () => jsonFetch<{ files: Omit<FileItem, "content">[] }>("/api/files", { cache: "no-store" }),
+  getFile: (id: string) => jsonFetch<FileItem>(`/api/files/${encodeURIComponent(id)}`, { cache: "no-store" }),
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
-  deleteFile: (id: string) => jsonFetch(`/api/files/${id}`, { method: "DELETE" }),
+  deleteFile: (id: string) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" }),
   updateFile: (id: string, patch: { name?: string; content?: string }) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
 
   // tokens 日志 / Codex 额度

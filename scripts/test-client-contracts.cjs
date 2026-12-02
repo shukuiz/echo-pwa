@@ -479,3 +479,11 @@ test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色�
   assert.throws(() => encodeIconPreset(preset, new Map()), /找不到/);
   assert.throws(() => decodeIconPreset(text.replace("image/png", "image/svg+xml"), APPIDS, cleanHomeItems), /格式/);
 });
+
+test("世界书导入保留可选作者，未署名的旧格式仍然可读", () => {
+  const { parseJSONBook, parseText } = loadModule("worldbook");
+  const json = JSON.stringify({ name: "雾中山寺", author: "真理", entries: [{ content: "正文" }] });
+  assert.equal(parseJSONBook(json, "book.json").author, "真理");
+  assert.equal(parseText("作者：真理\n\n正文", "book.txt").author, "真理");
+  assert.equal(parseText("无署名正文", "legacy.txt").author, undefined);
+});

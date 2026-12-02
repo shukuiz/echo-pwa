@@ -1,9 +1,11 @@
 "use client";
 
 import type { MemoryItem, PreferenceInfo } from "@/lib/model";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import GlassPage from "@/components/glass/GlassPage";
+import { NativeChevron, NativeEmpty, NativeIcon, NativeIconButton, NativePage, NativeSearch, NativeSheet, NativeSwitch } from "@/components/NativePage";
+import { useUndo } from "@/components/useUndo";
+import MemoryRow from "./MemoryRow";
 import { GIcon } from "@/components/glass/Wall";
 import { exportBackup, useStore } from "@/lib/store";
 import { api } from "@/lib/api";
@@ -31,11 +33,6 @@ function toDraft(m?: MemoryItem, kind: MemoryKind = "scene"): Draft {
   };
 }
 
-function Dots({ n }: { n?: number }) {
-  if (!n) return null;
-  return <span className="imp" aria-label={`重要度 ${n}`}>{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i <= n ? "on" : ""} />)}</span>;
-}
-
 export default function MemoryBook() {
   const { memory, reminders, messages, files, set, toast } = useStore();
   const [filter, setFilter] = useState<Filter>("all");
@@ -43,7 +40,10 @@ export default function MemoryBook() {
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [summary, setSummary] = useState<MemoryItem | null>(null);
-  const [askDel, setAskDel] = useState(false);
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const [pending, setPending] = useState<Record<string, "archived" | "active" | "deleted">>({});
+  const working = useRef(new Set<string>());
+  const undo = useUndo();
   const [busy, setBusy] = useState(false);
 
   const [connection, setConnection] = useState("正在读取记忆本…");
@@ -55,7 +55,7 @@ export default function MemoryBook() {
         const result = await api.getMemory();
         if (!active) return;
         if (result.shared) set("memory", result.memory);
-        setConnection(result.shared ? "已连接 Serein · 共用记忆库" : "当前使用 Echo 记忆库");
+        setConnection(result.shared ? "已连接 Serein" : "Echo 记忆库");
       } catch { if (active) setConnection("未能刷新记忆本"); }
     }
     void read();
@@ -66,27 +66,33 @@ export default function MemoryBook() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);
 
+  const visibleMemory = useMemo(() => memory.flatMap((item): MemoryItem[] => {
+    const change = pending[item.id];
+    if (change === "deleted") return [];
+    return [change ? { ...item, status: change } : item];
+  }), [memory, pending]);
+
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: 0, archived: 0 };
-    for (const m of memory) {
+    for (const m of visibleMemory) {
       if (m.status === "archived") { c.archived++; continue; }
       c.all++; const k = kindOf(m); c[k] = (c[k] || 0) + 1;
     }
     return c;
-  }, [memory]);
+  }, [visibleMemory]);
 
   const list = useMemo(() => {
     const k = q.trim().toLowerCase();
-    return memory
+    return visibleMemory
       .filter((m) => (filter === "archived" ? m.status === "archived" : m.status !== "archived" && (filter === "all" || kindOf(m) === filter)))
       .filter((m) => !k || [m.title, m.text, m.domain, ...(m.cues || []), ...(m.preference?.keywords || [])].some((x) => x?.toLowerCase().includes(k)))
       .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)
         || (sort === "important" ? (b.importance || 0) - (a.importance || 0) : 0)
         || b.updatedAt - a.updatedAt);
-  }, [memory, filter, q, sort]);
+  }, [visibleMemory, filter, q, sort]);
 
   async function save() {
-    if (!draft || !draft.text.trim() || busy) return;
+    if (!draft || !draft.text.trim() || busy || (draft.id && working.current.has(draft.id))) return;
     setBusy(true);
     const body: MemoryDraft = {
       kind: draft.kind, title: draft.title.trim() || draft.text.trim().slice(0, 12), text: draft.text.trim(), pinned: draft.pinned,
@@ -113,122 +119,113 @@ export default function MemoryBook() {
   }
 
   async function quick(m: MemoryItem, patch: Partial<MemoryDraft>, msg: string) {
-    const before = m;
-    set("memory", (ms) => ms.map((x) => (x.id === m.id ? { ...x, ...patch } : x)));
-    try { await updateMemory(m.id, {...patch,version:m.version}); setRefresh(n=>n+1); toast(msg); }
-    catch (e) { set("memory", (ms) => ms.map((x) => (x.id === m.id ? before : x))); toast((e as Error).message || "操作失败"); }
+    if (working.current.has(m.id)) return;
+    working.current.add(m.id);
+    setSwiped(null);
+    set("memory", (items) => items.map((item) => item.id === m.id ? { ...item, ...patch } : item));
+    try { await updateMemory(m.id, { ...patch, version: m.version }); setRefresh((n) => n + 1); toast(msg); }
+    catch (error) {
+      set("memory", (items) => items.map((item) => item.id === m.id ? m : item));
+      toast((error as Error).message || "操作失败");
+    } finally { working.current.delete(m.id); }
   }
 
-  async function remove() {
-    if (!draft?.id) return;
-    const id = draft.id;
-    setAskDel(false);
-    try {
-      await deleteMemory(id, draft.version);
-      set("memory", (ms) => ms.filter((m) => m.id !== id));
-      setRefresh(n=>n+1);
-      setDraft(null);
-      toast("已删除");
-    } catch (e) { toast((e as Error).message || "删除失败"); }
+  function stage(m: Pick<MemoryItem, "id" | "version">, change: "archived" | "active" | "deleted") {
+    const id = m.id;
+    if (working.current.has(id)) return;
+    working.current.add(id);
+    setDraft(null);
+    setSwiped(null);
+    setPending((items) => ({ ...items, [id]: change }));
+    function complete() {
+      working.current.delete(id);
+      setPending((items) => { const next = { ...items }; delete next[id]; return next; });
+    }
+    undo.enqueue({
+      label: change === "deleted" ? "已删除记忆" : change === "archived" ? "已归档记忆" : "已取消归档",
+      restore: complete,
+      commit: async () => {
+        if (change === "deleted") {
+          await deleteMemory(id, m.version);
+          set("memory", (items) => items.filter((item) => item.id !== id));
+        } else {
+          await updateMemory(id, { status: change, version: m.version });
+          set("memory", (items) => items.map((item) => item.id === id ? { ...item, status: change } : item));
+        }
+        complete();
+        setRefresh((n) => n + 1);
+      },
+      onError: (e) => toast((e as Error).message || "操作失败"),
+    });
   }
 
   const filters: [Filter, string][] = [["all", "全部"], ...KINDS.map((k) => [k, KIND_META[k].n] as [Filter, string]), ["archived", "已归档"]];
   const d = draft;
 
   return (
-    <GlassPage
-      title="记忆本"
-      sub={<small className="mute">{counts.all} 条在用{counts.archived ? ` · ${counts.archived} 条归档` : ""}</small>}
-      right={
-        <span className="baracts">
-          <button className="chip ib" aria-label="导出备份" onClick={() => { exportBackup({ memory, reminders, messages, files }); toast("备份已导出"); }}><GIcon n="download" s={18} /></button>
-          <button className="chip ib add" aria-label="新增记忆" onClick={() => setDraft(toDraft(undefined, filter !== "all" && filter !== "archived" ? filter : "scene"))}><GIcon n="plus" s={20} w={2.2} /></button>
-        </span>
-      }
-    >
-      <button className="chip" onClick={()=>setRefresh(n=>n+1)}>{connection} · 刷新</button>
-      <label className="g card search" data-cssg>
-        <GIcon n="search" s={18} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜标题、正文、线索、关键词…" aria-label="搜索记忆" enterKeyHint="search" />
-        {q && <button className="clr" aria-label="清空搜索" onClick={() => setQ("")}><GIcon n="x" s={14} w={2.4} /></button>}
-      </label>
-
-      <div className="fchips" role="tablist" aria-label="记忆类型">
-        {filters.map(([f, n]) => (
-          <button key={f} role="tab" aria-selected={filter === f} className={`fchip ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-            {n}<em>{counts[f] ?? 0}</em>
-          </button>
-        ))}
+    <NativePage title="记忆本" footer={undo.notice}
+      sub={<button className="ios-memory-connection" onClick={() => setRefresh((n) => n + 1)} aria-label={`${connection}，点按刷新`}>
+        {counts.all} 条在用{counts.archived ? ` · ${counts.archived} 条归档` : ""} · {connection}
+      </button>}
+      right={<>
+        <NativeIconButton icon="download" label="导出备份" onClick={() => { exportBackup({ memory, reminders, messages, files }); toast("备份已导出"); }} />
+        <NativeIconButton icon="plus" label="新增记忆" onClick={() => setDraft(toDraft(undefined, filter !== "all" && filter !== "archived" ? filter : "scene"))} />
+      </>}>
+      <NativeSearch value={q} onChange={setQ} placeholder="搜标题、正文、线索、关键词" label="搜索记忆" />
+      <div className="ios-memory-filters" role="group" aria-label="记忆类型">
+        {filters.map(([value, name]) => <button key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setSwiped(null); }}>
+          <span>{name} <small>{counts[value] ?? 0}</small></span>
+        </button>)}
       </div>
-
-      <div className="srt">
-        <span className="mute">{list.length} 条</span>
-        <div className="seg mini" role="radiogroup" aria-label="排序">
-          {([["recent", "最近更新"], ["important", "重要度"]] as [Sort, string][]).map(([v, l]) => (
-            <button key={v} role="radio" aria-checked={sort === v} className={sort === v ? "on" : ""} onClick={() => setSort(v)}>{l}</button>
-          ))}
-        </div>
+      <div className="ios-group-title ios-memory-list-heading">
+        <span>{list.length} 条</span>
+        <label><select aria-label="记忆排序" value={sort} onChange={(e) => setSort(e.target.value as Sort)}><option value="recent">最近更新</option><option value="important">重要度</option></select><GIcon n="chev" s={13} /></label>
       </div>
-
-      {!list.length && (
-        <div className="g card empty" data-cssg>
-          <GIcon n="book" s={28} />
-          <p>{q ? "没找到 (´•ω•`)" : filter === "archived" ? "没有归档的记忆" : "这里还是空的"}</p>
-          {!q && filter !== "archived" && <small className="mute">点右上角 + 写一条，或在聊天里长按消息点「记住」</small>}
-        </div>
-      )}
+      {!list.length && <NativeEmpty icon="book" title={q ? "没有找到记忆" : filter === "archived" ? "没有归档的记忆" : "还没有记忆"}>
+        {!q && filter !== "archived" && "点右上角 + 写一条，或在聊天里长按消息点「记住」"}
+      </NativeEmpty>}
 
       {list.map((m) => {
-        const k = kindOf(m);
-        return (
-          <article key={m.id} className={`g card mem ${m.status === "archived" ? "arch" : ""}`} data-cssg>
-            <button className="memmain" onClick={() => m.readonly ? setSummary(m) : setDraft(toDraft(m))} aria-label={`编辑：${m.title}`}>
-              <div className="memtop">
-                <span className={`kb k-${k}`}>{KIND_META[k].n}</span>
-                {m.pinned && <span className="tag">置顶</span>}
-                {m.domain && <span className="tag">{m.domain}</span>}
-                <span style={{ flex: 1 }} />
-                <Dots n={m.importance} />
-              </div>
-              <b className="clamp2">{m.title}</b>
-              <p className="clamp3">{m.text}</p>
-              {k === "preference" && m.preference && (
-                <p className="pref">
-                  <span className={m.preference.polarity === "dislike" ? "no" : "yes"}>{m.preference.polarity === "dislike" ? "不喜欢" : "喜欢"}</span>
-                  {SUBJ.find(([s]) => s === m.preference!.subject)?.[1]}
-                  {m.preference.keywords.length > 0 && <> · 关键词 {m.preference.keywords.join("、")}</>}
-                </p>
-              )}
-              {!!m.cues?.length && <div className="cues">{m.cues.map((c) => <span key={c}>{c}</span>)}</div>}
-              <small className="mute meta">
-                {m.date ? `${m.date} · ` : ""}{m.createdAt ? `创建 ${day(m.createdAt)} · ` : ""}更新 {day(m.updatedAt)}{m.shared && ` · 来源 ${m.origin}`}{m.source?.type === "chat" ? " · 来自聊天" : ""}
-              </small>
-            </button>
-            {!m.readonly && <div className="memacts">
-              <button aria-label={m.favorite ? "取消收藏" : "收藏"} className={m.favorite ? "on" : ""} onClick={() => quick(m, { favorite: !m.favorite }, m.favorite ? "取消收藏" : "收藏啦 ♡")}><GIcon n="heart" s={18} /></button>
-              <button aria-label={m.pinned ? "取消置顶" : "置顶"} className={m.pinned ? "on" : ""} onClick={() => quick(m, { pinned: !m.pinned }, m.pinned ? "取消置顶" : "置顶啦")}><GIcon n="pin" s={18} /></button>
-              <button aria-label={m.status === "archived" ? "取消归档" : "归档"} onClick={() => quick(m, { status: m.status === "archived" ? "active" : "archived" }, m.status === "archived" ? "放回来啦" : "归档啦，不会再被想起")}><GIcon n="archive" s={18} /></button>
-            </div>}
-          </article>
-        );
+        const kind = kindOf(m);
+        const card = <>
+          <span className="ios-memory-tags">
+            <span>{KIND_META[kind].n}</span>{m.domain && <span>{m.domain}</span>}
+            {m.pinned && <span className="ios-memory-pin" aria-label="已置顶"><GIcon n="pin" s={16} /></span>}
+            {m.favorite && <span className="ios-memory-pin" aria-label="已收藏"><GIcon n="heart" s={16} /></span>}
+          </span>
+          <strong>{m.title || m.text}</strong>
+          {m.title && m.text.trim() !== m.title.trim() && <span className="ios-memory-text ios-clamp">{m.text}</span>}
+          {kind === "preference" && m.preference && <span className="ios-caption">
+            {m.preference.polarity === "dislike" ? "不喜欢" : "喜欢"} · {SUBJ.find(([value]) => value === m.preference?.subject)?.[1]}
+            {m.preference.keywords.length > 0 && ` · ${m.preference.keywords.join("、")}`}
+          </span>}
+          {!!m.cues?.length && <span className="ios-caption">{m.cues.join(" · ")}</span>}
+          <small className="ios-memory-meta">
+            {m.date ? `${m.date} · ` : ""}{day(m.updatedAt)} 更新{m.shared && m.origin ? ` · 来源 ${m.origin}` : m.source?.type === "chat" ? " · 来自聊天" : ""}
+          </small>
+        </>;
+        return m.readonly ? <article key={m.id} className="ios-memory-swipe"><button className="ios-memory-main" onClick={() => setSummary(m)}>{card}</button></article> :
+          <MemoryRow key={m.id} id={m.id} title={m.title || m.text} open={swiped === m.id} pinned={m.pinned}
+            archived={m.status === "archived"} disabled={Boolean(pending[m.id])} onSwipe={setSwiped}
+            onOpen={() => { if (!working.current.has(m.id)) setDraft(toDraft(m)); }}
+            onPin={() => quick(m, { pinned: !m.pinned }, m.pinned ? "已取消置顶" : "已置顶")}
+            onArchive={() => stage(m, m.status === "archived" ? "active" : "archived")}
+            onFavorite={() => quick(m, { favorite: !m.favorite }, m.favorite ? "已取消收藏" : "已收藏")}>{card}</MemoryRow>;
       })}
 
-      <Link href="/reminders" className="g card linkcard" data-cssg><GIcon n="bell" s={18} />提醒挪到「记事提醒」里啦<span style={{ flex: 1 }} />›</Link>
+      <div className="ios-group ios-spaced"><Link href="/reminders" className="ios-row"><NativeIcon name="bell" /><span className="ios-row-text">提醒挪到「记事提醒」里啦</span><NativeChevron /></Link></div>
 
-      {summary && <section className="g card"><h2>{summary.title}</h2>{summary.summaryEditable ? <><textarea aria-label="总结正文" rows={8} value={summary.text} onChange={e=>setSummary({...summary,text:e.target.value})} /><button disabled={busy} onClick={async()=>{
-        setBusy(true);
-        try {await api.saveSummary(summary.id,summary.text,summary.version!);setSummary(null);setRefresh(n=>n+1);toast("总结已保存到 Serein");}
-        catch(error){toast((error as Error).message);} finally {setBusy(false);}
-      }}>保存总结</button></> : <p style={{whiteSpace:"pre-wrap"}}>{summary.text}</p>}<button onClick={()=>setSummary(null)}>收起全文</button></section>}
-      {d && (
-        <>
-          <div className="gmask" onClick={() => setDraft(null)} />
-          <div className="gsheet on memsheet" role="dialog" aria-label={d.id ? "编辑记忆" : "新增记忆"}>
-            <div className="grab" />
-            <div className="sh-h">
-              <b>{d.id ? "编辑记忆" : "写一条记忆"}</b>
-              <button onClick={save} disabled={!d.text.trim() || busy}>{busy ? "保存中…" : "保存"}</button>
-            </div>
+      {summary && <NativeSheet title={summary.title} onClose={() => setSummary(null)}>
+        {summary.summaryEditable ? <>
+          <textarea className="ios-field" aria-label="总结正文" rows={8} value={summary.text} onChange={(e) => setSummary({ ...summary, text: e.target.value })} />
+          <button className="ios-button" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await api.saveSummary(summary.id, summary.text, summary.version!); setSummary(null); setRefresh((n) => n + 1); toast("总结已保存到 Serein"); }
+            catch (error) { toast((error as Error).message); } finally { setBusy(false); }
+          }}>保存总结</button></> : <p className="whitespace-pre-wrap">{summary.text}</p>}
+      </NativeSheet>}
+      {d && <NativeSheet title={d.id ? "编辑记忆" : "写一条记忆"} onClose={() => { if (!busy) setDraft(null); }}>
+        <div className="ios-form">
             <div className="sec">
               <h4>类型</h4>
               <div className="seg" role="radiogroup" aria-label="记忆类型">
@@ -238,9 +235,9 @@ export default function MemoryBook() {
             </div>
             <div className="sec">
               <h4>标题</h4>
-              <input className="fld" value={d.title} onChange={(e) => setDraft({ ...d, title: e.target.value })} placeholder="不填就用正文开头" maxLength={60} />
+              <input className="fld" aria-label="标题" value={d.title} onChange={(e) => setDraft({ ...d, title: e.target.value })} placeholder="不填就用正文开头" maxLength={60} />
               <h4 style={{ marginTop: 12 }}>正文</h4>
-              <textarea className="fld big" value={d.text} onChange={(e) => setDraft({ ...d, text: e.target.value })} placeholder="写下要记住的事…" />
+              <textarea className="fld big" rows={5} aria-label="正文" value={d.text} onChange={(e) => setDraft({ ...d, text: e.target.value })} placeholder="写下要记住的事…" />
             </div>
             {d.kind === "preference" && (
               <div className="sec">
@@ -268,17 +265,16 @@ export default function MemoryBook() {
                 {[1, 2, 3, 4, 5].map((n) => <button key={n} role="radio" aria-checked={d.importance === n} className={d.importance === n ? "on" : ""} onClick={() => setDraft({ ...d, importance: n })}>{n}</button>)}
               </div>
             </div>
-            <div className="sec">
-              <label className="tgl"><span>置顶</span><input type="checkbox" checked={!!d.pinned} onChange={(e) => setDraft({ ...d, pinned: e.target.checked })} /><i /></label>
-              <label className="tgl" style={{ marginTop: 10 }}><span>收藏</span><input type="checkbox" checked={!!d.favorite} onChange={(e) => setDraft({ ...d, favorite: e.target.checked })} /><i /></label>
-              <label className="tgl" style={{ marginTop: 10 }}><span>归档（不再被想起，也不进提示词）</span><input type="checkbox" checked={d.status === "archived"} onChange={(e) => setDraft({ ...d, status: e.target.checked ? "archived" : "active" })} /><i /></label>
-            </div>
-            {d.id && (askDel
-              ? <div className="addl"><button className="gbtn red" onClick={remove}>确认删除这条记忆</button><button className="gbtn" onClick={() => setAskDel(false)}>算了</button></div>
-              : <button className="gbtn red" onClick={() => setAskDel(true)}><GIcon n="trash" s={18} />删除</button>)}
+          <div className="ios-group">
+            <div className="ios-row"><span className="ios-row-text">置顶</span><NativeSwitch label="置顶" checked={!!d.pinned} onChange={(pinned) => setDraft({ ...d, pinned })} /></div>
+            <div className="ios-row"><span className="ios-row-text">收藏</span><NativeSwitch label="收藏" checked={!!d.favorite} onChange={(favorite) => setDraft({ ...d, favorite })} /></div>
           </div>
-        </>
-      )}
-    </GlassPage>
+          <div className="ios-actions">
+            {d.id && <button className="ios-text-button" disabled={busy} onClick={() => stage({ id: d.id!, version: d.version }, "deleted")}><GIcon n="trash" s={18} />删除</button>}
+            <button className="ios-button flex-1" onClick={save} disabled={!d.text.trim() || busy}>{busy ? "保存中…" : "保存"}</button>
+          </div>
+        </div>
+      </NativeSheet>}
+    </NativePage>
   );
 }
