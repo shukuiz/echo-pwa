@@ -32,7 +32,7 @@ backend/
       today.md          今天发生了什么
       diary/            每日总结（按日期）
       files/            预设/世界书/小应用 + index.json
-      settings/config.json   API Key / 代理地址（唯一 Key 存放处）
+      settings/config.json   聊天连接的 API Key / 代理地址
       store.json        结构化记忆 + 提醒
       chat.json         聊天记录
 ```
@@ -100,8 +100,23 @@ npm start          # 默认监听 0.0.0.0:8787
 
 - 聊天模型 Key 存在 `data/memory/settings/config.json`。设置页保存的向量和重排 Key 存在同目录的 `memory-models.json`。这些凭据文件均由 Git 忽略。
 - 后端不打印请求日志、不打印 Key；`GET /api/settings` 只回脱敏掩码。
-- 前端拿到的是掩码，明文 Key 只由后端使用。
+- 聊天设置前端拿到的是掩码。钥匙串另有通过鉴权的单条密钥接口，供浏览器加密保存离线副本。
 - 导出备份（前端「记忆本 → 导出」）不含 settings，天然不携带 Key。
+
+## 钥匙串
+
+前端开启 `NEXT_PUBLIC_ECHO_AUTH=1`，后端开启 Echo 登录并通过同源 `/api/*` 转发。余额查询需要后端能解析并访问所填 API 域名，同域公网上游最多允许 3 次重定向。建议填写 HTTPS API 地址。
+
+`ECHO_KEYCHAIN_KEY` 可填 32 字节随机值（64 位十六进制或带填充的标准 Base64）。留空配置时请省略整个变量，后端会在首次保存密钥时生成 `keychain.key` 并记录一次提示。钥匙串密文存于 `$ECHO_DATA_DIR/keychain.json`，自动生成的主密钥在同目录。两文件都以 0600 写入。迁移时备份密文及对应主密钥，换用环境变量时须使用原主密钥。关联的聊天连接沿用 `memory/settings/config.json` 的凭据存储。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET/PUT/DELETE | `/api/keychain` | 全量读取、合并写入 `{entries}`、删除全部 |
+| GET/PUT/DELETE | `/api/keychain/:id` | 读取、保存、标记删除。同步按 `updatedAt` 比较，同毫秒用 `revision` 决定顺序 |
+| GET | `/api/keychain/:id/secret` | 读取单条明文密钥，可带 `?revision=` 校验版本 |
+| POST | `/api/keychain/:id/balance` | 查询余额；结果缓存 60 秒 |
+| POST | `/api/keychain/:id/preset` | 生成并关联聊天连接 |
+| POST | `/api/keychain/import` | 从已有聊天连接导入，按 API 地址和密钥去重 |
 
 ## 前端如何连后端
 

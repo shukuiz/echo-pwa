@@ -1,3 +1,4 @@
+import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
   FileItem, ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
@@ -6,6 +7,7 @@ import type {
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
 // 后端地址可用 NEXT_PUBLIC_ECHO_API 覆盖，默认本机 8787（开发/同机部署）
 export const ECHO_AUTH_ENABLED = process.env.NEXT_PUBLIC_ECHO_AUTH === "1";
+export const ECHO_AUTH_VERIFIED_KEY = "echo-auth-verified";
 export const ECHO_AUTH_REQUIRED_EVENT = "echo-auth-required";
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
 
@@ -285,7 +287,25 @@ async function chatStream(
 export const api = {
   getSession: () => jsonFetch<{ authenticated: boolean }>("/api/auth/session", { cache: "no-store" }),
   login: (password: string) => jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
-  logout: () => jsonFetch("/api/auth/logout", { method: "POST" }),
+  logout: async () => {
+    const result = await jsonFetch("/api/auth/logout", { method: "POST" });
+    try { sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
+    return result;
+  },
+  getKeychain: (signal: AbortSignal) =>
+    jsonFetch<{ entries: KeychainRecord[] }>("/api/keychain", { signal, cache: "no-store" }),
+  putKeychainEntry: (id: string, entry: KeychainEntry & { apiKey: string; makePreset?: boolean; syncPreset?: boolean }, signal: AbortSignal) =>
+    jsonFetch<KeychainRecord & { presetError?: string }>(`/api/keychain/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(entry), signal }),
+  deleteKeychainEntry: (entry: KeychainVersion, signal: AbortSignal) =>
+    jsonFetch<KeychainRecord>(`/api/keychain/${encodeURIComponent(entry.id)}`, { method: "DELETE", body: JSON.stringify(entry), signal }),
+  getKeychainSecret: (entry: KeychainVersion, signal: AbortSignal) =>
+    jsonFetch<{ apiKey: string; revision: string }>(`/api/keychain/${encodeURIComponent(entry.id)}/secret?revision=${encodeURIComponent(entry.revision)}`, { signal, cache: "no-store" }),
+  getKeychainBalance: (id: string, signal: AbortSignal) =>
+    jsonFetch<KeychainBalance>(`/api/keychain/${encodeURIComponent(id)}/balance`, { method: "POST", signal }),
+  makeKeychainPreset: (id: string, signal: AbortSignal) =>
+    jsonFetch<KeychainEntry>(`/api/keychain/${encodeURIComponent(id)}/preset`, { method: "POST", signal }),
+  importKeychainPreset: (draft: KeychainDraft & { presetId: string }, signal: AbortSignal) =>
+    jsonFetch<{ entry: KeychainEntry; imported: boolean }>("/api/keychain/import", { method: "POST", body: JSON.stringify(draft), signal }),
 
   getPushVapid: () => jsonFetch<{ publicKey: string }>("/api/push/vapid", { cache: "no-store" }),
   subscribePush: (subscription: PushSubscriptionJSON) =>

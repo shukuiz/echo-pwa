@@ -3,6 +3,8 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings } from "@/lib/api";
+import { readKeychain, subscribeKeychain, type LocalKeychainEntry } from "@/lib/keychain";
+import { balanceLabel } from "@/lib/keychain-types";
 import { applyChatConnection } from "@/lib/settings-sync";
 import { useUndo } from "@/components/useUndo";
 import { useStore } from "@/lib/store";
@@ -220,6 +222,8 @@ export default function ChatConnectionSettings() {
   const [config, setConfig] = useState<EchoSettings | null>(null);
   const [editor, setEditor] = useState<{ connection: Connection; activate: boolean } | null>(null);
   const [showConnections, setShowConnections] = useState(false);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [keychain, setKeychain] = useState<LocalKeychainEntry[]>([]);
   const [settingsStatus, setSettingsStatus] = useState<Feedback | null>({ kind: "working", message: "正在读取聊天连接…" });
   const [testStatus, setTestStatus] = useState<Feedback | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -240,6 +244,27 @@ export default function ChatConnectionSettings() {
     });
     return () => { active = false; };
   }, [attempt, ready]);
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("connection");
+    if (id) {
+      setFocusId(id);
+      setShowConnections(true);
+    }
+    let active = true;
+    const update = () => readKeychain().then((rows) => { if (active) setKeychain(rows); }).catch(() => {});
+    update();
+    const unsubscribe = subscribeKeychain(update);
+    return () => { active = false; unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!focusId || !config) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById("connection-" + focusId)?.scrollIntoView({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusId, config]);
 
   function applyConfig(next: EchoSettings, message: string) {
     setConfig(next);
@@ -371,13 +396,20 @@ export default function ChatConnectionSettings() {
                   <ul className="divide-y divide-line">
                     {connections.map((connection) => {
                       const isCurrent = connectionIsCurrent(connection, config);
+                      const customId = connection.kind === "custom" ? connection.id : undefined;
+                      const linkedId = customId ? config.presets.find((preset) => preset.id === customId)?.keychainId : undefined;
+                      const balance = linkedId ? keychain.find((entry) => entry.id === linkedId)?.balance : undefined;
                       return (
-                        <li key={connectionId(connection)} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+                        <li key={connectionId(connection)} id={customId ? "connection-" + customId : undefined}
+                          className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5${customId && customId === focusId ? " rounded-lg bg-fog px-2" : ""}`}>
                           <div className="min-w-0 flex-1 basis-[10rem]">
                             <p className="break-words text-[14px] font-medium">{connection.name}
                               {isCurrent && <span className="ml-2 text-[12px] font-normal text-rose">当前</span>}
                             </p>
                             {!isCurrent && <p className="mt-0.5 break-all text-[12px] text-mute">{connection.model || "待设置默认模型"}</p>}
+                            {linkedId && <p className="mt-0.5 text-[12px] tabular-nums text-mute">
+                              {balance?.supported ? `可用余额 · ${balanceLabel(balance)}` : balance ? "余额 · 站内查询" : "暂无余额记录"}
+                            </p>}
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {!isCurrent && (

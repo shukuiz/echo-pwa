@@ -70,7 +70,7 @@ export type Reminder = {
 };
 
 export type Hand = "codex" | "claude";
-export type ApiPreset = { id: string; name: string; url: string; hasKey: boolean; keyMask: string; model?: string; thinking?: ThinkingSettings };
+export type ApiPreset = { id: string; name: string; url: string; hasKey: boolean; keyMask: string; model?: string; thinking?: ThinkingSettings; keychainId?: string };
 export type Settings = {
   avatarMe: string;
   avatarEcho: string;
