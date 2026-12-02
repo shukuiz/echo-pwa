@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api, type Worldbook, type WorldbookEntry } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { fmtK } from "@/lib/tokens";
+import type { WorldbookInjection } from "@/lib/model";
+import { fmtK, worldbookInjectionLabel } from "@/lib/tokens";
 import { parseWorldbookFile, type ParsedBook } from "@/lib/worldbook";
 
 const FILTERS = ["全部", "JSON", "PNG", "TXT", "MD", "DOCX"] as const;
@@ -16,6 +17,8 @@ export default function WorldbookPage() {
   const { toast } = useStore();
   const [books, setBooks] = useState<Worldbook[] | null>(null);
   const [active, setActive] = useState<string[]>([]);
+  const [injection, setInjection] = useState<WorldbookInjection[]>();
+  const [savingActive, setSavingActive] = useState(false);
   const [limit, setLimit] = useState<number>();
   const [defaultLimit, setDefaultLimit] = useState<number>();
   const [draftLimit, setDraftLimit] = useState("");
@@ -30,6 +33,7 @@ export default function WorldbookPage() {
   const load = () => api.getWorldbooks().then((r) => {
     setBooks(r.books);
     setActive(r.active);
+    setInjection(r.injection);
     setLimit(r.tokenLimit);
     setDefaultLimit(r.defaultTokenLimit);
     setDraftLimit(String(r.tokenLimit ?? ""));
@@ -81,14 +85,19 @@ export default function WorldbookPage() {
 
   async function toggle(id: string) {
     const next = active.includes(id) ? active.filter((x) => x !== id) : [...active, id];
-    setActive(next);
-    try { await api.setActiveWorldbooks(next); } catch (e) { setActive(active); toast((e as Error).message || "没存上"); }
+    setSavingActive(true);
+    try { setActive((await api.setActiveWorldbooks(next)).active); }
+    catch (e) { toast((e as Error).message || "没存上"); }
+    finally { setSavingActive(false); }
   }
 
-  const list = useMemo(() => (books || [])
-    .filter((b) => filter === "全部" || short(b.format) === filter || b.format.toUpperCase().includes(filter))
-    .filter((b) => !q.trim() || b.title.includes(q.trim()) || b.entries.some((e) => e.title.includes(q.trim()) || e.keys.some((k) => k.includes(q.trim()))))
-    .sort((a, b) => Number(active.includes(b.id)) - Number(active.includes(a.id)) || b.at - a.at), [books, filter, q, active]);
+  const list = useMemo(() => {
+    const order = new Map(active.map((id, index) => [id, index]));
+    return (books || [])
+      .filter((b) => filter === "全部" || short(b.format) === filter || b.format.toUpperCase().includes(filter))
+      .filter((b) => !q.trim() || b.title.includes(q.trim()) || b.entries.some((e) => e.title.includes(q.trim()) || e.keys.some((k) => k.includes(q.trim()))))
+      .sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size) || b.at - a.at);
+  }, [books, filter, q, active]);
   const nextLimit = Number(draftLimit);
   const validLimit = /^\d+$/.test(draftLimit) && Number.isSafeInteger(nextLimit);
 
@@ -117,17 +126,23 @@ export default function WorldbookPage() {
 
       {books === null ? <p className="tk-card tk-empty">正在读…</p> : list.length === 0 ? (
         <p className="tk-card tk-empty">{books.length ? "没有符合的" : "还没有世界书。从「文件」导入吧，可以一次选好几本"}</p>
-      ) : list.map((b) => (
-        <div key={b.id} className="mp-item" style={{ padding: "12px 12px" }}>
-          <span className="wb-ic" style={{ width: 40, height: 46 }}>{short(b.format)}</span>
-          <button type="button" className="t text-left" onClick={() => setOpen(b)}>
-            <b>{b.title}</b>
-            <small>{b.format} · {b.entries.length} 条 · 约 {fmtK(b.tokens)} tokens</small>
-            {active.includes(b.id) && <small style={{ color: "var(--tk-cyan)", opacity: 1 }}>这一窗已注入</small>}
-          </button>
-          <button type="button" className={`tk-switch ${active.includes(b.id) ? "on" : ""}`} aria-label={`这一窗注入 ${b.title}`} aria-pressed={active.includes(b.id)} onClick={() => toggle(b.id)} />
-        </div>
-      ))}
+      ) : list.map((b) => {
+        const selected = active.includes(b.id);
+        const detail = injection?.find((entry) => entry.id === b.id);
+        return (
+          <div key={b.id} className="mp-item" style={{ padding: "12px 12px" }}>
+            <span className="wb-ic" style={{ width: 40, height: 46 }}>{short(b.format)}</span>
+            <button type="button" className="t text-left" onClick={() => setOpen(b)}>
+              <b>{b.title}</b>
+              <small>{b.format} · {b.entries.length} 条 · 约 {fmtK(b.tokens)} tokens</small>
+              <small style={selected ? { color: "var(--tk-cyan)", opacity: 1 } : undefined}>
+                {detail ? `最近一轮 · ${worldbookInjectionLabel(detail)}` : selected ? "已勾选 · 等下一轮" : "未勾选"}
+              </small>
+            </button>
+            <button type="button" className={`tk-switch ${selected ? "on" : ""}`} aria-label={`这一窗注入 ${b.title}`} aria-pressed={selected} disabled={savingActive} onClick={() => toggle(b.id)} />
+          </div>
+        );
+      })}
 
       <button type="button" className="tk-btn mb-6 mt-2 w-full" onClick={() => fileRef.current?.click()}>从「文件」导入（可多选）</button>
       <input ref={fileRef} type="file" multiple hidden accept=".json,.png,.txt,.md,.markdown,.docx,application/json,image/png,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={pick} />

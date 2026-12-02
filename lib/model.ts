@@ -117,7 +117,14 @@ export type ReplyErrorKind = "login" | "quota" | "network" | "param" | "timeout"
 export type ReplyAction = "retry" | "settings" | "relogin" | "continue";
 
 export type UsageParts = { system: number; memory: number; worldbook: number; history: number; output: number };
-export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number };
+export type WorldbookInjection = {
+  id: string;
+  title: string;
+  status: "all" | "partial" | "over_limit" | "no_match";
+  injectedTokens: number;
+  totalTokens: number;
+};
+export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number; worldbooks?: WorldbookInjection[] };
 
 export type ModelPreset = {
   id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;

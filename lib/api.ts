@@ -1,6 +1,6 @@
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
-  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage,
+  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
 } from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
@@ -417,7 +417,7 @@ export const api = {
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
 
   // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
-  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number }>("/api/worldbooks", { cache: "no-store" }),
+  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number; injection?: WorldbookInjection[] }>("/api/worldbooks", { cache: "no-store" }),
   setActiveWorldbooks: (ids: string[]) => jsonFetch<{ ok: true; active: string[] }>("/api/worldbooks/active", { method: "PUT", body: JSON.stringify({ ids }) }),
 
   // 模型预设

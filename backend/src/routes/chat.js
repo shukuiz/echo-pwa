@@ -554,8 +554,9 @@ export default async function chatRoute(app) {
         parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
       });
+      gen.usage.worldbooks = worldbooks.details;
       stream.usage(gen.usage);
-      logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
+      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     if (body.call !== true && status === "done" && gen.text) {
@@ -697,8 +698,9 @@ async function codexChat(req, reply, cfg) {
       model: settings.model || "Codex", via: "codex",
       firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
     });
+    gen.usage.worldbooks = worldbooks.details;
     stream.usage(gen.usage);
-    logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
+    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
   if (!call && status === "done" && gen.text) {

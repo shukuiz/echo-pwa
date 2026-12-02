@@ -4,7 +4,7 @@
 // 导入 / 删除走 /api/files（kind = worldbook）
 import { DEFAULT_WORLDBOOK_TOKEN_LIMIT, loadBooks, activeBookIds } from "../worldbooks.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
-import { estTokens } from "../usage.js";
+import { estTokens, latestWorldbookUsage } from "../usage.js";
 import { getRawConfig } from "../config.js";
 
 export default async function worldbooksRoute(app) {
@@ -16,6 +16,7 @@ export default async function worldbooksRoute(app) {
       books: books.map((b) => ({ ...b, tokens: estTokens(b.entries.map((e) => e.content).join("\n")) })),
       tokenLimit: cfg.worldbookTokenLimit,
       defaultTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
+      injection: await latestWorldbookUsage(window?.id),
     };
   });
 

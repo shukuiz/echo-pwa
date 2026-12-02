@@ -71,6 +71,14 @@ export function logUsage(row) {
   return writing;
 }
 
+/** 最后一次有明细的回复（含通话），只读当前窗的记录。 */
+export async function latestWorldbookUsage(windowId) {
+  if (!windowId) return undefined;
+  await writing;
+  const list = await readJSON(file(), []);
+  return (Array.isArray(list) ? list : []).findLast((row) => row?.windowId === windowId && Array.isArray(row.worldbooks))?.worldbooks;
+}
+
 /** 最近 days 天的日志 + 每天合计 */
 export async function readUsage(days = 7) {
   const since = Date.now() - Math.max(1, Math.min(90, days)) * 86400_000;
