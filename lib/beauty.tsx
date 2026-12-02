@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api } from "./api";
 import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
 import { accentFamily } from "./color";
+import { readInnerVoiceStyle, type InnerVoiceStyle } from "./inner-voice-style";
 
 export type ThemeKind = "glass" | "real";
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif";
@@ -58,6 +59,7 @@ export type Beauty = {
   meInkColor: string;
   items: HomeItem[];
   removed: AppId[];
+  innerVoiceStyle?: InnerVoiceStyle;
   savedAt: number;            // 上次保存的时间：本地和云端谁新用谁
 };
 
@@ -210,6 +212,8 @@ export function migrateBeauty(raw: unknown): Beauty {
     removed: Array.isArray(r.removed) ? (r.removed.filter((a) => APPIDS.includes(a as AppId)) as AppId[]) : [],
     savedAt: num(r.savedAt, 0, 1e15, 0),
   };
+  const innerVoiceStyle = readInnerVoiceStyle(r.innerVoiceStyle);
+  if (innerVoiceStyle) b.innerVoiceStyle = innerVoiceStyle;
   if (Array.isArray(r.items)) {
     const seen = new Set<string>();
     const items = r.items.map((it) => cleanItem(it, seen)).filter((x): x is HomeItem => !!x);
@@ -253,7 +257,7 @@ type Ctx = {
   beginDraft: () => void;
   /** 离开美化页：keep=false 时丢掉没保存的改动，回到上次保存的样子 */
   endDraft: (keep?: boolean) => void;
-  save: () => Promise<SaveResult>;
+  save: (patch?: Pick<Beauty, "innerVoiceStyle">) => Promise<SaveResult>;
   discard: () => void;
   /** 登录后从后端拉美化备份（BeautySync 调用，AuthGate 之外不能请求私有接口） */
   syncCloud: () => Promise<void>;
@@ -348,9 +352,9 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
     setDirty(false);
   }, []);
 
-  const save = useCallback(async (): Promise<SaveResult> => {
+  const save = useCallback(async (patch?: Pick<Beauty, "innerVoiceStyle">): Promise<SaveResult> => {
     clearTimeout(saveT.current);
-    let next = { ...bRef.current, savedAt: Math.max(Date.now(), (savedRef.current.savedAt || 0) + 1) };
+    let next = { ...bRef.current, ...patch, savedAt: Math.max(Date.now(), (savedRef.current.savedAt || 0) + 1) };
     // 写完再读回来对一遍：iOS 存储满 / 无痕时 setItem 可能不报错却没写进去
     const local = persist(next) && readBack(next);
     setState(next);

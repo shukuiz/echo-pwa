@@ -232,7 +232,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
     : !mine && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
   const paper = !mine && m.status !== "streaming" && m.innerVoice?.trim()
-    ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} /></div>
+    ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} at={m.at} /></div>
     : null;
   // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡
   const parts = m.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(m.text) : [m.text]) : [];

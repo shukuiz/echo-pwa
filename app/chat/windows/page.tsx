@@ -77,7 +77,7 @@ function WindowView({ id }: { id: string }) {
       <div className="wlog" aria-label="这一窗的聊天（只读）">
         {data?.messages.filter((m) => m.text || (m.role === "echo" && m.innerVoice?.trim())).map((m) => (
           <div key={m.id} className={`wmsg ${m.role === "user" ? "me" : ""}`}>
-            {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} />}
+            {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
             {m.text && <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-cssg data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{m.text}</div>}
             <small data-onwp>{hm(m.at)}</small>
           </div>
