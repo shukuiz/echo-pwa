@@ -9,7 +9,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Worldbook } from "@/lib/api";
 import { saveBall, useBall } from "@/lib/ball";
-import { mergeCfg, sourceLabel, speedText } from "@/lib/presets";
+import { sourceLabel, speedText } from "@/lib/presets";
+import { applyModelPreset } from "@/lib/settings-sync";
 import { charNameOf, useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
 import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
@@ -169,7 +170,7 @@ function PresetTab({ onClose }: { onClose: () => void }) {
     setBusy(id);
     try {
       const cfg = await api.useModelPreset(id);
-      set("settings", (s) => mergeCfg(s, cfg));
+      set("settings", (s) => applyModelPreset(s, cfg));
       toast(`换成「${settings.modelPresets.find((p) => p.id === id)?.name}」了`);
     } catch (e) {
       toast((e as Error).message || "没换成");

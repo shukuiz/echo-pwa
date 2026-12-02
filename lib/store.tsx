@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
+import { hydrateSettings } from "./settings-sync";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
 import { fileCardFromActions, parseEchoActions } from "./echo-actions";
 import { api, ECHO_AUTH_ENABLED } from "./api";
@@ -163,31 +164,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
       setState((prev) => settingsVersion.current !== initialSettingsVersion ? prev : {
         ...prev,
-        settings: {
-          ...prev.settings,
-          apiKey: "", // Key 不落前端
-          apiMode: cfg.apiMode ?? prev.settings.apiMode,
-          provider: cfg.provider ?? prev.settings.provider,
-          presets: cfg.presets ?? prev.settings.presets,
-          activePresetId: cfg.activePresetId ?? prev.settings.activePresetId,
-          officialKeyMasks: cfg.officialKeyMasks ?? prev.settings.officialKeyMasks,
-          proxyUrl: cfg.proxyUrl ?? prev.settings.proxyUrl,
-          anthropicWorkspaceId: cfg.anthropicWorkspaceId ?? prev.settings.anthropicWorkspaceId,
-          model: cfg.model ?? prev.settings.model,
-          models: cfg.models ?? prev.settings.models,
-          codexEnabled: cfg.codexEnabled ?? prev.settings.codexEnabled,
-          claudeEnabled: cfg.claudeEnabled ?? prev.settings.claudeEnabled,
-          defaultHand: cfg.defaultHand ?? prev.settings.defaultHand,
-          quietThink: prev.settings.quietThink,
-          showStatusBar: cfg.showStatusBar ?? prev.settings.showStatusBar,
-          splitBubbles: prev.settings.splitBubbles,
-          translateShow: cfg.translateShow === "tap" || cfg.translateShow === "off" ? cfg.translateShow : "below",
-          mute: cfg.mute ?? prev.settings.mute,
-          tools: cfg.tools ?? prev.settings.tools,
-          charName: typeof cfg.charName === "string" ? cfg.charName : prev.settings.charName,
-          modelPresets: Array.isArray(cfg.modelPresets) ? cfg.modelPresets : prev.settings.modelPresets,
-          activeModelPresetId: typeof cfg.activeModelPresetId === "string" ? cfg.activeModelPresetId : prev.settings.activeModelPresetId,
-        },
+        settings: hydrateSettings(prev.settings, cfg),
       });
     }).catch(() => {});
     return () => { cancelled = true; };

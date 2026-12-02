@@ -45,3 +45,58 @@ test("首屏的两次读取分别处理错误", () => {
   assert.deepEqual(mountTheme(earlyThemeScript, "{broken", '{"theme":"real"}'), ["th-real"]);
   assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', new Error("denied")), ["dark"]);
 });
+
+const settings = {
+  apiKey: "old",
+  apiMode: "official",
+  provider: "openai",
+  presets: [{ id: "old" }],
+  activePresetId: "old",
+  officialKeyMasks: { openai: "****" },
+  proxyUrl: "before",
+  anthropicWorkspaceId: "before",
+  model: "old",
+  models: ["old"],
+  modelPresets: [{ id: "saved" }],
+  activeModelPresetId: "saved",
+  charName: "角色",
+  translateShow: "tap",
+  quietThink: true,
+  splitBubbles: true,
+  avatarMe: "local",
+};
+
+test("启动同步保留离线字段，并兼容缺字段的设置响应", () => {
+  const { hydrateSettings } = loadModule("settings-sync");
+  assert.deepEqual(hydrateSettings(settings, {
+    apiMode: "codex", model: "current", models: ["current"], mute: false,
+    avatarMe: "server", quietThink: false, splitBubbles: false, modelPresets: null,
+  }), {
+    ...settings, apiKey: "", apiMode: "codex", model: "current", models: ["current"],
+    translateShow: "below", mute: false, showStatusBar: undefined, defaultHand: undefined,
+    codexEnabled: undefined, claudeEnabled: undefined, tools: undefined,
+  });
+});
+
+test("连接保存采用返回的连接字段，保留独立的显示和预设状态", () => {
+  const { applyChatConnection } = loadModule("settings-sync");
+  assert.deepEqual(applyChatConnection(settings, {
+    apiMode: "custom", provider: "anthropic", presets: [], activePresetId: "",
+    officialKeyMasks: {}, proxyUrl: "after", anthropicWorkspaceId: "", model: "new", models: [],
+    charName: "服务器", translateShow: "off", modelPresets: [],
+  }), {
+    ...settings, apiKey: "", apiMode: "custom", provider: "anthropic", presets: [],
+    activePresetId: "", officialKeyMasks: {}, proxyUrl: "after", anthropicWorkspaceId: "",
+    model: "new", models: [],
+  });
+});
+
+test("预设切换接受空选项和空列表，保留连接详情及本地显示设置", () => {
+  const { applyModelPreset } = loadModule("settings-sync");
+  assert.deepEqual(applyModelPreset(settings, {
+    model: "preset model", activeModelPresetId: "", modelPresets: [], charName: "",
+    apiMode: null, officialKeyMasks: {}, proxyUrl: "after", translateShow: "off",
+  }), {
+    ...settings, model: "preset model", activeModelPresetId: "", modelPresets: [], charName: "",
+  });
+});

@@ -4,7 +4,8 @@ import { uid, type ModelPreset } from "@/lib/model";
 import { useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api } from "@/lib/api";
-import { OFFICIAL_LABEL, mergeCfg, sourceLabel } from "@/lib/presets";
+import { OFFICIAL_LABEL, sourceLabel } from "@/lib/presets";
+import { applyModelPreset } from "@/lib/settings-sync";
 import { useStore } from "@/lib/store";
 import { fmtMs } from "@/lib/tokens";
 
@@ -20,7 +21,7 @@ export default function PresetsPage() {
 
   async function persist(next: ModelPreset[]) {
     const cfg = await api.saveModelPresets(next);
-    set("settings", (s) => mergeCfg(s, cfg));
+    set("settings", (s) => applyModelPreset(s, cfg));
   }
 
   function startNew() {
@@ -44,7 +45,7 @@ export default function PresetsPage() {
     try { await persist(list.filter((x) => x.id !== id)); setEdit(null); } catch (e) { toast((e as Error).message || "没删掉"); }
   }
   async function use(id: string) {
-    try { const cfg = await api.useModelPreset(id); set("settings", (s) => mergeCfg(s, cfg)); toast("换好了"); } catch (e) { toast((e as Error).message || "没换成"); }
+    try { const cfg = await api.useModelPreset(id); set("settings", (s) => applyModelPreset(s, cfg)); toast("换好了"); } catch (e) { toast((e as Error).message || "没换成"); }
   }
   async function test(id: string) {
     setTesting(id);
