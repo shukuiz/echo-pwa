@@ -14,6 +14,7 @@ import { codexBridge, gentleCodexError } from "../codex.js";
 import { getSkills } from "../skills.js";
 import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
+import { createChatReply } from "../chat-reply.js";
 import { notifyReply } from "../reply-notification.js";
 
 const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
@@ -264,14 +265,11 @@ export default async function chatRoute(app) {
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
     }
-    reply.header("X-Echo-Gen-Id", gen.genId);
-    // 旧客户端：点「停止生成」或断网 = 断开连接，同步取消上游，避免网关继续生成并计费
-    const onClientClose = () => {
-      if (!detached && !reply.raw.writableFinished) { gen.stopRequested = true; upstreamAbort.abort(); }
-    };
-    reply.raw.on("close", onClientClose);
+    // 旧客户端断线即停止。API 纯文本连接会用空写入冲刷思考首帧的响应头。
+    const stream = createChatReply(reply, gen, {
+      structured, detached, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
+    });
     const fail = (error, status) => {
-      reply.raw.off("close", onClientClose);
       gen.finish("error", error);
       reply.code(status);
       return { error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId, detail: error.detail };
@@ -299,29 +297,6 @@ export default async function chatRoute(app) {
       body: requestBody(messages, withThinking),
       signal,
     });
-
-    // 响应头延迟到第一段正文再发：开头就出错时还能返回带原因的错误码
-    let headersSent = false;
-    const live = () => !reply.raw.destroyed && !reply.raw.writableEnded;
-    const sendHeaders = () => {
-      if (headersSent || !live()) return;
-      headersSent = true;
-      reply.hijack();
-      reply.raw.writeHead(200, {
-        ...reply.getHeaders(),
-        "Content-Type": structured ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
-        "Cache-Control": "no-store, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      });
-    };
-
-    const writeDelta = (type, text) => {
-      gen.push(type, text);
-      if (!live()) return; // 前端离开了：后端照样往下写，回来时按 genId 接上
-      sendHeaders();
-      if (headersSent && live()) reply.raw.write(structured ? JSON.stringify({ type, text }) + "\n" : type === "content" ? text : "");
-    };
 
     const runRound = async ({ messages, intercept }) => {
       const roundAbort = new AbortController();
@@ -400,9 +375,9 @@ export default async function chatRoute(app) {
         let notePending = structured ? note : "";
         if (!structured && note) gen.note = note;
         const emit = ({ thought, content }) => {
-          if (notePending && (thought || content)) { writeDelta("note", notePending); notePending = ""; }
-          if (thought) writeDelta("reasoning", thought);
-          if (content) writeDelta("content", content);
+          if (notePending && (thought || content)) { stream.delta("note", notePending); notePending = ""; }
+          if (thought) stream.delta("reasoning", thought);
+          if (content) stream.delta("content", content);
         };
 
         const emitContent = (content) => {
@@ -509,7 +484,7 @@ export default async function chatRoute(app) {
           }
           if (tail.unclosed && !gen.text && structured && !result.streamError && !gen.timeout) {
             note = "模型的思考没写完就停下了，这次没有正文 (；´д｀)";
-            writeDelta("note", note);
+            stream.delta("note", note);
           }
         }
         return result;
@@ -524,7 +499,7 @@ export default async function chatRoute(app) {
       round = await runRound({ messages, intercept: searchEnabled });
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
         searched = true;
-        if (structured) writeDelta("note", `正在搜索：${round.searchQuery}…`);
+        if (structured) stream.delta("note", `正在搜索：${round.searchQuery}…`);
         const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
         if (!gen.stopRequested && !gen.timeout) {
           const searchText = formatResults(round.searchQuery, results);
@@ -541,11 +516,11 @@ export default async function chatRoute(app) {
         }
       }
     } finally {
-      reply.raw.off("close", onClientClose);
+      stream.stopWatchingClose();
     }
 
     const stopped = gen.stopRequested;
-    if (!searched && round.beforeStream && stopped && !headersSent && live()) {
+    if (!searched && round.beforeStream && stopped && stream.canSendJsonError()) {
       gen.finish("stopped");
       reply.code(499);
       return { error: "stopped", message: "已停止" };
@@ -558,7 +533,7 @@ export default async function chatRoute(app) {
     else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
 
     const errorStatus = gen.timeout ? 504 : round.httpStatus || 502;
-    if (error && !searched && round.beforeStream && !headersSent && live()) {
+    if (error && !searched && round.beforeStream && stream.canSendJsonError()) {
       return fail(error, errorStatus);
     }
 
@@ -573,7 +548,7 @@ export default async function chatRoute(app) {
         parts: { ...usageParts, output: gen.reasoning + gen.text }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
       });
-      if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
+      stream.usage(gen.usage);
       logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
@@ -582,21 +557,16 @@ export default async function chatRoute(app) {
     }
     gen.finish(status, error);
 
-    if (error && !headersSent && live()) {
+    if (error && stream.canSendJsonError()) {
       // 还没输出正文：直接返回错误，前端显示原因并可重试
       reply.code(errorStatus);
       reply.send({
         error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId,
         ...(round.beforeStream && error.detail !== undefined ? { detail: error.detail } : {}),
       });
-    } else if (error && live()) {
-      // 已输出部分正文：新客户端收到一行 error；旧客户端断开连接进入「失败可重试」
-      if (structured) { reply.raw.write(JSON.stringify({ type: "error", text: error.message, kind: error.kind, actions: error.actions }) + "\n"); reply.raw.end(); }
-      else reply.raw.destroy(new Error(error.message));
-    } else if (live()) {
-      sendHeaders();
-      reply.raw.end();
-    } else if (!headersSent) reply.hijack(); // 前端早就走了：结果已落盘，不用再回
+    } else {
+      stream.finish(error);
+    }
   });
 }
 
@@ -671,38 +641,9 @@ async function codexChat(req, reply, cfg) {
     genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: win?.id,
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
-  reply.header("X-Echo-Gen-Id", gen.genId);
-
-  let headersSent = false;
-  const live = () => !reply.raw.destroyed && !reply.raw.writableEnded;
-  const sendHeaders = () => {
-    if (headersSent || !live()) return;
-    headersSent = true;
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      ...reply.getHeaders(),
-      "Content-Type": structured ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
-      "Cache-Control": "no-store, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-  };
-  const write = (type, chunk) => {
-    gen.push(type, chunk);
-    if (!live()) return;
-    sendHeaders();
-    if (!headersSent || !live()) return;
-    if (structured) reply.raw.write(JSON.stringify({ type, text: chunk }) + "\n");
-    else if (type === "content") reply.raw.write(chunk);
-  };
-
-  // 旧客户端：断开 = 停止
-  const onClose = () => {
-    if (detached || reply.raw.writableFinished) return;
-    gen.stopRequested = true;
-    bridge.interrupt().catch(() => {});
-  };
-  reply.raw.on("close", onClose);
+  const stream = createChatReply(reply, gen, {
+    structured, detached, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+  });
 
   // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
   const wb = await worldbookText(text, { onlyTriggered: true }).catch(() => "");
@@ -713,15 +654,15 @@ async function codexChat(req, reply, cfg) {
       text: prefix + text, images, regenerate,
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
-        onContent: (t) => write("content", t),
-        onThought: (t) => { if (showThinking) write("reasoning", t); else gen.touch(); },
+        onContent: (t) => stream.delta("content", t),
+        onThought: (t) => { if (showThinking) stream.delta("reasoning", t); else gen.touch(); },
         onActivity: () => gen.touch(),
       },
     });
   } catch (e) {
     result = { status: "failed", error: e.message, code: e.code };
   } finally {
-    reply.raw.off("close", onClose);
+    stream.stopWatchingClose();
   }
   const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
   let error = null;
@@ -732,7 +673,7 @@ async function codexChat(req, reply, cfg) {
     if (error.kind === "other") error.message = gentleCodexError(result.error);
   }
   const note = result.note || "";
-  if (note && !error) write("note", note);
+  if (note && !error) stream.delta("note", note);
 
   const status = stopped ? "stopped" : error ? "error" : "done";
   if (status !== "error" && (gen.text || gen.reasoning)) {
@@ -743,7 +684,7 @@ async function codexChat(req, reply, cfg) {
       model: settings.model || "Codex", via: "codex",
       firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
     });
-    if (structured && live()) { sendHeaders(); if (headersSent && live()) reply.raw.write(JSON.stringify({ type: "usage", text: "", usage: gen.usage }) + "\n"); }
+    stream.usage(gen.usage);
     logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
@@ -752,17 +693,9 @@ async function codexChat(req, reply, cfg) {
   }
   gen.finish(status, error);
 
-  if (error && !headersSent && live()) {
+  if (error && stream.canSendJsonError()) {
     reply.code(error.kind === "busy" ? 409 : gen.timeout ? 504 : 502);
     return reply.send({ error: "codex", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId });
   }
-  if (error && live()) {
-    if (structured) { reply.raw.write(JSON.stringify({ type: "error", text: error.message, kind: error.kind, actions: error.actions }) + "\n"); reply.raw.end(); }
-    else { reply.raw.destroy(new Error(error.message)); }
-    return;
-  }
-  if (live()) {
-    sendHeaders();
-    reply.raw.end();
-  } else if (!headersSent) reply.hijack();
+  stream.finish(error);
 }
