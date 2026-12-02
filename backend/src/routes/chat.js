@@ -1,7 +1,7 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
-import { worldbookContext, packWorldbooks } from "../worldbooks.js";
+import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat } from "../chat-store.js";
@@ -233,8 +233,7 @@ export default async function chatRoute(app) {
     const lastUserIndex = history.map((m) => m.role).lastIndexOf("user");
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
-    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 })
-      .catch(() => packWorldbooks([], [], ""));
+    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
     const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
@@ -508,12 +507,13 @@ export default async function chatRoute(app) {
         const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
         if (!gen.stopRequested && !gen.timeout) {
           const searchText = formatResults(round.searchQuery, results);
-          usageParts.search = searchText;
+          const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
+          usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
           round = await runRound({
             messages: [
               messages[0],
               { role: "system", content: searchText },
-              { role: "system", content: "现在根据搜索结果直接回复她，不要再写搜索暗号" },
+              { role: "system", content: searchHint },
               ...messages.slice(1),
             ],
             intercept: false,
@@ -653,8 +653,7 @@ async function codexChat(req, reply, cfg) {
     structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
-  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit })
-    .catch(() => packWorldbooks([], [], ""));
+  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit });
   const wb = worldbooks.text;
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;

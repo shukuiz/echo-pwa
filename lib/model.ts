@@ -124,7 +124,7 @@ export type WorldbookInjection = {
   injectedTokens: number;
   totalTokens: number;
 };
-export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number; worldbooks?: WorldbookInjection[] };
+export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number; worldbooks?: WorldbookInjection[]; estimateReason?: "input_underreported" };
 
 export type ModelPreset = {
   id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;

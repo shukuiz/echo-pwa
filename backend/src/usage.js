@@ -1,5 +1,5 @@
 // tokens 日志：每一轮花了多少 tokens、花在哪几块（系统提示 / 记忆 / 世界书 / 聊天历史 / 输出）
-// 接口返回了真实用量就用真实的，没返回就按字数估算；各块的占比永远是按字数估的，再按真实总数等比缩放
+// 接口的输入用量可信时按真实总数缩放，缺失或明显偏低时用本地估算。
 import path from "node:path";
 import { readJSON, writeJSON, DATA_DIR } from "./storage.js";
 
@@ -23,14 +23,18 @@ export const PART_KEYS = ["system", "memory", "worldbook", "history", "output"];
 export function buildUsage({ parts, real, model, via, firstMs, ms }) {
   const est = Object.fromEntries(PART_KEYS.map((k) => [k, estTokens(parts?.[k])]));
   const estIn = est.system + est.memory + est.worldbook + est.history;
-  const input = real?.input > 0 ? Math.round(real.input) : estIn;
-  const output = real?.output > 0 ? Math.round(real.output) : est.output;
+  const hasInput = Number.isFinite(real?.input) && real.input > 0;
+  const underreported = hasInput && real.input < estIn * 0.2;
+  const useReportedInput = hasInput && !underreported;
+  const input = useReportedInput ? Math.round(real.input) : estIn;
+  const output = !underreported && Number.isFinite(real?.output) && real.output > 0 ? Math.round(real.output) : est.output;
   const scaleIn = estIn > 0 ? input / estIn : 0;
   const out = {
     in: input,
     out: output,
-    cached: real?.cached > 0 ? Math.round(real.cached) : 0,
-    real: !!(real?.input > 0),
+    cached: useReportedInput && Number.isFinite(real.cached) && real.cached > 0 ? Math.round(real.cached) : 0,
+    real: useReportedInput,
+    ...(underreported ? { estimateReason: "input_underreported" } : {}),
     parts: {
       system: Math.round(est.system * scaleIn),
       memory: Math.round(est.memory * scaleIn),

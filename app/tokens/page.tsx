@@ -188,7 +188,7 @@ function TurnDetail({ u, text, at, who }: { u?: Usage; text: string; at?: number
           <div className="min-w-0 flex-1">
             <p className="tk-sub">{u.model || u.via || ""}</p>
             <p className="tk-big">{fmtK(totalOf(u))}</p>
-            <p className="tk-sub">tokens{u.firstMs ? ` · 首字 ${fmtMs(u.firstMs)}` : ""}{u.real ? "" : " · 估算"}</p>
+            <p className="tk-sub">tokens{u.firstMs ? ` · 首字 ${fmtMs(u.firstMs)}` : ""}{u.estimateReason === "input_underreported" ? " · 接口没报准，按估算" : u.real ? "" : " · 估算"}</p>
           </div>
           <svg viewBox="0 0 44 44" className="h-[92px] w-[92px] -rotate-90">
             {PARTS.map((p) => {
