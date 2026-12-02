@@ -1,0 +1,250 @@
+"use client";
+// 悬浮球：哪一页都在，拖到左右两边贴住；点开是三页面板
+//   日志：这一窗每条对话花了多少 tokens（用 Codex 时顶上是额度）
+//   预设：一点就换模型预设
+//   世界书：这一窗注入哪几本
+import type { Msg } from "@/lib/model";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Worldbook } from "@/lib/api";
+import { useBeauty } from "@/lib/beauty";
+import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
+import { sourceLabel, speedText } from "@/lib/presets";
+import { applyModelPreset } from "@/lib/settings-sync";
+import { charNameOf, useStore } from "@/lib/store";
+import { fmtK } from "@/lib/tokens";
+import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
+import BallFace from "./BallFace";
+
+type Tab = "log" | "preset" | "book";
+const HIDE_ON = ["/login"];
+
+export default function FloatingBall() {
+  const b = useBall();
+  const path = usePathname();
+  const { b: beauty } = useBeauty();
+  const desktop = path === "/";
+  const inner = !desktop && !path?.startsWith("/chat");
+  const { ready } = useStore();
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>("log");
+  const [faded, setFaded] = useState(false);
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const start = useRef<{ px: number; py: number; moved: boolean; t: number } | null>(null);
+  const fadeTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const wake = () => {
+    setFaded(false);
+    clearTimeout(fadeTimer.current);
+    if (b.autoFade) fadeTimer.current = setTimeout(() => setFaded(true), 3000);
+  };
+  useEffect(() => {
+    wake();
+    return () => clearTimeout(fadeTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [b.autoFade]);
+
+  if (!ready || !b.enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
+
+  const reduced = desktop && beauty.desktop.tint.reduceTransparency;
+  const size = Math.max(44, b.size);
+  const y = inner && b.y === DEFAULT_BALL.y ? 0.855 : b.y;
+  const onDown = (e: React.PointerEvent) => {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    start.current = { px: e.clientX, py: e.clientY, moved: false, t: Date.now() };
+    wake();
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const s = start.current;
+    if (!s || inner) return;
+    if (!s.moved && Math.hypot(e.clientX - s.px, e.clientY - s.py) < 6) return;
+    s.moved = true;
+    setDrag({ x: e.clientX - size / 2, y: e.clientY - size / 2 });
+  };
+  const onUp = (e: React.PointerEvent) => {
+    const s = start.current;
+    start.current = null;
+    if (!s) return;
+    if (!s.moved) { setOpen(true); return; }
+    const side = e.clientX < window.innerWidth / 2 ? "left" : "right";
+    saveBall({ side, y: Math.min(0.9, Math.max(0.1, e.clientY / window.innerHeight)) });
+    setDrag(null);
+    wake();
+  };
+
+  const style: React.CSSProperties = drag
+    ? { left: drag.x, top: drag.y }
+    : { [b.side]: inner ? -Math.round(size * .48) : 10, top: `calc(${y * 100}% - ${size / 2}px)` };
+
+  return (
+    <>
+      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
+        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) setOpen(true); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { start.current = null; setDrag(null); }}>
+          <BallFace style={b.style} customKey={b.customKey} size={size} spinning={b.style === "vinyl"} />
+          {desktop && b.style !== "glass" && <span className="ball-tint-overlay" />}
+        </button>
+      </div>
+      {open && <BallPanel tab={tab} setTab={setTab} onClose={() => { setOpen(false); wake(); }} />}
+    </>
+  );
+}
+
+function BallPanel({ tab, setTab, onClose }: { tab: Tab; setTab: (t: Tab) => void; onClose: () => void }) {
+  return (
+    <>
+      <div className="ball-mask" onClick={onClose} />
+      <div className="ball-panel" role="dialog" aria-label="悬浮球">
+        <div className="ball-tabs">
+          {([["log", "日志"], ["preset", "预设"], ["book", "世界书"]] as const).map(([k, l]) => (
+            <button key={k} type="button" className={`ball-tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>
+          ))}
+          <span className="flex-1" />
+          <button type="button" className="ball-tab" aria-label="关闭" onClick={onClose}>✕</button>
+        </div>
+        <div className="ball-body">
+          {tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : <BookTab onClose={onClose} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function LogTab({ onClose }: { onClose: () => void }) {
+  const { messages, settings } = useStore();
+  const router = useRouter();
+  const cn = charNameOf(settings);
+  const codex = settings.apiMode === "codex";
+  const { lim, err } = useCodexLimits(codex);
+  const [openId, setOpenId] = useState<string | null>(null);
+  // 每条对话：TA 的回复带着用量；她的那条显示「发出去的」（算在下一条回复的输入里）
+  const rows = useMemo(() => {
+    const out: { m: Msg; prevUser?: Msg }[] = [];
+    let lastUser: Msg | undefined;
+    for (const m of messages) {
+      if (m.role === "user") lastUser = m;
+      else if (m.usage) out.push({ m, prevUser: lastUser });
+    }
+    return out.reverse().slice(0, 40);
+  }, [messages]);
+
+  function jump(id: string) {
+    onClose();
+    if (!location.pathname.startsWith("/chat")) router.push("/chat");
+    setTimeout(() => document.querySelector(`[data-mid="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 350);
+  }
+
+  return (
+    <>
+      {codex && <QuotaStrip lim={lim} err={err} />}
+      <div className="ball-sec">这一窗的对话<small>{rows.length} 条有记录</small></div>
+      {rows.length === 0 && <p className="tk-empty">还没有记录。更新后发的消息会在这里显示每条花了多少 tokens</p>}
+      {rows.map(({ m }) => {
+        const u = m.usage!;
+        const isOpen = openId === m.id;
+        return (
+          <div key={m.id} className={`tk-row ${isOpen ? "open" : ""}`}>
+            <button type="button" className="tk-row-head" onClick={() => setOpenId(isOpen ? null : m.id)}>
+              <span className="tk-who">{cn.slice(0, 1)}</span>
+              <span className="t">
+                <span>{m.text.replace(/\s+/g, " ").slice(0, 40) || "（没有正文）"}</span>
+                <small>↑{fmtK(u.in)}　↓{fmtK(u.out)}{u.real ? "" : "　估算"}</small>
+              </span>
+              <i className="tk-chev" />
+            </button>
+            {isOpen && (
+              <div className="tk-detail">
+                <UsageBar u={u} />
+                <div className="tk-acts">
+                  <button type="button" onClick={() => jump(m.id)}>跳到这条</button>
+                  <Link href={`/tokens?msg=${encodeURIComponent(m.id)}`} onClick={onClose}>看明细</Link>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <Link href="/tokens" className="ball-link" onClick={onClose}>打开 tokens 日志</Link>
+    </>
+  );
+}
+
+function PresetTab({ onClose }: { onClose: () => void }) {
+  const { settings, set, toast } = useStore();
+  const [busy, setBusy] = useState("");
+  async function use(id: string) {
+    if (busy || id === settings.activeModelPresetId) return;
+    setBusy(id);
+    try {
+      const cfg = await api.useModelPreset(id);
+      set("settings", (s) => applyModelPreset(s, cfg));
+      toast(`换成「${settings.modelPresets.find((p) => p.id === id)?.name}」了`);
+    } catch (e) {
+      toast((e as Error).message || "没换成");
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <>
+      <div className="ball-sec">点一下就换<small>这一窗生效</small></div>
+      {settings.modelPresets.length === 0 && <p className="tk-empty">还没有模型预设，去「管理预设」存几个常用的</p>}
+      {settings.modelPresets.map((p) => {
+        const on = p.id === settings.activeModelPresetId;
+        const sp = speedText(p);
+        return (
+          <button key={p.id} type="button" className={`mp-item ${on ? "on" : ""}`} onClick={() => use(p.id)} disabled={!!busy}>
+            <span className="t">
+              <b>{p.name}</b><em>{p.model || "默认模型"}</em>
+              <small>{p.note || sourceLabel(p, settings)}</small>
+            </span>
+            <span className="mp-speed">
+              {busy === p.id ? "切换中…" : on ? "使用中" : sp ? <><i className={(p.speed?.firstMs || 0) > 1500 ? "slow" : ""} />{sp}</> : ""}
+            </span>
+          </button>
+        );
+      })}
+      <Link href="/settings/presets" className="ball-link" onClick={onClose}>管理预设 · 测速</Link>
+    </>
+  );
+}
+
+function BookTab({ onClose }: { onClose: () => void }) {
+  const { toast } = useStore();
+  const [books, setBooks] = useState<Worldbook[] | null>(null);
+  const [active, setActive] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    api.getWorldbooks().then((r) => { setBooks(r.books); setActive(r.active); }).catch(() => setBooks([]));
+  }, []);
+  async function toggle(id: string) {
+    const next = active.includes(id) ? active.filter((x) => x !== id) : [...active, id];
+    setActive(next);
+    try { await api.setActiveWorldbooks(next); } catch (e) { toast((e as Error).message || "没存上"); setActive(active); }
+  }
+  const list = (books || []).filter((b) => !q.trim() || b.title.includes(q.trim()));
+  const on = list.filter((b) => active.includes(b.id));
+  const off = list.filter((b) => !active.includes(b.id));
+  const onTokens = on.reduce((s, b) => s + b.tokens, 0);
+  const row = (b: Worldbook) => (
+    <div key={b.id} className="mp-item">
+      <span className="wb-ic">{b.format.slice(0, 4).toUpperCase()}</span>
+      <span className="t"><b>{b.title}</b><small>{b.format} · {b.entries.length} 条 · {fmtK(b.tokens)}</small></span>
+      <button type="button" className={`tk-switch ${active.includes(b.id) ? "on" : ""}`} aria-label={`注入 ${b.title}`} aria-pressed={active.includes(b.id)} onClick={() => toggle(b.id)} />
+    </div>
+  );
+  return (
+    <>
+      <input className="tk-input" placeholder="搜索世界书…" value={q} onChange={(e) => setQ(e.target.value)} />
+      {books === null ? <p className="tk-empty">正在读…</p> : books.length === 0 ? <p className="tk-empty">还没有世界书，去世界书 app 导入</p> : (
+        <>
+          <div className="ball-sec">这一窗注入的<small>最多约 {fmtK(onTokens)} tokens</small></div>
+          {on.length ? on.map(row) : <p className="tk-empty" style={{ padding: "8px 0" }}>还没勾</p>}
+          {off.length > 0 && <div className="ball-sec">其他的<small>{off.length} 本</small></div>}
+          {off.map(row)}
+        </>
+      )}
+      <Link href="/worldbook" className="ball-link" onClick={onClose}>打开世界书 app</Link>
+    </>
+  );
+}

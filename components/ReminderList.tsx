@@ -1,9 +1,12 @@
 "use client";
 
+import type { Reminder } from "@/lib/model";
 import { useMemo, useState } from "react";
-import { Reminder, uid, useStore } from "@/lib/store";
+import { useStore } from "@/lib/store";
 import { fmtTime, parseReminder } from "@/lib/parseTime";
+import { api } from "@/lib/api";
 import { Sheet } from "./Chrome";
+import { useUndo } from "./useUndo";
 import { IconBell, IconCheck, IconEdit, IconPin, IconSend, IconTrash } from "./Icons";
 
 function toLocalInput(t: number) {
@@ -17,7 +20,7 @@ export default function ReminderList({ showPin = false }: { showPin?: boolean })
   const { reminders, set, toast } = useStore();
   const [input, setInput] = useState("");
   const [editing, setEditing] = useState<Reminder | null>(null);
-  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const undo = useUndo();
 
   const preview = useMemo(() => (input.trim() ? parseReminder(input) : null), [input]);
 
@@ -29,19 +32,36 @@ export default function ReminderList({ showPin = false }: { showPin?: boolean })
     };
   }, [reminders]);
 
-  function add() {
+  async function add() {
     if (!preview) return;
-    set("reminders", (rs) => [...rs, { id: uid(), text: preview.text, time: preview.time, done: false, pinned: false }]);
-    toast(`已设好：${fmtTime(preview.time)}`);
-    setInput("");
+    try {
+      const created = await api.addReminder({ text: preview.text, time: preview.time, pinned: false });
+      set("reminders", (rs) => [...rs, created]);
+      toast(`已设好：${fmtTime(preview.time)}`);
+      setInput("");
+    } catch (e) {
+      toast((e as Error).message || "设置失败");
+    }
   }
-  const patch = (id: string, p: Partial<Reminder>) => set("reminders", (rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
-  const remove = (id: string) => {
-    if (confirmDel !== id) { setConfirmDel(id); setTimeout(() => setConfirmDel((c) => (c === id ? null : c)), 2500); return; }
-    set("reminders", (rs) => rs.filter((r) => r.id !== id));
-    setConfirmDel(null);
-    toast("已删除");
-  };
+  async function patch(id: string, p: Partial<Reminder>) {
+    const prev = reminders;
+    set("reminders", (rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
+    try {
+      await api.updateReminder(id, p);
+    } catch (e) {
+      toast((e as Error).message || "操作失败");
+      set("reminders", prev);
+    }
+  }
+  function remove(reminder: Reminder) {
+    set("reminders", (items) => items.filter((item) => item.id !== reminder.id));
+    undo.enqueue({
+      label: "已删除提醒",
+      commit: async () => { await api.deleteReminder(reminder.id); },
+      restore: () => set("reminders", (items) => items.some((item) => item.id === reminder.id) ? items : [...items, reminder]),
+      onError: (error) => toast((error as Error).message || "删除失败"),
+    });
+  }
 
   const Row = ({ r }: { r: Reminder }) => {
     const overdue = !r.done && r.time < Date.now();
@@ -50,30 +70,24 @@ export default function ReminderList({ showPin = false }: { showPin?: boolean })
         <button
           aria-label={r.done ? "标为未完成" : "标为完成"}
           onClick={() => patch(r.id, { done: !r.done })}
-          className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 transition ${r.done ? "border-rose bg-rose text-white" : "border-orb/50"}`}
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 transition ${r.done ? "border-rose bg-rose text-white" : "border-orb/50"}`}
         >
           {r.done && <IconCheck size={14} />}
         </button>
-        <div className="min-w-0 flex-1" onClick={() => setEditing(r)}>
-          <p className={`truncate text-[15px] ${r.done ? "text-mute line-through" : ""}`}>
+        <button className="min-h-11 min-w-0 flex-1 text-left" onClick={() => setEditing(r)}>
+          <p className={`text-[15px] ${r.done ? "text-mute line-through" : ""}`}>
             {r.pinned && <span className="mr-1 text-rose">●</span>}
             {r.text}
           </p>
           <p className={`text-[13px] ${overdue ? "text-rose" : "text-mute"}`}>{fmtTime(r.time)}{overdue && " · 已过时"}</p>
-        </div>
+        </button>
         {showPin && (
-          <button aria-label="置顶" onClick={() => patch(r.id, { pinned: !r.pinned })} className={`press grid h-9 w-9 place-items-center rounded-full ${r.pinned ? "bg-sakura/50 text-rose" : "text-mute"}`}>
+          <button aria-label={r.pinned ? "取消置顶" : "置顶"} onClick={() => patch(r.id, { pinned: !r.pinned })} className={`press grid h-11 w-11 shrink-0 place-items-center rounded-full ${r.pinned ? "bg-sakura/50 text-rose" : "text-mute"}`}>
             <IconPin size={18} />
           </button>
         )}
-        <button aria-label="编辑" onClick={() => setEditing(r)} className="press grid h-9 w-9 place-items-center rounded-full text-mute"><IconEdit size={18} /></button>
-        <button
-          aria-label="删除"
-          onClick={() => remove(r.id)}
-          className={`press grid h-9 place-items-center rounded-full transition-all ${confirmDel === r.id ? "w-16 bg-rose text-[13px] text-white" : "w-9 text-mute"}`}
-        >
-          {confirmDel === r.id ? "确认" : <IconTrash size={18} />}
-        </button>
+        <button aria-label="编辑" onClick={() => setEditing(r)} className="press grid h-11 w-11 shrink-0 place-items-center rounded-full text-mute"><IconEdit size={18} /></button>
+        <button aria-label="删除" onClick={() => remove(r)} className="ios-icon-button"><IconTrash size={18} /></button>
       </li>
     );
   };
@@ -136,6 +150,7 @@ export default function ReminderList({ showPin = false }: { showPin?: boolean })
           </div>
         )}
       </Sheet>
+      {undo.notice}
     </div>
   );
 }

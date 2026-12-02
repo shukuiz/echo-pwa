@@ -1,3 +1,17 @@
+import { API_REWRITE_SOURCE, backendPort } from "./scripts/backend-port.cjs";
+
 /** @type {import('next').NextConfig} */
-const nextConfig = { reactStrictMode: true };
+const nextConfig = {
+  reactStrictMode: true,
+  async rewrites() {
+    // 线上只暴露 Next 一个端口，/api/* 由服务端转发给本机轻量后端；
+    // 浏览器侧不接触后端地址和 Key。
+    return [
+      {
+        source: API_REWRITE_SOURCE,
+        destination: `http://127.0.0.1:${backendPort()}${API_REWRITE_SOURCE}`,
+      },
+    ];
+  },
+};
 export default nextConfig;

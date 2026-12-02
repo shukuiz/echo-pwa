@@ -1,123 +1,63 @@
 "use client";
 
-import { useState } from "react";
-import { PageShell, Segmented, Toggle } from "@/components/Chrome";
-import { IconCheck, IconClose, IconCode, IconHand, IconKey, IconMoon, IconSun, IconWand } from "@/components/Icons";
-import { Hand, useStore } from "@/lib/store";
-import { chatTools } from "@/lib/mock";
+import type { Hand } from "@/lib/model";
+import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
+import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
+import { useStore, CharName } from "@/lib/store";
+import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
+import ChatConnectionSettings from "./ChatConnectionSettings";
+import NativeTop from "./NativeTop";
+import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
+import VoiceSettings from "./VoiceSettings";
+import { openUpdateNotes } from "@/components/UpdateNotes";
+import Link from "next/link";
+import { APP_VERSION } from "@/lib/version";
+import { squareImage } from "@/lib/image";
 
-type TestState = { status: "idle" | "testing" | "ok" | "fail"; msg?: string };
+// 计划接入的 MCP 服务（与后端 /api/tools 一致），后期接入
+const MCP_SERVERS = [
+  { id: "amap", name: "高德地图", desc: "地点搜索、路线规划、周边、天气" },
+  { id: "mcdonalds", name: "麦当劳", desc: "门店、菜单、优惠券、点餐" },
+];
 
 export default function SettingsPage() {
-  const { settings, set, theme, toast, resetAll } = useStore();
-  const [showKey, setShowKey] = useState(false);
-  const [test, setTest] = useState<TestState>({ status: "idle" });
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [newModel, setNewModel] = useState("");
+  const { settings, set, theme, toast } = useStore();
 
-  const upd = (p: Partial<typeof settings>) => set("settings", (s) => {
-    const next = { ...s, ...p };
-    // 默认动手入口必须是已启用的那个
-    if (next.defaultHand === "codex" && !next.codexEnabled && next.claudeEnabled) next.defaultHand = "claude";
-    if (next.defaultHand === "claude" && !next.claudeEnabled && next.codexEnabled) next.defaultHand = "codex";
-    return next;
-  });
-
-  // 模拟测试连接（不请求真实后端）
-  function testConnection() {
-    setTest({ status: "testing" });
-    setTimeout(() => {
-      if (!settings.apiKey.trim()) return setTest({ status: "fail", msg: "还没填 API Key" });
-      if (!/^https?:\/\/.+/.test(settings.proxyUrl.trim())) return setTest({ status: "fail", msg: "代理地址需以 http(s):// 开头" });
-      if (!settings.codexEnabled && !settings.claudeEnabled) return setTest({ status: "ok", msg: `API 正常 · ${120 + Math.floor(Math.random() * 180)}ms（动手入口都已关闭）` });
-      setTest({ status: "ok", msg: `连接成功 · ${120 + Math.floor(Math.random() * 180)}ms · 默认 ${settings.defaultHand === "codex" ? "Codex" : "Claude Code"}` });
-    }, 1300);
-  }
+  // 本地乐观更新 + 异步写后端
+  const upd = (p: Partial<typeof settings>) => {
+    set("settings", (s) => {
+      const next = { ...s, ...p };
+      if (next.defaultHand === "codex" && !next.codexEnabled && next.claudeEnabled) next.defaultHand = "claude";
+      if (next.defaultHand === "claude" && !next.claudeEnabled && next.codexEnabled) next.defaultHand = "codex";
+      return next;
+    });
+    api.saveSettings(p).catch((e) => toast(e.message || "保存失败"));
+  };
 
   const noneEnabled = !settings.codexEnabled && !settings.claudeEnabled;
 
   return (
     <PageShell title="设置">
       <div className="space-y-5 pt-1">
-        {/* API 入口 */}
-        <section>
-          <div className="mb-2 flex items-center justify-between px-1">
-            <h2 className="text-[15px] font-semibold text-mute">API 入口</h2>
-            <span className="rounded-capsule bg-sakura/45 px-2.5 py-0.5 text-[12px] font-medium text-rose">常开</span>
-          </div>
-          <div className="block-white space-y-3 rounded-[26px] p-4">
-            <label className="block">
-              <span className="mb-1.5 flex items-center gap-1.5 text-[14px] text-mute"><IconKey size={16} /> API Key</span>
-              <div className="flex gap-2">
-                <input
-                  type={showKey ? "text" : "password"}
-                  value={settings.apiKey}
-                  onChange={(e) => upd({ apiKey: e.target.value })}
-                  placeholder="sk-…"
-                  autoComplete="off"
-                  className="field"
-                />
-                <button onClick={() => setShowKey((v) => !v)} className="btn-ghost shrink-0 px-4 text-[15px]">{showKey ? "隐藏" : "显示"}</button>
-              </div>
-            </label>
-            <label className="block">
-              <span className="mb-1.5 block text-[14px] text-mute">自定义代理地址</span>
-              <input
-                value={settings.proxyUrl}
-                onChange={(e) => upd({ proxyUrl: e.target.value })}
-                placeholder="https://your-proxy.example.com/v1"
-                inputMode="url"
-                autoCapitalize="off"
-                className="field"
-              />
-            </label>
-          </div>
-        </section>
+        <NativeTop />
+        <ChatConnectionSettings />
 
-        {/* 模型 */}
-        <section>
-          <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">模型</h2>
-          <div className="block-white space-y-2 rounded-[26px] p-4">
-            <p className="text-[13px] text-mute">聊天底栏会显示当前模型，点一下就能切换</p>
-            <div className="flex flex-wrap gap-2">
-              {settings.models.map((md) => (
-                <span key={md} className={`flex items-center gap-1 rounded-capsule py-1.5 pl-3 pr-1.5 font-mono text-[13px] ${md === settings.model ? "bg-sakura/35 text-rose" : "bg-fog text-ink/80"}`}>
-                  <button onClick={() => upd({ model: md })}>{md}</button>
-                  <button
-                    aria-label={`移除 ${md}`}
-                    onClick={() => {
-                      if (settings.models.length <= 1) return toast("至少保留一个模型");
-                      const rest = settings.models.filter((x) => x !== md);
-                      upd({ models: rest, model: settings.model === md ? rest[0] : settings.model });
-                    }}
-                    className="grid h-5 w-5 place-items-center rounded-full text-mute"
-                  >
-                    <IconClose size={12} />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <input value={newModel} onChange={(e) => setNewModel(e.target.value)} placeholder="添加模型名，如 gpt-4o-mini" autoCapitalize="off" className="field font-mono" />
-              <button
-                onClick={() => {
-                  const v = newModel.trim();
-                  if (!v || settings.models.includes(v)) return;
-                  upd({ models: [...settings.models, v], model: v });
-                  setNewModel("");
-                }}
-                className="btn-ghost shrink-0 px-4 text-[15px]"
-              >
-                添加
-              </button>
-            </div>
-          </div>
-        </section>
+        <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
+          <span className="min-w-0">
+            <span className="block font-semibold">说明书</span>
+            <span className="block text-[13px] text-mute"><CharName /> 是谁、怎么说话（AGENTS.md），随时改</span>
+          </span>
+          <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
+        </Link>
 
-        {/* 动手入口 */}
-        <section>
-          <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">动手入口</h2>
-          <div className="block-white divide-y divide-line overflow-hidden rounded-[26px]">
+        <ReplyTimeoutSettings />
+
+        <SettingsDrawer title="语音">
+          <VoiceSettings />
+        </SettingsDrawer>
+
+        <SettingsDrawer title="动手入口">
+          <div className="divide-y divide-line">
             <Row icon={<IconCode size={20} />} title="Codex" sub={settings.codexEnabled ? "已启用" : "已关闭"}>
               <Toggle label="启用 Codex" on={settings.codexEnabled} onChange={(v) => upd({ codexEnabled: v })} />
             </Row>
@@ -127,7 +67,7 @@ export default function SettingsPage() {
             <div className="space-y-2 p-4">
               <p className="flex items-center gap-1.5 text-[14px] text-mute"><IconHand size={16} /> 当前默认动手入口</p>
               {noneEnabled ? (
-                <p className="rounded-2xl bg-fog px-4 py-3 text-[15px] text-mute">两个入口都关闭了，echo 只聊天不动手。</p>
+                <p className="rounded-2xl bg-fog px-4 py-3 text-[15px] text-mute">两个入口都关闭了，MCP 工具全部走 API，不碰后端。</p>
               ) : (
                 <Segmented<Hand>
                   value={settings.defaultHand}
@@ -138,73 +78,104 @@ export default function SettingsPage() {
                   ]}
                 />
               )}
+              <p className="text-[12px] text-mute">开启任一入口后，MCP 工具自动交给后端执行；都关闭则只用 API。</p>
             </div>
           </div>
-        </section>
+        </SettingsDrawer>
 
-        {/* MCP 工具 */}
-        <section>
-          <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">MCP 工具 · 三个入口共用</h2>
-          <div className="block-white divide-y divide-line overflow-hidden rounded-[26px]">
-            {chatTools.map((t) => (
-              <div key={t.id} className="flex items-center gap-3 px-4 py-3">
+        <SettingsDrawer title="MCP 服务">
+          <div className="divide-y divide-line">
+            {MCP_SERVERS.map((m) => (
+              <div key={m.id} className="flex items-center gap-3 px-4 py-3">
                 <div className="flex-1">
-                  <p className="text-[16px]">{t.label}</p>
-                  <p className="text-[12px] text-mute">{t.via === "API" ? "默认走 API" : "默认交给动手入口"}</p>
+                  <p className="text-[16px]">{m.name}</p>
+                  <p className="text-[12px] text-mute">{m.desc}</p>
                 </div>
-                <Toggle
-                  label={`启用${t.label}`}
-                  on={settings.tools[t.id] !== false}
-                  onChange={(v) => upd({ tools: { ...settings.tools, [t.id]: v } })}
-                />
+                <span className="shrink-0 rounded-capsule bg-fog px-2.5 py-0.5 text-[12px] text-mute">后期接入</span>
               </div>
             ))}
           </div>
-        </section>
+        </SettingsDrawer>
 
-        {/* 测试连接 */}
-        <section className="space-y-2">
-          <button onClick={testConnection} disabled={test.status === "testing"} className="btn-primary flex w-full items-center justify-center gap-2 py-3.5 text-[16px] disabled:opacity-70">
-            {test.status === "testing" ? (<><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> 正在测试…</>) : "测试连接"}
-          </button>
-          {(test.status === "ok" || test.status === "fail") && (
-            <p className={`flex animate-pop items-center gap-2 rounded-2xl px-4 py-3 text-[15px] ${test.status === "ok" ? "bg-sakura/30 text-rose" : "bg-rose/10 text-rose"}`}>
-              {test.status === "ok" ? <IconCheck size={18} /> : <IconClose size={18} />} {test.msg}
-            </p>
-          )}
-        </section>
+        <SettingsDrawer title="开发">
+          <Link href="/settings/code-rules" className="press flex min-h-14 items-center justify-between gap-3 rounded-[20px] px-1 py-2">
+            <span className="min-w-0">
+              <span className="block font-semibold">代码规矩</span>
+              <span className="block text-[13px] text-mute">给写代码的 AI 看，不是 <CharName /> 的人设（仓库 AGENTS.md）</span>
+            </span>
+            <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
+          </Link>
+        </SettingsDrawer>
 
-        {/* 主题 */}
-        <section>
-          <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">外观</h2>
-          <div className="block-white flex items-center gap-3 rounded-[26px] p-3">
-            <span className="orb h-10 w-10 shrink-0">{theme === "dark" ? <IconMoon size={20} /> : <IconSun size={20} />}</span>
-            <div className="flex-1">
-              <Segmented
-                value={theme}
-                onChange={(v) => set("theme", v)}
-                options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]}
-              />
+        <SettingsDrawer title="思考翻译">
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[15px]">展开思考框时翻成中文</p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-mute">
+                  模型用英文思考时，展开那一下自动翻成中文，用的是免费翻译接口，不花 token。不展开就不翻；翻不出来就照旧显示原文。
+                </p>
+              </div>
+              <Toggle label="思考翻译" on={settings.thinkTranslate !== false} onChange={(v) => set("settings", (s) => ({ ...s, thinkTranslate: v }))} />
             </div>
           </div>
-        </section>
+        </SettingsDrawer>
 
-        {/* 数据 */}
+        <SettingsDrawer title="翻译显示">
+          <Segmented
+            value={settings.translateShow ?? "below"}
+            onChange={(v) => upd({ translateShow: v })}
+            options={[{ value: "below", label: "气泡下小字" }, { value: "tap", label: "点开才看" }, { value: "off", label: "不显示" }]}
+          />
+        </SettingsDrawer>
+
+        <SettingsDrawer title="头像">
+          <div className="grid grid-cols-2 gap-4 p-4">
+            <AvatarPicker label="我的头像" value={settings.avatarMe} onChange={(v) => set("settings", (s) => ({ ...s, avatarMe: v }))} />
+            <AvatarPicker label="echo 的头像" value={settings.avatarEcho} onChange={(v) => set("settings", (s) => ({ ...s, avatarEcho: v }))} />
+          </div>
+        </SettingsDrawer>
+
+        <SettingsDrawer title="聊天外观">
+          <Segmented value={theme} onChange={(value) => set("theme", value)}
+            options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]} />
+          <Link href="/beauty" className="ios-text-button mt-2">打开美化</Link>
+        </SettingsDrawer>
+
+        <SettingsDrawer title="关于">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3 text-[15px]">
+              <span>版本</span>
+              <span className="font-mono text-mute">v{APP_VERSION}</span>
+            </div>
+            <button type="button" className="btn-ghost min-h-11 w-full" onClick={openUpdateNotes}>更新公告</button>
+          </div>
+        </SettingsDrawer>
+
         <section className="pb-4">
-          <button
-            onClick={() => {
-              if (!confirmReset) { setConfirmReset(true); setTimeout(() => setConfirmReset(false), 2500); return; }
-              resetAll(); setConfirmReset(false); toast("已恢复示例数据");
-            }}
-            className={`w-full rounded-capsule py-3 text-[15px] transition ${confirmReset ? "bg-rose text-white" : "glass text-rose"}`}
-          >
-            {confirmReset ? "再点一次确认重置" : "重置为示例数据"}
-          </button>
-          <p className="mt-3 text-center text-[12px] text-mute">echo · 前端演示版 · 数据只保存在本机</p>
+          {ECHO_AUTH_ENABLED && (
+            <button className="btn-ghost w-full py-3" onClick={() => {
+              api.logout().then(() => window.location.reload()).catch((e) => toast(e.message || "退出失败"));
+            }}>
+              退出登录
+            </button>
+          )}
+          <p className="mt-3 text-center text-[12px] text-mute">echo · 聊天与记忆保存在后端，Key 不落前端</p>
         </section>
       </div>
     </PageShell>
   );
+}
+
+function AvatarPicker({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <div className="text-center">
+    <label className="block cursor-pointer">
+      {value ? <img src={value} alt={label} className="mx-auto h-20 w-20 rounded-full object-cover" /> : <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-sakura/30 text-[12px] text-mute">选图</div>}
+      <span className="mt-2 block text-[13px]">{label}</span>
+      <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; onChange(await squareImage(file, 256)); e.currentTarget.value = ""; }} />
+    </label>
+    {value && <button type="button" className="mt-1 ios-text-button text-[12px] text-mute underline" onClick={() => onChange("")}>清除</button>}
+  </div>;
 }
 
 function Row({ icon, title, sub, children }: { icon: React.ReactNode; title: string; sub: string; children: React.ReactNode }) {

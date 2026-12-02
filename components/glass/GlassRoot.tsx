@@ -1,0 +1,91 @@
+"use client";
+
+// 全局只挂一份：CSS 壁纸底 + WebGL 画布，跟着美化设置和壁纸走。
+// 由 layout 通过 dynamic(ssr:false) 引入，服务端不会碰 WebGL / IndexedDB。
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { desktopColors } from "@/lib/desktop-color";
+import { useBeauty } from "@/lib/beauty";
+import { blobUrl, useBlobUrl } from "@/lib/idb";
+import { engine, GLASS_NOTE_EVENT } from "./engine";
+
+export const DEFAULT_WP = "/wallpapers/default.jpg";
+export const DESKTOP_WP = "/wallpapers/desktop.jpg";
+
+export default function GlassRoot() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const wall = useRef<HTMLDivElement>(null);
+  const { b, ready } = useBeauty();
+  const desktop = usePathname() === "/";
+  const { tint, referenceWall } = b.desktop;
+  const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
+  const userWallpaperKey = b.wallpaperKey === null ? undefined : b.wallpaperKey ?? "wp:user";
+  const userWp = useBlobUrl(ready && b.wp === "user" ? userWallpaperKey : undefined);
+  const [note, setNote] = useState("");
+  // 液态玻璃退到省电时的轻提示：几秒后自己消失，点一下也能关
+  useEffect(() => {
+    let t = 0;
+    const on = (e: Event) => { setNote(String((e as CustomEvent).detail || "")); clearTimeout(t); t = window.setTimeout(() => setNote(""), 5200); };
+    window.addEventListener(GLASS_NOTE_EVENT, on);
+    return () => { window.removeEventListener(GLASS_NOTE_EVENT, on); clearTimeout(t); };
+  }, []);
+
+  useEffect(() => { if (ref.current && wall.current) engine.init(ref.current, wall.current); }, []);
+  useEffect(() => { if (ready) engine.setLook(b); }, [b, ready]);
+  useEffect(() => {
+    if (!ready) return;
+    if (b.wp !== "user" || !userWallpaperKey) { engine.setWallpaper(fallback); return; }
+    let current = true;
+    blobUrl(userWallpaperKey).then((url) => { if (current) engine.setWallpaper(url || fallback); });
+    return () => { current = false; };
+  }, [b.wp, userWallpaperKey, ready, fallback]);
+  useEffect(() => {
+    const html = document.documentElement;
+    for (const [key, value] of Object.entries(desktopColors(tint))) html.style.setProperty(key, String(value));
+    html.classList.toggle("desk-wall", desktop);
+    html.classList.toggle("desk-wall-blur", desktop && tint.wallpaperBlur && tint.wallpaperBlurPx > 0 && !tint.reduceTransparency);
+    html.classList.toggle("desk-wall-color", desktop && tint.wallpaperTint);
+    return () => html.classList.remove("desk-wall", "desk-wall-blur", "desk-wall-color");
+  }, [desktop, tint]);
+  useEffect(() => {
+    const html = document.documentElement;
+    if (!desktop) return;
+    const wallpaper = new Image();
+    wallpaper.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(wallpaper, 0, 0, 16, 16);
+      const { data } = ctx.getImageData(0, 0, 16, 16);
+      let light = 0, neutral = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if ((r + g + b) / 3 >= 175) light++;
+        if (Math.max(r, g, b) - Math.min(r, g, b) < 18) neutral++;
+      }
+      html.classList.toggle("desk-light", light > 190 && neutral > 190);
+      html.classList.toggle("desk-chat-bright", light >= 128);
+    };
+    wallpaper.src = (b.wp === "user" && userWp) || fallback;
+    return () => { wallpaper.onload = null; html.classList.remove("desk-light", "desk-chat-bright"); };
+  }, [b.wp, desktop, fallback, userWp]);
+  // 霞鹜新致宋只在选中时才下载
+  useEffect(() => {
+    if (!ready || b.font !== "song" || b.songOrig || document.getElementById("zhisong-face")) return;
+    const st = document.createElement("style");
+    st.id = "zhisong-face";
+    st.textContent = `@font-face{font-family:"ZhiSong";src:url("/fonts/zhisong.woff2") format("woff2");font-display:swap;}`;
+    document.head.appendChild(st);
+    // 字体到了之后字形宽度会变，重新算一次布局相关的东西
+    (document as Document & { fonts?: FontFaceSet }).fonts?.load('16px "ZhiSong"').then(() => engine.invalidate()).catch(() => {});
+  }, [b.font, b.songOrig, ready]);
+
+  return (
+    <>
+      <div id="g-wall" ref={wall} aria-hidden />
+      <canvas id="g-canvas" ref={ref} aria-hidden />
+      {note && <button type="button" className="glass-note" role="status" onClick={() => setNote("")}>{note}</button>}
+    </>
+  );
+}

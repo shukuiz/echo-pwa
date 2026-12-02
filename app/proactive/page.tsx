@@ -1,0 +1,454 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
+import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
+import { disablePush, enablePush, getPushState, type PushState } from "@/lib/push";
+import { useStore } from "@/lib/store";
+
+const outcomes = {
+  sent: "发了",
+  skipped: "想了想没发",
+  blocked: "被规则拦下",
+  error: "出错",
+} as const;
+
+type LogEntry = ProactiveStatus["log"][number];
+
+const writerLabels: Record<NonNullable<LogEntry["writer"]>, string> = {
+  codex: "Codex 写的",
+  chat: "聊天模型写的",
+  decider: "决定的模型写的",
+  fallback: "用了草稿",
+};
+
+type NumericKey = "wakeMinMin" | "wakeMaxMin" | "minGapMin" | "dailyCap" | "maxUnanswered";
+type Draft = Omit<ProactiveSettings, NumericKey | "maxSilenceMin"> &
+  Record<NumericKey, string> & { silenceHours: string; silenceOn: boolean };
+
+function makeDraft(settings: ProactiveSettings): Draft {
+  const { maxSilenceMin, ...rest } = settings;
+  return {
+    ...rest,
+    deciderPresetId: settings.deciderPresetId ?? "",
+    writer: settings.writer ?? "chat",
+    wakeMinMin: String(settings.wakeMinMin),
+    wakeMaxMin: String(settings.wakeMaxMin),
+    minGapMin: String(settings.minGapMin),
+    dailyCap: String(settings.dailyCap),
+    maxUnanswered: String(settings.maxUnanswered),
+    silenceHours: maxSilenceMin ? String(maxSilenceMin / 60) : "24",
+    silenceOn: maxSilenceMin > 0,
+  };
+}
+
+function whole(value: string, label: string, min: number) {
+  const number = Number(value);
+  if (!value.trim() || !Number.isSafeInteger(number) || number < min) {
+    throw new Error(`${label}要填${min === 0 ? "非负整数" : "正整数"}`);
+  }
+  return number;
+}
+
+function readDraft(draft: Draft): ProactiveSettings {
+  const wakeMinMin = whole(draft.wakeMinMin, "最短时间", 1);
+  const wakeMaxMin = whole(draft.wakeMaxMin, "最长时间", 1);
+  if (wakeMinMin > wakeMaxMin) throw new Error("最短时间不能超过最长时间");
+
+  const maxSilenceMin = draft.silenceOn ? Math.round(Number(draft.silenceHours) * 60) : 0;
+  if (draft.silenceOn && (!Number.isSafeInteger(maxSilenceMin) || maxSilenceMin < 1)) {
+    throw new Error("最长静默至少要填 1 分钟对应的小时时长");
+  }
+
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!timePattern.test(draft.quietStart) || !timePattern.test(draft.quietEnd)) {
+    throw new Error("请填好免打扰的开始和结束时间");
+  }
+
+  return {
+    enabled: draft.enabled,
+    wakeMinMin,
+    wakeMaxMin,
+    minGapMin: whole(draft.minGapMin, "最少间隔", 0),
+    maxSilenceMin,
+    quietStart: draft.quietStart,
+    quietEnd: draft.quietEnd,
+    dailyCap: whole(draft.dailyCap, "每天最多", 0),
+    maxUnanswered: whole(draft.maxUnanswered, "最多连发", 0),
+    backoff: draft.backoff,
+    notifyTitle: draft.notifyTitle.trim(),
+    deciderPresetId: draft.deciderPresetId,
+    writer: draft.writer,
+  };
+}
+
+function localTime(value: number | string | null) {
+  if (value == null) return "暂未安排";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "时间未知";
+
+  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const day = date.toDateString() === new Date().toDateString()
+    ? "今天"
+    : date.toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" });
+  return `${day} ${time}`;
+}
+
+function describeRun(result: unknown) {
+  if (typeof result === "string" && result.trim()) {
+    return outcomes[result as keyof typeof outcomes] || result;
+  }
+  if (result && typeof result === "object") {
+    const { kind, reason, message } = result as { kind?: string; reason?: string; message?: string };
+    const outcome = kind && outcomes[kind as keyof typeof outcomes];
+    const detail = typeof reason === "string" && reason ? reason : typeof message === "string" ? message : "";
+    const text = [outcome, detail].filter(Boolean).join(" · ");
+    if (text) return text;
+  }
+  return "试完了，可以看看最新记录";
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">{title}</h2>
+      <div className="block-white space-y-3 rounded-[24px] p-4">{children}</div>
+    </section>
+  );
+}
+
+function NumberField({ label, value, onChange, min = 0, step = 1 }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  min?: number;
+  step?: number | "any";
+}) {
+  return (
+    <label className="block min-w-0 space-y-1">
+      <span className="text-sm text-mute">{label}</span>
+      <input
+        className="field w-full min-w-0"
+        type="number"
+        inputMode={step === "any" ? "decimal" : "numeric"}
+        min={min}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+const secondaryButton = "press rounded-capsule bg-sakura/50 px-4 py-2 text-sm font-medium text-ink disabled:opacity-40";
+
+export default function ProactivePage() {
+  const { settings, toast } = useStore();
+  const charName = settings.charName?.trim() || "TA";
+  const deciderPresets = settings.modelPresets.filter((preset) => preset.mode !== "codex");
+  const [push, setPush] = useState<PushState>();
+  const [pushError, setPushError] = useState("");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [status, setStatus] = useState<ProactiveStatus>();
+  const [draft, setDraft] = useState<Draft>();
+  const [loadError, setLoadError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState<"save" | "run" | null>(null);
+  const [selected, setSelected] = useState<LogEntry | null>(null);
+
+  const deciderPresetUnavailable = Boolean(
+    draft?.deciderPresetId && !deciderPresets.some((preset) => preset.id === draft.deciderPresetId),
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getPushState().then((value) => {
+      if (active) setPush(value);
+    }).catch(() => {
+      if (active) setPushError("暂时读不到推送状态");
+    });
+
+    void api.getProactive().then((value) => {
+      if (!active) return;
+      setStatus(value);
+      setDraft(makeDraft(value.settings));
+    }).catch(() => {
+      if (active) setLoadError("暂时读不到主动消息设置");
+    });
+
+    return () => { active = false; };
+  }, []);
+
+  function edit<K extends keyof Draft>(key: K, value: Draft[K]) {
+    setFormError("");
+    setDraft((current) => current && { ...current, [key]: value });
+  }
+
+  async function pushAction(action: "enable" | "test" | "disable" | "refresh") {
+    setPushBusy(true);
+    setPushError("");
+    try {
+      if (action === "enable") {
+        await enablePush();
+        toast("推送开好了");
+      } else if (action === "disable") {
+        await disablePush();
+        toast("推送已关闭");
+      } else if (action === "test") {
+        const { sent, failed, subscriptions } = await api.testPush();
+        toast(subscriptions ? `测试已发送 ${sent} 条，失败 ${failed} 条` : "还没有登记推送设备");
+      }
+      setPush(await getPushState());
+    } catch (error) {
+      setPushError(error instanceof Error ? error.message : "推送操作失败");
+      const current = await getPushState().catch(() => undefined);
+      if (current) setPush(current);
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!draft || busy) return;
+    setFormError("");
+    setBusy("save");
+    try {
+      const updated = await api.updateProactive(readDraft(draft));
+      setStatus(updated);
+      setDraft(makeDraft(updated.settings));
+      toast("设置收好啦");
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "暂时保存不了");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function run() {
+    if (busy) return;
+    setBusy("run");
+    try {
+      const { result, status: updated } = await api.runProactive();
+      setStatus(updated);
+      toast(describeRun(result));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "这次没试成");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <PageShell title="主动消息">
+      <div className="space-y-4 pt-3">
+        <Panel title="推送">
+          <p aria-live="polite">
+            {push ? push.supported ? (push.enabled ? "已开" : "没开") : `不支持 · ${push.reason}`
+              : pushError ? "状态未知" : "正在查看…"}
+          </p>
+          {push?.supported && push.permission === "denied" && (
+            <p className="text-sm text-mute">请在系统或浏览器设置里允许通知。</p>
+          )}
+          {pushError && <p role="alert" className="text-sm text-rose">{pushError}</p>}
+          {push?.supported && (
+            <div className="flex flex-wrap gap-2">
+              {(!push.enabled || pushError) && (
+                <button className={secondaryButton} disabled={pushBusy || push.permission === "denied"} onClick={() => void pushAction("enable")}>
+                  开启推送
+                </button>
+              )}
+              {push.enabled && (
+                <>
+                  <button className={secondaryButton} disabled={pushBusy} onClick={() => void pushAction("test")}>发一条测试</button>
+                  <button className={secondaryButton} disabled={pushBusy} onClick={() => void pushAction("disable")}>关闭</button>
+                </>
+              )}
+            </div>
+          )}
+          {!push && pushError && (
+            <button className={secondaryButton} disabled={pushBusy} onClick={() => void pushAction("refresh")}>重试</button>
+          )}
+        </Panel>
+
+        <Panel title="主动消息">
+          {draft ? (
+            <fieldset disabled={busy === "save"} className="min-w-0 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span>允许{charName}主动找你</span>
+                <Toggle label="主动消息" on={draft.enabled} onChange={(value) => edit("enabled", value)} />
+              </div>
+
+              <div role="group" aria-labelledby="proactive-models" className="space-y-3 rounded-[18px] border border-line p-3">
+                <h3 id="proactive-models" className="text-sm font-medium">用哪个模型</h3>
+
+                <div className="space-y-1">
+                  <label className="block space-y-1">
+                    <span className="text-sm text-mute">决定要不要开口</span>
+                    <select
+                      className="field w-full min-w-0"
+                      value={draft.deciderPresetId}
+                      aria-describedby="proactive-decider-help"
+                      onChange={(event) => edit("deciderPresetId", event.target.value)}
+                    >
+                      <option value="">跟聊天一样</option>
+                      {deciderPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}{preset.model ? ` · ${preset.model}` : ""}
+                        </option>
+                      ))}
+                      {deciderPresetUnavailable && (
+                        <option value={draft.deciderPresetId} disabled>已保存的预设不可用</option>
+                      )}
+                    </select>
+                  </label>
+                  <div id="proactive-decider-help" className="space-y-1 text-xs text-mute">
+                    <p>聊天用 Codex 时要选一个按量的 API 预设，便宜就好。</p>
+                    {deciderPresets.length === 0 && <p>先去 设置 → 模型预设 存一个</p>}
+                  </div>
+                </div>
+
+                <div
+                  role="group"
+                  aria-labelledby="proactive-writer-label"
+                  aria-describedby="proactive-writer-help"
+                  className="space-y-1"
+                >
+                  <p id="proactive-writer-label" className="text-sm text-mute">谁来写那句话</p>
+                  <Segmented
+                    value={draft.writer}
+                    options={[
+                      { value: "chat", label: "聊天模型（推荐）" },
+                      { value: "decider", label: "决定的模型直接写" },
+                    ]}
+                    onChange={(value) => {
+                      if (value === "chat" || value === "decider") edit("writer", value);
+                    }}
+                  />
+                  <p id="proactive-writer-help" className="text-xs text-mute">选聊天模型时 Codex 正忙就先用草稿。</p>
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1 text-sm font-medium">多久醒一次</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField label="最短（分钟）" min={1} value={draft.wakeMinMin} onChange={(value) => edit("wakeMinMin", value)} />
+                  <NumberField label="最长（分钟）" min={1} value={draft.wakeMaxMin} onChange={(value) => edit("wakeMaxMin", value)} />
+                </div>
+              </div>
+
+              <NumberField label="两条之间最少隔（分钟）" value={draft.minGapMin} onChange={(value) => edit("minGapMin", value)} />
+
+              <div className="space-y-2">
+                <p className="text-sm font-medium">最长多久一定找你</p>
+                <Segmented
+                  value={draft.silenceOn ? "on" : "off"}
+                  options={[{ value: "off", label: "关闭" }, { value: "on", label: "开启" }]}
+                  onChange={(value) => edit("silenceOn", value === "on")}
+                />
+                {draft.silenceOn && (
+                  <NumberField label="最长静默（小时）" min={1 / 60} step="any" value={draft.silenceHours} onChange={(value) => edit("silenceHours", value)} />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="min-w-0 space-y-1">
+                  <span className="text-sm text-mute">免打扰开始</span>
+                  <input className="field px-2 sm:px-4" type="time" value={draft.quietStart} onChange={(event) => edit("quietStart", event.target.value)} />
+                </label>
+                <label className="min-w-0 space-y-1">
+                  <span className="text-sm text-mute">免打扰结束</span>
+                  <input className="field px-2 sm:px-4" type="time" value={draft.quietEnd} onChange={(event) => edit("quietEnd", event.target.value)} />
+                </label>
+              </div>
+
+              <NumberField label="每天最多几条" value={draft.dailyCap} onChange={(value) => edit("dailyCap", value)} />
+              <NumberField label="没回最多连发几条" value={draft.maxUnanswered} onChange={(value) => edit("maxUnanswered", value)} />
+
+              <div className="flex items-center justify-between gap-3">
+                <span>没人理就越睡越久</span>
+                <Toggle label="没人理就越睡越久" on={draft.backoff} onChange={(value) => edit("backoff", value)} />
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-sm text-mute">通知标题</span>
+                <input className="field w-full" value={draft.notifyTitle} placeholder={charName} onChange={(event) => edit("notifyTitle", event.target.value)} />
+              </label>
+
+              {formError && <p role="alert" className="text-sm text-rose">{formError}</p>}
+              <button className="btn-primary w-full py-3 disabled:opacity-40" disabled={!!busy} onClick={() => void save()}>
+                {busy === "save" ? "保存中…" : "保存"}
+              </button>
+            </fieldset>
+          ) : (
+            <p className="text-sm text-mute" role={loadError ? "alert" : "status"}>{loadError || "正在读取…"}</p>
+          )}
+        </Panel>
+
+        <Panel title="状态">
+          {status && (
+            <>
+              <dl className="space-y-2 text-sm tabular-nums">
+                <div className="flex justify-between gap-3"><dt className="text-mute">下次醒来</dt><dd>{localTime(status.nextWakeAt)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-mute">今天已发</dt><dd>{status.sentToday.count} 条</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-mute">当前退避</dt><dd>{status.backoffFactor} 倍</dd></div>
+              </dl>
+              <button className={secondaryButton} disabled={!!busy} onClick={() => void run()}>
+                {busy === "run" ? "正在试…" : "现在试一下"}
+              </button>
+            </>
+          )}
+          {!status && <p className="text-sm text-mute">{loadError ? "状态暂不可用" : "正在读取…"}</p>}
+        </Panel>
+
+        <Panel title="最近记录">
+          {status?.log.length ? (
+            <ul className="divide-y divide-line">
+              {status.log.map((entry, index) => (
+                <li key={`${entry.at}-${entry.kind}-${index}`}>
+                  <button className="w-full py-3 text-left" onClick={() => setSelected(entry)}>
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="font-medium">{outcomes[entry.kind]}</span>
+                      <span className="text-xs text-mute">{localTime(entry.at)}</span>
+                    </span>
+                    {entry.reason && <span className="mt-1 block break-words text-sm text-mute">{entry.reason}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-mute">{status ? "还没有记录" : loadError ? "记录暂不可用" : "正在读取…"}</p>
+          )}
+        </Panel>
+      </div>
+
+      <Sheet open={!!selected} onClose={() => setSelected(null)} title={selected ? outcomes[selected.kind] : undefined}>
+        {selected && (
+          <div className="space-y-3">
+            <div className="max-h-[55dvh] space-y-3 overflow-y-auto">
+              <p className="text-sm text-mute">{localTime(selected.at)}{selected.forced ? " · 手动试跑" : ""}</p>
+              {selected.reason && <p className="break-words text-sm">{selected.reason}</p>}
+              <div>
+                <h3 className="text-sm font-semibold">心里话</h3>
+                <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.thought || "没有留下心里话"}</p>
+              </div>
+              {selected.draft && selected.draft !== selected.message && (
+                <div>
+                  <h3 className="text-sm font-semibold">草稿</h3>
+                  <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.draft}</p>
+                </div>
+              )}
+              {selected.message && (
+                <div>
+                  <h3 className="text-sm font-semibold">发出的消息</h3>
+                  <p className="whitespace-pre-wrap break-words text-sm">{selected.message}</p>
+                </div>
+              )}
+              {selected.writer && <p className="text-xs text-mute">{writerLabels[selected.writer]}</p>}
+            </div>
+            <button className={secondaryButton} onClick={() => setSelected(null)}>收起</button>
+          </div>
+        )}
+      </Sheet>
+    </PageShell>
+  );
+}

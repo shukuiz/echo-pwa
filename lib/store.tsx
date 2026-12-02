@@ -1,63 +1,17 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
+import { hydrateSettings } from "./settings-sync";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
-
-export type Role = "user" | "echo";
-export type Card =
-  | { type: "images"; items: { title: string; from: string; to: string }[] }
-  | { type: "music"; tracks: { title: string; artist: string; dur: string }[] }
-  | { type: "file"; fileId: string; name: string; kind: FileKind; preview: string }
-  | { type: "diff"; file: string; lines: { t: "+" | "-" | " "; s: string }[] }
-  | { type: "translate"; source: string; target: string };
-
-export type Msg = {
-  id: string;
-  role: Role;
-  text: string;
-  status?: "streaming" | "done" | "error" | "stopped";
-  at: number;
-  card?: Card;
-  think?: { text: string; tags: { kind: "memory" | "tool" | "hand"; label: string }[] };
-};
-
-export type FileKind = "worldbook" | "preset" | "miniapp" | "script";
-export type FileItem = { id: string; kind: FileKind; name: string; content: string; at: number; via: string };
-
-export type MemoryTab = "persona" | "text" | "summary";
-export type MemoryItem = {
-  id: string;
-  tab: MemoryTab;
-  title: string;
-  text: string;
-  pinned: boolean;
-  updatedAt: number;
-};
-
-export type Reminder = {
-  id: string;
-  text: string;
-  time: number;
-  done: boolean;
-  pinned: boolean;
-};
-
-export type Hand = "codex" | "claude";
-export type Settings = {
-  apiKey: string;
-  proxyUrl: string;
-  codexEnabled: boolean;
-  claudeEnabled: boolean;
-  defaultHand: Hand;
-  model: string;
-  models: string[];
-  quietThink: boolean;
-  tools: Record<string, boolean>;
-};
+import { hydrateHistoryMessage } from "./chat-history";
+import { api, ECHO_AUTH_ENABLED } from "./api";
+import type { FileItem, MemoryItem, Msg, Reminder, Settings } from "./model";
 
 type State = {
   theme: "light" | "dark";
   messages: Msg[];
+  chatWindowId?: string;
   memory: MemoryItem[];
   reminders: Reminder[];
   settings: Settings;
@@ -71,22 +25,39 @@ const defaultState: State = {
   reminders: seedReminders,
   files: seedFiles,
   settings: {
+    avatarMe: "",
+    avatarEcho: "",
     apiKey: "",
-    proxyUrl: "https://api.example.com/v1",
+    apiMode: "official",
+    provider: "openai",
+    presets: [],
+    activePresetId: "",
+    officialKeyMasks: {},
+    proxyUrl: "https://api.openai.com/v1",
+    anthropicWorkspaceId: "",
     codexEnabled: true,
     claudeEnabled: true,
     defaultHand: "claude",
     model: "claude-sonnet-4-5",
     models: ["claude-sonnet-4-5", "gpt-4o", "deepseek-chat"],
     quietThink: true,
+    showStatusBar: true,
+    splitBubbles: true,
+    thinkTranslate: true,
+    translateShow: "below",
+    mute: false,
+    proactiveVoice: true,
     tools: { translate: true, media: true, worldbook: true, miniapp: true, script: true },
+    charName: "",
+    modelPresets: [],
+    activeModelPresetId: "",
   },
 };
 
-const KEY = "echo-pwa-state-v3";
-
 type Ctx = State & {
   ready: boolean;
+  refreshChatHistory: (signal?: AbortSignal) => Promise<string | undefined>;
+  startChatWindow: (id: string) => void;
   set: <K extends keyof State>(key: K, value: State[K] | ((prev: State[K]) => State[K])) => void;
   toast: (text: string) => void;
   resetAll: () => void;
@@ -94,18 +65,29 @@ type Ctx = State & {
 
 const StoreCtx = createContext<Ctx | null>(null);
 
-export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(defaultState);
   const [ready, setReady] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const messageVersion = useRef(0);
+  const historyRequest = useRef(0);
+  const appliedHistoryRequest = useRef(0);
+  const settingsVersion = useRef(0);
 
   // 读取本地存储
   useEffect(() => {
+    if (ECHO_AUTH_ENABLED) {
+      // 登录模式下聊天/记忆以后端为准，本地只记浅色 / 深色（以前连它也不存，刷新就回到浅色）
+      try {
+        const saved = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || "{}") as Partial<State>;
+        if (saved.theme === "dark" || saved.theme === "light") setState((p) => ({ ...p, theme: saved.theme as State["theme"] }));
+      } catch {}
+      setReady(true);
+      return;
+    }
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(STATE_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
         // 正在生成中的消息刷新后标记为已停止
@@ -122,18 +104,76 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     try {
-      localStorage.setItem(KEY, JSON.stringify(state));
+      // 图片和文件正文不持久化：写盘前剥掉，避免几 MB base64 / 整本书撑爆 localStorage
+      const strip = (m: Msg) => {
+        if ((!m.images?.length && !m.files?.length)) return m;
+        return { ...m, images: undefined, files: m.files?.map((f) => ({ name: f.name, chars: f.chars, text: "" })) };
+      };
+      const persist = ECHO_AUTH_ENABLED
+        ? { theme: state.theme }
+        : { ...state, messages: state.messages.map(strip) };
+      localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
   }, [state, ready]);
+
+  const refreshChatHistory = useCallback(async (signal?: AbortSignal) => {
+    const version = messageVersion.current;
+    const request = ++historyRequest.current;
+    const history = await api.getHistory(signal);
+    if (signal?.aborted || request < appliedHistoryRequest.current) return;
+    appliedHistoryRequest.current = request;
+    const messages = (history.messages || []).map(hydrateHistoryMessage);
+    setState((prev) => {
+      if (messageVersion.current !== version) return prev;
+      // 在同一窗口重新读取时保留这台设备的临时附件和语音。
+      const local = (!prev.chatWindowId || prev.chatWindowId === history.windowId)
+        ? new Map(prev.messages.map((message) => [message.id, message])) : null;
+      return {
+        ...prev, chatWindowId: history.windowId,
+        messages: messages.map((message) => {
+          const saved = local?.get(message.id);
+          return saved ? { ...message, images: saved.images, files: saved.files, voice: saved.voice } : message;
+        }),
+      };
+    });
+    return history.windowId;
+  }, []);
+
+  // 启动时从后端拉取最新数据，单个请求失败时保留对应的本地缓存。
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    void refreshChatHistory(controller.signal).catch(() => {});
+    api.getMemory().then((mem) => {
+      if (!controller.signal.aborted) setState((prev) => ({ ...prev, memory: mem.memory || [], reminders: mem.reminders || [] }));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [ready, refreshChatHistory]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    const initialSettingsVersion = settingsVersion.current;
+    api.getSettings().then((cfg) => {
+      if (cancelled) return;
+      setState((prev) => settingsVersion.current !== initialSettingsVersion ? prev : {
+        ...prev,
+        settings: hydrateSettings(prev.settings, cfg),
+      });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [ready]);
 
   // 主题
   useEffect(() => {
     document.documentElement.classList.toggle("dark", state.theme === "dark");
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute("content", state.theme === "dark" ? "#1c1b1e" : "#e2e0df");
+    meta?.setAttribute("content", THEME_COLORS[state.theme === "dark" ? "dark" : "light"]);
   }, [state.theme]);
 
   const set: Ctx["set"] = useCallback((key, value) => {
+    if (key === "messages") messageVersion.current++;
+    if (key === "settings") settingsVersion.current++;
     setState((prev) => ({
       ...prev,
       [key]: typeof value === "function" ? (value as (p: unknown) => unknown)(prev[key]) : value,
@@ -147,19 +187,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resetAll = useCallback(() => {
+    messageVersion.current++;
+    settingsVersion.current++;
     setState(defaultState);
   }, []);
 
+  const startChatWindow = useCallback((id: string) => {
+    messageVersion.current++;
+    setState((prev) => ({ ...prev, chatWindowId: id, messages: [] }));
+  }, []);
+
   return (
-    <StoreCtx.Provider value={{ ...state, ready, set, toast, resetAll }}>
+    <StoreCtx.Provider value={{ ...state, ready, set, toast, resetAll, refreshChatHistory, startChatWindow }}>
       {children}
       {toastText && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-[60] flex justify-center">
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+64px)] z-[70] flex justify-center">
           <div className="animate-pop rounded-capsule bg-ink/85 px-4 py-2 text-[15px] text-cream shadow-soft">{toastText}</div>
         </div>
       )}
     </StoreCtx.Provider>
   );
+}
+
+/** 角色名：设置里填了就用它，没填显示「TA」 */
+export function charNameOf(s: Pick<Settings, "charName">) {
+  return (s.charName || "").trim() || "TA";
+}
+
+/** 在 JSX 文字里显示角色名 */
+export function CharName() {
+  const { settings } = useStore();
+  return <>{charNameOf(settings)}</>;
 }
 
 export function useStore() {

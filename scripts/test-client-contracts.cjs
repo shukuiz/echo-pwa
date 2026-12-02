@@ -1,0 +1,823 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const vm = require("node:vm");
+const ts = require("typescript");
+
+function loadModule(name, globals = {}) {
+  const file = path.join(__dirname, "..", "lib", name + ".ts");
+  const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    fileName: file,
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
+  });
+  const exports = {};
+  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
+    if (specifier === "postcss" || specifier === "postcss-selector-parser") return require(specifier);
+    assert.match(specifier, /^\.\/[a-z-]+$/);
+    return loadModule(specifier.slice(2));
+  }, ...Object.values(globals));
+  return exports;
+}
+
+function mountTheme(script, state, beauty) {
+  const values = { "echo-pwa-state-v3": state, "echo-beauty-v1": beauty };
+  const classes = [];
+  vm.runInNewContext(script, {
+    localStorage: {
+      getItem(key) {
+        assert.ok(Object.hasOwn(values, key), key);
+        const value = values[key];
+        if (value instanceof Error) throw value;
+        return value ?? null;
+      },
+    },
+    document: { documentElement: { classList: { add: (...args) => classes.push(...args) } } },
+  });
+  return classes;
+}
+
+test("聊天小组件的四种样式只接受各自尺寸，并清理无效绑定和已读游标", () => {
+  const { newWidget, cleanHomeItems } = loadModule("beauty-data");
+  const { cleanChatWidget } = loadModule("chat-widget");
+  for (const [style, size] of [["a", "m"], ["b", "m"], ["c", "s"], ["d", "s"]]) {
+    const chat = { style, windowId: "w2", showMessages: false, lastSeen: { id: "echo-5", at: 500, windowId: "w2" } };
+    const widget = newWidget("chat", "l", chat);
+    assert.equal(widget.size, size);
+    assert.deepEqual(widget.chat, chat);
+    const [restored] = cleanHomeItems([{ ...widget, size: "l", bg: "solid", page: 2 }]);
+    assert.equal(restored.size, size);
+    assert.equal(restored.bg, "glass");
+    assert.equal(restored.page, 2);
+    assert.deepEqual(restored.chat, chat);
+  }
+  assert.deepEqual(cleanChatWidget({ style: "analog", windowId: "/chat", showMessages: "false", lastSeen: { id: "", at: -1, windowId: "w1" } }),
+    { style: "a", windowId: null, showMessages: true });
+  assert.equal(cleanChatWidget({ windowId: "w2", lastSeen: { id: "echo-5", at: 500, windowId: "w1" } }).lastSeen, undefined);
+});
+
+test("加上聊天小组件后旧桌面、文件夹、预设及 TA 状态组件继续可读", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const legacy = defaultBeauty();
+  legacy.items.push({ id: "w-old-echo", kind: "w", type: "echo", size: "s", bg: "solid", color: "#ffe3ea" });
+  legacy.desktop.presets.push({ id: "preset-old", name: "旧桌面", tint: legacy.desktop.tint, folders: legacy.desktop.folders, icons: {},
+    items: legacy.items, removed: legacy.removed });
+  const before = migrateBeauty(legacy);
+  assert.equal(before.items.find((item) => item.id === "w-old-echo").type, "echo");
+  assert.ok(!before.items.some((item) => item.type === "chat"));
+  const widget = newWidget("chat", "s", { style: "d", windowId: null, showMessages: false });
+  const after = migrateBeauty({ ...legacy, items: [...legacy.items, widget] });
+  assert.deepEqual(after.items.slice(0, -1), before.items);
+  assert.deepEqual(after.items.at(-1).chat, widget.chat);
+  assert.deepEqual(after.desktop, before.desktop);
+});
+
+test("聊天小组件只累计绑定窗口中游标后的 TA 消息", () => {
+  const { chatWidgetUnread, seenChatMessage, chatWidgetTime } = loadModule("chat-widget");
+  const messages = [
+    { id: "old", role: "echo", at: 9 },
+    { id: "seen", role: "echo", at: 10 },
+    { id: "mine", role: "user", at: 11 },
+    { id: "same-time", role: "echo", at: 10, status: "done" },
+    { id: "stream", role: "echo", at: 12, status: "streaming" },
+    { id: "error", role: "echo", at: 13, status: "error" },
+    { id: "last", role: "echo", at: 14, status: "stopped" },
+  ];
+  const cursor = { id: "seen", at: 10, windowId: "w1" };
+  assert.equal(chatWidgetUnread(messages, "w1", cursor), 2);
+  assert.equal(chatWidgetUnread(messages.filter(({ id }) => id !== cursor.id), "w1", cursor), 1);
+  assert.equal(chatWidgetUnread(messages, "w2", cursor), 4);
+  assert.equal(chatWidgetUnread(messages, "w1", seenChatMessage(messages, "w1")), 0);
+  assert.equal(seenChatMessage(messages.filter(({ role }) => role === "user"), "w1"), undefined);
+  const now = new Date(2026, 11, 2, 9, 8, 30);
+  assert.equal(chatWidgetTime(now.getTime() - 59_999, now), "now");
+  assert.equal(chatWidgetTime(now.getTime() - 60_000, now), "09:07");
+  assert.equal(chatWidgetTime(+new Date(2026, 11, 1, 23, 59), now), "Yesterday");
+  assert.equal(chatWidgetTime(+new Date(2026, 10, 30, 23, 59), now), "11/30");
+});
+
+test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
+  const { api } = loadModule("api");
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const subscription = { endpoint: "https://push.example/sub", keys: { p256dh: "a", auth: "b" } };
+  for (const [send, route, method, body] of [
+    [() => api.subscribePush(subscription), "/api/push/subscribe", "POST", { subscription }],
+    [() => api.unsubscribePush(subscription.endpoint), "/api/push/unsubscribe", "POST", { endpoint: subscription.endpoint }],
+    [() => api.pushPresence(false), "/api/push/presence", "POST", { visible: false }],
+    [() => api.updateProactive({ enabled: true }), "/api/proactive/settings", "PUT", { enabled: true }],
+    [api.testPush, "/api/push/test", "POST", undefined],
+    [api.runProactive, "/api/proactive/run", "POST", undefined],
+  ]) {
+    await send();
+    const [url, options] = fetch.mock.calls.at(-1).arguments;
+    assert.ok(url.endsWith(route));
+    assert.equal(options.method, method);
+    assert.equal(options.headers.get("content-type"), body ? "application/json" : null);
+    assert.equal(options.body, body && JSON.stringify(body));
+  }
+});
+
+test("DOCX 导入识别 Word 标题、加粗标题与括号标题，作者说明默认关闭", async () => {
+  // Node 没有 DOMParser，用与下方实际 DOCX 对应的 Word XML 节点测试浏览器读取逻辑。
+  const node = (localName, children = [], textContent = children.map((n) => n.textContent).join(""), val = null) => ({
+    localName, textContent,
+    getAttributeNS: () => val,
+    getElementsByTagNameNS: (ns, name) => children.flatMap((child) => [
+      ...(name === "*" || child.localName === name ? [child] : []), ...child.getElementsByTagNameNS(ns, name),
+    ]),
+  });
+  const paragraph = (text, { style, bold } = {}) => node("p", [
+    ...(style ? [node("pPr", [node("pStyle", [], "", style)])] : []),
+    node("r", [...(bold ? [node("rPr", [node("b")])] : []), node("t", [], text)]),
+  ]);
+  const long = "人物原文".repeat(3000);
+  const paragraphs = [
+    paragraph("小森林", { style: "Heading1" }),
+    paragraph("食用指南", { style: "Heading2" }), paragraph("阅读前请注意。"),
+    paragraph("角色设定", { bold: true }), paragraph(long),
+    paragraph("【场景】"), paragraph("深秋。"),
+    paragraph("【禁】二改二传"), paragraph("她走进森林。"),
+  ];
+  const { markdownToDocx } = loadModule("docx");
+  const { parseWorldbookFile } = loadModule("worldbook", { DOMParser: class {
+    parseFromString(xml, type) {
+      assert.equal(type, "application/xml");
+      assert.match(xml, /w:pStyle w:val="Heading2"/);
+      assert.match(xml, /<w:b\/><\/w:rPr><w:t[^>]*>角色设定<\/w:t>/);
+      assert.ok(xml.includes(long));
+      return node("document", paragraphs);
+    }
+  } });
+  const docx = markdownToDocx([
+    "# 小森林", "## 食用指南", "阅读前请注意。", "**角色设定**", long, "【场景】", "深秋。", "【禁】二改二传", "她走进森林。",
+  ].join("\n"));
+  const book = await parseWorldbookFile(new File([docx], "原名.docx", { type: docx.type }));
+  assert.equal(book.title, "小森林");
+  assert.equal(book.format, "DOCX");
+  assert.ok(book.sectioned);
+  assert.deepEqual(book.entries.map((e) => [e.title, e.enabled, e.authorNote]), [
+    ["食用指南", false, true], ["角色设定", true, undefined], ["场景", true, undefined],
+    ["【禁】二改二传", false, true], ["", true, undefined],
+  ]);
+  assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  assert.equal(book.entries[1].content, long);
+  assert.equal(book.entries.at(-1).content, "她走进森林。");
+});
+
+test("TXT 和 Markdown 共用标题拆分，说明保留且标为默认关闭", async () => {
+  const { parseWorldbookFile } = loadModule("worldbook");
+  const content = "# 书名\r\n## **免责声明**\r\n一行声明。\r\n### 补充\r\n另一行。\r\n## 角色\r\n主角是她。\r\n【更新日志】\r\n更新了设定。\r\n__地点__\r\n森林。";
+  for (const [extension, format] of [["txt", "TXT"], ["md", "MD"]]) {
+    const book = await parseWorldbookFile(new File([content], `测试.${extension}`));
+    assert.equal(book.format, format);
+    assert.equal(book.title, "书名");
+    assert.deepEqual(book.entries.map((e) => [e.title, e.enabled]), [
+      ["免责声明", false], ["补充", false], ["角色", true], ["更新日志", false], ["地点", true],
+    ]);
+    assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  }
+});
+
+test("世界书使用量标签展示全部、截断和超限未注入", () => {
+  const { worldbookInjectionLabel } = loadModule("tokens");
+  assert.equal(worldbookInjectionLabel({ status: "all", injectedTokens: 108 }), "全部（108 token）");
+  assert.equal(worldbookInjectionLabel({ status: "partial", injectedTokens: 42, totalTokens: 90 }), "截断（42/90 token）");
+  assert.equal(worldbookInjectionLabel({ status: "over_limit" }), "未注入（超上限）");
+});
+
+test("首屏使用旧存储 key 与主题、字体类名", () => {
+  const { earlyThemeScript } = loadModule("browser-preferences");
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', '{"theme":"real","font":"song"}'), ["dark", "th-real", "f-song"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, null, '{"font":"song","songOrig":true}'), ["th-glass", "f-ipa"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"light"}', null), ["th-glass"]);
+});
+
+test("首屏的两次读取分别处理错误", () => {
+  const { earlyThemeScript } = loadModule("browser-preferences");
+  assert.deepEqual(mountTheme(earlyThemeScript, "{broken", '{"theme":"real"}'), ["th-real"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', new Error("denied")), ["dark"]);
+});
+
+const settings = {
+  apiKey: "old",
+  apiMode: "official",
+  provider: "openai",
+  presets: [{ id: "old" }],
+  activePresetId: "old",
+  officialKeyMasks: { openai: "****" },
+  proxyUrl: "before",
+  anthropicWorkspaceId: "before",
+  model: "old",
+  models: ["old"],
+  modelPresets: [{ id: "saved" }],
+  activeModelPresetId: "saved",
+  charName: "角色",
+  translateShow: "tap",
+  quietThink: true,
+  splitBubbles: true,
+  avatarMe: "local",
+};
+
+test("启动同步保留离线字段，并兼容缺字段的设置响应", () => {
+  const { hydrateSettings } = loadModule("settings-sync");
+  assert.deepEqual(hydrateSettings(settings, {
+    apiMode: "codex", model: "current", models: ["current"], mute: false,
+    avatarMe: "server", quietThink: false, splitBubbles: false, modelPresets: null,
+  }), {
+    ...settings, apiKey: "", apiMode: "codex", model: "current", models: ["current"],
+    translateShow: "below", mute: false, showStatusBar: undefined, defaultHand: undefined,
+    codexEnabled: undefined, claudeEnabled: undefined, tools: undefined,
+  });
+});
+
+test("连接保存采用返回的连接字段，保留独立的显示和预设状态", () => {
+  const { applyChatConnection } = loadModule("settings-sync");
+  assert.deepEqual(applyChatConnection(settings, {
+    apiMode: "custom", provider: "anthropic", presets: [], activePresetId: "",
+    officialKeyMasks: {}, proxyUrl: "after", anthropicWorkspaceId: "", model: "new", models: [],
+    charName: "服务器", translateShow: "off", modelPresets: [],
+  }), {
+    ...settings, apiKey: "", apiMode: "custom", provider: "anthropic", presets: [],
+    activePresetId: "", officialKeyMasks: {}, proxyUrl: "after", anthropicWorkspaceId: "",
+    model: "new", models: [],
+  });
+});
+
+test("预设切换接受空选项和空列表，保留连接详情及本地显示设置", () => {
+  const { applyModelPreset } = loadModule("settings-sync");
+  assert.deepEqual(applyModelPreset(settings, {
+    model: "preset model", activeModelPresetId: "", modelPresets: [], charName: "",
+    apiMode: null, officialKeyMasks: {}, proxyUrl: "after", translateShow: "off",
+  }), {
+    ...settings, model: "preset model", activeModelPresetId: "", modelPresets: [], charName: "",
+  });
+});
+
+test("聊天分气泡按已有规则保护翻译、数字与省略号", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  assert.deepEqual(splitTextIntoBubbles("先等……再走。晚安！"), ["先等……再走。", "晚安！"]);
+  assert.deepEqual(splitTextIntoBubbles("English.[[tr:中文！]] Next."), ["English.", "[[tr:中文！]] Next."]);
+  assert.deepEqual(splitTextIntoBubbles("值是 3.14。下一句"), ["值是 3.14。", "下一句"]);
+});
+
+test("超过五段或 120 个 Unicode 字符的回复仍是一个气泡", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  for (const text of ["一。二。三。四。五。六。", "🌸".repeat(120) + "。", "  "]) {
+    assert.deepEqual(splitTextIntoBubbles(text), [text]);
+  }
+});
+
+test("旧聊天记录恢复停止状态和文件卡片，保留原始字段默认值", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const message = hydrateHistoryMessage({
+    id: "legacy", role: "echo", status: "streaming", at: 1234,
+    text: "文件在这里\n[[echo:file:test.md]]\n```md\n正文\n```",
+  });
+  assert.deepEqual({
+    id: message.id, status: message.status, at: message.at, text: message.text, card: message.card,
+  }, {
+    id: "legacy", status: "stopped", at: 1234, text: "文件在这里",
+    card: { type: "file", fileId: "h-legacy", kind: "preset", name: "test.md", preview: "正文", content: "正文" },
+  });
+  const user = hydrateHistoryMessage({ role: "user", text: "[[echo:call]]" });
+  assert.ok(user.id);
+  assert.equal(user.status, "done");
+  assert.equal(user.text, "[[echo:call]]");
+});
+
+test("历史消息优先使用落盘卡片并按原有规则读取通话与用量", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const card = { type: "translate", source: "hello", target: "你好" };
+  const turns = [{ role: "user", text: "你好" }];
+  const usage = { in: 8, out: 12 };
+  const message = hydrateHistoryMessage({
+    role: "echo", text: null, card, usage,
+    call: { turns, dur: "12", dir: "unknown", missed: 1 },
+  });
+  assert.equal(message.text, "");
+  assert.equal(message.card, card);
+  assert.equal(message.usage, usage);
+  assert.deepEqual(message.call, { turns, dur: 12, dir: "out", missed: true });
+  assert.equal(hydrateHistoryMessage({ role: "echo", usage: { in: "8" }, call: { turns: null } }).usage, undefined);
+  assert.equal(hydrateHistoryMessage({ role: "echo", call: { turns: null } }).call, undefined);
+});
+
+test("心声 CSS 的选择器逐项限定在纸条内，过滤危险声明和全局规则", () => {
+  const { scopeInnerVoiceCss } = loadModule("inner-voice-template");
+  const css = scopeInnerVoiceCss(String.raw`
+    @import url("other.css");
+    @font-face { font-family: other; src: url("other.woff2"); }
+    :root, .letter > p, .iv-note > strong {
+      color: #543;
+      background-image: url("j\61vascript:alert(1)");
+      width: expre\73 sion(alert(1));
+      b\65havior: url("other.htc");
+      user-select: none;
+    }
+    .iv-note + .outside, :scope ~ body, :root || td { display: none; }
+    @media (min-width: 320px) {
+      @supports (display: grid) {
+        p, a:is(.first, .second) { display: grid; }
+      }
+    }
+  `);
+  assert.equal(css, [
+    ".iv-note,.iv-note .letter>p,.iv-note>strong{color:#543;}",
+    "@media (min-width: 320px){@supports (display: grid){.iv-note p,.iv-note a:is(.first,.second){display:grid;}}}",
+  ].join("\n"));
+  assert.equal(scopeInnerVoiceCss(css), css);
+  assert.equal(scopeInnerVoiceCss("p { broken"), "");
+});
+
+test("心声 HTML 只保留安全节点、属性与链接，内嵌样式也限定作用域", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  // 这些节点对应浏览器解析后的 template.content，链接实体在此时已解码。
+  const text = (textContent) => ({ nodeType: 3, textContent });
+  const tag = (localName, attrs = {}, childNodes = [], namespaceURI = "http://www.w3.org/1999/xhtml") => ({
+    nodeType: 1, localName, namespaceURI, childNodes,
+    attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+    textContent: childNodes.map((node) => node.textContent).join(""),
+  });
+  const template = compileInnerVoiceTemplate({ childNodes: [
+    tag("style", { onload: "bad()" }, [text('@import "other.css"; p { color: #678; }')]),
+    ...["script", "iframe", "object", "embed", "form", "template"].map((name) => tag(name, {}, [text("不显示")])),
+    tag("svg", {}, [tag("script", {}, [text("不显示")])], "http://www.w3.org/2000/svg"),
+    tag("article", { class: 'letter" x="1', onclick: "bad()", onmouseover: "bad()", id: "app" }, [
+      tag("header", { title: "{{name}}" }, [text("{{name}} · {{time}}")]),
+      tag("a", { href: "JaVaScript:bad()" }, [text("链接一")]),
+      tag("a", { href: "java\tscript:bad()" }, [text("链接二")]),
+      tag("a", { href: "https://example.invalid/?x=1&y=2", target: "app" }, [text("链接三")]),
+      tag("img", { src: "javascript:bad()", onerror: "bad()", srcset: "other.jpg", alt: "插图" }),
+      tag("div", { style: 'color:#654;background-image:url("javascript:bad()");' }, [text("{{content}}")]),
+    ]),
+  ] });
+  assert.equal(template.css, ".iv-note p{color:#678;}");
+  assert.equal(template.source, '<style>\n.iv-note p{color:#678;}\n</style>\n' +
+    '<article class="letter&quot; x=&quot;1"><header title="{{name}}">{{name}} · {{time}}</header>' +
+    '<a>链接一</a><a>链接二</a><a href="https://example.invalid/?x=1&amp;y=2">链接三</a>' +
+    '<img alt="插图"><div style="color:#654;">{{content}}</div></article>');
+  assert.equal(compileInnerVoiceTemplate({ childNodes: [tag("script", {}, [text("{{content}}")])] }), undefined);
+});
+
+test("心声占位符只填文字位置，正文转义后按段落排版", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  const template = compileInnerVoiceTemplate({ childNodes: [{ nodeType: 3, textContent: "{{name}} {{time}}\n{{content}}" }] });
+  assert.equal(template.render({
+    text: '<img src=x onerror=bad()> & "引号"\r\n换行\r\n \r\n</style><script>bad()</script> {{time}}',
+    name: '<b>角色</b>', time: "'21:08'",
+  }), "&lt;b&gt;角色&lt;/b&gt; &#39;21:08&#39;\n" +
+    "<p>&lt;img src=x onerror=bad()&gt; &amp; &quot;引号&quot;<br>换行</p>" +
+    "<p>&lt;/style&gt;&lt;script&gt;bad()&lt;/script&gt; {{time}}</p>");
+});
+
+test("旧美化备份可以省略纸条样式，恢复默认与保存源代码使用同一设置形状", () => {
+  const { DEFAULT_INNER_VOICE_STYLE, readInnerVoiceStyle } = loadModule("inner-voice-style");
+  assert.equal(readInnerVoiceStyle(undefined), undefined);
+  assert.deepEqual(readInnerVoiceStyle({ ...DEFAULT_INNER_VOICE_STYLE }), { css: "", html: "" });
+  const custom = { css: ".iv-note{color:teal}", html: "<div>{{content}}</div>" };
+  assert.deepEqual(readInnerVoiceStyle(JSON.parse(JSON.stringify(custom))), custom);
+  assert.equal(readInnerVoiceStyle({ css: "\0".repeat(40_000) }), undefined);
+});
+
+function loadWorker(overrides = {}) {
+  const handlers = new Map();
+  const origin = "https://echo.example";
+  const context = vm.createContext({
+    URL,
+    location: { origin },
+    ...overrides,
+    self: {
+      location: { origin },
+      addEventListener(type, handler) { handlers.set(type, handler); },
+      ...overrides.self,
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8"), context);
+  return {
+    cache: vm.runInContext("CACHE", context),
+    dispatch(type, event = {}) {
+      const promises = [];
+      handlers.get(type)({ waitUntil: (promise) => promises.push(promise), ...event });
+      return Promise.all(promises);
+    },
+  };
+}
+
+test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async () => {
+  const keysRemoved = [];
+  let current;
+  let shell;
+  let claimed = 0;
+  let skipped = 0;
+  const worker = loadWorker({
+    caches: {
+      async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
+      async keys() { return ["echo-v1", current]; },
+      async delete(key) { keysRemoved.push(key); },
+    },
+    self: { async skipWaiting() { skipped++; }, clients: { async claim() { claimed++; } } },
+  });
+  await worker.dispatch("install");
+  await worker.dispatch("activate");
+  assert.match(worker.cache, /^echo-v[1-9]\d*$/);
+  assert.equal(current, worker.cache);
+  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
+  assert.deepEqual(keysRemoved, ["echo-v1"]);
+  assert.equal(skipped, 1);
+  assert.equal(claimed, 1);
+  await worker.dispatch("fetch", {
+    request: { url: "https://echo.example/api/chat/history", method: "GET", mode: "navigate" },
+    respondWith() { assert.fail("私有 API 不应进入缓存"); },
+  });
+});
+
+test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () => {
+  let notice;
+  let badge;
+  const navigation = [];
+  const worker = loadWorker({
+    self: {
+      registration: { async showNotification(title, options) { notice = { title, ...options }; } },
+      navigator: { async setAppBadge(value) { badge = value; } },
+      clients: {
+        async matchAll() {
+          return [{
+            url: "https://echo.example/settings",
+            async navigate(url) { navigation.push(url); return { async focus() { navigation.push("focus"); } }; },
+          }];
+        },
+      },
+    },
+  });
+  await worker.dispatch("push", { data: { json: () => ({
+    notification: { title: "Echo", body: "写完了", app_badge: 2, navigate: "/chat?from_push=1" },
+    echo: { url: "https://external.example/ignore" },
+  }) } });
+  assert.equal(notice.title, "Echo");
+  assert.equal(notice.body, "写完了");
+  assert.equal(notice.data.url, "/chat?from_push=1");
+  assert.equal(badge, 2);
+  await worker.dispatch("notificationclick", { notification: { data: notice.data, close() {} } });
+  assert.deepEqual(navigation, ["https://echo.example/chat?from_push=1", "focus"]);
+});
+
+test("发布记录与界面公告共享当前版本的文案", () => {
+  const { APP_VERSION, CHANGELOG } = loadModule("version");
+  const { release } = loadModule("release");
+  const [latest] = CHANGELOG;
+  assert.equal(latest.version, APP_VERSION);
+  assert.equal(release.title, latest.title);
+  assert.deepEqual(release.changes, latest.items.map((item) => item.d));
+  assert.ok(release.version.startsWith(latest.date.replaceAll("-", ".") + "."));
+});
+
+test("旧美化数据保留主题、移除记录、图标顺序与本地媒体", () => {
+  const { migrateBeauty } = loadModule("beauty-data");
+  const before = {
+    v: 1, theme: "real", mat: "solid", accent: "#123456", icon: "#FAEFEF", iconA: 23, wA: 35,
+    wp: "user", font: "song", savedAt: 1234, removed: ["settings", "beauty"],
+    items: [
+      { id: "photo-old", kind: "w", type: "photo", size: "s", bg: "image", img: "bg:old", photos: ["ph:old"], op: 33 },
+      { id: "fav-old", kind: "app", app: "favorites" },
+    ],
+  };
+  const after = migrateBeauty(before);
+  const { items, ...fields } = before;
+  for (const [key, value] of Object.entries(fields)) assert.deepEqual(after[key], value, key);
+  assert.deepEqual(after.items.slice(0, items.length), items);
+  assert.equal(after.desktop.tint.color, "#FAEFEF");
+  assert.equal(after.desktop.tint.opacity, 23);
+  assert.equal(after.items.some((it) => it.app === "settings" || it.app === "album"), false);
+  assert.deepEqual(migrateBeauty(after), after);
+});
+
+test("桌面染色字段逐个迁移并限制数值", () => {
+  const { migrateBeauty } = loadModule("beauty-data");
+  const d = migrateBeauty({ desktop: { tint: {
+    color: "#8e9fb8", strength: 220, opacity: -2, solid: true, highlights: false, photos: false,
+    wallpaperBlur: false, wallpaperBlurPx: 36, wallpaperTint: false, reduceTransparency: true,
+  } } }).desktop.tint;
+  assert.deepEqual(d, {
+    color: "#8E9FB8", strength: 100, opacity: 0, solid: true, highlights: false, photos: false,
+    wallpaperBlur: false, wallpaperBlurPx: 30, wallpaperTint: false, reduceTransparency: true,
+  });
+  const { cleanTint } = loadModule("desktop");
+  assert.equal(cleanTint({ color: "url(x)", opacity: "10" }).opacity, 62);
+  assert.equal(cleanTint({ color: "url(x)" }).color, "#A8899A");
+  assert.equal(cleanTint({ wallpaperBlurPx: -4 }).wallpaperBlurPx, 0);
+  assert.equal(cleanTint({ wallpaperBlurPx: "10" }).wallpaperBlurPx, 7);
+});
+
+test("Dock 保留雾玫瑰的灰度，随主色和玻璃染色调节饱和度", () => {
+  const { defaultTint } = loadModule("desktop");
+  const { desktopColors } = loadModule("desktop-color");
+  const { hsl2rgb } = loadModule("color");
+  const tint = defaultTint();
+  const readDock = (value) => {
+    const match = value.match(/^hsl\(([\d.]+) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+))?\)$/);
+    assert.ok(match, value);
+    return { hsl: match.slice(1, 4).map(Number), alpha: Number(match[4] ?? 1) };
+  };
+  const colors = desktopColors(tint);
+  for (const [key, rgb, alpha] of [
+    ["--ds-dock", [64, 60, 63], 0.34], ["--ds-dock-light", [104, 98, 102], 0.36],
+    ["--ds-dock-solid", [64, 60, 63], 1],
+  ]) {
+    const dock = readDock(colors[key]);
+    assert.equal(dock.alpha, alpha);
+    hsl2rgb(dock.hsl).forEach((channel, index) => assert.ok(Math.abs(channel - rgb[index]) < 1));
+  }
+  const dock = (color, strength) => readDock(desktopColors({ ...tint, color, strength })["--ds-dock"]).hsl;
+  assert.deepEqual(dock("#0000FF", 70), [240, 21, 24.3]);
+  assert.deepEqual(dock("#00FF00", 0), [120, 0, 24.3]);
+  assert.deepEqual(dock("#00FF00", 100), [120, 30, 24.3]);
+  assert.equal(colors["--ds-wall-blur"], "7px");
+  assert.equal(desktopColors({ ...tint, wallpaperBlurPx: 0 })["--ds-wall-blur"], "0px");
+});
+
+test("拖入文件夹保留应用身份、占用一个格子，移出后自动解散", () => {
+  const { desktopTiles, expandTiles, groupTiles, ungroupTile, cleanFolders } = loadModule("desktop");
+  const items = [
+    { id: "one", kind: "app", app: "chat" },
+    { id: "two", kind: "app", app: "beauty" },
+    { id: "three", kind: "app", app: "favorites" },
+  ];
+  const tiles = groupTiles(items, "three", "one", "fold");
+  assert.deepEqual(tiles.map((tile) => tile.id), ["fold", "two"]);
+  assert.deepEqual(tiles[0].folder.members, ["one", "three"]);
+  assert.deepEqual(desktopTiles(expandTiles(tiles), [tiles[0].folder]), tiles);
+  assert.deepEqual(ungroupTile(tiles, "fold", "three").map((tile) => tile.id), ["one", "three", "two"]);
+  assert.deepEqual(cleanFolders([{ id: "fold", name: "", members: ["one", "one", "missing"] }], items), []);
+});
+
+test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色，可重新导入", () => {
+  const { defaultTint, encodeIconPreset, decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems } = loadModule("beauty-data");
+  const inline = "data:image/png;base64,aW1hZ2U=";
+  const preset = {
+    id: "blue", name: "冷雾蓝", tint: { ...defaultTint(), color: "#8E9FB8", strength: 42, wallpaperBlurPx: 16 },
+    icons: { chat: { name: "信箱", image: "desk-icon:blue", followTint: false } },
+    folders: [{ id: "fold", name: "小抽屉", members: ["chat", "fav"] }],
+    items: [{ id: "chat", kind: "app", app: "chat" }, { id: "fav", kind: "app", app: "favorites" }],
+    removed: ["memory"],
+  };
+  const text = encodeIconPreset(preset, new Map([["desk-icon:blue", inline]]));
+  assert.deepEqual(decodeIconPreset(text, APPIDS, cleanHomeItems), {
+    ...preset, icons: { chat: { name: "信箱", image: inline, followTint: false } },
+  });
+  assert.throws(() => encodeIconPreset(preset, new Map()), /找不到/);
+  assert.throws(() => decodeIconPreset(text.replace("image/png", "image/svg+xml"), APPIDS, cleanHomeItems), /格式/);
+});
+
+test("旧图标预设缺少滑杆数值时使用默认值，保留壁纸模糊开关", () => {
+  const { decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems, migrateBeauty } = loadModule("beauty-data");
+  const preset = { id: "legacy", name: "旧预设", items: [], tint: { color: "#8E9FB8", wallpaperBlur: false } };
+  const imported = decodeIconPreset(JSON.stringify({ format: "echo-desktop-preset", version: 1, preset }), APPIDS, cleanHomeItems);
+  const saved = migrateBeauty({ desktop: { tint: preset.tint, presets: [preset] } }).desktop;
+  for (const tint of [imported.tint, saved.tint, saved.presets[0].tint]) {
+    assert.equal(tint.strength, 70);
+    assert.equal(tint.wallpaperBlurPx, 7);
+    assert.equal(tint.wallpaperBlur, false);
+  }
+});
+
+test("世界书导入保留可选作者，未署名的旧格式仍然可读", () => {
+  const { parseJSONBook, parseText } = loadModule("worldbook");
+  const json = JSON.stringify({ name: "雾中山寺", author: "真理", entries: [{ content: "正文" }] });
+  assert.equal(parseJSONBook(json, "book.json").author, "真理");
+  assert.equal(parseText("作者：真理\n\n正文", "book.txt").author, "真理");
+  assert.equal(parseText("无署名正文", "legacy.txt").author, undefined);
+});
+
+test("图标预设可选内嵌壁纸，旧的自选壁纸引用仍兼容", () => {
+  const { defaultTint, encodeIconPreset, decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems, migrateBeauty } = loadModule("beauty-data");
+  const inline = "data:image/jpeg;base64,d2FsbA==";
+  const preset = { id: "wall", name: "备用", tint: defaultTint(), icons: {}, folders: [], items: [], removed: [], wallpaper: "wp:user" };
+  const text = encodeIconPreset(preset, new Map([["wp:user", inline]]));
+  assert.equal(decodeIconPreset(text, APPIDS, cleanHomeItems).wallpaper, inline);
+  assert.throws(() => decodeIconPreset(text.replace(inline, "wp:not-portable"), APPIDS, cleanHomeItems), /壁纸/);
+  assert.equal(migrateBeauty({ wp: "user" }).wallpaperKey, undefined);
+  assert.equal(migrateBeauty({ wp: "user", wallpaperKey: "wp:version-1" }).wallpaperKey, "wp:version-1");
+});
+
+test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
+  const { APPIDS, cleanHomeItems, defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { cleanGlassClock, DEFAULT_GLASS_CLOCK, glassClockRows, glassClockTime, glassClockDate } = loadModule("glassclock");
+  const old = {
+    ...defaultBeauty(),
+    items: [{ id: "old", kind: "w", type: "clock", size: "s", style: "flip", bg: "image", img: "bg:old", op: 23 }],
+    removed: APPIDS,
+  };
+  const previous = migrateBeauty(old);
+  assert.deepEqual(previous.items, old.items);
+  assert.ok(!defaultBeauty().items.some((item) => item.type === "glassclock"));
+  assert.deepEqual(newWidget("glassclock", "l").glassClock, DEFAULT_GLASS_CLOCK);
+  const glassClock = cleanGlassClock({ size: 170, stretch: .8, width: 1.4, weight: "regular", spacing: -15,
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: true, frost: 101 });
+  assert.deepEqual(glassClock, { size: 160, stretch: 1, width: 1.2, weight: "regular", spacing: -10,
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: true, frost: 100 });
+  const clock = { ...newWidget("glassclock", "m"), glassClock, page: 3, op: null };
+  const items = [...old.items, clock];
+  const raw = { ...old, items, desktop: { presets: [{ id: "clock", name: "时钟", items }] } };
+  const after = migrateBeauty(JSON.parse(JSON.stringify(raw)));
+  assert.deepEqual(after.items, items);
+  assert.deepEqual(after.desktop.presets[0].items, items);
+  assert.deepEqual(cleanHomeItems([{ ...clock, glassClock: null, page: -1 }]), [{ ...clock, page: undefined, glassClock: DEFAULT_GLASS_CLOCK }].map(({ page, ...item }) => item));
+  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 2, DEFAULT_GLASS_CLOCK), 2);
+  assert.equal(glassClockRows(358, 93.5, 16, 7, { ...DEFAULT_GLASS_CLOCK, date: false, size: 60, stretch: 1 }), 2);
+  const time = new Date(2026, 11, 3, 1, 46);
+  assert.equal(glassClockTime(time, 12), "1:46");
+  assert.equal(glassClockTime(time, 24), "01:46");
+  assert.equal(glassClockTime(new Date(2026, 11, 3, 0, 9), 12), "12:09");
+  assert.equal(glassClockDate(time), "周四 3日");
+});
+
+test("旧玻璃时钟自动采用新外观，保留时间偏好并兼容预设", () => {
+  const { APPIDS, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { DEFAULT_GLASS_CLOCK, cleanGlassClock } = loadModule("glassclock");
+  const preferences = { size: 110, weight: "thin", align: "right", hours: 24, date: false, decoration: "✿" };
+  const glassClock = { ...preferences, stretch: 2.5, width: 1.1, spacing: 15, tint: 0, refract: 91, shine: 100, dispersion: true };
+  const expected = { ...DEFAULT_GLASS_CLOCK, ...preferences };
+  const items = [{ ...newWidget("glassclock", "m"), glassClock }];
+  const migrated = migrateBeauty({ items, removed: APPIDS, desktop: { presets: [{ id: "saved", name: "旧时钟", items }] } });
+  assert.deepEqual(migrated.items[0].glassClock, expected);
+  assert.deepEqual(migrated.desktop.presets[0].items[0].glassClock, expected);
+  assert.deepEqual(cleanGlassClock(expected), expected);
+  const turnedOff = { ...expected, frost: 0, dispersion: true, tint: 100, stretch: 2.2, width: .5, spacing: 0 };
+  assert.deepEqual(cleanGlassClock(turnedOff), turnedOff);
+});
+
+test("四位时间太宽时只收字距和字宽，拉长后的字高保持", () => {
+  const { DEFAULT_GLASS_CLOCK, glassClockInkHeight, glassClockLayout } = loadModule("glassclock");
+  const metrics = Array.from({ length: 10 }, () => ({ width: 51, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 47 }));
+  const settings = { ...DEFAULT_GLASS_CLOCK, stretch: 2, width: .7 };
+  const height = glassClockInkHeight(300, 320, settings);
+  const layout = (w) => glassClockLayout("12:43", w, 320, height, metrics, 76, 4, settings);
+  const wide = layout(520), tight = layout(360), narrow = layout(190);
+  assert.equal(height, 240);
+  assert.equal(tight.height, wide.height);
+  assert.equal(narrow.height, wide.height);
+  assert.equal(narrow.sy, wide.sy);
+  assert.equal(narrow.baseline, wide.baseline);
+  assert.ok(tight.width <= 360);
+  assert.ok(tight.sx < wide.sx);
+  assert.equal(narrow.sx / narrow.sy, .5);
+  assert.equal(narrow.dot * 2, height * .06);
+  assert.deepEqual(narrow.colonY, [narrow.top + height * .36, narrow.top + height * .70]);
+  assert.ok(Math.abs(narrow.top - (narrow.dateTop + 22) - height * .06) < .001);
+});
+
+test("升级后保留旧桌面与美化备份，并保留两种音乐卡片尺寸", () => {
+  const { APPIDS, migrateBeauty, newWidget, defaultBeauty } = loadModule("beauty-data");
+  const old = {
+    ...defaultBeauty(),
+    items: [{ id: "clock", kind: "w", type: "clock", size: "s", bg: "glass", style: "flip", op: null }],
+    removed: APPIDS,
+  };
+  assert.deepEqual(migrateBeauty(old).items, old.items);
+  assert.ok(!defaultBeauty().items.some((item) => item.type === "music"));
+  const mini = { ...newWidget("music", "s"), page: 2, op: null };
+  const main = { ...newWidget("music", "l"), op: null };
+  assert.equal(mini.size, "s");
+  assert.equal(main.size, "m");
+  const items = [...old.items, main, mini];
+  const saved = migrateBeauty({ ...old, items, desktop: { presets: [{ id: "desk", name: "桌面", items }] } });
+  assert.deepEqual(saved.items, items);
+  assert.deepEqual(saved.desktop.presets[0].items, items);
+  assert.equal(saved.v, old.v);
+  const idb = fs.readFileSync(path.join(__dirname, "../lib/idb.ts"), "utf8");
+  assert.match(idb, /const DB = "echo-media";/);
+  assert.match(idb, /const STORE = "blobs";/);
+  assert.match(idb, /indexedDB\.open\(DB, 1\)/);
+});
+
+test("歌单数据忽略失效引用，保留顺序、收藏、封面与曲目 Blob", () => {
+  const { readMusicLibrary, musicPlaylist, moveMusicTrack, adjacentMusicTrack } = loadModule("music-data");
+  const audio = new Blob(["audio"], { type: "audio/mpeg" });
+  const cover = new Blob(["image"], { type: "image/png" });
+  const records = [
+    { id: "a", title: "  歌曲甲  ", artist: "甲", audio, cover, favorite: true },
+    { id: "b", title: "歌曲乙", audio, favorite: false },
+    { id: "c", audio, cover: new Blob(["svg"], { type: "image/svg+xml" }) },
+    { id: "bad", title: "坏数据", audio: "path.mp3" },
+  ];
+  const library = readMusicLibrary(records, { order: ["b", "missing", "a", "b"], mode: "shuffle" });
+  assert.deepEqual(musicPlaylist(library), { order: ["b", "a", "c"], mode: "shuffle" });
+  assert.deepEqual(library.tracks[1], { ...records[0], title: "歌曲甲" });
+  assert.deepEqual(library.tracks[2], { id: "c", title: "未命名歌曲", artist: "", audio, favorite: false });
+  assert.deepEqual(readMusicLibrary([], undefined), { tracks: [], mode: "sequence" });
+  const reordered = moveMusicTrack(library.tracks, "a", "c", true);
+  assert.deepEqual(musicPlaylist({ ...library, tracks: reordered }).order, ["b", "c", "a"]);
+  assert.equal(moveMusicTrack(reordered, "a", "missing", false), reordered);
+  assert.equal(adjacentMusicTrack(reordered, "c", "sequence", 1, true).id, "a");
+  assert.equal(adjacentMusicTrack(reordered, "a", "sequence", 1, true), undefined);
+  assert.equal(adjacentMusicTrack(reordered, "a", "repeat", 1, true).id, "a");
+  assert.equal(adjacentMusicTrack(reordered, "a", "repeat", -1).id, "c");
+  assert.equal(adjacentMusicTrack(reordered, "b", "shuffle", 1, false, () => .9).id, "a");
+});
+
+test("独立的 IndexedDB 歌单事务保存导入、编辑、收藏、排序、模式和删除", async () => {
+  const values = new Map();
+  const indexedDB = { open(name, version) {
+    assert.equal(name, "echo-music");
+    assert.equal(version, 1);
+    const request = {
+      result: {
+        createObjectStore(name) { assert.equal(name, "library"); },
+        transaction(name, mode) {
+          assert.equal(name, "library");
+          const staged = new Map(values);
+          const transaction = {
+            abort() { this.aborted = true; this.onabort?.(); },
+            objectStore() {
+              return {
+                get: (key) => ({ result: staged.get(key) }),
+                getAll: () => {
+                  const result = { result: [...staged.entries()].filter(([key]) => key.startsWith("track:")).map(([, value]) => value) };
+                  queueMicrotask(() => {
+                    result.onsuccess();
+                    if (!transaction.aborted) {
+                      if (mode === "readwrite") for (const key of new Set([...values.keys(), ...staged.keys()])) {
+                        if (staged.has(key)) values.set(key, staged.get(key));
+                        else values.delete(key);
+                      }
+                      transaction.oncomplete();
+                    }
+                  });
+                  return result;
+                },
+                add: (track, key) => { assert.ok(!staged.has(key)); staged.set(key, track); },
+                put: (value, key) => staged.set(key, value),
+                delete: (key) => staged.delete(key),
+              };
+            },
+          };
+          return transaction;
+        },
+      },
+    };
+    queueMicrotask(() => { request.onupgradeneeded(); request.onsuccess(); });
+    return request;
+  } };
+  const IDBKeyRange = { bound: (low, high) => assert.deepEqual([low, high], ["track:", "track:\uffff"]) };
+  const { readMusic } = loadModule("music-db", { indexedDB, IDBKeyRange });
+  const audio = new Blob(["audio"], { type: "audio/mpeg" });
+  const tracks = ["1", "2", "3"].map((id) => ({ id, title: id, artist: "", audio, favorite: false }));
+  assert.deepEqual(await readMusic(), { tracks: [], mode: "sequence" });
+  await readMusic({ kind: "import", tracks });
+  const cover = new Blob(["cover"], { type: "image/jpeg" });
+  await readMusic({ kind: "edit", id: "2", patch: { title: "新歌名", artist: "歌手", cover } });
+  await readMusic({ kind: "favorite", id: "2" });
+  await readMusic({ kind: "move", id: "2", target: "1", after: false });
+  await readMusic({ kind: "mode", mode: "repeat" });
+  await readMusic({ kind: "delete", id: "3" });
+  const library = await readMusic();
+  assert.deepEqual(library, { mode: "repeat", tracks: [
+    { ...tracks[1], title: "新歌名", artist: "歌手", favorite: true, cover },
+    tracks[0],
+  ] });
+  assert.equal(values.has("track:3"), false);
+  assert.deepEqual(values.get("playlist"), { order: ["2", "1"], mode: "repeat" });
+});
+
+test("音频导入识别 ID3 和 MP4 标题、歌手、封面，并跳过不支持的容器", async () => {
+  const { musicFileType, readMusicTags } = loadModule("music-tags");
+  const be32 = (value) => { const buffer = Buffer.alloc(4); buffer.writeUInt32BE(value); return buffer; };
+  const atom = (name, ...parts) => {
+    const payload = Buffer.concat(parts);
+    return Buffer.concat([be32(payload.length + 8), Buffer.from(name, "latin1"), payload]);
+  };
+  const data = (kind, value) => atom("data", be32(kind), be32(0), Buffer.from(value));
+  const cover = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const mp4 = new Blob([
+    atom("ftyp", Buffer.from("M4A ")), atom("mdat", Buffer.alloc(1300)),
+    atom("moov", atom("udta", atom("meta", be32(0), atom("ilst",
+      atom("©nam", data(1, "玻璃下的歌")), atom("©ART", data(1, "回声")), atom("covr", data(13, cover)),
+    )))),
+  ]);
+  const mp4Tags = await readMusicTags(mp4, "m4a");
+  assert.equal(mp4Tags.title, "玻璃下的歌");
+  assert.equal(mp4Tags.artist, "回声");
+  assert.equal(mp4Tags.cover.type, "image/jpeg");
+  assert.deepEqual(Buffer.from(await mp4Tags.cover.arrayBuffer()), cover);
+
+  const frame = (id, value) => Buffer.concat([Buffer.from(id), be32(value.length), Buffer.alloc(2), value]);
+  const frames = Buffer.concat([
+    frame("TIT2", Buffer.from("\x03夜曲")),
+    frame("TPE1", Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from("歌手", "utf16le")])),
+    frame("APIC", Buffer.concat([Buffer.from("\0image/jpeg\0\x03\0"), cover])),
+  ]);
+  const id3 = new Blob([Buffer.from([73, 68, 51, 3, 0, 0, 0, 0, frames.length >> 7, frames.length & 127]), frames]);
+  const id3Tags = await readMusicTags(id3, "mp3");
+  assert.equal(id3Tags.title, "夜曲");
+  assert.equal(id3Tags.artist, "歌手");
+  assert.deepEqual(Buffer.from(await id3Tags.cover.arrayBuffer()), cover);
+  assert.deepEqual(await readMusicTags(new Blob(["ID3"]), "mp3"), {});
+  assert.deepEqual(musicFileType({ name: "歌.M4A", type: "" }, (mime) => mime === "audio/mp4"), { format: "m4a", type: "audio/mp4" });
+  assert.deepEqual(musicFileType({ name: "歌", type: "audio/x-flac" }, (mime) => mime === "audio/flac"), { format: "flac", type: "audio/flac" });
+  assert.equal(musicFileType({ name: "歌.aac", type: "" }, () => false), undefined);
+  assert.equal(musicFileType({ name: "歌.pdf", type: "application/pdf" }, () => true), undefined);
+});

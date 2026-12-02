@@ -1,0 +1,76 @@
+// echo 轻量后端入口：Fastify，零重型依赖，适合 4 GiB 内存常开
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import { installAuth } from "./src/auth.js";
+import { ensureDataTree, DATA_DIR } from "./src/storage.js";
+import chatRoute from "./src/routes/chat.js";
+import memoryRoute from "./src/routes/memory.js";
+import filesRoute from "./src/routes/files.js";
+import attachRoute from "./src/routes/attach.js";
+import voiceRoute from "./src/routes/voice.js";
+import thoughtRoute from "./src/routes/thought.js";
+import toolsRoute from "./src/routes/tools.js";
+import settingsRoute from "./src/routes/settings.js";
+import favoritesRoute from "./src/routes/favorites.js";
+import skillsRoute from "./src/routes/skills.js";
+import beautyRoute from "./src/routes/beauty.js";
+import projectRoute from "./src/routes/project.js";
+import codexRoute from "./src/routes/codex.js";
+import windowsRoute from "./src/routes/windows.js";
+import albumRoute from "./src/routes/album.js";
+import usageRoute from "./src/routes/usage.js";
+import worldbooksRoute from "./src/routes/worldbooks.js";
+import pushRoute from "./src/routes/push.js";
+import { codexBridge } from "./src/codex.js";
+import { startProactive } from "./src/proactive.js";
+
+const app = Fastify({
+  logger: false, // 不打印请求日志，避免泄露敏感信息
+  bodyLimit: 4 * 1024 * 1024,
+});
+
+const secured = installAuth(app);
+await ensureDataTree(DATA_DIR);
+
+if (!secured) {
+  await app.register(cors, {
+    origin: true, // 兼容旧的直连前端
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  });
+}
+
+// 健康检查
+app.get("/api/health", async () => ({ ok: true, ts: Date.now() }));
+
+await app.register(chatRoute);
+await app.register(memoryRoute);
+await app.register(filesRoute);
+await app.register(attachRoute);
+await app.register(voiceRoute);
+await app.register(thoughtRoute);
+await app.register(toolsRoute);
+await app.register(settingsRoute);
+await app.register(favoritesRoute);
+await app.register(skillsRoute);
+await app.register(beautyRoute);
+await app.register(projectRoute);
+await app.register(codexRoute);
+await app.register(windowsRoute);
+await app.register(albumRoute);
+await app.register(usageRoute);
+await app.register(worldbooksRoute);
+await app.register(pushRoute);
+
+const PORT = Number(process.env.ECHO_PORT || 8787);
+const HOST = process.env.ECHO_HOST || "0.0.0.0";
+
+try {
+  await app.listen({ port: PORT, host: HOST });
+  // 仅输出非敏感启动信息
+  console.log(`echo backend listening on ${HOST}:${PORT}`);
+  for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { codexBridge().stop(); process.exit(0); });
+  startProactive().catch(() => console.warn("主动消息调度启动失败"));
+} catch (err) {
+  console.error("failed to start:", err.message);
+  process.exit(1);
+}
