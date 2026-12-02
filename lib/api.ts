@@ -130,8 +130,8 @@ export type ResumeCandidate = { id: string; kind: "event" | "scene"; title: stri
 export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; call?: boolean };
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
-export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean };
-export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number };
+export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };
+export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };

@@ -73,7 +73,7 @@ export default function WorldbookPage() {
     let ok = 0;
     for (const b of pending.filter((x) => !x.error && x.entries.length)) {
       try {
-        await api.addFile({ kind: "worldbook", name: b.title, via: "导入", content: JSON.stringify({ title: b.title, format: b.format, entries: b.entries }) });
+        await api.addFile({ kind: "worldbook", name: b.title, via: "导入", content: JSON.stringify({ title: b.title, format: b.format, entries: b.entries, sectioned: b.sectioned }) });
         ok++;
       } catch {}
     }
@@ -165,6 +165,7 @@ export default function WorldbookPage() {
                         <input className="tk-input font-semibold" style={{ minHeight: 36 }} value={b.title} onChange={(e) => setPending(pending.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
                       </label>
                       <p className="mt-2 text-[12px]" style={{ color: "var(--tk-cyan)" }}>解析出 {b.entries.length} 条 · {b.entries.filter((e) => e.constant).length} 条常驻{b.entries.some((e) => e.keys.length) ? " · 其余聊到关键词才带" : ""}</p>
+                      {b.entries.some((e) => e.authorNote) && <p className="tk-sub mt-1">{b.entries.filter((e) => e.authorNote).length} 条作者说明已默认关闭</p>}
                       {b.note && <p className="tk-sub mt-1">{b.note}</p>}
                     </>
                   )}
@@ -194,7 +195,7 @@ function BookSheet({ book, onClose, onSaved }: { book: Worldbook; onClose: () =>
 
   async function save() {
     try {
-      await api.updateFile(book.id, { name: title.trim() || book.title, content: JSON.stringify({ title: title.trim() || book.title, format: book.format, entries }) });
+      await api.updateFile(book.id, { name: title.trim() || book.title, content: JSON.stringify({ title: title.trim() || book.title, format: book.format, entries, sectioned: book.sectioned }) });
       toast("存好了"); onSaved();
     } catch (e) { toast((e as Error).message || "没存上"); }
   }
@@ -218,7 +219,7 @@ function BookSheet({ book, onClose, onSaved }: { book: Worldbook; onClose: () =>
                 <button type="button" className="tk-row-head" onClick={() => setOpenI(isOpen ? null : i)}>
                   <span className="t">
                     <span className="font-semibold">{e.title || e.content.slice(0, 18)}</span>
-                    <small>{e.constant ? "常驻" : e.keys.length ? `关键词：${e.keys.join("、")}` : "常驻"} · {fmtK([...e.content].length)} 字</small>
+                    <small>{e.authorNote ? `作者说明 · ${e.enabled ? "已开启" : "已关闭"} · ` : ""}{e.constant ? "常驻" : e.keys.length ? `关键词：${e.keys.join("、")}` : "常驻"} · {fmtK([...e.content].length)} 字</small>
                   </span>
                   <i className="tk-chev" />
                 </button>

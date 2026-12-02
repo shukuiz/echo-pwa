@@ -8,30 +8,92 @@ export const DEFAULT_WORLDBOOK_TOKEN_LIMIT = 100_000;
 export const isWorldbookTokenLimit = (value) => Number.isSafeInteger(value) && value >= 0;
 const INTRO = "【世界书 · 设定资料，照着这里的设定说话，不用提到它】\n";
 const estimate = (text) => estTokens(text, { roundUp: false });
+const TEXT_FORMATS = new Set(["TXT", "MD", "MARKDOWN", "DOCX"]);
+const AUTHOR_NOTE = /^(?:食用(?:指南|说明)|使用说明|阅读须知|作者(?:属性|说明|的话|声明|备注|前言)|免责声明|(?:更新|修订)(?:日志|记录|说明)|版权声明|转载声明|禁(?:止)?\s*(?:二改|二传|转载)|仅供自用)(?:$|[\s：:（(、，,/／]|二改|二传)/;
+const FORMATTED_HEADING = /^(?:【([^】]+)】|\*\*(.+?)\*\*|__(.+?)__)[：:]?$/;
+const unwrapHeading = (text) => text.replace(FORMATTED_HEADING, (_, a, b, c) => a || b || c).trim();
+const isAuthorNote = (text) => text === "禁" || text === "【禁】" || AUTHOR_NOTE.test(unwrapHeading(text.replace(/^【禁】\s*/, "禁")));
+const DOCX_PLAIN_HEADING = /^(?:(?:\d+|[一二三四五六七八九十]+)[.、]\s*)?(?:世界观(?:设定)?|设定|(?:人物|角色|剧情|背景|场景)设定|角色介绍|人设|故事背景|开场白|示例对话)[：:]?$/;
 
-/** 解析存下来的正文；老的纯文本世界书当成一条常驻条目 */
+/** 旧导入只剩纯文本，保留还能识别出的标题、原条目的开关与关键词。 */
+function splitLegacyEntry(entry, format) {
+  const sections = [];
+  let title = entry.title;
+  let authorLevel = isAuthorNote(title) ? 1 : undefined;
+  let lines = [];
+  let foundHeading = false;
+  const add = (name, content, authorNote) => {
+    if (content) sections.push({ ...entry, title: name.slice(0, 80), content, ...(authorNote ? { enabled: false, authorNote: true } : {}) });
+  };
+  const flush = () => {
+    add(title, lines.join("\n").trim() || (authorLevel !== undefined ? title : ""), authorLevel !== undefined);
+    title = "";
+    lines = [];
+  };
+  for (const line of entry.content.split(/\r\n?|\n/)) {
+    const text = line.trim();
+    const markdown = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$/.exec(text);
+    const formatted = FORMATTED_HEADING.test(text) && unwrapHeading(text);
+    const noteLabel = /^【([^】]+)】\s*[：:]?\s*[^：:\s]/.exec(text)?.[1];
+    const note = isAuthorNote(text);
+    const inlineNote = note && !formatted && (/[:：]\s*\S/.test(text) || /^(?:【禁】|禁(?:止)?\s*(?:二改|二传|转载))/.test(text)) ? text.split(/[:：]/, 1)[0]
+      : noteLabel && isAuthorNote(noteLabel) ? noteLabel : "";
+    if (inlineNote) {
+      foundHeading = true;
+      flush();
+      add(inlineNote, text, true);
+      continue;
+    }
+    const candidate = formatted || text;
+    const short = candidate.length <= 48 && !/[。！？.!?]$/.test(candidate);
+    const heading = markdown ? unwrapHeading(markdown[2])
+      : short && (formatted || note || (format === "DOCX" && DOCX_PLAIN_HEADING.test(text))) ? candidate : "";
+    if (heading) {
+      foundHeading = true;
+      flush();
+      const level = markdown?.[1].length ?? 2;
+      if (authorLevel !== undefined && level <= authorLevel) authorLevel = undefined;
+      if (isAuthorNote(heading)) authorLevel = level;
+      title = heading;
+    } else {
+      lines.push(line);
+    }
+  }
+  if (!foundHeading) return [authorLevel === undefined ? entry : { ...entry, enabled: false, authorNote: true }];
+  flush();
+  return sections.length ? sections : [entry];
+}
+
+/** 解析存下来的正文，按需转换旧导入文件，保留原文件供旧客户端读取。 */
 export function parseBook(meta, content) {
   let data = null;
   try { data = JSON.parse(content); } catch {}
   if (data && Array.isArray(data.entries)) {
+    const format = String(data.format || "JSON").slice(0, 24);
+    const entries = data.entries.filter((e) => e && typeof e.content === "string" && e.content.trim()).map((e) => ({
+      title: String(e.title || "").slice(0, 80),
+      keys: Array.isArray(e.keys) ? e.keys.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim()).slice(0, 30) : [],
+      content: e.content,
+      constant: e.constant === true,
+      enabled: e.enabled !== false,
+      ...(e.authorNote === true ? { authorNote: true } : {}),
+    }));
+    const kind = format.toUpperCase();
+    const sectioned = data.sectioned === true || TEXT_FORMATS.has(kind);
     return {
       title: String(data.title || meta.name || "世界书").slice(0, 80),
-      format: String(data.format || "JSON").slice(0, 24),
-      entries: data.entries.filter((e) => e && typeof e.content === "string" && e.content.trim()).map((e) => ({
-        title: String(e.title || "").slice(0, 80),
-        keys: Array.isArray(e.keys) ? e.keys.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim()).slice(0, 30) : [],
-        content: e.content,
-        constant: e.constant === true,
-        enabled: e.enabled !== false,
-      })),
+      format,
+      entries: sectioned && data.sectioned !== true ? entries.flatMap((entry) => splitLegacyEntry(entry, kind)) : entries,
+      ...(sectioned ? { sectioned: true } : {}),
     };
   }
-  return { title: meta.name || "世界书", format: "TXT", entries: content.trim() ? [{ title: "", keys: [], content, constant: true, enabled: true }] : [] };
+  const entries = content.trim() ? splitLegacyEntry({ title: "", keys: [], content, constant: true, enabled: true }) : [];
+  return { title: meta.name || "世界书", format: "TXT", entries, sectioned: true };
 }
 
 export async function loadBooks() {
   const index = await readJSON(paths.filesIndex(DATA_DIR), []);
-  const metas = (Array.isArray(index) ? index : []).filter((f) => f.kind === "worldbook");
+  const metas = (Array.isArray(index) ? index : []).filter((f) => f?.kind === "worldbook");
   const out = [];
   for (const meta of metas) {
     try {
