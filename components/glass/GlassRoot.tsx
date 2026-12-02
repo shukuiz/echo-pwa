@@ -65,9 +65,10 @@ export default function GlassRoot() {
         if (Math.max(r, g, b) - Math.min(r, g, b) < 18) neutral++;
       }
       html.classList.toggle("desk-light", light > 190 && neutral > 190);
+      html.classList.toggle("desk-chat-bright", light >= 128);
     };
     wallpaper.src = (b.wp === "user" && userWp) || fallback;
-    return () => { wallpaper.onload = null; html.classList.remove("desk-light"); };
+    return () => { wallpaper.onload = null; html.classList.remove("desk-light", "desk-chat-bright"); };
   }, [b.wp, desktop, fallback, userWp]);
   // 霞鹜新致宋只在选中时才下载
   useEffect(() => {

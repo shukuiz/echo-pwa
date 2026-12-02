@@ -69,9 +69,9 @@ void main(){
   float shadow = 0.;
   for (int i=0;i<${MAX};i++){
     if (i >= uN) break;
-    vec4 R = uRect[i]; vec4 O = uOpt[i];          // O: 圆角, 额外染色, 我方气泡, 只画边框
+    vec4 R = uRect[i]; vec4 O = uOpt[i];          // O: 圆角, 额外染色, 我方气泡, 边框/横向裁剪/清透标记
     vec4 C = uClip[i]; if (px.y < C.x || px.y > C.y) continue; // C: 竖向裁剪上/下, 底板不透明度, 深色字
-    if (O.w > 1.5 && (px.x < uPageClip.x || px.x > uPageClip.y)) continue;
+    if (mod(floor(O.w / 2.), 2.) > .5 && (px.x < uPageClip.x || px.x > uPageClip.y)) continue;
     vec2 hb = R.zw*.5; vec2 c = R.xy + hb; vec2 lp = px - c;
     float r = min(O.x, min(hb.x,hb.y));
     float d = roundBox(lp, hb, r);
@@ -86,7 +86,7 @@ void main(){
     vec2 off = -g * bend;
     float w = uWobble * .06 * (.35 + .65*(1.-t));
     off += vec2(sin(lp.y*.045 + uTime*.9 + R.x*.01), cos(lp.x*.05 - uTime*.7 + R.y*.01)) * w * 3.;
-    vec3 gc = tap(px + off, uBlur * mix(1., .65, t));
+    vec3 gc = tap(px + off, O.w >= 4. ? 0. : uBlur * mix(1., .65, t));
     float op = C.z;                                  // 透明度只缩放染色/补偿，不动折射
     gc = mix(gc, uTintCol, clamp((uTint*.01 + O.y) * op, 0., .95));
     if (O.z > .5) gc = mix(gc, uMeCol, .62);
@@ -530,7 +530,7 @@ class GlassEngine {
       const tint = (+(el.dataset.tint || 0)) * (isMe && b.bubMode === "glass" ? 0.3 : 1);
       clipF.set([c.clip ? c.clip[0] - oy : -1e4, c.clip ? c.clip[1] - oy : 1e4, +(el.dataset.wa ?? 1), el.dataset.ink === "d" ? 1 : 0], n * 4);
       rectF.set([c.x - ox, c.y - oy, c.w, c.h], n * 4);
-      const flags = Number(el.hasAttribute("data-rim")) + (c.clipX ? 2 : 0);
+      const flags = Number(el.hasAttribute("data-rim")) + (c.clipX ? 2 : 0) + (el.hasAttribute("data-glass-clear") ? 4 : 0);
       optF.set([this.radOf(el) * (c.w / (c.w0 || c.w)), tint, isMe && b.bubMode === "tint" ? 1 : 0, flags], n * 4);
       n++;
     }

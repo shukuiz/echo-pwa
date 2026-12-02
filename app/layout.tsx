@@ -3,6 +3,7 @@ import "./globals.css";
 import "./beauty.css";
 import "./ball.css";
 import "./desktop.css";
+import "./chat-widget.css";
 import "./native.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import { StoreProvider } from "@/lib/store";
