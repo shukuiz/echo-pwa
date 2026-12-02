@@ -12,11 +12,11 @@ import {
   configForModelPreset,
   saveModelPresetSpeed,
 } from "../config.js";
+import { normalizeBaseUrl } from "../connection.js";
 import { isMemoryModelKind, listMemoryModels, publicMemoryModels, readMemoryModels, saveMemoryModel } from "../memory-model-config.js";
 import { testMemoryModel } from "../memory-recall.js";
 import { DEFAULT_COT_PROMPT, DEFAULT_THINKING, normThinking, planThinking } from "../thinking.js";
 
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
 
 function modelIds(data) {
   const entries = Array.isArray(data) ? data : data?.data ?? data?.models;
@@ -122,7 +122,7 @@ export default async function settingsRoute(app) {
   app.get("/api/models", async (req) => {
     const cfg = await getConfig();
     if (!cfg.apiKey) return { error: "no_key", message: "还没填 API Key", models: [] };
-    const base = normBase(cfg.proxyUrl);
+    const base = normalizeBaseUrl(cfg.proxyUrl);
     if (!/^https?:\/\//i.test(base)) return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", models: [] };
     try {
       const res = await fetch(`${base}/models`, {
@@ -147,7 +147,7 @@ export default async function settingsRoute(app) {
     try { cfg = await configForModelPreset(String(req.params.id || "")); } catch (e) { reply.code(404); return { ok: false, message: e.message }; }
     if (cfg.apiMode === "codex") return { ok: false, message: "Codex 用的是订阅额度，不在这里测速，省着点用 (｡•̀ᴗ-)✧" };
     if (!cfg.apiKey) return { ok: false, message: "这个连接还没填 API Key" };
-    const base = normBase(cfg.proxyUrl);
+    const base = normalizeBaseUrl(cfg.proxyUrl);
     if (!/^https?:\/\//i.test(base)) return { ok: false, message: "接口地址不对" };
     const model = cfg.modelPreset.model || cfg.model;
     const started = Date.now();
@@ -195,7 +195,7 @@ export default async function settingsRoute(app) {
   app.post("/api/settings/test", async () => {
     const cfg = await getConfig();
     if (!cfg.apiKey) return { ok: false, message: "还没填 API Key" };
-    const base = normBase(cfg.proxyUrl);
+    const base = normalizeBaseUrl(cfg.proxyUrl);
     if (!/^https?:\/\//i.test(base)) return { ok: false, message: "还没选择接口，或接口地址不是 http(s):// 开头" };
     const started = Date.now();
     try {

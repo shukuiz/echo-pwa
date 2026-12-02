@@ -4,6 +4,7 @@ import { paths, readJSON, writeJSON, DATA_DIR } from "./storage.js";
 import { DEFAULT_THINKING, normThinking } from "./thinking.js";
 import { DEFAULT_CODEX, normCodex } from "./codex.js";
 import { DEFAULT_TIMEOUTS, normTimeouts } from "./timeouts.js";
+import { normalizeBaseUrl, sereinMemorySettings } from "./connection.js";
 import { DEFAULT_VOICE, normVoice, publicVoice } from "./voice.js";
 
 // 官方接口地址：官方 API 模式下固定使用，不需要用户填写
@@ -95,7 +96,6 @@ export async function saveModelPresetSpeed(id, speed) {
   });
 }
 
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
 export const presetId = () => randomBytes(6).toString("hex");
 
 /** 旧版单 Key / 单地址配置迁移为「官方 Key」或「自定义预设」 */
@@ -103,9 +103,9 @@ function migrate(raw) {
   if (raw.apiMode) return raw;
   const next = { ...raw };
   const legacyKey = String(raw.apiKey || "");
-  const legacyUrl = normBase(raw.proxyUrl);
+  const legacyUrl = normalizeBaseUrl(raw.proxyUrl);
   const official = OFFICIAL_PROVIDERS.includes(raw.provider) && OFFICIAL_BASES[raw.provider];
-  if (!legacyUrl || (official && normBase(official) === legacyUrl)) {
+  if (!legacyUrl || (official && normalizeBaseUrl(official) === legacyUrl)) {
     next.apiMode = "official";
     next.provider = official ? raw.provider : "openai";
     next.officialKeys = legacyKey ? { [next.provider]: legacyKey } : {};
@@ -134,7 +134,7 @@ export function activeUpstream(raw) {
   if (raw.apiMode === "codex") return { kind: "codex", proxyUrl: "", apiKey: "" };
   if (raw.apiMode === "custom") {
     const preset = raw.presets.find((p) => p.id === raw.activePresetId);
-    return { kind: "custom", preset, proxyUrl: preset ? normBase(preset.url) : "", apiKey: preset?.apiKey || "" };
+    return { kind: "custom", preset, proxyUrl: preset ? normalizeBaseUrl(preset.url) : "", apiKey: preset?.apiKey || "" };
   }
   const provider = OFFICIAL_PROVIDERS.includes(raw.provider) ? raw.provider : "openai";
   return { kind: provider, proxyUrl: OFFICIAL_BASES[provider], apiKey: raw.officialKeys?.[provider] || "" };
@@ -277,7 +277,7 @@ function checkUrl(url) {
   if (!parsed || !/^https?:\/\//i.test(text) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("请输入 HTTP 或 HTTPS 接口地址，地址不能含有账号、参数或片段");
   }
-  return normBase(parsed.href);
+  return normalizeBaseUrl(parsed.href);
 }
 
 /** 旧客户端默认设为当前，新设置页显式保存或切换。 */
@@ -311,7 +311,7 @@ export async function updatePreset(id, patch) {
     if (typeof patch.name === "string") preset.name = patch.name.trim().slice(0, 40) || preset.name;
     if (typeof patch.url === "string") {
       const url = checkUrl(patch.url);
-      if (url !== normBase(preset.url)) preset.apiKey = "";
+      if (url !== normalizeBaseUrl(preset.url)) preset.apiKey = "";
       preset.url = url;
     }
     if (typeof patch.apiKey === "string") preset.apiKey = patch.apiKey.trim();
@@ -358,7 +358,7 @@ export async function chatModelUpstream({ provider, presetId, url, apiKey, anthr
   return {
     provider,
     proxyUrl,
-    apiKey: typeof apiKey === "string" ? apiKey.trim() : proxyUrl === normBase(preset?.url) ? preset?.apiKey || "" : "",
+    apiKey: typeof apiKey === "string" ? apiKey.trim() : proxyUrl === normalizeBaseUrl(preset?.url) ? preset?.apiKey || "" : "",
   };
 }
 
@@ -374,22 +374,6 @@ export function authHeaders(cfg) {
 export function maskKey(key) {
   if (!key) return "";
   return key.length > 7 ? `${key.slice(0, 3)}****${key.slice(-4)}` : "****";
-}
-
-function memoryManagement(upstream, env = process.env) {
-  const localSereinBase = "http://127.0.0.1:18217/v1";
-  const trustedBase = normBase(env.ECHO_SEREIN_API_BASE);
-  const matchesSerein = upstream.preset?.name.trim().toLowerCase() === "serein" &&
-    (upstream.proxyUrl === localSereinBase || (trustedBase && upstream.proxyUrl === trustedBase));
-  if (!matchesSerein) return { memoryOwner: "echo" };
-  let settingsUrl;
-  try { settingsUrl = new URL(env.ECHO_SEREIN_SETTINGS_URL); } catch {}
-  return {
-    memoryOwner: "serein",
-    sereinSettingsUrl: settingsUrl?.protocol === "https:" && !settingsUrl.username && !settingsUrl.password && !settingsUrl.search
-      ? settingsUrl.href
-      : undefined,
-  };
 }
 
 /** 供前端读取的脱敏配置：不回传任何 Key 明文 */
@@ -421,6 +405,6 @@ export function publicConfig(raw) {
     hasKey: up.kind === "codex" || !!up.apiKey,
     apiKeyMask: maskKey(up.apiKey),
     thoughtTranslationReady: Boolean(process.env.ECHO_CF_ACCOUNT_ID && process.env.ECHO_CF_TRANSLATE_TOKEN),
-    ...memoryManagement(up),
+    ...sereinMemorySettings(up),
   };
 }

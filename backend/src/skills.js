@@ -31,3 +31,18 @@ export async function saveSkill(input, dir = DATA_DIR) {
   await writeJSON(paths.skills(dir), { skills });
   return skills;
 }
+
+export async function getEnabledSkills(dir = DATA_DIR) {
+  return (await getSkills(dir)).filter((skill) => skill.enabled !== false);
+}
+
+export function selectedSkillsHint(enabled, skillIds) {
+  const ids = Array.isArray(skillIds) ? skillIds.filter((id) => typeof id === "string").slice(0, 3) : [];
+  const selected = enabled.filter((skill) => ids.includes(skill.id));
+  return selected.length ? "【这次要用到的技能】\n" + selected.map((skill) => `· ${skill.name}：${skill.prompt}`).join("\n") : "";
+}
+
+export function availableSkillsHint(enabled, { bullet = "" } = {}) {
+  return "她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" +
+    enabled.slice(0, 8).map((skill) => `${bullet}${skill.name}：${skill.desc}`).join("\n");
+}

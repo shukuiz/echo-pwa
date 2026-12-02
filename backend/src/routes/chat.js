@@ -8,11 +8,12 @@ import { readChat, mutateChat } from "../chat-store.js";
 import { generations, cleanGenId } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
-import { isSereinGateway, isSwitching } from "../windows.js";
+import { isSereinGateway, normalizeBaseUrl } from "../connection.js";
+import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
 import { codexBridge, gentleCodexError } from "../codex.js";
-import { getSkills } from "../skills.js";
-import { CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
+import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
+import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { createChatReply } from "../chat-reply.js";
 import { notifyReply } from "../reply-notification.js";
@@ -24,7 +25,6 @@ const SEARCH_PREFIX = "[[echo:search:";
 const clientId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : null);
 
 /** 归一化 base url：去掉末尾斜杠 */
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
 const plainText = (value) => typeof value === "string" ? value : "";
 
 function chatDeltas(payload) {
@@ -158,7 +158,7 @@ export default async function chatRoute(app) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
     }
-    const base = normBase(cfg.proxyUrl);
+    const base = normalizeBaseUrl(cfg.proxyUrl);
     if (!/^https?:\/\//i.test(base)) {
       reply.code(400);
       return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", kind: "param", actions: ["settings"] };
@@ -166,14 +166,12 @@ export default async function chatRoute(app) {
 
     const body = req.body || {};
     const searchEnabled = body.call !== true && websearchEnabled();
-    const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
-    const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
-    const pickedSkills = skills.length ? "【这次要用到的技能】\n" + skills.map((s) => `· ${s.name}：${s.prompt}`).join("\n") : "";
-    const availableSkills = (await getSkills()).filter((s) => s.enabled !== false).slice(0, 8);
+    const skills = await getEnabledSkills();
+    const pickedSkills = selectedSkillsHint(skills, body.skillIds);
     const album = await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
     const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
-    const skillText = "\n\n她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" + availableSkills.map((s) => `· ${s.name}：${s.desc}`).join("\n") +
-      `\n她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。` +
+    const skillText = "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
+      `\n${ALBUM_HINT}` +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
       (searchEnabled ? WEBSEARCH_HINT : "");
     const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
@@ -617,9 +615,8 @@ async function codexChat(req, reply, cfg) {
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const text = String(lastUser?.text ?? lastUser?.content ?? "").slice(0, 64_000);
-  const skillIds = Array.isArray(body.skillIds) ? body.skillIds.filter(x => typeof x === "string").slice(0,3) : [];
-  const skills = (await getSkills()).filter(s => skillIds.includes(s.id) && s.enabled !== false);
-  const skillText = skills.length ? "【这次要用到的技能】\n" + skills.map(s => `· ${s.name}：${s.prompt}`).join("\n") + "\n\n" : "";
+  const pickedSkills = selectedSkillsHint(await getEnabledSkills(), body.skillIds);
+  const skillText = pickedSkills ? pickedSkills + "\n\n" : "";
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   if (!text.trim() && !images.length) {
     reply.code(400);

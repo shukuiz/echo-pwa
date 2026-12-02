@@ -10,8 +10,8 @@ import path from "node:path";
 import readline from "node:readline";
 import { paths, readJSON, readText, writeJSON, DATA_DIR } from "./storage.js";
 import { readChat } from "./chat-store.js";
-import { getSkills } from "./skills.js";
-import { ECHO_ACTIONS_HINT } from "./echo-actions-hint.js";
+import { availableSkillsHint, getEnabledSkills } from "./skills.js";
+import { ALBUM_HINT, ECHO_ACTIONS_HINT } from "./echo-actions-hint.js";
 
 export const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 export const DEFAULT_CODEX = Object.freeze({ model: "", effort: "medium", showThinking: true });
@@ -48,10 +48,8 @@ export async function codexDeveloperInstructions(dir = DATA_DIR) {
   ];
   const aboutYou = meaningful(await readText(paths.aboutYou(dir)));
   const aboutUs = meaningful(await readText(paths.aboutUs(dir)));
-  const skills = (await getSkills(dir)).filter((skill) => skill.enabled !== false).slice(0, 8);
-  parts.push("她没选技能时，明显合适的话你也可以按某个技能的思路做，但不用说出来。\n【可用技能】\n" + skills.map((skill) => `${skill.name}：${skill.desc}`).join("\n"));
-  parts.push(ECHO_ACTIONS_HINT);
-  parts.push("她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。");
+  parts.push(availableSkillsHint(await getEnabledSkills(dir)));
+  parts.push(ECHO_ACTIONS_HINT, ALBUM_HINT);
   if (aboutYou) parts.push("【关于用户】\n" + aboutYou);
   if (aboutUs) parts.push("【关于你们】\n" + aboutUs);
   return parts.join("\n\n");

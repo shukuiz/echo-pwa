@@ -6,12 +6,12 @@
 // - 自选候选：GET /v1/settings/resume-candidates
 // Gateway Key 只在后端读取（ECHO_SEREIN_TOKEN_FILE / ECHO_CODEX_SEREIN_TOKEN_FILE），不打印、不交给前端
 import { readFileSync } from "node:fs";
+import { normalizeBaseUrl } from "./connection.js";
 
-const normBase = (u) => String(u || "").replace(/\/+$/, "");
 export const MAX_RESUME_CHARS = 160_000; // 和 Serein /resume 的上限一致：超了就不发，不截断
 
 export function sereinCore(env = process.env) {
-  const base = normBase(env.ECHO_SEREIN_CORE_URL || "http://127.0.0.1:18218");
+  const base = normalizeBaseUrl(env.ECHO_SEREIN_CORE_URL || "http://127.0.0.1:18218");
   let token = env.ECHO_SEREIN_TOKEN || "";
   const file = env.ECHO_SEREIN_TOKEN_FILE || env.ECHO_CODEX_SEREIN_TOKEN_FILE;
   if (!token && file) { try { token = readFileSync(file, "utf8").trim(); } catch {} }
