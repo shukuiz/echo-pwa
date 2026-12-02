@@ -238,6 +238,7 @@ html .ios-page, html .ios-page :is(input,textarea,button,select) { font-family: 
   appearance: none; flex: 1; min-width: 44px; min-height: 44px; width: 100%;
   background: linear-gradient(to right,var(--ios-action) var(--ios-range-value),var(--ios-separator) var(--ios-range-value)) center / 100% 4px no-repeat;
 }
+.ios-range-row input[type="range"]:disabled { opacity: .45; }
 .ios-range-row input::-webkit-slider-thumb {
   appearance: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ios-thumb); box-shadow: 0 2px 6px var(--ios-thumb-shadow);
 }

@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.17.0";
+export const APP_VERSION = "0.17.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "给桌面换一套颜色",
+    version: APP_VERSION, date: "2026-12-02", title: "桌面玻璃可以细调了",
+    items: [
+      { t: "Dock 跟随主色", d: "换桌面主色时，底部 Dock 和编辑时的页码圆点胶囊会一起换成同色系的灰色。" },
+      { t: "玻璃染色和背景模糊", d: "在「美化 → 桌面」拖动滑杆，调节玻璃染色和壁纸模糊。设置可在本机使用，连接 Echo 后端后会随美化设置同步。" },
+    ],
+  },
+  {
+    version: "0.17.0", date: "2026-12-02", title: "给桌面换一套颜色",
     items: [
       { t: "桌面染色", d: "打开「美化 → 桌面」，选主色、调浓度和透明度，图标、照片和 Dock 会一起换色。长按应用可改名字、换图片，也能把图标拖到一起建文件夹。桌面编辑、导入图标和图标预设可在本机使用。" },
       { t: "内页统一", d: "收藏本、记忆本、世界书、文件柜和美化统一成系统浅色和深色。记忆卡片左滑可置顶或归档，长按可收藏。归档或删除后，可以用底部的「撤销」恢复。" },

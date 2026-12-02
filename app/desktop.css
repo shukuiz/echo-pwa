@@ -1,16 +1,7 @@
-:root {
-  --ds-t: 168,137,154;
-  --ds-td: 120,92,108;
-  --ds-a: .62;
-  --ds-strength: 1;
-  --ds-wall-mid: 90,70,82;
-  --ds-wall-end: 70,55,64;
-}
-
 html.desk-wall #g-wall { overflow: hidden; }
 html.desk-wall-blur #g-wall::before {
-  content: ""; position: absolute; inset: -30px;
-  background: var(--g-wpimg) center / cover; filter: blur(7px) grayscale(.4);
+  content: ""; position: absolute; inset: min(-30px, calc(-3 * var(--ds-wall-blur)));
+  background: var(--g-wpimg) center / cover; filter: blur(var(--ds-wall-blur)) grayscale(.4);
 }
 html.desk-wall-color #g-wall::after {
   content: ""; position: absolute; inset: 0;
@@ -121,15 +112,16 @@ html.wall-gl .desk-liquid:not([data-cssg]) {
 .desk-widget .cal .td { background: #fff; color: rgb(var(--ds-td)); }
 .desk-calendar { row-gap: 2px; font-weight: 600; }
 .desk-home .hdots[hidden] { display: none; }
+:is(.desk-dock,.desk-dots) { --dock-base: var(--ds-dock); }
+html.desk-light :is(.desk-dock,.desk-dots) { --dock-base: var(--ds-dock-light); }
 .desk-home .desk-dots {
   position: absolute; bottom: max(118px,calc(env(safe-area-inset-bottom) + 106px)); left: 50%; transform: translateX(-50%);
   height: 26px; width: max-content; padding: 0 12px; margin: 0; border-radius: 13px;
-  background: rgba(70,52,62,.34); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--dock-base); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
   box-shadow: 0 4px 14px rgba(30,15,25,.10); pointer-events: none; z-index: 2;
 }
 .desk-home .desk-dots i, .desk-home .desk-dots i.on { background: #fff; box-shadow: none; }
 .desk-dock {
-  --dock-base: rgba(64,60,63,.34);
   position: relative; height: 100px; margin: 0 10px max(12px,env(safe-area-inset-bottom)); border-radius: 46px; flex: none;
   background: var(--dock-base);
   box-shadow: 0 10px 30px rgba(30,15,25,.16); display: flex; justify-content: space-around; align-items: center; padding: 0 14px;
@@ -147,7 +139,6 @@ html.wall-gl .desk-liquid:not([data-cssg]) {
 }
 .desk-dock button { width: min(62px,22%); }
 .desk-dock .desk-icon { box-shadow: 0 4px 10px rgba(40,25,35,.18),inset 0 0 0 .7px rgba(255,255,255,.28); }
-html.desk-light .desk-dock { --dock-base: rgba(104,98,102,.36); }
 .desk-folder-face { background: rgba(225,215,222,.28); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .desk-folder-face > span { display: grid; grid-template-columns: repeat(3,13px); gap: 4px; align-self: start; padding-top: 10px; }
 .desk-folder-face i { width: 13px; height: 13px; border-radius: 4px; background: rgba(255,255,255,.55); }
@@ -227,7 +218,7 @@ html.desk-light .desk-dock { --dock-base: rgba(104,98,102,.36); }
 }
 .desk-reduce .desk-widget:not(.desk-media-widget) { background: rgb(var(--ds-td)); }
 .desk-reduce .desk-solid-widget { background: color-mix(in srgb,var(--sbg),rgb(var(--ds-td)) 45%); }
-.desk-reduce .desk-dock { background: color-mix(in srgb,#403c3f,rgb(var(--ds-td)) 25%); }
+.desk-reduce .desk-dock { background: color-mix(in srgb,var(--ds-dock-solid),rgb(var(--ds-td)) 25%); }
 .desk-reduce .desk-folder-face, .desk-reduce .desk-folder-panel, .desk-reduce .desk-dots { background: rgb(var(--ds-td)); }
 .desk-reduce .desk-badge, .desk-reduce .del::before { background: #eae8eb; }
 .desk-reduce .desk-dim { background: #3c2a34; }

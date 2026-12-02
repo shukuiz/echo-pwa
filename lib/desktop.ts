@@ -34,6 +34,7 @@ export type DesktopTint = {
   highlights: boolean;
   photos: boolean;
   wallpaperBlur: boolean;
+  wallpaperBlurPx: number;
   wallpaperTint: boolean;
   reduceTransparency: boolean;
 };
@@ -49,7 +50,7 @@ export type Desktop = DesktopDesign & { presets: IconPreset[]; activePreset?: st
 
 export const defaultTint = (): DesktopTint => ({
   color: DESKTOP_COLORS[0][1], strength: 70, opacity: 62, solid: false, highlights: true, photos: true,
-  wallpaperBlur: true, wallpaperTint: true, reduceTransparency: false,
+  wallpaperBlur: true, wallpaperBlurPx: 7, wallpaperTint: true, reduceTransparency: false,
 });
 
 export const defaultDesktop = (): Desktop => ({ tint: defaultTint(), icons: {}, folders: [], presets: [] });
@@ -65,13 +66,14 @@ export function desktopHex(raw: unknown): raw is string {
 export function cleanTint(raw: unknown): DesktopTint {
   const r = record(raw);
   const d = defaultTint();
-  const percent = (value: unknown, fallback: number) => typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.min(100, Math.round(value))) : fallback;
+  const amount = (value: unknown, fallback: number, max = 100) => typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(max, Math.round(value))) : fallback;
   return {
     color: desktopHex(r.color) ? r.color.toUpperCase() : d.color,
-    strength: percent(r.strength, d.strength), opacity: percent(r.opacity, d.opacity),
+    strength: amount(r.strength, d.strength), opacity: amount(r.opacity, d.opacity),
     solid: r.solid === true, highlights: r.highlights !== false, photos: r.photos !== false,
-    wallpaperBlur: r.wallpaperBlur !== false, wallpaperTint: r.wallpaperTint !== false,
+    wallpaperBlur: r.wallpaperBlur !== false, wallpaperBlurPx: amount(r.wallpaperBlurPx, d.wallpaperBlurPx, 30),
+    wallpaperTint: r.wallpaperTint !== false,
     reduceTransparency: r.reduceTransparency === true,
   };
 }

@@ -10,6 +10,8 @@ import PWARegister from "@/components/PWARegister";
 import PushPresence from "@/components/PushPresence";
 import AuthGate from "@/components/AuthGate";
 import { BeautyProvider, BeautySync } from "@/lib/beauty";
+import { defaultTint } from "@/lib/desktop";
+import { desktopColors } from "@/lib/desktop-color";
 import GlassMount from "@/components/glass/GlassMount";
 import UpdateNotes from "@/components/UpdateNotes";
 import FloatingBall from "@/components/ball/FloatingBall";
@@ -31,7 +33,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN" style={desktopColors(defaultTint()) as React.CSSProperties} suppressHydrationWarning>
       <head>
         {/* 首屏前读取主题，避免闪烁 */}
         <script

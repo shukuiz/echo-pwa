@@ -436,15 +436,44 @@ test("桌面染色字段逐个迁移并限制数值", () => {
   const { migrateBeauty } = loadModule("beauty-data");
   const d = migrateBeauty({ desktop: { tint: {
     color: "#8e9fb8", strength: 220, opacity: -2, solid: true, highlights: false, photos: false,
-    wallpaperBlur: false, wallpaperTint: false, reduceTransparency: true,
+    wallpaperBlur: false, wallpaperBlurPx: 36, wallpaperTint: false, reduceTransparency: true,
   } } }).desktop.tint;
   assert.deepEqual(d, {
     color: "#8E9FB8", strength: 100, opacity: 0, solid: true, highlights: false, photos: false,
-    wallpaperBlur: false, wallpaperTint: false, reduceTransparency: true,
+    wallpaperBlur: false, wallpaperBlurPx: 30, wallpaperTint: false, reduceTransparency: true,
   });
   const { cleanTint } = loadModule("desktop");
   assert.equal(cleanTint({ color: "url(x)", opacity: "10" }).opacity, 62);
   assert.equal(cleanTint({ color: "url(x)" }).color, "#A8899A");
+  assert.equal(cleanTint({ wallpaperBlurPx: -4 }).wallpaperBlurPx, 0);
+  assert.equal(cleanTint({ wallpaperBlurPx: "10" }).wallpaperBlurPx, 7);
+});
+
+test("Dock 保留雾玫瑰的灰度，随主色和玻璃染色调节饱和度", () => {
+  const { defaultTint } = loadModule("desktop");
+  const { desktopColors } = loadModule("desktop-color");
+  const { hsl2rgb } = loadModule("color");
+  const tint = defaultTint();
+  const readDock = (value) => {
+    const match = value.match(/^hsl\(([\d.]+) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+))?\)$/);
+    assert.ok(match, value);
+    return { hsl: match.slice(1, 4).map(Number), alpha: Number(match[4] ?? 1) };
+  };
+  const colors = desktopColors(tint);
+  for (const [key, rgb, alpha] of [
+    ["--ds-dock", [64, 60, 63], 0.34], ["--ds-dock-light", [104, 98, 102], 0.36],
+    ["--ds-dock-solid", [64, 60, 63], 1],
+  ]) {
+    const dock = readDock(colors[key]);
+    assert.equal(dock.alpha, alpha);
+    hsl2rgb(dock.hsl).forEach((channel, index) => assert.ok(Math.abs(channel - rgb[index]) < 1));
+  }
+  const dock = (color, strength) => readDock(desktopColors({ ...tint, color, strength })["--ds-dock"]).hsl;
+  assert.deepEqual(dock("#0000FF", 70), [240, 21, 24.3]);
+  assert.deepEqual(dock("#00FF00", 0), [120, 0, 24.3]);
+  assert.deepEqual(dock("#00FF00", 100), [120, 30, 24.3]);
+  assert.equal(colors["--ds-wall-blur"], "7px");
+  assert.equal(desktopColors({ ...tint, wallpaperBlurPx: 0 })["--ds-wall-blur"], "0px");
 });
 
 test("拖入文件夹保留应用身份、占用一个格子，移出后自动解散", () => {
@@ -467,7 +496,7 @@ test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色�
   const { APPIDS, cleanHomeItems } = loadModule("beauty-data");
   const inline = "data:image/png;base64,aW1hZ2U=";
   const preset = {
-    id: "blue", name: "冷雾蓝", tint: { ...defaultTint(), color: "#8E9FB8" },
+    id: "blue", name: "冷雾蓝", tint: { ...defaultTint(), color: "#8E9FB8", strength: 42, wallpaperBlurPx: 16 },
     icons: { chat: { name: "信箱", image: "desk-icon:blue", followTint: false } },
     folders: [{ id: "fold", name: "小抽屉", members: ["chat", "fav"] }],
     items: [{ id: "chat", kind: "app", app: "chat" }, { id: "fav", kind: "app", app: "favorites" }],
@@ -479,6 +508,19 @@ test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色�
   });
   assert.throws(() => encodeIconPreset(preset, new Map()), /找不到/);
   assert.throws(() => decodeIconPreset(text.replace("image/png", "image/svg+xml"), APPIDS, cleanHomeItems), /格式/);
+});
+
+test("旧图标预设缺少滑杆数值时使用默认值，保留壁纸模糊开关", () => {
+  const { decodeIconPreset } = loadModule("desktop");
+  const { APPIDS, cleanHomeItems, migrateBeauty } = loadModule("beauty-data");
+  const preset = { id: "legacy", name: "旧预设", items: [], tint: { color: "#8E9FB8", wallpaperBlur: false } };
+  const imported = decodeIconPreset(JSON.stringify({ format: "echo-desktop-preset", version: 1, preset }), APPIDS, cleanHomeItems);
+  const saved = migrateBeauty({ desktop: { tint: preset.tint, presets: [preset] } }).desktop;
+  for (const tint of [imported.tint, saved.tint, saved.presets[0].tint]) {
+    assert.equal(tint.strength, 70);
+    assert.equal(tint.wallpaperBlurPx, 7);
+    assert.equal(tint.wallpaperBlur, false);
+  }
 });
 
 test("世界书导入保留可选作者，未署名的旧格式仍然可读", () => {
