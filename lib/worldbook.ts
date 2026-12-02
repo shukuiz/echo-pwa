@@ -2,7 +2,7 @@
 // 解析都在手机上做，存进文件柜的是统一格式：{ title, format, entries: [{ title, keys, content, constant, enabled }] }
 import type { WorldbookEntry } from "./api";
 
-export type ParsedBook = { title: string; format: string; entries: WorldbookEntry[]; sectioned?: true; note?: string };
+export type ParsedBook = { title: string; author?: string; format: string; entries: WorldbookEntry[]; sectioned?: true; note?: string };
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, "").trim() || "世界书";
 const ext = (name: string) => (name.split(".").pop() || "").toLowerCase();
@@ -29,15 +29,16 @@ export function parseJSONBook(text: string, fileName: string): ParsedBook {
   const card = j?.data && (j.spec || j.data.name) ? j.data : null;
   const book = card?.character_book || j?.character_book || j;
   const rawEntries = Array.isArray(book?.entries) ? book.entries : book?.entries && typeof book.entries === "object" ? Object.values(book.entries) : Array.isArray(j) ? j : null;
+  const author = clean(book?.author ?? book?.creator ?? card?.creator ?? j?.author).slice(0, 80);
   if (rawEntries) {
     const entries = fromEntriesLike(rawEntries);
-    if (entries.length) return { title: clean(book?.name) || clean(card?.name) || baseName(fileName), format: card ? "角色卡 JSON" : "JSON", entries };
+    if (entries.length) return { title: clean(book?.name) || clean(card?.name) || baseName(fileName), format: card ? "角色卡 JSON" : "JSON", entries, ...(author ? { author } : {}) };
   }
   if (card) return fromCard(card, fileName, "角色卡 JSON");
   // 随便什么对象：每个字段一条
   if (j && typeof j === "object") {
     const entries = Object.entries(j).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => ({ title: k, keys: [], content: clean(v), constant: true, enabled: true }));
-    if (entries.length) return { title: clean(j.name) || clean(j.title) || baseName(fileName), format: "JSON", entries };
+    if (entries.length) return { title: clean(j.name) || clean(j.title) || baseName(fileName), format: "JSON", entries, ...(author ? { author } : {}) };
   }
   throw new Error("这个 JSON 里没找到世界书条目");
 }
@@ -47,11 +48,12 @@ function fromCard(card: Record<string, unknown>, fileName: string, format: strin
   const book = card.character_book as Record<string, unknown> | undefined;
   const raw = book && Array.isArray(book.entries) ? book.entries : book?.entries && typeof book.entries === "object" ? Object.values(book.entries as object) : [];
   const entries = fromEntriesLike(raw as unknown[]);
-  if (entries.length) return { title: clean(book?.name) || clean(card.name) || baseName(fileName), format, entries };
+  const author = clean(book?.author ?? card.creator ?? card.author).slice(0, 80);
+  if (entries.length) return { title: clean(book?.name) || clean(card.name) || baseName(fileName), format, entries, ...(author ? { author } : {}) };
   const fields: [string, string][] = [["描述", "description"], ["性格", "personality"], ["场景", "scenario"]];
   const out = fields.map(([t, k]) => ({ title: t, keys: [], content: clean(card[k]), constant: true, enabled: true })).filter((e) => e.content);
   if (!out.length) throw new Error("这张角色卡里没有世界书，也没有人设文字");
-  return { title: clean(card.name) || baseName(fileName), format, entries: out, note: "这张卡没带世界书，导入的是它的人设文字" };
+  return { title: clean(card.name) || baseName(fileName), format, entries: out, ...(author ? { author } : {}), note: "这张卡没带世界书，导入的是它的人设文字" };
 }
 
 // ---------- PNG 角色卡：tEXt / iTXt 块里的 chara / ccv3（base64 JSON） ----------
@@ -164,7 +166,10 @@ function blocksToBook(blocks: Block[], fileName: string, format: string): Parsed
 }
 
 export function parseText(text: string, fileName: string, format = "TXT"): ParsedBook {
-  return blocksToBook(text.split(/\r\n?|\n/).map(textBlock), fileName, format);
+  const lines = text.split(/\r\n?|\n/);
+  const author = lines.slice(0, 16).map((line) => /^\s*(?:作者|author|by)\s*[:：]\s*([^\n]+)$/i.exec(line)?.[1]).find(Boolean)?.trim().slice(0, 80);
+  const book = blocksToBook(lines.map(textBlock), fileName, format);
+  return author ? { ...book, author } : book;
 }
 
 export function parseMarkdown(text: string, fileName: string): ParsedBook {

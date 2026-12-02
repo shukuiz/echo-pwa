@@ -20,7 +20,7 @@ export type BallSettings = {
 };
 
 export const BALL_KEY = "echo-ball-v1";
-export const DEFAULT_BALL: BallSettings = { enabled: true, style: "glass", opacity: 0.9, size: 54, autoFade: true, side: "right", y: 0.62, customKey: "" };
+export const DEFAULT_BALL: BallSettings = { enabled: true, style: "glass", opacity: 0.9, size: 46, autoFade: true, side: "right", y: 0.738, customKey: "" };
 
 const listeners = new Set<() => void>();
 

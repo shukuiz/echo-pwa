@@ -96,9 +96,9 @@ function Clock({ w }: { w: WidgetItem }) {
 function Calendar({ w }: { w: WidgetItem }) {
   const n = useNow(60_000), y = n.getFullYear(), m = n.getMonth(), td = n.getDate();
   const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
-  const sz = w.size, cell = sz === "s" ? 18 : sz === "m" ? 19 : 40, fs = sz === "s" ? 11 : sz === "m" ? 12 : 16, wfs = sz === "l" ? 15 : fs;
+  const sz = w.size, cell = sz === "s" ? 16 : sz === "m" ? 19 : 40, fs = sz === "s" ? 9.5 : sz === "m" ? 12 : 16, wfs = sz === "l" ? 15 : fs;
   const grid = (
-    <div className="cal">
+    <div className={`cal ${sz === "s" ? "desk-calendar" : ""}`}>
       {[...WK].map((c) => <span key={c} className="wk" style={{ height: cell - 2, fontSize: wfs }}>{c}</span>)}
       {Array.from({ length: first }, (_, i) => <span key={"e" + i} />)}
       {Array.from({ length: days }, (_, i) => {
@@ -129,7 +129,7 @@ function Calendar({ w }: { w: WidgetItem }) {
       {grid}
     </div>
   );
-  return <div className="wpad" style={{ padding: "11px 11px 8px" }}><div className="rose" style={{ fontSize: 12.5, fontWeight: 700, margin: "0 0 3px 4px" }}>{m + 1}月</div>{grid}</div>;
+  return <div className="wpad" style={{ padding: "13px 12px" }}><div className="rose" style={{ fontSize: 13, fontWeight: 700, marginBottom: 5 }}>{m + 1}月 · 周{WK[n.getDay()]}</div>{grid}</div>;
 }
 
 // ---------- 倒数日 ----------
@@ -268,13 +268,14 @@ function Photos({ w, editing }: { w: WidgetItem; editing: boolean }) {
     const t = setInterval(() => setI((v) => v + 1), 4000);
     return () => clearInterval(t);
   }, [urls.length, editing]);
+  if (!urls.length && w.id === "w-desk-photo") return <div className="media desk-photo"><img src="/wallpapers/desktop-photo.jpg" alt="" className="on" draggable={false} /><div className="desk-photo-color" /><div className="desk-photo-shade" /></div>;
   if (!urls.length) return <Empty ic="image" a="点一下选照片" b="可以一次选好几张" />;
   const cur = i % urls.length;
   return (
-    <div className="media">
+    <div className="media desk-photo">
       {urls.map((u, k) => <img key={u} src={u} alt="" className={k === cur ? "on" : ""} draggable={false} />)}
+      <div className="desk-photo-color" /><div className="desk-photo-shade" />
       {urls.length > 1 && <div className="phdots">{urls.map((u, k) => <i key={u} className={k === cur ? "on" : ""} />)}</div>}
-      <div className="glint" />
     </div>
   );
 }
@@ -290,7 +291,7 @@ function Gif({ w }: { w: WidgetItem }) {
 }
 
 /** 照片/动图有内容时是"媒体"：内容不折射、不跟透明度走，只留一圈边框光 */
-export const isMedia = (w: WidgetItem) => (w.type === "photo" && (w.photos || []).length > 0) || (w.type === "gif" && !!w.media);
+export const isMedia = (w: WidgetItem) => (w.type === "photo" && ((w.photos || []).length > 0 || w.id === "w-desk-photo")) || (w.type === "gif" && !!w.media);
 
 export function WidgetBody({ w, editing, onText }: { w: WidgetItem; editing: boolean; onText: (t: string) => void }) {
   switch (w.type) {

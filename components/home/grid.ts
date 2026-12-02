@@ -1,18 +1,20 @@
 // 桌面网格：稠密排布、翻页（手指 1:1，rAF 写 transform，松手按速度/距离吸附）、长按编辑、拖动重排、贴边翻页
 // 和 v3 原型同一套算法；DOM 由 React 渲染，位置由这里直接写 style.transform（不经过 React，拖动时零重渲染）
-import type { HomeItem } from "@/lib/beauty";
+import type { DesktopTile } from "@/lib/desktop";
 import { engine, Entry, Rect } from "@/components/glass/engine";
 
 type Cell = { el: HTMLElement; g: HTMLElement };
 type Pos = { p: number; r: number; c: number; w: number; h: number; k: number };
 type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; t?: ReturnType<typeof setTimeout> };
-type Drag = { el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
+type Drag = { original: DesktopTile[]; hover?: { id: string; since: number }; el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
 
 export type GridCallbacks = {
   tap: (id: string) => void;
-  longPress: () => void;
+  longPress: (id: string) => void;
+  beginEditing: () => void;
+  group: (items: DesktopTile[], source: string, target: string) => void;
   emptyTap: () => void;
-  commit: (items: HomeItem[]) => void;
+  commit: (items: DesktopTile[]) => void;
   pageChange?: (n: number) => void;
 };
 
@@ -32,8 +34,9 @@ const SNAP_EASE = bezier(0.22, 0.8, 0.26, 1), SNAP_MS = 280;
 const RM = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 export class HomeGrid {
-  items: HomeItem[] = [];
+  items: DesktopTile[] = [];
   editing = false;
+  setEditing(value: boolean) { this.editing = value; this.drawDots(); }
   G = { W: 390, pad: 16, cg: 16, cw: 77.5, rp: 93.5, top: 6, rpp: 7, pages: 1, pos: {} as Record<string, Pos>, occ: [] as (string | null)[][], cells: [] as Cell[], px: 0, py: 48, animUntil: 0 };
   // xNow = 这一帧 .pages 实际的 translateX（玻璃就用它）；anim = JS 吸附动画
   PG = { cur: 0, x: 0, xNow: 0, want: 0 as number | null, anim: null as null | { from: number; to: number; t0: number }, sw: null as null | { x0: number; base: number; pts: [number, number][] } };
@@ -76,16 +79,22 @@ export class HomeGrid {
     engine.setHome({ entries: this.entries, dragged: this.dragged, restRect: this.restRect, sync: this.sync });
     this.off.push(() => engine.setHome(null));
   }
-  detach() { this.off.forEach((f) => f()); this.off = []; this.PG.anim = null; if (this.press?.t) clearTimeout(this.press.t); }
+  detach() {
+    this.off.forEach((f) => f());
+    this.off = [];
+    this.PG.anim = null;
+    if (this.press?.t) clearTimeout(this.press.t);
+    if (this.drag?.edgeT) clearTimeout(this.drag.edgeT);
+  }
 
   private el(id: string) { return this.pages.querySelector<HTMLElement>(`.it[data-id="${CSS.escape(id)}"]`); }
 
   // ---------- 排布 ----------
-  dims(it: HomeItem): [number, number] {
-    if (it.kind === "app") return [1, 1];
+  dims(it: DesktopTile): [number, number] {
+    if (it.kind !== "w") return [1, 1];
     return it.size === "s" ? [2, 2] : it.size === "m" ? [4, 2] : [4, Math.min(4, this.G.rpp)];
   }
-  pack(items: HomeItem[]) {
+  pack(items: DesktopTile[]) {
     const G = this.G, occ: (string | null)[][] = [], pos: Record<string, Pos> = {}, per = G.rpp * 4;
     for (const it of items) {
       const [w, h] = this.dims(it);
@@ -106,7 +115,7 @@ export class HomeGrid {
     const G = this.G;
     G.W = this.pager.clientWidth || 390;
     const inner = G.W - G.pad * 2;
-    G.cw = (inner - G.cg * 3) / 4; G.rp = G.cw + G.cg;
+    G.cw = (inner - G.cg * 3) / 4; G.rp = Math.min(100, G.cw + G.cg + 6.5);
     const H = this.pager.clientHeight || 660;
     G.rpp = Math.max(2, Math.floor((H - G.top + 6) / G.rp));
     const pr = this.pager.getBoundingClientRect(); G.px = pr.left; G.py = pr.top;
@@ -122,7 +131,7 @@ export class HomeGrid {
     const G = this.G, q = G.pos[id]; if (!q) return null;
     const x = q.p * G.W + G.pad + q.c * (G.cw + G.cg), y = G.top + q.r * G.rp;
     const it = this.items.find((i) => i.id === id);
-    if (it?.kind === "app") return { x, y, w: G.cw, h: G.rp - 6 };
+    if (it && it.kind !== "w") return { x, y, w: G.cw, h: G.rp - 6 };
     return { x, y, w: q.w * G.cw + (q.w - 1) * G.cg, h: q.h * G.rp - G.cg };
   }
   layout(noAnim = false) {
@@ -154,8 +163,9 @@ export class HomeGrid {
     }
   }
   drawDots() {
-    const box = this.dots, G = this.G, n = G.pages > 1 ? G.pages : 0;
+    const box = this.dots, G = this.G, n = this.editing ? G.pages : 0;
     if (box.children.length !== n) box.innerHTML = Array.from({ length: n }, () => "<i></i>").join("");
+    box.hidden = !n;
     Array.from(box.children).forEach((d, i) => d.classList.toggle("on", i === this.PG.cur));
   }
 
@@ -262,7 +272,7 @@ export class HomeGrid {
     if (this.PG.anim) { this.press.moved = true; this.swStart(e); return; } // 吸附中按住 = 接住页面
     if (el) this.press.t = setTimeout(() => {
       const p = this.press; if (!p || p.moved) return; p.long = true;
-      if (!this.editing) { this.editing = true; this.cb.longPress(); try { navigator.vibrate?.(12); } catch {} }
+      if (!this.editing && p.id) { this.setEditing(true); this.cb.beginEditing(); try { navigator.vibrate?.(12); } catch {} }
     }, 500);
   };
   private onMove = (e: PointerEvent) => {
@@ -282,20 +292,22 @@ export class HomeGrid {
     const p = this.press; if (!p) return;
     clearTimeout(p.t); this.press = null;
     if (p.empty) { if (this.editing && !p.moved && (e.target as Element)?.closest?.(".pager")) this.cb.emptyTap(); return; }
-    if (p.moved || p.long || !p.id) return;
+    if (p.long && !p.moved && p.id) { this.cb.longPress(p.id); return; }
+    if (p.moved || !p.id) return;
     this.cb.tap(p.id);
   };
   private onCancel = () => {
     if (this.press?.t) clearTimeout(this.press.t);
     this.press = null;
     if (this.PG.sw) this.swEnd(null);
-    if (this.drag) this.endDrag();
+    if (this.drag) this.endDrag(false);
   };
 
   startDrag(e: PointerEvent) {
     const p = this.press!, el = p.el!, r = el.getBoundingClientRect(); // .it 本身不旋转（抖动在 .jig 上）
-    this.drag = { el, id: p.id!, offX: e.clientX - r.left, offY: e.clientY - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: 0, lastKey: "", edgeT: 0, edgeDir: 0, onSettle: null };
+    this.drag = { el, id: p.id!, original: this.items, offX: e.clientX - r.left, offY: e.clientY - r.top, cx: e.clientX, cy: e.clientY, x: 0, y: 0, t: "", last: 0, lastKey: "", edgeT: 0, edgeDir: 0, onSettle: null };
     el.classList.add("dragging");
+    this.pager.closest(".desk-home")?.classList.toggle("desk-grouping", this.items.some((tile) => tile.id === p.id && tile.kind === "app"));
     this.moveDrag(e); this.dragTick();
   }
   // 每帧把拖着的小组件钉在手指下：翻页动画中页面在动，它不跟着跑
@@ -328,17 +340,31 @@ export class HomeGrid {
     };
     this.goPage(n); if (!this.PG.anim) d.onSettle?.();
   }
-  hitTest() {
+  hitTest(allowGroup = true) {
     const d = this.drag!, G = this.G, PG = this.PG;
     const lx = d.cx - G.px + PG.cur * G.W, ly = d.cy - G.py;   // 按目标页算格子，不等动画
     const p = Math.max(0, Math.min(G.pages - 1, Math.floor(lx / G.W)));
-    const c = Math.max(0, Math.min(3, Math.floor((lx - p * G.W - G.pad + G.cg / 2) / (G.cw + G.cg))));
+    const c = Math.max(0, Math.min(3, Math.floor((lx - p * G.W - G.pad) / (G.cw + G.cg))));
     const r = Math.max(0, Math.min(G.rpp - 1, Math.floor((ly - G.top) / G.rp)));
     const key = `${p}-${r}-${c}`, now = performance.now();
+    const tgt = G.occ[p]?.[r * 4 + c];
+    const from = this.items.findIndex((i) => i.id === d.id);
+    const candidate = this.items.find((it) => it.id === tgt && it.id !== d.id && it.kind !== "w");
+    const face = candidate && this.el(candidate.id)?.querySelector(".desk-icon");
+    const rect = face?.getBoundingClientRect();
+    const hovered = allowGroup && this.items[from]?.kind === "app" && candidate && rect
+      && d.cx > rect.left + 5 && d.cx < rect.right - 5 && d.cy > rect.top + 5 && d.cy < rect.bottom - 5;
+    if (hovered) {
+      if (d.hover?.id !== candidate.id) {
+        this.clearHover();
+        d.hover = { id: candidate.id, since: now };
+        this.el(candidate.id)?.classList.add("folder-target");
+      }
+      return;
+    }
+    this.clearHover();
     if (key === d.lastKey || now - d.last < 200) return;
     d.lastKey = key;
-    const tgt = G.occ[p] && G.occ[p][r * 4 + c];
-    const from = this.items.findIndex((i) => i.id === d.id);
     let to: number;
     if (tgt && tgt !== d.id) to = this.items.findIndex((i) => i.id === tgt);
     else if (!tgt) { // 空格：放到这格之前最后一个之后
@@ -351,11 +377,23 @@ export class HomeGrid {
     this.items = items;
     d.last = now; this.layout();
   }
-  endDrag() {
-    const d = this.drag!; this.drag = null; clearTimeout(d.edgeT as ReturnType<typeof setTimeout>);
+  private clearHover() {
+    if (!this.drag?.hover) return;
+    this.el(this.drag.hover.id)?.classList.remove("folder-target");
+    this.drag.hover = undefined;
+  }
+  endDrag(dropped = true) {
+    const d = this.drag!;
+    const target = dropped && d.hover && performance.now() - d.hover.since >= 550 ? d.hover.id : null;
+    if (dropped && d.hover && !target) { d.lastKey = ""; d.last = 0; this.hitTest(false); }
+    this.clearHover();
+    this.drag = null; clearTimeout(d.edgeT as ReturnType<typeof setTimeout>);
+    this.pager.closest(".desk-home")?.classList.remove("desk-grouping");
     d.el.classList.remove("dragging");
+    if (!dropped) this.items = d.original;
     const b = this.itemBox(d.id); if (b) d.el.style.transform = `translate(${b.x}px,${b.y}px)`;
     this.layout();
-    this.cb.commit(this.items);
+    if (target) this.cb.group(this.items, d.id, target);
+    else if (dropped) this.cb.commit(this.items);
   }
 }

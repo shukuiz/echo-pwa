@@ -38,11 +38,11 @@ export async function createMemory(d: MemoryDraft): Promise<{ item: MemoryItem; 
   }
 }
 
-export async function updateMemory(id: string, patch: Partial<MemoryDraft>): Promise<"cloud" | "local"> {
+export async function updateMemory(id: string, patch: Partial<MemoryDraft>, keepalive = false): Promise<"cloud" | "local"> {
   const body: Record<string, unknown> = { ...patch };
   if (patch.kind) body.tab = kindToTab(patch.kind);
   try {
-    await api.updateMemory(id, body);
+    await api.updateMemory(id, body, keepalive);
     return "cloud";
   } catch (e) {
     if (ECHO_AUTH_ENABLED || !(offline(e) || id.startsWith("local-"))) throw e;
