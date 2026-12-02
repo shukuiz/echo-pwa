@@ -176,6 +176,7 @@ export async function switchWindow(opts = {}, deps = {}) {
             const items = codexItemsFromResume(packet);
             const r = await (deps.codexStart || ((c, it) => codexBridge().startContinuityThread(c, it)))(cfg.codex || {}, items);
             next.codexThreadId = r.threadId;
+            if (cfg.codex?.thinking?.mode === "innerVoice") next.context = resumeAsText(packet);
             continuity = { mode, status: "injected", items: packet.items.length, threadId: r.threadId };
           } else {
             next.context = resumeAsText(packet);

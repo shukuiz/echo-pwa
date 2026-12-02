@@ -41,7 +41,10 @@ class Generation {
     try { this.abort("timeout"); } catch {}
   }
   /** 有动静（工具调用、思考）也算没卡住 */
-  touch() { this.lastAt = this.now(); }
+  touch(output = false) {
+    this.lastAt = this.now();
+    if (output && !this.firstAt) this.firstAt = this.lastAt;
+  }
   push(type, chunk) {
     if (!chunk) return;
     const t = this.now();
@@ -50,6 +53,7 @@ class Generation {
     else if (type === "reasoning") this.reasoning += chunk;
     else if (type === "reasoning_translated") this.reasoning = chunk;
     else if (type === "note") this.note = chunk;
+    else if (type === "inner_voice") this.innerVoice = chunk;
     for (const fn of this.listeners) { try { fn(type, chunk); } catch {} }
   }
   stop() {
@@ -69,6 +73,7 @@ class Generation {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
       status: this.status, text: this.text, reasoning: this.reasoning, note: this.note,
+      ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),
       ...(this.error ? { errorKind: this.error.kind, errorMessage: this.error.message, actions: this.error.actions } : {}),
       startedAt: this.startedAt, firstAt: this.firstAt, lastAt: this.lastAt, finishedAt: this.finishedAt,
     };

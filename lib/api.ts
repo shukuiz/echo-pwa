@@ -46,7 +46,7 @@ export type ProactiveStatus = {
 export type ThinkingPlan = { mode: ThinkMode; format: Exclude<ThinkFormat, "auto">; extras: Record<string, unknown>; systemAppend: string; defaults: ThinkingSettings };
 // ---------- Codex（ChatGPT 订阅，后端 backend/src/codex.js） ----------
 export type CodexEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
-export type CodexSettings = { model: string; effort: CodexEffort; showThinking: boolean };
+export type CodexSettings = { model: string; effort: CodexEffort; showThinking: boolean; thinking?: ThinkingSettings };
 export type CodexModel = { id: string; name: string; description: string; efforts: CodexEffort[]; defaultEffort: string; isDefault: boolean; images: boolean };
 export type CodexLogin = { loginId: string; url: string; code: string; startedAt: number; error?: string };
 export type CodexStatus = {
@@ -85,12 +85,13 @@ type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKe
 export type GenSnapshot = {
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: ReplyStatus; text: string; reasoning: string; note: string;
+  innerVoice?: string;
   errorKind?: ReplyErrorKind; errorMessage?: string; actions?: ReplyAction[];
   startedAt: number; firstAt: number; lastAt: number; finishedAt: number;
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "at" | "genId" | "model" | "via" | "reasoning" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
@@ -217,6 +218,7 @@ async function chatStream(
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onNote?: (text: string) => void;
+    onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
     onUsage?: (usage: Usage) => void;
     /** 前端自己的消息 id：后端按这个存，之后删除 / 重新生成才对得上 */
@@ -253,6 +255,7 @@ async function chatStream(
     if (event.type === "reasoning_translated") opts.onReasoningTranslated?.(event.text);
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
+    if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
     if (event.type === "error") throw Object.assign(new ApiError(event.text || "回复中途出错了", 502, "reply_error"), { kind: event.kind, actions: event.actions });

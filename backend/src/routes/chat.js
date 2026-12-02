@@ -11,7 +11,8 @@ import { activeWindow, patchActiveWindow } from "../windows-store.js";
 import { isSereinGateway, normalizeBaseUrl } from "../connection.js";
 import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
-import { codexBridge, gentleCodexError } from "../codex.js";
+import { codexBridge, codexHistoryItems, gentleCodexError } from "../codex.js";
+import { innerVoicePrompt } from "../inner-voice.js";
 import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
 import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
@@ -220,6 +221,7 @@ export default async function chatRoute(app) {
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
+    const innerVoice = plan.mode === "innerVoice";
     const promptParts = await buildSystemPromptParts();
     let baseSystem = promptParts.text;
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
@@ -265,7 +267,7 @@ export default async function chatRoute(app) {
     }
     // 旧客户端断线即停止。API 纯文本连接会用空写入冲刷思考首帧的响应头。
     const stream = createChatReply(reply, gen, {
-      structured, detached, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
     });
     const fail = (error, status) => {
       gen.finish("error", error);
@@ -275,9 +277,10 @@ export default async function chatRoute(app) {
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
     const t = cfg.thinking || {};
-    const responsesReasoning = plan.mode === "off" && t.saved
+    const native = plan.mode === "native" || (innerVoice && t.innerVoiceNative);
+    const responsesReasoning = (plan.mode === "off" && t.saved) || (innerVoice && !native)
       ? undefined
-      : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
+      : { summary: "auto", ...(native ? { effort: t.effort } : {}) };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
@@ -470,7 +473,8 @@ export default async function chatRoute(app) {
         const tail = splitter.flush();
         if (gen.stopRequested) {
           gen.reasoning += tail.thought;
-          gen.text += held + tail.content;
+          if (innerVoice) emit({ content: held + tail.content });
+          else gen.text += held + tail.content;
         } else {
           if (tail.thought) emit({ thought: tail.thought });
           if (signal.aborted || result.interrupted || result.streamError) {
@@ -516,6 +520,7 @@ export default async function chatRoute(app) {
     } finally {
       stream.stopWatchingClose();
     }
+    stream.finishInnerVoice();
 
     const stopped = gen.stopRequested;
     if (!searched && round.beforeStream && stopped && stream.canSendJsonError()) {
@@ -541,9 +546,9 @@ export default async function chatRoute(app) {
       await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
     }
     // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-    if (status !== "error" && (gen.text || gen.reasoning)) {
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
       gen.usage = buildUsage({
-        parts: { ...usageParts, output: gen.reasoning + gen.text }, real: realUsage, model, via: "api",
+        parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
       });
       stream.usage(gen.usage);
@@ -582,7 +587,7 @@ async function saveUserMessage({ incoming, userId, regenerate }) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.text && !gen.reasoning) return;
+  if (!gen.text && !gen.reasoning && !gen.innerVoice) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
@@ -590,6 +595,7 @@ async function saveEchoMessage(gen, { status, error }) {
       gen.messageId = id;
       chat.messages.push({
         id, role: "echo", text: gen.text, ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
         ...(gen.usage ? { usage: gen.usage } : {}),
@@ -629,6 +635,7 @@ async function codexChat(req, reply, cfg) {
   }
   const settings = cfg.codex || {};
   const showThinking = settings.showThinking !== false;
+  const paperPrompt = innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
   if (!call) await saveUserMessage({ incoming, userId, regenerate });
@@ -639,7 +646,7 @@ async function codexChat(req, reply, cfg) {
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
   const stream = createChatReply(reply, gen, {
-    structured, detached, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
   // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
@@ -649,6 +656,10 @@ async function codexChat(req, reply, cfg) {
   try {
     result = await bridge.runTurn({
       text: prefix + text, images, regenerate,
+      ...(paperPrompt ? {
+        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)), win?.context) },
+        shouldStop: () => gen.stopRequested || !!gen.timeout,
+      } : {}),
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
         onContent: (t) => stream.delta("content", t),
@@ -661,6 +672,7 @@ async function codexChat(req, reply, cfg) {
   } finally {
     stream.stopWatchingClose();
   }
+  stream.finishInnerVoice();
   const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
   let error = null;
   if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds, via: "codex" });
@@ -673,10 +685,10 @@ async function codexChat(req, reply, cfg) {
   if (note && !error) stream.delta("note", note);
 
   const status = stopped ? "stopped" : error ? "error" : "done";
-  if (status !== "error" && (gen.text || gen.reasoning)) {
+  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
     const u = result.usage;
     gen.usage = buildUsage({
-      parts: { system: skillText, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text },
+      parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
       real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
       model: settings.model || "Codex", via: "codex",
       firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,

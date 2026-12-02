@@ -14,6 +14,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     text: parsed?.text ?? rawText,
     ...(card ? { card } : {}),
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
+    innerVoice: typeof m.innerVoice === "string" ? m.innerVoice : undefined,
     note: typeof m.note === "string" ? m.note : undefined,
     genId: typeof m.genId === "string" ? m.genId : undefined,
     model: typeof m.model === "string" ? m.model : undefined,

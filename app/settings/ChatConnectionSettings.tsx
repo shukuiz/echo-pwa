@@ -404,8 +404,8 @@ export default function ChatConnectionSettings() {
       </SettingsDrawer>
       {config && (
         <ThinkingSettingsSection config={config} onSaved={(next) => setConfig(next)}
-          targets={connections.filter((c): c is ApiConnection => c.kind !== "codex" && (c.kind === "custom" || !!c.keyMask || connectionIsCurrent(c, config))).map((c): ThinkTarget => ({
-            key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : "custom",
+          targets={connections.filter((c) => c.kind !== "official" || !!c.keyMask || connectionIsCurrent(c, config)).map((c): ThinkTarget => ({
+            key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : c.kind,
             id: c.kind === "custom" ? c.id : undefined, model: c.model, current: connectionIsCurrent(c, config),
           }))} />
       )}

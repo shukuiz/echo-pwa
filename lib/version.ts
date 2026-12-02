@@ -1,13 +1,23 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.2";
+export const APP_VERSION = "0.16.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "Echo 维护更新",
+    version: APP_VERSION, date: "2026-12-02", title: "写给你的小纸条",
+    items: [
+      { t: "心声", d: "设置 → 思考里给聊天连接选「心声」，还能改称呼和提示词。普通 API 和 Codex 都能用。写完后，点回复上方的「心声」就能读小纸条。需要更新并接通 Echo 后端。" },
+      { t: "推送和主动消息", d: "修复了「发一条测试」和「现在试一下」遇到的请求错误。在主屏幕打开「主动消息」就能重试，需要更新 Echo 后端。" },
+      { t: "免打扰时间对齐了", d: "「主动消息」里的开始和结束时间在窄屏上能并排显示，记忆本和提醒里的日期框也做了适配。" },
+      { t: "相册图标回来了", d: "回到主屏幕，在底部 Dock 就能看到相册的线条图标。" },
+      { t: "单端口启动", d: "本机运行时，前端和后端默认都用 8787 转发 API。自定义端口时，构建和启动要用同一个端口，配错会在启动时提示重建。" },
+    ],
+  },
+  {
+    version: "0.16.2", date: "2026-12-02", title: "Echo 维护更新",
     items: [
       { t: "应用维护", d: "整理了聊天、设置和通知的内部实现。更新记录在「设置 → 关于 → 更新公告」。" },
       { t: "后端连接", d: "聊天、换窗、记忆同步和推送需要连接 Echo 后端。Codex、Serein 和语音功能使用设置中已接通的服务。" },
