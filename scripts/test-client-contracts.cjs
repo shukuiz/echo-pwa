@@ -12,7 +12,10 @@ function loadModule(name) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
   });
   const exports = {};
-  new Function("exports", outputText)(exports);
+  new Function("exports", "require", outputText)(exports, (specifier) => {
+    assert.match(specifier, /^\.\/[a-z-]+$/);
+    return loadModule(specifier.slice(2));
+  });
   return exports;
 }
 
@@ -113,4 +116,39 @@ test("超过五段或 120 个 Unicode 字符的回复仍是一个气泡", () => 
   for (const text of ["一。二。三。四。五。六。", "🌸".repeat(120) + "。", "  "]) {
     assert.deepEqual(splitTextIntoBubbles(text), [text]);
   }
+});
+
+test("旧聊天记录恢复停止状态和文件卡片，保留原始字段默认值", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const message = hydrateHistoryMessage({
+    id: "legacy", role: "echo", status: "streaming", at: 1234,
+    text: "文件在这里\n[[echo:file:test.md]]\n```md\n正文\n```",
+  });
+  assert.deepEqual({
+    id: message.id, status: message.status, at: message.at, text: message.text, card: message.card,
+  }, {
+    id: "legacy", status: "stopped", at: 1234, text: "文件在这里",
+    card: { type: "file", fileId: "h-legacy", kind: "preset", name: "test.md", preview: "正文", content: "正文" },
+  });
+  const user = hydrateHistoryMessage({ role: "user", text: "[[echo:call]]" });
+  assert.ok(user.id);
+  assert.equal(user.status, "done");
+  assert.equal(user.text, "[[echo:call]]");
+});
+
+test("历史消息优先使用落盘卡片并按原有规则读取通话与用量", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const card = { type: "translate", source: "hello", target: "你好" };
+  const turns = [{ role: "user", text: "你好" }];
+  const usage = { in: 8, out: 12 };
+  const message = hydrateHistoryMessage({
+    role: "echo", text: null, card, usage,
+    call: { turns, dur: "12", dir: "unknown", missed: 1 },
+  });
+  assert.equal(message.text, "");
+  assert.equal(message.card, card);
+  assert.equal(message.usage, usage);
+  assert.deepEqual(message.call, { turns, dur: 12, dir: "out", missed: true });
+  assert.equal(hydrateHistoryMessage({ role: "echo", usage: { in: "8" }, call: { turns: null } }).usage, undefined);
+  assert.equal(hydrateHistoryMessage({ role: "echo", call: { turns: null } }).call, undefined);
 });

@@ -10,7 +10,7 @@ import { api, type ChatWindow, type WindowList } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
 const day = (t: number) => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
-const hm = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const hm = (t?: number) => { const d = new Date(t === undefined ? NaN : t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 export default function WindowsPage() {
   return <Suspense><Windows /></Suspense>;

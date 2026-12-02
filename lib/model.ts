@@ -11,7 +11,7 @@ export type Msg = {
   id: string;
   role: Role;
   text: string;
-  status?: "streaming" | "done" | "error" | "stopped";
+  status?: ReplyStatus;
   errorMessage?: string;
   /** 出错原因分类和可以做的事（重试 / 去设置 / 重新登录） */
   errorKind?: ReplyErrorKind;
@@ -108,6 +108,7 @@ export type ThinkFormat = "auto" | "openai" | "anthropic" | "gemini" | "deepseek
 export type ThinkEffort = "minimal" | "low" | "medium" | "high";
 export type ThinkingSettings = { nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string };
 
+export type ReplyStatus = "streaming" | "done" | "error" | "stopped";
 export type ReplyErrorKind = "login" | "quota" | "network" | "param" | "timeout" | "busy" | "other";
 export type ReplyAction = "retry" | "settings" | "relogin" | "continue";
 

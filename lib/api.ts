@@ -1,4 +1,7 @@
-import type { MemoryExtra, MemoryKind, ModelPreset, ReplyAction, ReplyErrorKind, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage } from "./model";
+import type {
+  Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
+  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage,
+} from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
 // 后端地址可用 NEXT_PUBLIC_ECHO_API 覆盖，默认本机 8787（开发/同机部署）
@@ -39,9 +42,6 @@ export type ProactiveStatus = {
   }[];
 };
 
-export type MemoryModelKind = "embedding" | "rerank";
-export type MemoryModelSettings = { url: string; model: string; hasKey: boolean };
-type MemoryModelConfig = Record<MemoryModelKind, MemoryModelSettings>;
 // ---------- 思考（每个连接单独一份，后端 backend/src/thinking.js） ----------
 export type ThinkingPlan = { mode: ThinkMode; format: Exclude<ThinkFormat, "auto">; extras: Record<string, unknown>; systemAppend: string; defaults: ThinkingSettings };
 // ---------- Codex（ChatGPT 订阅，后端 backend/src/codex.js） ----------
@@ -84,10 +84,26 @@ type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKe
 
 export type GenSnapshot = {
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
-  status: "streaming" | "done" | "error" | "stopped"; text: string; reasoning: string; note: string;
+  status: ReplyStatus; text: string; reasoning: string; note: string;
   errorKind?: ReplyErrorKind; errorMessage?: string; actions?: ReplyAction[];
   startedAt: number; firstAt: number; lastAt: number; finishedAt: number;
 };
+/** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
+export type HistoryMessage = Pick<Msg, "role"> &
+  Partial<Pick<Msg, "at" | "genId" | "model" | "via" | "reasoning" | "note" | "errorKind" | "errorMessage">> & {
+    id?: string | null;
+    text?: string | null;
+    status?: ReplyStatus | null;
+    card?: Card | null;
+    usage?: Usage | null;
+    call?: {
+      turns?: NonNullable<Msg["call"]>["turns"] | null;
+      dur?: unknown;
+      dir?: unknown;
+      missed?: unknown;
+    } | null;
+  };
+
 // ---------- 换窗（后端 backend/src/windows.js，资料来自 Serein） ----------
 export type ResumeSelection = {
   latest_shadow: boolean; recent_events: boolean; recent_event_limit: number; recent_scenes: boolean; recent_scene_limit: number;
@@ -195,7 +211,7 @@ export interface ChatMsgInput {
 }
 
 /** 流式聊天：onDelta 每次收到增量文本；signal 用于停止生成 */
-export async function chatStream(
+async function chatStream(
   messages: ChatMsgInput[],
   opts: {
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
@@ -263,9 +279,6 @@ export async function chatStream(
 }
 
 export const api = {
-  base: API_BASE,
-
-  health: () => fetch(`${API_BASE}/api/health`).then((r) => r.json()),
   getSession: () => jsonFetch<{ authenticated: boolean }>("/api/auth/session", { cache: "no-store" }),
   login: (password: string) => jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => jsonFetch("/api/auth/logout", { method: "POST" }),
@@ -285,7 +298,7 @@ export const api = {
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
   // 聊天历史
-  getHistory: () => jsonFetch<{ messages: any[] }>("/api/chat/history"),
+  getHistory: () => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history"),
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
@@ -302,7 +315,7 @@ export const api = {
 
   // 换窗 / 历史窗口
   getWindows: () => jsonFetch<WindowList>("/api/windows", { cache: "no-store" }),
-  getWindow: (id: string) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: any[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  getWindow: (id: string) => jsonFetch<{ window: ChatWindow; active: boolean; readOnly: boolean; messages: HistoryMessage[] }>(`/api/windows/${encodeURIComponent(id)}`, { cache: "no-store" }),
   latestShadow: () => jsonFetch<{ shadow: LatestShadow }>("/api/windows/shadow/latest", { cache: "no-store" }),
   previewResume: (selection: ResumeSelection) => jsonFetch<ResumePreview>("/api/windows/preview", { method: "POST", body: JSON.stringify({ selection }) }),
   resumeCandidates: (q: string, kind = "") => jsonFetch<{ items: ResumeCandidate[]; total: number }>(`/api/windows/candidates?q=${encodeURIComponent(q)}&kind=${kind}`, { cache: "no-store" }),
@@ -341,9 +354,6 @@ export const api = {
   testConnection: () => jsonFetch<{ ok: boolean; message: string }>("/api/settings/test", { method: "POST" }),
   listChatModels: (draft: ChatModelDraft) =>
     jsonFetch<{ models: string[] }>("/api/settings/chat-models", { method: "POST", body: JSON.stringify(draft) }),
-  // 拉取模型列表（走后端 /models，可选搜索）
-  getModels: (q?: string) => jsonFetch<{ models: string[]; error?: string; message?: string }>(`/api/models${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-
   // Codex（ChatGPT 订阅）
   codexStatus: () => jsonFetch<CodexStatus>("/api/codex/status", { cache: "no-store" }),
   codexModels: () => jsonFetch<{ models: CodexModel[] }>("/api/codex/models", { cache: "no-store" }),
@@ -372,17 +382,10 @@ export const api = {
   resetManual: () => jsonFetch<ManualFile>("/api/manual/reset", { method: "POST" }),
 
   // 记忆
-  getMemoryModels: () => jsonFetch<MemoryModelConfig>("/api/settings/memory-models", { cache: "no-store" }),
-  saveMemoryModel: (kind: MemoryModelKind, settings: { url: string; model: string; apiKey?: string }) =>
-    jsonFetch<MemoryModelConfig>(`/api/settings/memory-models/${kind}`, { method: "PUT", body: JSON.stringify(settings) }),
-  listMemoryModels: (kind: MemoryModelKind, settings: { url: string; apiKey?: string }) =>
-    jsonFetch<{ models: string[] }>(`/api/settings/memory-models/${kind}/models`, { method: "POST", body: JSON.stringify(settings) }),
-  testMemoryModel: (kind: MemoryModelKind) =>
-    jsonFetch<{ ok: boolean; message: string }>(`/api/settings/memory-models/${kind}/test`, { method: "POST" }),
   saveSummary: (id:string,text:string,version:number) => jsonFetch(`/api/memory/${encodeURIComponent(id)}/summary`,{method:"PUT",body:JSON.stringify({text,version})}),
   getProject: () => jsonFetch<{repo:string; branch:string; version:string; text:string; writable:boolean}>("/api/project/instructions", {cache:"no-store"}),
   saveProject: (text:string,version:string) => jsonFetch<{version:string;commit:string}>("/api/project/instructions", {method:"PUT",body:JSON.stringify({text,version})}),
-  getMemory: () => jsonFetch<{ shared?: boolean; memory: any[]; reminders: any[] }>("/api/memory"),
+  getMemory: () => jsonFetch<{ shared?: boolean; memory: MemoryItem[]; reminders: Reminder[] }>("/api/memory"),
   addMemory: (m: { tab?: string; title?: string; text: string; pinned?: boolean } & MemoryExtra) =>
     jsonFetch("/api/memory", { method: "POST", body: JSON.stringify(m) }),
   updateMemory: (id: string, patch: Record<string, unknown>) =>
@@ -400,8 +403,6 @@ export const api = {
   deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE" }),
 
   // 文件
-  getFiles: () => jsonFetch<{ files: any[] }>("/api/files"),
-  getFile: (id: string) => jsonFetch(`/api/files/${id}`),
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
   deleteFile: (id: string) => jsonFetch(`/api/files/${id}`, { method: "DELETE" }),

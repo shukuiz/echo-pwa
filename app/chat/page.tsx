@@ -435,7 +435,7 @@ function Chat() {
         const id = uid();
         set("files", (fs) => [...fs, { id, kind: "preset" as const, name: a.name, content: a.content, at: Date.now(), via: "echo" }]);
         // 聊天里也放一张文件卡片，点开就能看
-        set("messages", (ms) => ms.map((m) => (m.id === echoId && !m.card ? { ...m, card: { type: "file", fileId: id, name: a.name, kind: "preset", preview: a.content.slice(0, 200), content: a.content } } : m)));
+        set("messages", (ms) => ms.map<Msg>((m) => (m.id === echoId && !m.card ? { ...m, card: { type: "file", fileId: id, name: a.name, kind: "preset", preview: a.content.slice(0, 200), content: a.content } } : m)));
         toast(`${cn} 发了个文件：${a.name}`);
       }
     }

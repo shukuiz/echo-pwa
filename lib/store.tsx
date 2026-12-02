@@ -4,9 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
 import { hydrateSettings } from "./settings-sync";
 import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
-import { fileCardFromActions, parseEchoActions } from "./echo-actions";
+import { hydrateHistoryMessage } from "./chat-history";
 import { api, ECHO_AUTH_ENABLED } from "./api";
-import { uid, type Card, type FileItem, type MemoryItem, type Msg, type Reminder, type Settings } from "./model";
+import type { FileItem, MemoryItem, Msg, Reminder, Settings } from "./model";
 
 type State = {
   theme: "light" | "dark";
@@ -122,32 +122,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setState((prev) => ({
           ...prev,
-          messages: messageVersion.current !== initialMessageVersion ? prev.messages : (hist.messages || []).map((m) => {
-            const id = m.id ?? uid();
-            const rawText = m.text ?? "";
-            const parsed = m.role === "echo" ? parseEchoActions(rawText) : undefined;
-            // 兼容 getHistory 类型中尚未声明 card 的后端响应。
-            const backendCard = (m as typeof m & { card?: Card | null }).card;
-            const card = backendCard ?? (parsed && fileCardFromActions(parsed.actions, id));
-
-            return {
-              id,
-              role: m.role,
-              text: parsed?.text ?? rawText,
-              ...(card ? { card } : {}),
-              reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
-              note: typeof m.note === "string" ? m.note : undefined,
-              genId: typeof m.genId === "string" ? m.genId : undefined,
-              model: typeof m.model === "string" ? m.model : undefined,
-              via: typeof m.via === "string" ? m.via : undefined,
-              errorKind: typeof m.errorKind === "string" ? m.errorKind : undefined,
-              errorMessage: typeof m.errorMessage === "string" ? m.errorMessage : undefined,
-              status: (m.status === "streaming" ? "stopped" : m.status ?? "done") as Msg["status"],
-              usage: m.usage && typeof m.usage === "object" && typeof m.usage.in === "number" ? m.usage : undefined,
-              call: m.call && typeof m.call === "object" && Array.isArray(m.call.turns) ? { dur: Number(m.call.dur) || 0, turns: m.call.turns, dir: m.call.dir === "in" ? "in" : "out", missed: !!m.call.missed } : undefined,
-              at: m.at ?? Date.now(),
-            };
-          }),
+          messages: messageVersion.current !== initialMessageVersion ? prev.messages : (hist.messages || []).map(hydrateHistoryMessage),
           memory: mem.memory || [],
           reminders: mem.reminders || [],
         }));
