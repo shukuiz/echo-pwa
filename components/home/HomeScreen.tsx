@@ -16,6 +16,7 @@ import { AddSheet, WidgetSheet } from "./Sheets";
 import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
 import { MusicCard } from "@/components/music/MusicCard";
 import { Playlist } from "@/components/music/Playlist";
+import { ServerWidget } from "@/components/server/ServerWidget";
 import { GlassClock } from "./GlassClock";
 import { ChatWidget } from "./ChatWidget";
 import { useChatWidgetData, type ChatWidgetConversation } from "./useChatWidgetData";
@@ -80,6 +81,7 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversa
   const body = w.type === "music" ? <MusicCard mini={w.size === "s"} editing={editing} motion={motion} onPlaylist={onPlaylist} />
     : w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
         onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
+    : w.type === "server" ? <ServerWidget editing={editing} onOpen={() => onTap(w.id)} />
     : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />;
   const small = w.size === "s" && w.type !== "music" && w.type !== "chat";
   return (
@@ -99,7 +101,7 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversa
             <><BgImage k={w.img!} /><div className={w.type === "music" ? "music-image-body" : "imgink"}>{body}</div></>
           ) : body}
         </div>
-        {small && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
+        {small && w.type !== "server" && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
         {del}
       </div>
     </div>
@@ -174,6 +176,7 @@ export default function HomeScreen() {
     else if (it.type === "gif") pickFor(it, "gif");
     else if (it.type === "echo") router.push("/chat");
     else if (it.type === "remind") router.push("/reminders");
+    else if (it.type === "server") router.push(APPS.server.href);
     else if (it.type === "note") (document.querySelector(`.it[data-id="${CSS.escape(id)}"] [data-note]`) as HTMLElement | null)?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
@@ -181,7 +184,7 @@ export default function HomeScreen() {
   const showMenu = useCallback((id: string) => {
     const tile = tilesRef.current.find((it) => it.id === id);
     if (tile?.kind === "app") setMenu(tile.app);
-    if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music" || tile.type === "chat")) setWid(id);
+    if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music" || tile.type === "chat" || tile.type === "server")) setWid(id);
   }, []);
   const commit = useCallback((layout: DesktopTile[]) => {
     const items = expandTiles(layout);
@@ -287,7 +290,7 @@ export default function HomeScreen() {
       lastSeen: seenChatMessage(currentChat.messages, currentChat.windowId),
     } : undefined);
     const g = gridRef.current, cur = g?.PG.cur ?? 0;
-    if ((type === "glassclock" || type === "music" || type === "chat") && cur > 0 && cur <= 100) w.page = cur;
+    if ((type === "glassclock" || type === "music" || type === "chat" || type === "server") && cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
       const firstOnPage = p.items.findIndex((i) => g?.G.pos[i.id]?.p === cur);
       const items = p.items.slice(); items.splice(Math.max(0, firstOnPage), 0, w);
