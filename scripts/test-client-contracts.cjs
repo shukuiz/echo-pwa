@@ -152,3 +152,95 @@ test("历史消息优先使用落盘卡片并按原有规则读取通话与用�
   assert.equal(hydrateHistoryMessage({ role: "echo", usage: { in: "8" }, call: { turns: null } }).usage, undefined);
   assert.equal(hydrateHistoryMessage({ role: "echo", call: { turns: null } }).call, undefined);
 });
+
+function loadWorker(overrides = {}) {
+  const handlers = new Map();
+  const origin = "https://echo.example";
+  const context = vm.createContext({
+    URL,
+    location: { origin },
+    ...overrides,
+    self: {
+      location: { origin },
+      addEventListener(type, handler) { handlers.set(type, handler); },
+      ...overrides.self,
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", "sw.js"), "utf8"), context);
+  return {
+    cache: vm.runInContext("CACHE", context),
+    dispatch(type, event = {}) {
+      const promises = [];
+      handlers.get(type)({ waitUntil: (promise) => promises.push(promise), ...event });
+      return Promise.all(promises);
+    },
+  };
+}
+
+test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async () => {
+  const keysRemoved = [];
+  let current;
+  let shell;
+  let claimed = 0;
+  let skipped = 0;
+  const worker = loadWorker({
+    caches: {
+      async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
+      async keys() { return ["echo-v1", current]; },
+      async delete(key) { keysRemoved.push(key); },
+    },
+    self: { async skipWaiting() { skipped++; }, clients: { async claim() { claimed++; } } },
+  });
+  await worker.dispatch("install");
+  await worker.dispatch("activate");
+  assert.match(worker.cache, /^echo-v[1-9]\d*$/);
+  assert.equal(current, worker.cache);
+  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/proactive", "/manifest.webmanifest"]);
+  assert.deepEqual(keysRemoved, ["echo-v1"]);
+  assert.equal(skipped, 1);
+  assert.equal(claimed, 1);
+  await worker.dispatch("fetch", {
+    request: { url: "https://echo.example/api/chat/history", method: "GET", mode: "navigate" },
+    respondWith() { assert.fail("私有 API 不应进入缓存"); },
+  });
+});
+
+test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () => {
+  let notice;
+  let badge;
+  const navigation = [];
+  const worker = loadWorker({
+    self: {
+      registration: { async showNotification(title, options) { notice = { title, ...options }; } },
+      navigator: { async setAppBadge(value) { badge = value; } },
+      clients: {
+        async matchAll() {
+          return [{
+            url: "https://echo.example/settings",
+            async navigate(url) { navigation.push(url); return { async focus() { navigation.push("focus"); } }; },
+          }];
+        },
+      },
+    },
+  });
+  await worker.dispatch("push", { data: { json: () => ({
+    notification: { title: "Echo", body: "写完了", app_badge: 2, navigate: "/chat?from_push=1" },
+    echo: { url: "https://external.example/ignore" },
+  }) } });
+  assert.equal(notice.title, "Echo");
+  assert.equal(notice.body, "写完了");
+  assert.equal(notice.data.url, "/chat?from_push=1");
+  assert.equal(badge, 2);
+  await worker.dispatch("notificationclick", { notification: { data: notice.data, close() {} } });
+  assert.deepEqual(navigation, ["https://echo.example/chat?from_push=1", "focus"]);
+});
+
+test("发布记录与界面公告共享当前版本的文案", () => {
+  const { APP_VERSION, CHANGELOG } = loadModule("version");
+  const { release } = loadModule("release");
+  const [latest] = CHANGELOG;
+  assert.equal(latest.version, APP_VERSION);
+  assert.equal(release.title, latest.title);
+  assert.deepEqual(release.changes, latest.items.map((item) => item.d));
+  assert.ok(release.version.startsWith(latest.date.replaceAll("-", ".") + "."));
+});

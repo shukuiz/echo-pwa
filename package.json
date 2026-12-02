@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "check:architecture": "node scripts/check-architecture.cjs",
     "test:contracts": "node scripts/test-client-contracts.cjs",
+    "verify": "npm run check:architecture && npm run test:contracts && npm run typecheck && npm run lint && npm run build && npm --prefix backend test",
     "test:beauty": "python3 scripts/beauty-save-test.py"
   },
   "dependencies": {

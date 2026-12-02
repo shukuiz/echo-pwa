@@ -8,12 +8,12 @@
 |---|---|---|
 | PWA 壳 | `app/layout.tsx`、`components/AuthGate.tsx`、`PWARegister`、`PushPresence`、`UpdateNotes` | 首屏主题、鉴权挂载、SW 注册和升级门槛、前后台在场、首次展示与按需打开更新公告 |
 | 桌面和外观 | 首页、`components/home/*`、`components/glass/*`、`components/beauty/*`、`lib/beauty.tsx`、`color`、`ball`、全局和主题 CSS | 桌面网格、小部件、壁纸与玻璃合成、用户美化、悬浮球 |
-| 对话 | `app/chat/`、`components/chat/*`、`lib/generation.ts`、`echo-actions`、`shot`、`wav` | 当前聊天、流式回复与回前台接续、思考翻译、气泡/截图、附件、语音和电话、窗口归档与换窗 |
+| 对话 | `app/chat/`、`components/chat/*`、`lib/generation.ts`、`chat-history`、`chat-presentation`、`echo-actions`、`shot`、`wav` | 当前聊天、流式回复与回前台接续、思考翻译、气泡/截图、附件、语音和电话、窗口归档与换窗 |
 | 个人资料 | 记忆本、提醒、文件、收藏、相册、世界书页面；`lib/memory`、`favorites`、`worldbook`、`idb`、`docx`、`parseTime` | 资料编辑和本地兜底，资料导入、预览、导出；世界书启用记录按窗管理 |
 | 设置与工具 | 设置及子页、工作台、tokens、主动消息页面；`lib/presets`、`tokens`、`push` | 聊天连接与模型预设、记忆模型、语音、思考、等待、说明书、配额与用量、通知与主动消息 |
-| 浏览器数据边界 | `lib/api.ts`、`lib/store.tsx`、`public/sw.js` | JSON、流和二进制 HTTP 客户端；共享画面状态及持久化；SW 安装、网络/缓存策略、推送和点击 |
+| 浏览器数据边界 | `lib/api.ts`、`lib/model.ts`、`lib/store.tsx`、`settings-sync`、`browser-preferences`、`public/sw.js` | JSON、流和二进制 HTTP 客户端；共享画面状态及持久化；SW 安装、网络/缓存策略、推送和点击 |
 | Fastify 入口 | `backend/server.js`、`src/auth.js`、`src/routes/*` | 入口装配、健康检查、鉴权或 CORS、路由契约与入参处理 |
-| 回复编排 | `routes/chat.js`、`prompt`、`thinking`、`generations`、`reply-errors`、`timeouts`、`usage`、`skills`、`websearch` | API 和 Codex 两条通路、提示词/世界书/技能、模型串流、可脱离页面的生成、超时/取消/分类、用量记录 |
+| 回复编排 | `routes/chat.js`、`chat-reply`、`reply-notification`、`prompt`、`thinking`、`generations`、`reply-errors`、`timeouts`、`usage`、`skills`、`websearch` | API 和 Codex 两条通路、提示词/世界书/技能、模型串流、可脱离页面的生成、超时/取消/分类、用量记录 |
 | 换窗与模型 | `windows`、`windows-store`、`chat-store`、`config`、`codex`、`serein-client` | 当前窗写入与归档、续接选择、Serein 网关/记忆核心 HTTP、Codex JSON-RPC 及线程、普通 API 连接配置 |
 | 外部适配 | `voice`、`translate-thought`、`memory-recall`、`memory-model-config`、`shared-memory`、`serein-memory.py` | MiniMax、Google/MyMemory、向量检索和重排、可选 Serein SQLite 共享记忆 |
 | 落盘与通知 | `storage`、`worldbooks`、资源路由、`push`、`proactive` | JSON/Markdown 初始化、读写和索引，Web Push/VAPID、在场状态、主动消息调度、决定、撰写和记录 |
@@ -57,7 +57,7 @@ flowchart LR
 | 文件与收藏 | 文件路由持有 `memory/files/index.json` 及对应正文，世界书沿用文件仓库。收藏路由持有 `favorites.json`，非登录兜底 `echo-favorites-v1`；相册路由持有 `album/index.json` 和 `album/files/` |
 | 美化与媒体 | 美化 Provider 持有 `echo-beauty-v1` 和 `memory/beauty.json` 备份，按 `savedAt` 同步；`echo-media` IndexedDB v1 的 `blobs` 存壁纸、桌面照片/动图、悬浮球图和附件正文。语音 Blob 与播放器是进程内缓存 |
 | 独立终端偏好 | `echo-ball-v1` 悬浮球、`echo-chat-css-v1` 聊天样式草稿/预设、`echo-beauty-open-v1` 设置展开项、`echo-glass-guard` WebGL 保护、`echo-seen-version` 已读公告 |
-| 通知与主动消息 | SW 持有 CacheStorage `echo-v32` 和浏览器 push subscription；后端 `push` 持有 `vapid.json`、`push-subs.json` 和在场状态，`proactive` 持有设置、定时器、`proactive-state.json`、`proactive-log.json` |
+| 通知与主动消息 | SW 持有 CacheStorage `echo-v33`（基线 `echo-v32`） 和浏览器 push subscription；后端 `push` 持有 `vapid.json`、`push-subs.json` 和在场状态，`proactive` 持有设置、定时器、`proactive-state.json`、`proactive-log.json` |
 | 使用记录 | `usage` 写用量日志，Codex 配额路由持有短时缓存。页面筛选或展开项由页面维护 |
 
 明确兼容面包括所有上述存储名称及历史形状、Fastify HTTP 和流式协议、SW 缓存策略和系统推送；路由名、环境变量以及生产进程配置独立于内部模块组织。

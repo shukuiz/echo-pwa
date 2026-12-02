@@ -1,11 +1,18 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.1";
+export const APP_VERSION = "0.16.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
+  {
+    version: APP_VERSION, date: "2026-12-02", title: "Echo 维护更新",
+    items: [
+      { t: "应用维护", d: "整理了聊天、设置和通知的内部实现。更新记录在「设置 → 关于 → 更新公告」。" },
+      { t: "后端连接", d: "聊天、换窗、记忆同步和推送需要连接 Echo 后端。Codex、Serein 和语音功能使用设置中已接通的服务。" },
+    ],
+  },
   {
     version: "0.16.1", date: "2026-11-30", title: "通话光球更柔和了 ✿",
     items: [
