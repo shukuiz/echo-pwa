@@ -37,6 +37,65 @@ function mountTheme(script, state, beauty) {
   return classes;
 }
 
+test("聊天小组件的四种样式只接受各自尺寸，并清理无效绑定和已读游标", () => {
+  const { newWidget, cleanHomeItems } = loadModule("beauty-data");
+  const { cleanChatWidget } = loadModule("chat-widget");
+  for (const [style, size] of [["a", "m"], ["b", "m"], ["c", "s"], ["d", "s"]]) {
+    const chat = { style, windowId: "w2", showMessages: false, lastSeen: { id: "echo-5", at: 500, windowId: "w2" } };
+    const widget = newWidget("chat", "l", chat);
+    assert.equal(widget.size, size);
+    assert.deepEqual(widget.chat, chat);
+    const [restored] = cleanHomeItems([{ ...widget, size: "l", bg: "solid", page: 2 }]);
+    assert.equal(restored.size, size);
+    assert.equal(restored.bg, "glass");
+    assert.equal(restored.page, 2);
+    assert.deepEqual(restored.chat, chat);
+  }
+  assert.deepEqual(cleanChatWidget({ style: "analog", windowId: "/chat", showMessages: "false", lastSeen: { id: "", at: -1, windowId: "w1" } }),
+    { style: "a", windowId: null, showMessages: true });
+  assert.equal(cleanChatWidget({ windowId: "w2", lastSeen: { id: "echo-5", at: 500, windowId: "w1" } }).lastSeen, undefined);
+});
+
+test("加上聊天小组件后旧桌面、文件夹、预设及 TA 状态组件继续可读", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const legacy = defaultBeauty();
+  legacy.items.push({ id: "w-old-echo", kind: "w", type: "echo", size: "s", bg: "solid", color: "#ffe3ea" });
+  legacy.desktop.presets.push({ id: "preset-old", name: "旧桌面", tint: legacy.desktop.tint, folders: legacy.desktop.folders, icons: {},
+    items: legacy.items, removed: legacy.removed });
+  const before = migrateBeauty(legacy);
+  assert.equal(before.items.find((item) => item.id === "w-old-echo").type, "echo");
+  assert.ok(!before.items.some((item) => item.type === "chat"));
+  const widget = newWidget("chat", "s", { style: "d", windowId: null, showMessages: false });
+  const after = migrateBeauty({ ...legacy, items: [...legacy.items, widget] });
+  assert.deepEqual(after.items.slice(0, -1), before.items);
+  assert.deepEqual(after.items.at(-1).chat, widget.chat);
+  assert.deepEqual(after.desktop, before.desktop);
+});
+
+test("聊天小组件只累计绑定窗口中游标后的 TA 消息", () => {
+  const { chatWidgetUnread, seenChatMessage, chatWidgetTime } = loadModule("chat-widget");
+  const messages = [
+    { id: "old", role: "echo", at: 9 },
+    { id: "seen", role: "echo", at: 10 },
+    { id: "mine", role: "user", at: 11 },
+    { id: "same-time", role: "echo", at: 10, status: "done" },
+    { id: "stream", role: "echo", at: 12, status: "streaming" },
+    { id: "error", role: "echo", at: 13, status: "error" },
+    { id: "last", role: "echo", at: 14, status: "stopped" },
+  ];
+  const cursor = { id: "seen", at: 10, windowId: "w1" };
+  assert.equal(chatWidgetUnread(messages, "w1", cursor), 2);
+  assert.equal(chatWidgetUnread(messages.filter(({ id }) => id !== cursor.id), "w1", cursor), 1);
+  assert.equal(chatWidgetUnread(messages, "w2", cursor), 4);
+  assert.equal(chatWidgetUnread(messages, "w1", seenChatMessage(messages, "w1")), 0);
+  assert.equal(seenChatMessage(messages.filter(({ role }) => role === "user"), "w1"), undefined);
+  const now = new Date(2026, 11, 2, 9, 8, 30);
+  assert.equal(chatWidgetTime(now.getTime() - 59_999, now), "now");
+  assert.equal(chatWidgetTime(now.getTime() - 60_000, now), "09:07");
+  assert.equal(chatWidgetTime(+new Date(2026, 11, 1, 23, 59), now), "Yesterday");
+  assert.equal(chatWidgetTime(+new Date(2026, 10, 30, 23, 59), now), "11/30");
+});
+
 test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
   const { api } = loadModule("api");
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
@@ -362,7 +421,7 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   await worker.dispatch("activate");
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
-  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg"]);
+  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
   assert.deepEqual(keysRemoved, ["echo-v1"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
@@ -556,9 +615,9 @@ test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
   assert.ok(!defaultBeauty().items.some((item) => item.type === "glassclock"));
   assert.deepEqual(newWidget("glassclock", "l").glassClock, DEFAULT_GLASS_CLOCK);
   const glassClock = cleanGlassClock({ size: 170, stretch: .8, width: 1.4, weight: "regular", spacing: -15,
-    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: false });
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: NaN, dispersion: true, frost: 101 });
   assert.deepEqual(glassClock, { size: 160, stretch: 1, width: 1.2, weight: "regular", spacing: -10,
-    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: false });
+    align: "right", hours: 24, date: false, decoration: "✿", refract: 70, tint: 0, shine: 70, dispersion: true, frost: 100 });
   const clock = { ...newWidget("glassclock", "m"), glassClock, page: 3, op: null };
   const items = [...old.items, clock];
   const raw = { ...old, items, desktop: { presets: [{ id: "clock", name: "时钟", items }] } };
@@ -566,14 +625,49 @@ test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
   assert.deepEqual(after.items, items);
   assert.deepEqual(after.desktop.presets[0].items, items);
   assert.deepEqual(cleanHomeItems([{ ...clock, glassClock: null, page: -1 }]), [{ ...clock, page: undefined, glassClock: DEFAULT_GLASS_CLOCK }].map(({ page, ...item }) => item));
-  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 4);
-  assert.equal(glassClockRows(358, 93.5, 16, 3, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 7, DEFAULT_GLASS_CLOCK), 3);
+  assert.equal(glassClockRows(358, 93.5, 16, 2, DEFAULT_GLASS_CLOCK), 2);
   assert.equal(glassClockRows(358, 93.5, 16, 7, { ...DEFAULT_GLASS_CLOCK, date: false, size: 60, stretch: 1 }), 2);
   const time = new Date(2026, 11, 3, 1, 46);
   assert.equal(glassClockTime(time, 12), "1:46");
   assert.equal(glassClockTime(time, 24), "01:46");
   assert.equal(glassClockTime(new Date(2026, 11, 3, 0, 9), 12), "12:09");
   assert.equal(glassClockDate(time), "周四 3日");
+});
+
+test("旧玻璃时钟自动采用新外观，保留时间偏好并兼容预设", () => {
+  const { APPIDS, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { DEFAULT_GLASS_CLOCK, cleanGlassClock } = loadModule("glassclock");
+  const preferences = { size: 110, weight: "thin", align: "right", hours: 24, date: false, decoration: "✿" };
+  const glassClock = { ...preferences, stretch: 2.5, width: 1.1, spacing: 15, tint: 0, refract: 91, shine: 100, dispersion: true };
+  const expected = { ...DEFAULT_GLASS_CLOCK, ...preferences };
+  const items = [{ ...newWidget("glassclock", "m"), glassClock }];
+  const migrated = migrateBeauty({ items, removed: APPIDS, desktop: { presets: [{ id: "saved", name: "旧时钟", items }] } });
+  assert.deepEqual(migrated.items[0].glassClock, expected);
+  assert.deepEqual(migrated.desktop.presets[0].items[0].glassClock, expected);
+  assert.deepEqual(cleanGlassClock(expected), expected);
+  const turnedOff = { ...expected, frost: 0, dispersion: true, tint: 100, stretch: 2.2, width: .5, spacing: 0 };
+  assert.deepEqual(cleanGlassClock(turnedOff), turnedOff);
+});
+
+test("四位时间太宽时只收字距和字宽，拉长后的字高保持", () => {
+  const { DEFAULT_GLASS_CLOCK, glassClockInkHeight, glassClockLayout } = loadModule("glassclock");
+  const metrics = Array.from({ length: 10 }, () => ({ width: 51, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 47 }));
+  const settings = { ...DEFAULT_GLASS_CLOCK, stretch: 2, width: .7 };
+  const height = glassClockInkHeight(300, 320, settings);
+  const layout = (w) => glassClockLayout("12:43", w, 320, height, metrics, 76, 4, settings);
+  const wide = layout(520), tight = layout(360), narrow = layout(190);
+  assert.equal(height, 240);
+  assert.equal(tight.height, wide.height);
+  assert.equal(narrow.height, wide.height);
+  assert.equal(narrow.sy, wide.sy);
+  assert.equal(narrow.baseline, wide.baseline);
+  assert.ok(tight.width <= 360);
+  assert.ok(tight.sx < wide.sx);
+  assert.equal(narrow.sx / narrow.sy, .5);
+  assert.equal(narrow.dot * 2, height * .06);
+  assert.deepEqual(narrow.colonY, [narrow.top + height * .36, narrow.top + height * .70]);
+  assert.ok(Math.abs(narrow.top - (narrow.dateTop + 22) - height * .06) < .001);
 });
 
 test("升级后保留旧桌面与美化备份，并保留两种音乐卡片尺寸", () => {

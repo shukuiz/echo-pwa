@@ -1,13 +1,15 @@
 "use client";
 
 // 历史窗口：每一窗一段对话，旧的只读保存；点开可以从头翻到尾，看当时写下的窗影
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { NativePage } from "@/components/NativePage";
 import InnerVoiceNote from "@/components/chat/InnerVoiceNote";
+import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import { GIcon } from "@/components/glass/Wall";
 import { api, type ChatWindow, type WindowList } from "@/lib/api";
+import { widgetHistory } from "@/lib/chat-widget";
 import { useStore } from "@/lib/store";
 
 const day = (t: number) => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
@@ -20,7 +22,7 @@ export default function WindowsPage() {
 function Windows() {
   const params = useSearchParams();
   const id = params.get("id");
-  return id ? <WindowView id={id} /> : <WindowList />;
+  return id ? <WindowView key={id} id={id} /> : <WindowList />;
 }
 
 function WindowList() {
@@ -57,7 +59,16 @@ function WindowView({ id }: { id: string }) {
   const { ready } = useStore();
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getWindow>> | null>(null);
   const [err, setErr] = useState("");
-  useEffect(() => { if (ready) api.getWindow(id).then(setData).catch((e) => setErr((e as Error).message)); }, [ready, id]);
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    api.getWindow(id, controller.signal).then(setData).catch((e) => {
+      if (!controller.signal.aborted) setErr((e as Error).message);
+    });
+    return () => controller.abort();
+  }, [ready, id]);
+  const messages = useMemo(() => widgetHistory(data?.messages ?? []), [data]);
+  useChatWidgetSeen(messages, id, false, !!data);
   const w = data?.window;
   const s = w?.shadow?.sections;
   return (

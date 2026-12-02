@@ -11,6 +11,7 @@ import type { FileItem, MemoryItem, Msg, Reminder, Settings } from "./model";
 type State = {
   theme: "light" | "dark";
   messages: Msg[];
+  chatWindowId?: string;
   memory: MemoryItem[];
   reminders: Reminder[];
   settings: Settings;
@@ -55,6 +56,8 @@ const defaultState: State = {
 
 type Ctx = State & {
   ready: boolean;
+  refreshChatHistory: (signal?: AbortSignal) => Promise<string | undefined>;
+  startChatWindow: (id: string) => void;
   set: <K extends keyof State>(key: K, value: State[K] | ((prev: State[K]) => State[K])) => void;
   toast: (text: string) => void;
   resetAll: () => void;
@@ -68,6 +71,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [toastText, setToastText] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const messageVersion = useRef(0);
+  const historyRequest = useRef(0);
+  const appliedHistoryRequest = useRef(0);
   const settingsVersion = useRef(0);
 
   // 读取本地存储
@@ -111,25 +116,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [state, ready]);
 
-  // 启动时从后端拉取最新数据（后端为准），失败则保留本地缓存作为离线兜底
+  const refreshChatHistory = useCallback(async (signal?: AbortSignal) => {
+    const version = messageVersion.current;
+    const request = ++historyRequest.current;
+    const history = await api.getHistory(signal);
+    if (signal?.aborted || request < appliedHistoryRequest.current) return;
+    appliedHistoryRequest.current = request;
+    const messages = (history.messages || []).map(hydrateHistoryMessage);
+    setState((prev) => {
+      if (messageVersion.current !== version) return prev;
+      // 在同一窗口重新读取时保留这台设备的临时附件和语音。
+      const local = (!prev.chatWindowId || prev.chatWindowId === history.windowId)
+        ? new Map(prev.messages.map((message) => [message.id, message])) : null;
+      return {
+        ...prev, chatWindowId: history.windowId,
+        messages: messages.map((message) => {
+          const saved = local?.get(message.id);
+          return saved ? { ...message, images: saved.images, files: saved.files, voice: saved.voice } : message;
+        }),
+      };
+    });
+    return history.windowId;
+  }, []);
+
+  // 启动时从后端拉取最新数据，单个请求失败时保留对应的本地缓存。
   useEffect(() => {
     if (!ready) return;
-    let cancelled = false;
-    const initialMessageVersion = messageVersion.current;
-    (async () => {
-      try {
-        const [hist, mem] = await Promise.all([api.getHistory(), api.getMemory()]);
-        if (cancelled) return;
-        setState((prev) => ({
-          ...prev,
-          messages: messageVersion.current !== initialMessageVersion ? prev.messages : (hist.messages || []).map(hydrateHistoryMessage),
-          memory: mem.memory || [],
-          reminders: mem.reminders || [],
-        }));
-      } catch {}
-    })();
-    return () => { cancelled = true; };
-  }, [ready]);
+    const controller = new AbortController();
+    void refreshChatHistory(controller.signal).catch(() => {});
+    api.getMemory().then((mem) => {
+      if (!controller.signal.aborted) setState((prev) => ({ ...prev, memory: mem.memory || [], reminders: mem.reminders || [] }));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [ready, refreshChatHistory]);
 
   useEffect(() => {
     if (!ready) return;
@@ -173,8 +192,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setState(defaultState);
   }, []);
 
+  const startChatWindow = useCallback((id: string) => {
+    messageVersion.current++;
+    setState((prev) => ({ ...prev, chatWindowId: id, messages: [] }));
+  }, []);
+
   return (
-    <StoreCtx.Provider value={{ ...state, ready, set, toast, resetAll }}>
+    <StoreCtx.Provider value={{ ...state, ready, set, toast, resetAll, refreshChatHistory, startChatWindow }}>
       {children}
       {toastText && (
         <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+64px)] z-[70] flex justify-center">

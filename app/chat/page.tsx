@@ -21,6 +21,8 @@ import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlock
 import { renderChatShot } from "@/lib/shot";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
 import FilePreview, { fileKey, keepFileText, type PreviewFile } from "@/components/chat/FilePreview";
+import { focusWidgetReply } from "@/components/chat/reply-focus";
+import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
@@ -84,7 +86,7 @@ export default function ChatPage() {
 }
 
 function Chat() {
-  const { messages, set, toast, settings } = useStore();
+  const { messages, set, toast, settings, ready, chatWindowId, refreshChatHistory } = useStore();
   const cn = charNameOf(settings);
   const params = useSearchParams();
   const router = useRouter();
@@ -137,6 +139,13 @@ function Chat() {
   const messagesRef = useRef<Msg[]>(messages);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const fromWidget = params.get("widget") === "1";
+  const reply = params.get("reply") === "1";
+  const boundWindow = params.get("window");
+  useChatWidgetSeen(messages, chatWindowId ?? null, true, ready && (!ECHO_AUTH_ENABLED || !!chatWindowId)
+    && (!boundWindow || chatWindowId === boundWindow));
   const followLatest = useRef(true);
   const presetDone = useRef(false);
   const liveMsg = streamingId ? messages.find((m) => m.id === streamingId) : undefined;
@@ -151,6 +160,10 @@ function Chat() {
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
   }, [input]);
+
+  useLayoutEffect(() => {
+    if (reply) focusWidgetReply(inputRef.current);
+  }, [reply]);
 
   useEffect(() => {
     const scroller = bottomRef.current?.closest("main");
@@ -188,13 +201,29 @@ function Chat() {
 
   // 回到聊天页、从后台切回来：接上后端还在写的回复（离开页面不会取消生成）
   useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
     const setMsgs = (fn: (ms: Msg[]) => Msg[]) => set("messages", fn);
-    void resumeGenerations(setMsgs);
+    const open = async () => {
+      if (fromWidget && !liveRef.current) {
+        const active = await refreshChatHistory(controller.signal).catch(() => undefined);
+        if (active && boundWindow && active !== boundWindow) {
+          router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
+          return;
+        }
+      }
+      if (!controller.signal.aborted) void resumeGenerations(setMsgs);
+    };
+    void open();
     const onVis = () => { if (!document.hidden) { void refreshLive(); void resumeGenerations(setMsgs); } };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pageshow", onVis);
-    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pageshow", onVis); };
-  }, [set]);
+    return () => {
+      controller.abort();
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", onVis);
+    };
+  }, [set, ready, fromWidget, boundWindow, refreshChatHistory, router]);
 
   // 从工作台带入的预设指令：自动发送
   useEffect(() => {

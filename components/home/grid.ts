@@ -6,7 +6,7 @@ import { engine, Entry, Rect } from "@/components/glass/engine";
 
 type Cell = { el: HTMLElement; g: HTMLElement };
 type Pos = { p: number; r: number; c: number; w: number; h: number; k: number };
-type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; t?: ReturnType<typeof setTimeout> };
+type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; reply: boolean; t?: ReturnType<typeof setTimeout> };
 type Drag = { original: DesktopTile[]; hover?: { id: string; since: number }; el: HTMLElement; id: string; offX: number; offY: number; cx: number; cy: number; x: number; y: number; t: string; last: number; lastKey: string; edgeT: ReturnType<typeof setTimeout> | 0; edgeDir: number; onSettle: (() => void) | null };
 
 export type GridCallbacks = {
@@ -43,6 +43,7 @@ export class HomeGrid {
   PG = { cur: 0, x: 0, xNow: 0, want: 0 as number | null, anim: null as null | { from: number; to: number; t0: number }, sw: null as null | { x0: number; base: number; pts: [number, number][] } };
   press: Press | null = null;
   drag: Drag | null = null;
+  private replyTap: string | null = null;
   private off: (() => void)[] = [];
 
   constructor(public pager: HTMLElement, public pages: HTMLElement, public dots: HTMLElement, public cb: GridCallbacks) {}
@@ -89,6 +90,12 @@ export class HomeGrid {
   }
 
   private el(id: string) { return this.pages.querySelector<HTMLElement>(`.it[data-id="${CSS.escape(id)}"]`); }
+
+  takeReplyTap(id: string) {
+    const matches = this.replyTap === id;
+    this.replyTap = null;
+    return matches;
+  }
 
   // ---------- 排布 ----------
   dims(it: DesktopTile): [number, number] {
@@ -272,10 +279,12 @@ export class HomeGrid {
   // ---------- 手势 ----------
   private onDown = (e: PointerEvent) => {
     if (e.button > 0 || !e.isPrimary) return;
+    this.replyTap = null;
     const t = e.target as Element;
     if (t.closest(".del") || (!this.editing && t.closest("[data-home-control]"))) return;
     const el = t.closest<HTMLElement>(".it");
-    this.press = { el, id: el?.dataset.id ?? null, empty: !el, x0: e.clientX, y0: e.clientY, moved: false, long: false };
+    this.press = { el, id: el?.dataset.id ?? null, empty: !el, x0: e.clientX, y0: e.clientY, moved: false, long: false,
+      reply: !this.editing && !!t.closest("[data-chat-reply]") };
     if (this.PG.anim) { this.press.moved = true; this.swStart(e); return; } // 吸附中按住 = 接住页面
     if (el) this.press.t = setTimeout(() => {
       const p = this.press; if (!p || p.moved) return; p.long = true;
@@ -301,9 +310,11 @@ export class HomeGrid {
     if (p.empty) { if (this.editing && !p.moved && (e.target as Element)?.closest?.(".pager")) this.cb.emptyTap(); return; }
     if (p.long && !p.moved && p.id) { this.cb.longPress(p.id); return; }
     if (p.moved || !p.id) return;
-    this.cb.tap(p.id);
+    if (p.reply) this.replyTap = p.id;
+    else this.cb.tap(p.id);
   };
   private onCancel = () => {
+    this.replyTap = null;
     if (this.press?.t) clearTimeout(this.press.t);
     this.press = null;
     if (this.PG.sw) this.swEnd(null);
@@ -380,7 +391,7 @@ export class HomeGrid {
       to = best + (best >= from ? 0 : 1);
     } else return;
     const moving = this.items[from];
-    const movableAcrossPages = moving?.kind === "w" && (moving.type === "glassclock" || moving.type === "music");
+    const movableAcrossPages = moving?.kind === "w" && (moving.type === "glassclock" || moving.type === "music" || moving.type === "chat");
     const oldPage = G.pos[d.id]?.p;
     if (to < 0 || (to === from && (!movableAcrossPages || oldPage === p))) return;
     const items = this.items.slice();

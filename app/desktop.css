@@ -264,35 +264,48 @@ html.desk-light .desk-dock { box-shadow: 0 10px 30px rgba(60,40,55,.14); }
 body:has(.desk-reduce) .ball-panel { background: #f6f3f5; backdrop-filter: none; -webkit-backdrop-filter: none; }
 
 /* 玻璃大时钟的日期和省电字形在画布上方，WebGL 只接管数字。 */
+@font-face {
+  font-family: "Echo Clock Oswald";
+  src: url("/fonts/oswald-digits.woff2") format("woff2");
+  font-weight: 200 700;
+  font-display: block;
+  unicode-range: U+0030-003A;
+}
 .glass-clock { position: relative; width: 100%; height: 100%; font-variant-numeric: tabular-nums; }
 .glass-clock-date {
+  position: absolute; inset: 0 0 auto; z-index: 1;
   height: var(--clock-date); line-height: var(--clock-date); padding-inline: 5px;
   color: color-mix(in srgb, var(--ds-main, #a8899a) 48%, white); font-size: 17px; font-weight: 700;
   text-shadow: 0 1px 4px #201823a0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .glass-clock-date span { margin-inline-start: .45em; }
-.glass-clock-digits { position: absolute; inset: var(--clock-date) 0 0; overflow: hidden; }
+.glass-clock-digits { position: absolute; inset: 0; overflow: hidden; }
 html.wall-gl:not(.nog) .glass-clock-digits[data-clock-gl] .glass-clock-fallback { visibility: hidden; }
 .desk-home .it.desk-clock.dragging .jig { transform: scale(1.08); filter: none; }
 .glass-clock-fallback {
   position: absolute; inset: 0;
-  --clock-color: color-mix(in srgb, var(--ds-main, #a8899a) var(--clock-tint), #fff9);
-  --clock-gradient: linear-gradient(142deg, #fff9, var(--clock-color) 34%, color-mix(in srgb, var(--clock-color) 70%, #756576aa) 74%, #fff7);
+  --clock-light: color-mix(in srgb, var(--ds-main, #a8899a) 65%, white);
+  --clock-color: color-mix(in srgb, var(--clock-light) var(--clock-tint), rgb(204 186 198 / calc(.55 + .45 * var(--clock-frost))));
+  --clock-gradient: linear-gradient(165deg, color-mix(in srgb, var(--clock-color) 75%, white), var(--clock-color) 40%, color-mix(in srgb, var(--clock-color) 85%, #786675));
+  filter: drop-shadow(0 3px 5px #0000002e);
 }
-.glass-clock-glyph, .glass-clock-initial, .glass-clock-thumb {
+.glass-clock-glyph, .glass-clock-thumb {
   background: var(--clock-gradient, linear-gradient(135deg, white, #ffdceb 48%, #b57897));
   -webkit-background-clip: text; background-clip: text; color: transparent;
-  -webkit-text-stroke: .7px rgb(255 255 255 / calc(.25 + var(--clock-shine, .7) * .65));
+  -webkit-text-stroke: .7px #ffffff99;
 }
 .glass-clock-glyph {
   position: absolute; line-height: 1; padding: 0; transform-origin: left top;
 }
-.glass-clock-initial { display: grid; place-items: center; height: 100%; font-size: 54px; font-weight: 700; }
 .glass-clock-dot {
   position: absolute; border-radius: 50%; background: var(--clock-gradient);
-  border: 1px solid #fffa;
+  border: .7px solid #ffffff99;
 }
-.glass-clock-thumb { font: 750 19px/1 -apple-system, BlinkMacSystemFont, sans-serif; transform: scale(.85,1.45); }
+.glass-clock-thumb { display: inline-flex; align-items: center; gap: 1px; font: 650 23px/1 "Echo Clock Oswald", sans-serif; }
+.glass-clock-thumb i { display: grid; gap: 5px; }
+.glass-clock-thumb i::before, .glass-clock-thumb i::after {
+  content: ""; width: 2px; height: 2px; background: #ffe6ef; border-radius: 50%;
+}
 .clock-sheet-preview {
   position: sticky; top: 0; z-index: 1; height: 130px; border-radius: 18px; overflow: hidden;
   background: linear-gradient(145deg, #534352, var(--ds-main, #a8899a) 70%, #d8b6c7);

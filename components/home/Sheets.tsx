@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
 import { GIcon } from "@/components/glass/Wall";
+import type { ChatWindow } from "@/lib/api";
+import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
+import { ChatWidgetPreview } from "./ChatWidget";
 import { DEFAULT_GLASS_CLOCK, type GlassClockSettings } from "@/lib/glassclock";
 import { GlassClock } from "./GlassClock";
 
@@ -35,20 +38,37 @@ function Seg<T extends string>({ value, opts, onChange }: { value: T; opts: [T, 
   );
 }
 
+function ChatStyleChoices({ value, onChoose }: { value?: ChatWidgetStyle; onChoose: (style: ChatWidgetStyle) => void }) {
+  return <div className="chat-widget-choices">
+    {CHAT_WIDGET_STYLES.map(({ id, name, dimensions }) => (
+      <button key={id} type="button" aria-pressed={value ? value === id : undefined}
+        aria-label={`${value ? "" : "添加"}${id.toUpperCase()} ${name} ${dimensions}`}
+        onClick={() => onChoose(id)}>
+        <ChatWidgetPreview style={id} />
+        <span>{id.toUpperCase()} {name} <small>{dimensions}</small></span>
+      </button>
+    ))}
+  </div>;
+}
+
 export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
   open: boolean; removed: AppId[]; onClose: () => void;
-  onAdd: (t: WidgetType, s: WidgetSize) => void; onAddApp: (a: AppId) => void;
+  onAdd: (t: WidgetType, s: WidgetSize, chatStyle?: ChatWidgetStyle) => void; onAddApp: (a: AppId) => void;
 }) {
   return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n="apps" s={20} w={2} />添加小组件</b><button onClick={onClose}>好了</button></div>
       <div className="addl">
         {(Object.keys(WT) as WidgetType[]).map((k) => {
+          if (k === "chat") return <section key={k} className="sec chat-widget-add">
+            <h4>聊天</h4>
+            <ChatStyleChoices onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
+          </section>;
           const t = WT[k];
           const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
-              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1:46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
+              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
@@ -79,7 +99,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
 
 function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; onChange: (settings: GlassClockSettings) => void }) {
   const set = <K extends keyof GlassClockSettings>(key: K, value: GlassClockSettings[K]) => onChange({ ...settings, [key]: value });
-  const slider = (key: "size" | "stretch" | "width" | "spacing" | "refract" | "tint" | "shine", name: string,
+  const slider = (key: "size" | "stretch" | "width" | "spacing" | "frost" | "tint", name: string,
     min: number, max: number, step: number, unit = "") => (
     <label className="brow clock-slider"><span>{name}</span>
       <input type="range" min={min} max={max} step={step} value={settings[key]} onChange={(e) => set(key, +e.target.value)} />
@@ -92,7 +112,7 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
       <h4>数字</h4>
       {slider("size", "大小", 60, 160, 1, "%")}
       {slider("stretch", "拉长", 1, 2.6, .05, "×")}
-      {slider("width", "字宽", .6, 1.2, .01, "×")}
+      {slider("width", "字宽", .5, 1.2, .01, "×")}
       {slider("spacing", "字距", -10, 20, 1)}
       <h4>粗细</h4>
       <Seg value={settings.weight} opts={[["thin", "细"], ["regular", "常规"], ["bold", "粗"]]} onChange={(v) => set("weight", v)} />
@@ -106,16 +126,16 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
     </div>
     <div className="sec">
       <h4>玻璃</h4>
-      {slider("refract", "折射", 0, 100, 1, "%")}
+      {slider("frost", "磨砂", 0, 100, 1, "%")}
       {slider("tint", "染色", 0, 100, 1, "%")}
-      {slider("shine", "高光", 0, 100, 1, "%")}
       <label className="tgl"><span>色散</span><input type="checkbox" checked={settings.dispersion} onChange={(e) => set("dispersion", e.target.checked)} /><i /></label>
     </div>
   </>;
 }
 
-export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }: {
+export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
   w: WidgetItem | null; globalA: number; onClose: () => void;
+  chatWindows: readonly ChatWindow[]; activeChatWindow: string | null;
   onChange: (patch: Partial<WidgetItem>) => void;
   onPick: (what: "photos" | "gif" | "bgimg") => void;
   onDelete: () => void;
@@ -127,6 +147,34 @@ export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }:
   const x = w || last;
   if (!x) return <GSheet open={false} onClose={onClose}>{null}</GSheet>;
   const T = WT[x.type], media = x.type === "photo" || x.type === "gif";
+  if (x.type === "chat") {
+    const chat = x.chat ?? DEFAULT_CHAT_WIDGET;
+    return (
+      <GSheet open={open} onClose={onClose}>
+        <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
+        <div className="sec">
+          <h4>样式</h4>
+          <ChatStyleChoices value={chat.style} onChoose={(style) => onChange({ size: chatWidgetSize(style), chat: { ...chat, style } })} />
+        </div>
+        <div className="sec">
+          <label className="chat-widget-binding">绑定会话
+            <select className="fld" value={chat.windowId ?? ""} onChange={(event) =>
+              onChange({ chat: { ...chat, windowId: event.target.value || null, lastSeen: undefined } })}>
+              <option value="">当前聊天（随换窗）</option>
+              {chat.windowId && !chatWindows.some((window) => window.id === chat.windowId) &&
+                <option value={chat.windowId}>窗口 {chat.windowId}</option>}
+              {chatWindows.map(({ id, title }) => <option key={id} value={id}>{title}{id === activeChatWindow ? "（当前）" : "（历史）"}</option>)}
+            </select>
+          </label>
+          <label className="tgl chat-widget-privacy">
+            <span>显示消息内容</span><input type="checkbox" checked={chat.showMessages}
+              onChange={(event) => onChange({ chat: { ...chat, showMessages: event.target.checked } })} /><i />
+          </label>
+        </div>
+        <button className="gbtn red chat-widget-delete" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
+      </GSheet>
+    );
+  }
   if (x.type === "glassclock") return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
