@@ -12,6 +12,8 @@ import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { BgImage, WidgetBody, isMedia, useNow } from "./widgets";
 import { AddSheet, WidgetSheet } from "./Sheets";
 import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
+import { MusicCard } from "@/components/music/MusicCard";
+import { Playlist } from "@/components/music/Playlist";
 import { GlassClock } from "./GlassClock";
 import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
@@ -33,10 +35,10 @@ function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => 
   </nav>;
 }
 
-function Item({ it, editing, wA, liquid, clockGL, icons, badge, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, onDelete, onText, onTap, onMenu, onPlaylist }: {
+  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; motion: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
-  onTap: (id: string) => void; onMenu: (id: string) => void;
+  onTap: (id: string) => void; onMenu: (id: string) => void; onPlaylist: () => void;
 }) {
   const dl = useRef((-Math.random() * 0.3).toFixed(2) + "s").current;
   const del = (
@@ -70,8 +72,11 @@ function Item({ it, editing, wA, liquid, clockGL, icons, badge, onDelete, onText
   const refract = liquid && !solid && !rim;
   const col = hex2rgb(w.color || "#ffe3ea");
   const style = { "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
+  const body = w.type === "music" ? <MusicCard mini={w.size === "s"} editing={editing} motion={motion} onPlaylist={onPlaylist} />
+    : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />;
+  const small = w.size === "s" && w.type !== "music";
   return (
-    <div className={`it wid ${w.size === "s" ? "desk-small" : ""}`} data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
+    <div className={`it wid ${small ? "desk-small" : ""}`} data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
       <div className="jig">
         <div
           className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""}`}
@@ -83,10 +88,10 @@ function Item({ it, editing, wA, liquid, clockGL, icons, badge, onDelete, onText
           style={style}
         >
           {im ? (
-            <><BgImage k={w.img!} /><div className="imgink"><WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} /></div></>
-          ) : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />}
+            <><BgImage k={w.img!} /><div className={w.type === "music" ? "music-image-body" : "imgink"}>{body}</div></>
+          ) : body}
         </div>
-        {w.size === "s" && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
+        {small && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
         {del}
       </div>
     </div>
@@ -99,6 +104,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
   const [wid, setWid] = useState<string | null>(null);
   const [folderId, setFolderId] = useState<string | null>(null);
   const [menu, setMenu] = useState<AppId | null>(null);
@@ -148,7 +154,7 @@ export default function HomeScreen() {
   const showMenu = useCallback((id: string) => {
     const tile = tilesRef.current.find((it) => it.id === id);
     if (tile?.kind === "app") setMenu(tile.app);
-    if (tile?.kind === "w" && tile.type === "glassclock") setWid(id);
+    if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music")) setWid(id);
   }, []);
   const commit = useCallback((layout: DesktopTile[]) => {
     const items = expandTiles(layout);
@@ -249,7 +255,7 @@ export default function HomeScreen() {
   }
   function addWidget(type: WidgetType, size: WidgetSize) {
     const w = newWidget(type, size), g = gridRef.current, cur = g?.PG.cur ?? 0;
-    if (type === "glassclock" && cur > 0 && cur <= 100) w.page = cur;
+    if ((type === "glassclock" || type === "music") && cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
       const firstOnPage = p.items.findIndex((i) => g?.G.pos[i.id]?.p === cur);
       const items = p.items.slice(); items.splice(Math.max(0, firstOnPage), 0, w);
@@ -291,7 +297,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
+            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} motion={b.motion === 1} icons={icons} onPlaylist={() => setPlaylistOpen(true)}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
           ))}
@@ -317,6 +323,7 @@ export default function HomeScreen() {
       {imports && <ImportIcons files={imports} order={appOrder} onClose={() => setImports(null)} onError={toast}
         onSave={(next) => { saveIcons(next); setImports(null); toast("图标已应用"); }} />}
       <input ref={fileRef} type="file" hidden onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) pickCb.current?.(fs); }} />
+      <Playlist open={playlistOpen} onClose={() => setPlaylistOpen(false)} />
       <AddSheet open={adding} removed={b.removed} onClose={() => setAdding(false)} onAdd={addWidget} onAddApp={addApp} />
       <WidgetSheet
         w={sheetW}

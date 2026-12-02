@@ -93,6 +93,7 @@ export class HomeGrid {
   // ---------- 排布 ----------
   dims(it: DesktopTile): [number, number] {
     if (it.kind !== "w") return [1, 1];
+    if (it.type === "music") return [4, it.size === "s" ? 1 : 2];
     if (it.type === "glassclock") {
       const { W, pad, rp, cg, rpp } = this.G;
       return [4, glassClockRows(W - pad * 2, rp, cg, rpp, it.glassClock ?? DEFAULT_GLASS_CLOCK)];
@@ -272,7 +273,7 @@ export class HomeGrid {
   private onDown = (e: PointerEvent) => {
     if (e.button > 0 || !e.isPrimary) return;
     const t = e.target as Element;
-    if (t.closest(".del")) return;
+    if (t.closest(".del") || (!this.editing && t.closest("[data-home-control]"))) return;
     const el = t.closest<HTMLElement>(".it");
     this.press = { el, id: el?.dataset.id ?? null, empty: !el, x0: e.clientX, y0: e.clientY, moved: false, long: false };
     if (this.PG.anim) { this.press.moved = true; this.swStart(e); return; } // 吸附中按住 = 接住页面
@@ -379,7 +380,7 @@ export class HomeGrid {
       to = best + (best >= from ? 0 : 1);
     } else return;
     const moving = this.items[from];
-    const movableAcrossPages = moving?.kind === "w" && moving.type === "glassclock";
+    const movableAcrossPages = moving?.kind === "w" && (moving.type === "glassclock" || moving.type === "music");
     const oldPage = G.pos[d.id]?.p;
     if (to < 0 || (to === from && (!movableAcrossPages || oldPage === p))) return;
     const items = this.items.slice();

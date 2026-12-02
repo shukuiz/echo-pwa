@@ -575,3 +575,155 @@ test("玻璃时钟设置、页码和旧桌面预设都能来回保存", () => {
   assert.equal(glassClockTime(new Date(2026, 11, 3, 0, 9), 12), "12:09");
   assert.equal(glassClockDate(time), "周四 3日");
 });
+
+test("升级后保留旧桌面与美化备份，并保留两种音乐卡片尺寸", () => {
+  const { APPIDS, migrateBeauty, newWidget, defaultBeauty } = loadModule("beauty-data");
+  const old = {
+    ...defaultBeauty(),
+    items: [{ id: "clock", kind: "w", type: "clock", size: "s", bg: "glass", style: "flip", op: null }],
+    removed: APPIDS,
+  };
+  assert.deepEqual(migrateBeauty(old).items, old.items);
+  assert.ok(!defaultBeauty().items.some((item) => item.type === "music"));
+  const mini = { ...newWidget("music", "s"), page: 2, op: null };
+  const main = { ...newWidget("music", "l"), op: null };
+  assert.equal(mini.size, "s");
+  assert.equal(main.size, "m");
+  const items = [...old.items, main, mini];
+  const saved = migrateBeauty({ ...old, items, desktop: { presets: [{ id: "desk", name: "桌面", items }] } });
+  assert.deepEqual(saved.items, items);
+  assert.deepEqual(saved.desktop.presets[0].items, items);
+  assert.equal(saved.v, old.v);
+  const idb = fs.readFileSync(path.join(__dirname, "../lib/idb.ts"), "utf8");
+  assert.match(idb, /const DB = "echo-media";/);
+  assert.match(idb, /const STORE = "blobs";/);
+  assert.match(idb, /indexedDB\.open\(DB, 1\)/);
+});
+
+test("歌单数据忽略失效引用，保留顺序、收藏、封面与曲目 Blob", () => {
+  const { readMusicLibrary, musicPlaylist, moveMusicTrack, adjacentMusicTrack } = loadModule("music-data");
+  const audio = new Blob(["audio"], { type: "audio/mpeg" });
+  const cover = new Blob(["image"], { type: "image/png" });
+  const records = [
+    { id: "a", title: "  歌曲甲  ", artist: "甲", audio, cover, favorite: true },
+    { id: "b", title: "歌曲乙", audio, favorite: false },
+    { id: "c", audio, cover: new Blob(["svg"], { type: "image/svg+xml" }) },
+    { id: "bad", title: "坏数据", audio: "path.mp3" },
+  ];
+  const library = readMusicLibrary(records, { order: ["b", "missing", "a", "b"], mode: "shuffle" });
+  assert.deepEqual(musicPlaylist(library), { order: ["b", "a", "c"], mode: "shuffle" });
+  assert.deepEqual(library.tracks[1], { ...records[0], title: "歌曲甲" });
+  assert.deepEqual(library.tracks[2], { id: "c", title: "未命名歌曲", artist: "", audio, favorite: false });
+  assert.deepEqual(readMusicLibrary([], undefined), { tracks: [], mode: "sequence" });
+  const reordered = moveMusicTrack(library.tracks, "a", "c", true);
+  assert.deepEqual(musicPlaylist({ ...library, tracks: reordered }).order, ["b", "c", "a"]);
+  assert.equal(moveMusicTrack(reordered, "a", "missing", false), reordered);
+  assert.equal(adjacentMusicTrack(reordered, "c", "sequence", 1, true).id, "a");
+  assert.equal(adjacentMusicTrack(reordered, "a", "sequence", 1, true), undefined);
+  assert.equal(adjacentMusicTrack(reordered, "a", "repeat", 1, true).id, "a");
+  assert.equal(adjacentMusicTrack(reordered, "a", "repeat", -1).id, "c");
+  assert.equal(adjacentMusicTrack(reordered, "b", "shuffle", 1, false, () => .9).id, "a");
+});
+
+test("独立的 IndexedDB 歌单事务保存导入、编辑、收藏、排序、模式和删除", async () => {
+  const values = new Map();
+  const indexedDB = { open(name, version) {
+    assert.equal(name, "echo-music");
+    assert.equal(version, 1);
+    const request = {
+      result: {
+        createObjectStore(name) { assert.equal(name, "library"); },
+        transaction(name, mode) {
+          assert.equal(name, "library");
+          const staged = new Map(values);
+          const transaction = {
+            abort() { this.aborted = true; this.onabort?.(); },
+            objectStore() {
+              return {
+                get: (key) => ({ result: staged.get(key) }),
+                getAll: () => {
+                  const result = { result: [...staged.entries()].filter(([key]) => key.startsWith("track:")).map(([, value]) => value) };
+                  queueMicrotask(() => {
+                    result.onsuccess();
+                    if (!transaction.aborted) {
+                      if (mode === "readwrite") for (const key of new Set([...values.keys(), ...staged.keys()])) {
+                        if (staged.has(key)) values.set(key, staged.get(key));
+                        else values.delete(key);
+                      }
+                      transaction.oncomplete();
+                    }
+                  });
+                  return result;
+                },
+                add: (track, key) => { assert.ok(!staged.has(key)); staged.set(key, track); },
+                put: (value, key) => staged.set(key, value),
+                delete: (key) => staged.delete(key),
+              };
+            },
+          };
+          return transaction;
+        },
+      },
+    };
+    queueMicrotask(() => { request.onupgradeneeded(); request.onsuccess(); });
+    return request;
+  } };
+  const IDBKeyRange = { bound: (low, high) => assert.deepEqual([low, high], ["track:", "track:\uffff"]) };
+  const { readMusic } = loadModule("music-db", { indexedDB, IDBKeyRange });
+  const audio = new Blob(["audio"], { type: "audio/mpeg" });
+  const tracks = ["1", "2", "3"].map((id) => ({ id, title: id, artist: "", audio, favorite: false }));
+  assert.deepEqual(await readMusic(), { tracks: [], mode: "sequence" });
+  await readMusic({ kind: "import", tracks });
+  const cover = new Blob(["cover"], { type: "image/jpeg" });
+  await readMusic({ kind: "edit", id: "2", patch: { title: "新歌名", artist: "歌手", cover } });
+  await readMusic({ kind: "favorite", id: "2" });
+  await readMusic({ kind: "move", id: "2", target: "1", after: false });
+  await readMusic({ kind: "mode", mode: "repeat" });
+  await readMusic({ kind: "delete", id: "3" });
+  const library = await readMusic();
+  assert.deepEqual(library, { mode: "repeat", tracks: [
+    { ...tracks[1], title: "新歌名", artist: "歌手", favorite: true, cover },
+    tracks[0],
+  ] });
+  assert.equal(values.has("track:3"), false);
+  assert.deepEqual(values.get("playlist"), { order: ["2", "1"], mode: "repeat" });
+});
+
+test("音频导入识别 ID3 和 MP4 标题、歌手、封面，并跳过不支持的容器", async () => {
+  const { musicFileType, readMusicTags } = loadModule("music-tags");
+  const be32 = (value) => { const buffer = Buffer.alloc(4); buffer.writeUInt32BE(value); return buffer; };
+  const atom = (name, ...parts) => {
+    const payload = Buffer.concat(parts);
+    return Buffer.concat([be32(payload.length + 8), Buffer.from(name, "latin1"), payload]);
+  };
+  const data = (kind, value) => atom("data", be32(kind), be32(0), Buffer.from(value));
+  const cover = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const mp4 = new Blob([
+    atom("ftyp", Buffer.from("M4A ")), atom("mdat", Buffer.alloc(1300)),
+    atom("moov", atom("udta", atom("meta", be32(0), atom("ilst",
+      atom("©nam", data(1, "玻璃下的歌")), atom("©ART", data(1, "回声")), atom("covr", data(13, cover)),
+    )))),
+  ]);
+  const mp4Tags = await readMusicTags(mp4, "m4a");
+  assert.equal(mp4Tags.title, "玻璃下的歌");
+  assert.equal(mp4Tags.artist, "回声");
+  assert.equal(mp4Tags.cover.type, "image/jpeg");
+  assert.deepEqual(Buffer.from(await mp4Tags.cover.arrayBuffer()), cover);
+
+  const frame = (id, value) => Buffer.concat([Buffer.from(id), be32(value.length), Buffer.alloc(2), value]);
+  const frames = Buffer.concat([
+    frame("TIT2", Buffer.from("\x03夜曲")),
+    frame("TPE1", Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from("歌手", "utf16le")])),
+    frame("APIC", Buffer.concat([Buffer.from("\0image/jpeg\0\x03\0"), cover])),
+  ]);
+  const id3 = new Blob([Buffer.from([73, 68, 51, 3, 0, 0, 0, 0, frames.length >> 7, frames.length & 127]), frames]);
+  const id3Tags = await readMusicTags(id3, "mp3");
+  assert.equal(id3Tags.title, "夜曲");
+  assert.equal(id3Tags.artist, "歌手");
+  assert.deepEqual(Buffer.from(await id3Tags.cover.arrayBuffer()), cover);
+  assert.deepEqual(await readMusicTags(new Blob(["ID3"]), "mp3"), {});
+  assert.deepEqual(musicFileType({ name: "歌.M4A", type: "" }, (mime) => mime === "audio/mp4"), { format: "m4a", type: "audio/mp4" });
+  assert.deepEqual(musicFileType({ name: "歌", type: "audio/x-flac" }, (mime) => mime === "audio/flac"), { format: "flac", type: "audio/flac" });
+  assert.equal(musicFileType({ name: "歌.aac", type: "" }, () => false), undefined);
+  assert.equal(musicFileType({ name: "歌.pdf", type: "application/pdf" }, () => true), undefined);
+});

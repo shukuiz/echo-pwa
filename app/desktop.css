@@ -302,3 +302,79 @@ html.wall-gl:not(.nog) .glass-clock-digits[data-clock-gl] .glass-clock-fallback 
 .clock-slider { gap: 8px; }
 .clock-slider > span { min-width: 2.2em; }
 .clock-decoration { display: grid; gap: 6px; font-size: 14px; }
+
+/* 两种尺寸的音乐卡片共用桌面的小组件外壳。 */
+.music-card, .music-empty { position: relative; width: 100%; height: 100%; color: #fff; text-shadow: 0 1px 3px #27212b5c; }
+.music-card { display: grid; grid-template-rows: 56px minmax(23px,1fr) minmax(36px,auto); padding: clamp(8px,2.85vw,14px) 14px 6px; }
+.music-heading { display: flex; align-items: center; min-width: 0; gap: 10px; }
+.music-cover {
+  width: 56px; height: 56px; flex: 0 0 auto; border-radius: 12px; overflow: hidden; display: grid; place-items: center;
+  color: #fff; background: linear-gradient(150deg, color-mix(in srgb, var(--ds-main, #a8899a) 60%, white), var(--ds-main, #a8899a) 50%, rgb(var(--ds-td)));
+  box-shadow: inset 0 0 0 1px #fff3;
+}
+.music-cover img { width: 100%; height: 100%; object-fit: cover; }
+.music-track-name, .music-mini-title strong { min-width: 0; }
+.music-track-name { flex: 1; align-self: center; }
+.music-heading strong, .music-track-select :is(strong,small), .music-track-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-heading strong { font-size: 17px; line-height: 1.25; font-weight: 700; }
+.music-track-name > span { color: #ffffffb8; font-size: 15px; line-height: 1.3; margin-top: 2px; }
+.music-wave { align-self: flex-start; display: flex; gap: 2px; align-items: center; height: 18px; color: #ffffffa6; margin: 4px 5px 0 0; }
+.music-wave i { display: block; width: 2px; height: 8px; border-radius: 1em; background: currentColor; }
+.music-wave i:nth-child(2), .music-wave i:nth-child(4) { height: 13px; }
+.music-wave i:nth-child(3) { height: 17px; }
+.music-wave.playing i { animation: music-wave .66s ease-in-out infinite alternate; }
+.music-wave.playing i:nth-child(even) { animation-delay: -.38s; }
+.music-wave.playing i:nth-child(3) { animation-delay: -.2s; }
+@keyframes music-wave { from { transform: scaleY(.42); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .music-wave.playing i { animation: none; } }
+.music-progress { display: grid; grid-template-columns: 2.8em minmax(0,1fr) 3.1em; align-items: center; gap: 8px; font: 600 12px/1 system-ui; color: #ffffffe0; font-variant-numeric: tabular-nums; }
+.music-progress span:last-child { text-align: right; }
+.music-progress input {
+  appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 26px; margin: 0; cursor: pointer;
+  background: linear-gradient(90deg, white var(--music-progress), #ffffff5e var(--music-progress)) center / 100% 4px no-repeat;
+}
+.music-progress input::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #fff; }
+.music-progress input::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }
+.music-controls { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); align-items: center; justify-items: center; }
+.music-card button, .music-empty { cursor: pointer; display: grid; place-items: center; }
+.music-controls button, .music-mini .music-heading > button:last-child { min-width: 44px; min-height: 38px; }
+.music-controls .music-play { min-width: 52px; }
+.music-star[aria-pressed="true"] svg { fill: currentColor; }
+.music-mini { display: block; padding: 7px 14px; }
+.music-mini .music-heading { height: 100%; }
+.music-mini button.music-mini-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; }
+.music-empty { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 650; font-size: 14px; padding: 8px; }
+.music-empty svg { flex-shrink: 0; }
+.music-error { position: absolute; bottom: 4px; left: 8px; right: 8px; padding: 3px; border-radius: 8px; background: #372b37dc; text-align: center; font-size: 11px; pointer-events: none; }
+.music-image-body { position: absolute; inset: 0; }
+
+.music-file-button { position: relative; cursor: pointer; }
+.music-file-button:focus-within { outline: 2px solid var(--ds-main, #a8899a); outline-offset: 2px; }
+.music-file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.music-file-button.busy { opacity: .6; }
+.music-modes { margin-block: 12px; }
+.music-list-empty, .music-message { color: #635560; margin-block: 12px; font-size: 13px; overflow-wrap: anywhere; }
+.music-group { margin-top: 14px; }
+.music-group h3 { font-size: 14px; font-weight: 700; color: #635560; margin: 0 0 5px 4px; }
+.music-group ul { padding: 0; margin: 0; list-style: none; }
+.music-track-row { position: relative; display: flex; align-items: center; padding: 3px 2px 3px 7px; margin-top: 4px; border-radius: 14px; background: #fff; }
+.music-track-row > button { display: grid; place-items: center; height: 44px; min-width: 40px; border-radius: 10px; }
+.music-track-row .music-track-select { display: flex; align-items: center; gap: 7px; flex: 1; text-align: left; min-width: 0; }
+.music-track-select[aria-current="true"] { color: #76576b; }
+.music-track-select > span:nth-child(2) { flex: 1; min-width: 0; }
+.music-track-select strong { font-size: 14px; }
+.music-track-select small { color: #675d66; font-size: 12px; }
+.music-track-select .music-cover { width: 35px; height: 35px; border-radius: 8px; }
+.music-grip { touch-action: none; cursor: grab; }
+.music-grip:active { cursor: grabbing; }
+.music-track-row[data-drop]::before { content: ""; position: absolute; height: 2px; inset-inline: 3px; background: #76576b; pointer-events: none; }
+.music-track-row[data-drop="before"]::before { top: -2px; }
+.music-track-row[data-drop="after"]::before { bottom: -2px; }
+.music-edit { display: grid; gap: 12px; }
+.music-edit > label { display: grid; gap: 4px; font-size: 14px; }
+.music-edit-cover, .music-edit-buttons { display: flex; align-items: center; gap: 8px; }
+.music-edit-cover label, .music-edit-buttons button { background: #f0e9ed; border-radius: 12px; padding: 10px 12px; font-size: 14px; font-weight: 650; }
+.music-edit-buttons .music-delete { color: #a7274d; margin-right: auto; }
+.music-edit-buttons button[type="submit"] { background: #26303d; color: white; }
+.music-mini .music-cover { width: clamp(40px,15vw,56px); height: clamp(40px,15vw,56px); }
+.editing :is(.music-card,.music-empty) { pointer-events: none; }

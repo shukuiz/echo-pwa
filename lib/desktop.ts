@@ -1,6 +1,6 @@
 import type { GlassClockSettings } from "./glassclock";
 
-export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock";
+export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock" | "music";
 export type WidgetSize = "s" | "m" | "l";
 export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive" | "workbench" | "album";
 

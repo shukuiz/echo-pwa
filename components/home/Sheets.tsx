@@ -45,14 +45,14 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
       <div className="addl">
         {(Object.keys(WT) as WidgetType[]).map((k) => {
           const t = WT[k];
-          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
+          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
               <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1:46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
-                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
+                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "music" ? `添加${l}音乐卡片` : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
                 ))}
               </div>
             </div>
@@ -150,7 +150,7 @@ export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }:
   return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
-      <div className="sec"><h4>尺寸</h4><Seg value={x.size} opts={[["s", "小 2×2"], ["m", "中 4×2"], ["l", "大 4×4"]]} onChange={(v) => onChange({ size: v })} /></div>
+      <div className="sec"><h4>尺寸</h4><Seg value={x.size} opts={x.type === "music" ? [["s", "迷你 4×1"], ["m", "标准 4×2"]] : [["s", "小 2×2"], ["m", "中 4×2"], ["l", "大 4×4"]]} onChange={(v) => onChange({ size: v })} /></div>
       {!media && (
         <div className="sec">
           <h4>背景</h4>
@@ -175,7 +175,7 @@ export function WidgetSheet({ w, globalA, onClose, onChange, onPick, onDelete }:
           </>
         ) : <p className="hint" style={{ margin: 0 }}>{x.bg === "image" ? "图片背景" : "照片和动图"}本身保持不透明，不跟透明度走</p>}
       </div>
-      <div className="sec"><h4>内容</h4>{content}</div>
+      {content && <div className="sec"><h4>内容</h4>{content}</div>}
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
     </GSheet>
   );
