@@ -50,6 +50,12 @@ export default function SettingsPage() {
           <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
 
+        <Link href="/settings/stickers" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
+          <span className="font-semibold">表情</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
+        </Link>
+        <Link href="/workbench" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
+          <span className="font-semibold">我的技能</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
+        </Link>
         <ReplyTimeoutSettings />
 
         <SettingsDrawer title="语音">

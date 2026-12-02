@@ -2,6 +2,8 @@
 // 打电话：全屏通话页。不用按住——一直在听，她停下约 1 秒就发；echo 说话时她一开口就打断
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { parseStickerMarkers } from "@/lib/sticker-contract";
+import type { WindowModel } from "@/lib/window-model";
 import { stripTr } from "@/lib/echo-actions";
 import { playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import Orb, { type OrbState } from "./Orb";
@@ -18,12 +20,13 @@ const IDLE_RESET_MS = 20_000; // 一直没人说话就重开录音，免得缓�
 
 const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-export default function CallScreen({ avatar, name = "TA", history, onEnd, toast, greet = false }: {
+export default function CallScreen({ avatar, name = "TA", history, onEnd, toast, greet = false, model }: {
   /** 角色名（设置里填的，没填是「TA」） */
   name?: string;
   /** echo 打来的、她刚接起：echo 先开口 */
   greet?: boolean;
   avatar?: string;
+  model?: WindowModel;
   /** 通话前的聊天（只取文字），让 echo 知道前情 */
   history: CallTurn[];
   onEnd: (r: { dur: number; turns: CallTurn[] }) => void;
@@ -114,11 +117,11 @@ export default function CallScreen({ avatar, name = "TA", history, onEnd, toast,
     let reply = "";
     try {
       const input = [...history.slice(-16), ...turnsRef.current].map((t) => ({ role: t.role, text: t.text }));
-      await api.chatStream(input, { call: true, signal: ac.signal, onDelta: (d) => { reply += d; } });
+      await api.chatStream(input, { call: true, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
     } catch (e) {
       if ((e as Error)?.name !== "AbortError") toast((e as Error).message || `${name} 没接上`);
     }
-    reply = stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""));
+    reply = parseStickerMarkers(stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""))).text;
     if (!alive.current || ac.signal.aborted) return;
     if (!reply) { go("listening"); return; }
     addTurn({ role: "echo", text: reply });
@@ -147,9 +150,9 @@ export default function CallScreen({ avatar, name = "TA", history, onEnd, toast,
     let reply = "";
     try {
       const input = [...history.slice(-16), { role: "user" as const, text: prompt }];
-      await api.chatStream(input, { call: true, signal: ac.signal, onDelta: (d) => { reply += d; } });
+      await api.chatStream(input, { call: true, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
     } catch { /* 打招呼失败就直接听 */ }
-    reply = stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""));
+    reply = parseStickerMarkers(stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""))).text;
     if (!alive.current || ac.signal.aborted) return;
     if (reply) {
       addTurn({ role: "echo", text: reply });

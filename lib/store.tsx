@@ -106,8 +106,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       // 图片和文件正文不持久化：写盘前剥掉，避免几 MB base64 / 整本书撑爆 localStorage
       const strip = (m: Msg) => {
-        if ((!m.images?.length && !m.files?.length)) return m;
-        return { ...m, images: undefined, files: m.files?.map((f) => ({ name: f.name, chars: f.chars, text: "" })) };
+        if (!m.images?.length && !m.files?.length && !m.expression) return m;
+        return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ name: f.name, chars: f.chars, text: "" })) };
       };
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme }

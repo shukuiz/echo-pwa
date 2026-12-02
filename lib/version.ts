@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.18.3";
+export const APP_VERSION = "0.19.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "桌面拖动和玻璃时钟修复",
+    version: APP_VERSION, date: "2026-12-02", title: "聊天可以发表情包和颜文字",
+    items: [
+      { t: "聊天表情", d: "点输入栏右侧的爱心，导入表情包或插入离线颜文字。图片库保存在本机，可以在设置 → 表情用文件导出和恢复。" },
+      { t: "＋ 抽屉", d: "点输入栏左侧的＋打开照片、拍照、文件和自己导入的技能。设置 → 我的技能可以改名、删除和导出。" },
+      { t: "按窗选模型", d: "模型移到了悬浮球 → 模型。可按名字或备注搜索、长按置顶，每个聊天窗口记住自己的选择。" },
+      { t: "需要更新后端", d: "发表情后的识图、颜文字在线补搜、echo 在回复里挑表情、技能管理和按窗模型切换需要新版 Echo 后端；识图还需要登录并选好识图连接和模型。" },
+    ],
+  },
+  {
+    version: "0.18.3", date: "2026-12-02", title: "桌面拖动和玻璃时钟修复",
     items: [
       { t: "桌面玻璃时钟", d: "更新时如果玻璃时钟字体暂时没下载到，Echo 会在下次打开时重新请求，恢复窄长数字和磨砂效果。这项修复在本机生效，无需连接 Echo 后端。" },
       { t: "大组件可拖到首排", d: "长按桌面进入编辑，把玻璃时钟等大组件拖到首排松手，图标会排到剩余位置，日期也会留在时钟组件内。" },

@@ -62,6 +62,11 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       sendHeaders();
       if (headersSent && live()) writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
     },
+    finalText(text) {
+      if (gen.text === text) return;
+      gen.text = text;
+      if (structured && headersSent && live()) writeFrame({ type: "final_text", text });
+    },
     usage(usage) {
       if (!structured) return;
       sendHeaders();
