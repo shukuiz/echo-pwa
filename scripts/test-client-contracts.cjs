@@ -421,7 +421,7 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   await worker.dispatch("activate");
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
-  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg"]);
+  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
   assert.deepEqual(keysRemoved, ["echo-v1"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);

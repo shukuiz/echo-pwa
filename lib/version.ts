@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.18.1";
+export const APP_VERSION = "0.18.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "聊天小组件有四款玻璃样式",
+    version: APP_VERSION, date: "2026-12-02", title: "玻璃时钟换上磨砂数字",
+    items: [
+      { t: "桌面玻璃时钟", d: "桌面上的玻璃时钟自动换成窄长的紧缩字体，配上细亮边和两个小圆点。液态玻璃模式下，数字中间是磨砂，边缘会轻轻折射壁纸。" },
+      { t: "调节磨砂", d: "长按玻璃时钟，在设置里拖动「磨砂」和「染色」，可以调字面的朦胧程度和颜色。外观在本机直接生效，连接 Echo 后端后可随桌面设置同步。" },
+    ],
+  },
+  {
+    version: "0.18.1", date: "2026-12-02", title: "聊天小组件有四款玻璃样式",
     items: [
       { t: "四种聊天小组件", d: "长按桌面，点「添加 → 聊天」。可以选通知式、对话式、小号或只放头像。点卡片打开对应会话，当前会话的通知式卡片可以点 Reply 直接开始输入。" },
       { t: "会话和隐私", d: "长按卡片可换样式、选择会话。关掉「显示消息内容」，消息预览会改成 New message。" },
