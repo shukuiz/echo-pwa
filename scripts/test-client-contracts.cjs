@@ -9,7 +9,7 @@ function loadModule(name) {
   const file = path.join(__dirname, "..", "lib", name + ".ts");
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
   });
   const exports = {};
   new Function("exports", outputText)(exports);
@@ -99,4 +99,18 @@ test("预设切换接受空选项和空列表，保留连接详情及本地显�
   }), {
     ...settings, model: "preset model", activeModelPresetId: "", modelPresets: [], charName: "",
   });
+});
+
+test("聊天分气泡按已有规则保护翻译、数字与省略号", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  assert.deepEqual(splitTextIntoBubbles("先等……再走。晚安！"), ["先等……再走。", "晚安！"]);
+  assert.deepEqual(splitTextIntoBubbles("English.[[tr:中文！]] Next."), ["English.", "[[tr:中文！]] Next."]);
+  assert.deepEqual(splitTextIntoBubbles("值是 3.14。下一句"), ["值是 3.14。", "下一句"]);
+});
+
+test("超过五段或 120 个 Unicode 字符的回复仍是一个气泡", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  for (const text of ["一。二。三。四。五。六。", "🌸".repeat(120) + "。", "  "]) {
+    assert.deepEqual(splitTextIntoBubbles(text), [text]);
+  }
 });
