@@ -161,9 +161,12 @@ export function FolderPanel({ tile, icons, onClose, onRename, onLaunch, onEject,
     <button className="desk-dim" aria-label="关闭文件夹" onClick={onClose} />
     <div className="desk-folder" role="dialog" aria-modal="true" aria-label={tile.folder.name} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <label className="desk-folder-name">
-        <input aria-label="文件夹名称" maxLength={40} value={name} onChange={(e) => setName(e.target.value)}
+        <span className="desk-folder-name-field">
+          <span aria-hidden>{name || "文件夹"}</span>
+          <input aria-label="文件夹名称" maxLength={40} value={name} onChange={(e) => setName(e.target.value)}
           onBlur={() => { const next = desktopName(name, "文件夹"); setName(next); onRename(next); }}
-          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        </span>
         <GIcon n="pen" s={16} />
       </label>
       <div ref={panel} className="desk-folder-panel">

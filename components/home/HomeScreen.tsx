@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
+import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
 import { hex2rgb } from "@/lib/color";
@@ -31,7 +32,7 @@ function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => 
 }
 
 function Item({ it, editing, wA, liquid, icons, badge, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; icons: DesktopIcons; badge: number;
+  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
   onTap: (id: string) => void; onMenu: (id: string) => void;
 }) {
@@ -52,7 +53,7 @@ function Item({ it, editing, wA, liquid, icons, badge, onDelete, onText, onTap, 
             : <AppFace app={it.app} icon={icon} />}
           <span className="desk-label">{label}</span>
         </button>
-        {badge > 0 && <span className="desk-badge" aria-label={`${badge} 条到期提醒`}>{badge > 99 ? "99+" : badge}</span>}
+        {badge && badge.count > 0 && <span className="desk-badge" aria-label={badge.label}>{badge.count > 99 ? "99+" : badge.count}</span>}
         {del}
       </div>
     </div>;
@@ -96,6 +97,7 @@ export default function HomeScreen() {
   const [menu, setMenu] = useState<AppId | null>(null);
   const [editIcon, setEditIcon] = useState<AppId | null>(null);
   const [imports, setImports] = useState<File[] | null>(null);
+  const [sentToday, setSentToday] = useState(0);
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
   const tilesRef = useRef(tiles); tilesRef.current = tiles;
   const { tint, icons } = b.desktop;
@@ -109,6 +111,13 @@ export default function HomeScreen() {
   const pickCb = useRef<((fs: File[]) => void) | null>(null);
   const bRef = useRef(b); bRef.current = b;
 
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    api.getProactive().then(({ sentToday }) => { if (current) setSentToday(sentToday?.count ?? 0); }).catch(() => {});
+    return () => { current = false; };
+  }, [ready]);
 
   const updateItem = useCallback((id: string, patch: Partial<WidgetItem>) => {
     setB((p) => ({ items: p.items.map((i) => (i.id === id && i.kind === "w" ? { ...i, ...patch } : i)) }));
@@ -255,6 +264,10 @@ export default function HomeScreen() {
     });
   }
   const due = reminders.filter((r) => !r.done && r.time > 0 && r.time <= now.getTime()).length;
+  const badges: Partial<Record<AppId, { count: number; label: string }>> = {
+    remind: { count: due, label: `${due} 条到期提醒` },
+    proactive: { count: sentToday, label: `今天已发出 ${sentToday} 条主动消息` },
+  };
 
   return (
     <WallScreen gl={liquid} fixed className={`home desk-home ${editing ? "editing" : ""} ${tint.solid ? "desk-opaque" : ""} ${b.theme === "real" && b.mat === "solid" ? "desk-real-solid" : ""} ${tint.reduceTransparency ? "desk-reduce" : ""} ${!tint.highlights ? "desk-upper" : ""} ${tint.photos && tint.strength > 0 ? "desk-tint-photos" : ""} ${tint.strength === 0 ? "desk-neutral" : ""}`}>
@@ -269,7 +282,7 @@ export default function HomeScreen() {
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
             <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} icons={icons}
-              badge={it.kind === "app" && it.app === "remind" ? due : 0} onTap={tap} onMenu={showMenu}
+              badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
           ))}
         </div>

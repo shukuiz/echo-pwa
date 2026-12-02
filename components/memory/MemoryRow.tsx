@@ -58,7 +58,7 @@ export default function MemoryRow({ id, title, children, open, disabled, pinned,
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" && !disabled) { e.preventDefault(); onSwipe(id); }
         if (e.key === "ArrowRight" || e.key === "Escape") { e.preventDefault(); onSwipe(null); }
-        if (e.key === "ContextMenu" && !disabled) { e.preventDefault(); onFavorite(); }
+        if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && !disabled) { e.preventDefault(); onFavorite(); }
       }}
       onClick={(e) => {
         if (e.detail && suppressClick.current) { suppressClick.current = false; return; }

@@ -337,3 +337,12 @@ body:has(.ios-sheet-wrap,.desk-dim) .ball-wrap { visibility: hidden; }
 .ios-page.winpage .wmsg .bub { color: var(--ios-text); background: var(--ios-card); border-radius: 20px; }
 .ios-page.winpage .wmsg .bub.me { color: var(--ios-action-text); background: var(--ios-action); }
 .ios-page.winpage :is(.shadow details,.pv) { border-color: var(--ios-separator); }
+body:has(.ios-page) .ball-panel {
+  --tk-ink: var(--ios-text); --tk-sub: var(--ios-secondary); --tk-line: var(--ios-separator);
+  --tk-blue: var(--ios-text); --tk-blue-2: var(--ios-secondary); --tk-blue-3: var(--ios-fill);
+  --tk-cyan: var(--ios-secondary); --tk-cyan-2: var(--ios-fill);
+  background: var(--ios-card); color: var(--ios-text); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+body:has(.ios-page) .ball-panel :is(.ball-tab.on,.tk-row,.mp-item,.wb-ic,.tk-switch) { background: var(--ios-fill); color: var(--ios-text); }
+body:has(.ios-page) .ball-panel .tk-switch.on { background: var(--ios-switch-on); }
+body:has(.ios-page) .ball-panel .ball-tab { min-height: 44px; }

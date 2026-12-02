@@ -267,3 +267,7 @@ html.desk-light .desk-dock { box-shadow: 0 10px 30px rgba(60,40,55,.14); }
 .desk-reduce :is(.desk-folder-name,.desk-folder-hint,.desk-eject,.desk-drag-tip) { background: rgb(var(--ds-td)); }
 .desk-home .sh-h button, .desk-home .szs button { min-height: 44px; min-width: 44px; }
 .desk-neutral .desk-image-tinted img { filter: none; }
+.desk-folder-name-field { position: relative; min-width: 1em; max-width: 60vw; overflow: hidden; }
+.desk-folder-name-field span { display: block; visibility: hidden; white-space: nowrap; }
+.desk-folder-name-field input { position: absolute; inset: 0; width: 100%; }
+body:has(.desk-reduce) .ball-panel { background: #f6f3f5; backdrop-filter: none; -webkit-backdrop-filter: none; }
