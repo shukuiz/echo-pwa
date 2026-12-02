@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { watchPageVisibility } from "@/lib/page-visibility";
 
 export default function PushPresence() {
   const router = useRouter();
@@ -12,16 +13,17 @@ export default function PushPresence() {
       void api.pushPresence(visible).catch(() => {});
     };
 
-    const sync = () => {
-      const visible = document.visibilityState === "visible";
+    let timer: number | undefined;
+    const unwatch = watchPageVisibility((visible) => {
       send(visible);
-      if (visible) void navigator.clearAppBadge?.().catch(() => {});
-    };
-
-    const hide = () => send(false);
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") send(true);
-    }, 30_000);
+      if (visible) {
+        void navigator.clearAppBadge?.().catch(() => {});
+        timer = window.setInterval(() => send(true), 30_000);
+      } else {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    });
 
     const open = (event: MessageEvent) => {
       const { type, url } = event.data ?? {};
@@ -38,17 +40,10 @@ export default function PushPresence() {
 
     const workers = navigator.serviceWorker;
     workers?.addEventListener("message", open);
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("pageshow", sync);
-    window.addEventListener("pagehide", hide);
-    sync();
-
     return () => {
+      unwatch();
       window.clearInterval(timer);
       workers?.removeEventListener("message", open);
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("pageshow", sync);
-      window.removeEventListener("pagehide", hide);
     };
   }, [router]);
 

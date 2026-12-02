@@ -6,20 +6,14 @@ import type { WidgetItem } from "@/lib/beauty";
 import { useStore, CharName } from "@/lib/store";
 import { fmtTime } from "@/lib/parseTime";
 import { useBlobUrl, useBlobUrls } from "@/lib/idb";
+import { useClockDate as useNow } from "@/components/useClockDate";
+import { watchPageVisibility, whilePageVisible } from "@/lib/page-visibility";
 import { GIcon } from "@/components/glass/Wall";
 
 const WK = "日一二三四五六";
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const RM = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-export function useNow(ms = 1000) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return now;
-}
 const dateStr = (n: Date) => `${n.getMonth() + 1}月${n.getDate()}日 周${WK[n.getDay()]}`;
 
 function parseDay(s?: string) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
@@ -52,7 +46,8 @@ function FlipDigit({ v, size }: { v: string; size: number[] }) {
   return <b key={v} className={first.current || RM() ? "" : "tick"} style={{ width: size[0], height: size[1], fontSize: size[2] }}>{v}</b>;
 }
 function Clock({ w }: { w: WidgetItem }) {
-  const now = useNow(1000), sz = w.size, st = w.style || "analog";
+  const sz = w.size, st = w.style || "analog";
+  const now = useNow(st === "analog" ? 1000 : 60_000);
   const hm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   if (st === "analog") {
     if (sz === "m") return (
@@ -265,8 +260,10 @@ function Photos({ w, editing }: { w: WidgetItem; editing: boolean }) {
   const [i, setI] = useState(0);
   useEffect(() => {
     if (urls.length < 2 || editing) return;
-    const t = setInterval(() => setI((v) => v + 1), 4000);
-    return () => clearInterval(t);
+    return whilePageVisible(() => {
+      const t = setInterval(() => setI((v) => v + 1), 4000);
+      return () => clearInterval(t);
+    });
   }, [urls.length, editing]);
   if (!urls.length && w.id === "w-desk-photo") return <div className="media desk-photo"><img src="/wallpapers/desktop-photo.jpg" alt="" className="on" draggable={false} /><div className="desk-photo-color" /><div className="desk-photo-shade" /></div>;
   if (!urls.length) return <Empty ic="image" a="点一下选照片" b="可以一次选好几张" />;
@@ -281,10 +278,20 @@ function Photos({ w, editing }: { w: WidgetItem; editing: boolean }) {
 }
 function Gif({ w }: { w: WidgetItem }) {
   const u = useBlobUrl(w.media?.key);
+  const video = useRef<HTMLVideoElement>(null);
+  const isVideo = w.media?.kind === "video";
+  useEffect(() => {
+    const el = video.current;
+    if (!u || !isVideo || !el) return;
+    return watchPageVisibility((visible) => {
+      if (visible) void el.play().catch(() => {});
+      else el.pause();
+    });
+  }, [u, isVideo]);
   if (!w.media || !u) return <Empty ic="film" a="点一下选动图" b="GIF 或几秒的短视频" />;
   return (
     <div className="media">
-      {w.media.kind === "video" ? <video src={u} className="on" autoPlay muted loop playsInline /> : <img src={u} className="on" alt="" draggable={false} />}
+      {w.media.kind === "video" ? <video ref={video} src={u} className="on" muted loop playsInline /> : <img src={u} className="on" alt="" draggable={false} />}
       <div className="glint" />
     </div>
   );

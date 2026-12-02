@@ -5,6 +5,7 @@ import { api, ECHO_AUTH_ENABLED, type ChatWindow, type WindowList } from "@/lib/
 import { widgetHistory, type ChatWidgetMessage } from "@/lib/chat-widget";
 import type { HomeItem } from "@/lib/desktop";
 import { useLiveGen } from "@/lib/generation";
+import { whilePageVisible } from "@/lib/page-visibility";
 import { useStore } from "@/lib/store";
 
 const EMPTY_MESSAGES: readonly ChatWidgetMessage[] = [];
@@ -33,77 +34,79 @@ export function useChatWidgetData(items: readonly HomeItem[], enabled: boolean) 
 
   useEffect(() => {
     if (!enabled || !ready) return;
-    let request: AbortController | undefined;
-    let disposed = false;
-    const refresh = async () => {
-      if (request || document.hidden) return;
-      const current = new AbortController();
-      request = current;
-      const deadline = window.setTimeout(() => current.abort(), REQUEST_MS);
-      await Promise.allSettled([
-        api.getHistory(current.signal).then((data) => {
-          if (!current.signal.aborted) setHistory({ windowId: data.windowId ?? null, messages: widgetHistory(data.messages) });
-        }),
-        api.chatActive(current.signal).then(({ generations }) => {
-          if (!current.signal.aborted) setStreamingWindows(generations.flatMap(({ windowId, status }) =>
-            windowId && status === "streaming" ? [windowId] : []
-          ));
-        }).catch(() => { if (!disposed) setStreamingWindows([]); }),
-      ]);
-      clearTimeout(deadline);
-      if (request === current) request = undefined;
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
-    const offline = () => setStreamingWindows([]);
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("online", refresh);
-    window.addEventListener("offline", offline);
-    window.addEventListener("pageshow", refresh);
-    return () => {
-      disposed = true;
-      request?.abort();
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("online", refresh);
-      window.removeEventListener("offline", offline);
-      window.removeEventListener("pageshow", refresh);
-    };
+    return whilePageVisible(() => {
+      let request: AbortController | undefined;
+      let deadline: number | undefined;
+      const refresh = async () => {
+        if (request) return;
+        const current = new AbortController();
+        request = current;
+        const timeout = deadline = window.setTimeout(() => current.abort(), REQUEST_MS);
+        await Promise.allSettled([
+          api.getHistory(current.signal).then((data) => {
+            if (!current.signal.aborted) setHistory({ windowId: data.windowId ?? null, messages: widgetHistory(data.messages) });
+          }),
+          api.chatActive(current.signal).then(({ generations }) => {
+            if (!current.signal.aborted) setStreamingWindows(generations.flatMap(({ windowId, status }) =>
+              windowId && status === "streaming" ? [windowId] : []
+            ));
+          }).catch(() => { if (!current.signal.aborted) setStreamingWindows([]); }),
+        ]);
+        clearTimeout(timeout);
+        if (request === current) { request = undefined; deadline = undefined; }
+      };
+      void refresh();
+      const timer = window.setInterval(refresh, POLL_MS);
+      const offline = () => setStreamingWindows([]);
+      window.addEventListener("online", refresh);
+      window.addEventListener("offline", offline);
+      return () => {
+        request?.abort();
+        clearTimeout(deadline);
+        clearInterval(timer);
+        window.removeEventListener("online", refresh);
+        window.removeEventListener("offline", offline);
+      };
+    });
   }, [enabled, ready, live?.genId]);
 
   useEffect(() => {
     if (!enabled || !ready) return;
-    const controller = new AbortController();
-    const refresh = () => {
-      api.getWindows(controller.signal).then((data) => {
-        if (!controller.signal.aborted) setList(data);
-      }).catch(() => {});
-    };
-    refresh();
-    window.addEventListener("online", refresh);
-    return () => {
-      controller.abort();
-      window.removeEventListener("online", refresh);
-    };
+    return whilePageVisible(() => {
+      const controller = new AbortController();
+      const refresh = () => {
+        api.getWindows(controller.signal).then((data) => {
+          if (!controller.signal.aborted) setList(data);
+        }).catch(() => {});
+      };
+      refresh();
+      window.addEventListener("online", refresh);
+      return () => {
+        controller.abort();
+        window.removeEventListener("online", refresh);
+      };
+    });
   }, [enabled, ready, history?.windowId]);
 
   useEffect(() => {
     if (!enabled || !ready || !activeArchiveKey) return;
-    const controller = new AbortController();
-    const refresh = () => {
-      for (const id of activeArchiveKey.split(",")) {
-        api.getWindow(id, controller.signal).then((data) => {
-          if (controller.signal.aborted || data.active) return;
-          setArchives((old) => ({ ...old, [id]: widgetHistory(data.messages) }));
-        }).catch(() => {});
-      }
-    };
-    refresh();
-    window.addEventListener("online", refresh);
-    return () => {
-      controller.abort();
-      window.removeEventListener("online", refresh);
-    };
+    return whilePageVisible(() => {
+      const controller = new AbortController();
+      const refresh = () => {
+        for (const id of activeArchiveKey.split(",")) {
+          api.getWindow(id, controller.signal).then((data) => {
+            if (controller.signal.aborted || data.active) return;
+            setArchives((old) => ({ ...old, [id]: widgetHistory(data.messages) }));
+          }).catch(() => {});
+        }
+      };
+      refresh();
+      window.addEventListener("online", refresh);
+      return () => {
+        controller.abort();
+        window.removeEventListener("online", refresh);
+      };
+    });
   }, [enabled, ready, activeArchiveKey]);
 
   const matchesLocal = chatWindowId === (activeId ?? undefined);

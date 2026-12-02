@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { watchPageVisibility } from "@/lib/page-visibility";
 import { downscale } from "@/lib/idb";
 import { adjacentMusicTrack, EMPTY_MUSIC, musicText, type MusicLibrary, type MusicTrack } from "@/lib/music-data";
 import { readMusic, type MusicChange } from "@/lib/music-db";
@@ -31,6 +32,7 @@ export function useMusic() {
 
 export function MusicProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const visible = useRef(false);
   const source = useRef<{ id: string; url: string }>();
   const libraryRef = useRef(EMPTY_MUSIC);
   const channel = useRef<BroadcastChannel | null>(null);
@@ -98,7 +100,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
     const time = Number.isFinite(audio.currentTime) ? Math.max(0, Math.min(audio.currentTime, duration)) : 0;
     const playing = !audio.paused && !audio.ended;
-    setPosition({ time, duration, playing });
+    if (visible.current) setPosition((previous) =>
+      previous.time === time && previous.duration === duration && previous.playing === playing
+        ? previous : { time, duration, playing });
     if (!session) return;
     session.playbackState = playing ? "playing" : "paused";
     try {
@@ -106,6 +110,11 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       else session.setPositionState?.();
     } catch {}
   }, []);
+
+  useEffect(() => watchPageVisibility((next) => {
+    visible.current = next;
+    if (next) syncPosition();
+  }), [syncPosition]);
 
   const play = useCallback((track: MusicTrack) => {
     const audio = audioRef.current;
@@ -229,7 +238,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles }}>
     {children}
     <audio ref={audioRef} preload="metadata" hidden
-      onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={syncPosition} onDurationChange={syncPosition} onRateChange={syncPosition}
+      onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={() => { if (visible.current) syncPosition(); }}
+      onDurationChange={syncPosition} onRateChange={syncPosition} onSeeked={syncPosition}
       onEnded={() => advance(1, true)}
       onError={() => { if (source.current) { setError("这首歌在这台设备上无法播放"); syncPosition(); } }} />
   </MusicContext.Provider>;

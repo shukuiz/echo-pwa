@@ -2,12 +2,28 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { glassClockDate, glassClockDateHeight, glassClockInkHeight, glassClockLayout, glassClockTime, type GlassClockSettings } from "@/lib/glassclock";
+import { useClockDate } from "@/components/useClockDate";
+import { whilePageVisible } from "@/lib/page-visibility";
 import { engine } from "@/components/glass/engine";
 import { textHeightField, type TextMask } from "@/components/glass/text-mask";
 
 const FONT = '"Echo Clock Oswald"';
 const WEIGHT = { thin: 400, regular: 550, bold: 650 };
 const EM = 100;
+const fonts = new Map<number, Promise<FontFace[]>>();
+
+function clockFont(weight: number) {
+  let load = fonts.get(weight);
+  if (!load) {
+    load = (document.fonts?.load(`${weight} ${EM}px ${FONT}`, "0123456789") ?? Promise.resolve([]))
+      .catch(() => []).then((faces) => {
+        if (!faces.length) fonts.delete(weight);
+        return faces;
+      });
+    fonts.set(weight, load);
+  }
+  return load;
+}
 
 type ClockFace = {
   geometry: ReturnType<typeof glassClockLayout>;
@@ -18,31 +34,14 @@ type ClockFace = {
 };
 
 export function GlassClock({ settings, enabled = false, sample = false }: { settings: GlassClockSettings; enabled?: boolean; sample?: boolean }) {
-  const [now, setNow] = useState(() => new Date());
+  const now = useClockDate(60_000, !sample);
   const [bounds, setBounds] = useState({ w: 0, h: 0 });
   const [face, setFace] = useState<ClockFace | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const time = sample ? (settings.hours === 24 ? "00:43" : "12:43") : glassClockTime(now, settings.hours);
   const { size, stretch, width, weight, align, spacing, date, tint, dispersion, frost } = settings;
 
-  useEffect(() => {
-    if (sample) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      clearTimeout(timer);
-      const date = new Date();
-      setNow(date);
-      timer = setTimeout(tick, 60_000 - date.getTime() % 60_000 + 20);
-    };
-    tick();
-    window.addEventListener("pageshow", tick);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("pageshow", tick);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [sample]);
+  useEffect(() => { void clockFont(WEIGHT[weight]); }, [weight]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -62,51 +61,55 @@ export function GlassClock({ settings, enabled = false, sample = false }: { sett
   }, []);
 
   useEffect(() => {
-    const { w, h } = bounds;
-    const shape = { size: sample ? size * .65 : size, stretch, width, align, spacing, date };
-    const height = glassClockInkHeight(w, h, shape);
-    if (!height) return;
-    let cancelled = false;
-    const draw = async () => {
-      const fontWeight = WEIGHT[weight];
-      const font = `${fontWeight} ${EM}px ${FONT}`;
-      const loaded = await document.fonts?.load(font, "0123456789").catch(() => []) ?? [];
-      if (cancelled) return;
-      const family = loaded.length ? FONT : "system-ui, sans-serif";
-      const canvas = document.createElement("canvas");
-      const d = Math.min(2, 1100 / Math.max(w, h));
-      canvas.width = Math.ceil(w * d);
-      canvas.height = Math.ceil(h * d);
-      const ctx = canvas.getContext("2d", { willReadFrequently: enabled });
-      if (!ctx) return;
-      ctx.font = `${fontWeight} ${EM}px ${family}`;
-      const metrics = Array.from("0123456789", (digit) => ctx.measureText(digit));
-      const ascent = Math.max(...metrics.map((m) => m.actualBoundingBoxAscent));
-      const descent = Math.max(...metrics.map((m) => m.actualBoundingBoxDescent));
-      const geometry = glassClockLayout(time, w, h, height, metrics, ascent, descent, shape);
-      const m = metrics[0];
-      const cssBaseline = (EM + m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
-      let mask: TextMask | undefined;
-      if (enabled && loaded.length) {
-        ctx.scale(canvas.width / w, canvas.height / h);
-        for (const { char, x } of geometry.glyphs) {
-          ctx.save();
-          ctx.translate(x, geometry.baseline);
-          ctx.scale(geometry.sx, geometry.sy);
-          ctx.fillText(char, 0, 0);
-          ctx.restore();
+    let completed = false;
+    return whilePageVisible(() => {
+      const { w, h } = bounds;
+      const shape = { size: sample ? size * .65 : size, stretch, width, align, spacing, date };
+      const height = glassClockInkHeight(w, h, shape);
+      if (!height) return () => {};
+      let cancelled = false;
+      const draw = async () => {
+        if (completed) return;
+        const fontWeight = WEIGHT[weight];
+        const loaded = await clockFont(fontWeight);
+        if (cancelled) return;
+        const family = loaded.length ? FONT : "system-ui, sans-serif";
+        const canvas = document.createElement("canvas");
+        const d = Math.min(2, 1100 / Math.max(w, h));
+        canvas.width = Math.ceil(w * d);
+        canvas.height = Math.ceil(h * d);
+        const ctx = canvas.getContext("2d", { willReadFrequently: enabled });
+        if (!ctx) return;
+        ctx.font = `${fontWeight} ${EM}px ${family}`;
+        const metrics = Array.from("0123456789", (digit) => ctx.measureText(digit));
+        const ascent = Math.max(...metrics.map((m) => m.actualBoundingBoxAscent));
+        const descent = Math.max(...metrics.map((m) => m.actualBoundingBoxDescent));
+        const geometry = glassClockLayout(time, w, h, height, metrics, ascent, descent, shape);
+        const m = metrics[0];
+        const cssBaseline = (EM + m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
+        let mask: TextMask | undefined;
+        if (enabled && loaded.length) {
+          ctx.scale(canvas.width / w, canvas.height / h);
+          for (const { char, x } of geometry.glyphs) {
+            ctx.save();
+            ctx.translate(x, geometry.baseline);
+            ctx.scale(geometry.sx, geometry.sy);
+            ctx.fillText(char, 0, 0);
+            ctx.restore();
+          }
+          for (const y of geometry.colonY) {
+            ctx.beginPath();
+            ctx.arc(geometry.colonX, y, geometry.dot, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          mask = { ...textHeightField(canvas, ctx, d), ink: [geometry.left / w, geometry.top / h, geometry.width / w, height / h] };
         }
-        for (const y of geometry.colonY) {
-          ctx.beginPath();
-          ctx.arc(geometry.colonX, y, geometry.dot, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        mask = { ...textHeightField(canvas, ctx, d), ink: [geometry.left / w, geometry.top / h, geometry.width / w, height / h] };
-      }
-      setFace({ geometry, family, weight: fontWeight, cssBaseline: Number.isFinite(cssBaseline) ? cssBaseline : EM * .84, mask });
-    };
-    void draw();
-    return () => { cancelled = true; };
+        completed = true;
+        setFace({ geometry, family, weight: fontWeight, cssBaseline: Number.isFinite(cssBaseline) ? cssBaseline : EM * .84, mask });
+      };
+      void draw();
+      return () => { cancelled = true; };
+    });
   }, [bounds, time, size, stretch, width, weight, align, spacing, date, enabled, sample]);
 
   const mask = face?.mask;

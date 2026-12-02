@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { whilePageVisible } from "@/lib/page-visibility";
+
 import {
   chatWidgetMessages, chatWidgetTime, chatWidgetUnread, DEFAULT_CHAT_WIDGET,
   type ChatWidgetMessage, type ChatWidgetSettings, type ChatWidgetStyle,
@@ -7,26 +10,44 @@ import {
 import { charNameOf, useStore } from "@/lib/store";
 import { GIcon } from "@/components/glass/Wall";
 import type { ChatWidgetConversation } from "./useChatWidgetData";
-import { useNow } from "./widgets";
 
 type FaceProps = {
   settings: ChatWidgetSettings;
   name: string;
   avatar: string;
   conversation: ChatWidgetConversation;
-  now: Date;
+  now?: Date;
   unread?: number;
   onOpen?: () => void;
   onReply?: (keyboard: boolean) => void;
   editing?: boolean;
 };
 
-function ChatWidgetFace({ settings, name, avatar, conversation, now, unread = 0, onOpen, onReply, editing }: FaceProps) {
+function ChatWidgetFace({ settings, name, avatar, conversation, now: sampleTime, unread = 0, onOpen, onReply, editing }: FaceProps) {
   const { style, showMessages } = settings;
   const messages = chatWidgetMessages(conversation.messages);
   const latest = messages.at(-1);
   const lastReply = style === "a" ? messages.filter((message) => message.role === "echo").at(-1) : latest;
-  const time = chatWidgetTime(lastReply?.at, now);
+  const at = lastReply?.at;
+  const [, refreshTime] = useState(0);
+  useEffect(() => {
+    if (sampleTime || !at || !Number.isFinite(at)) return;
+    return whilePageVisible(() => {
+      let timer: number;
+      const update = () => {
+        const wall = new Date();
+        const midnight = +new Date(wall.getFullYear(), wall.getMonth(), wall.getDate() + 1);
+        const expires = at + (style === "d" ? 5 * 60_000 : 60_000);
+        const next = Math.min(midnight, at > +wall ? at : expires > +wall ? expires : Infinity);
+        timer = window.setTimeout(update, next - +wall);
+        refreshTime((tick) => tick + 1);
+      };
+      update();
+      return () => clearTimeout(timer);
+    });
+  }, [at, sampleTime, style]);
+  const now = sampleTime ?? new Date();
+  const time = chatWidgetTime(at, now);
   const age = latest?.at ? now.getTime() - latest.at : Infinity;
   const preview = (message: ChatWidgetMessage) => showMessages && message.text ? message.text : "New message";
   const portrait = <span className="chat-widget-avatar" aria-hidden="true">
@@ -90,10 +111,9 @@ export function ChatWidget({ settings = DEFAULT_CHAT_WIDGET, conversation, editi
   onReply: (keyboard: boolean) => void;
 }) {
   const { settings: role } = useStore();
-  const now = useNow();
   const unread = settings.style === "c" ? chatWidgetUnread(conversation.messages, conversation.windowId, settings.lastSeen) : 0;
   return <ChatWidgetFace settings={settings} conversation={conversation} name={charNameOf(role)} avatar={role.avatarEcho}
-    now={now} unread={unread} editing={editing} onOpen={onOpen} onReply={onReply} />;
+    unread={unread} editing={editing} onOpen={onOpen} onReply={onReply} />;
 }
 
 const SAMPLE_NOW = new Date(2026, 11, 2, 20, 30);

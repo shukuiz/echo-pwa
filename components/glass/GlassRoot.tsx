@@ -6,7 +6,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { desktopColors } from "@/lib/desktop-color";
 import { useBeauty } from "@/lib/beauty";
-import { blobUrl, useBlobUrl } from "@/lib/idb";
+import { blobUrl } from "@/lib/idb";
+import { whilePageVisible } from "@/lib/page-visibility";
 import { engine, GLASS_NOTE_EVENT } from "./engine";
 
 export const DEFAULT_WP = "/wallpapers/default.jpg";
@@ -20,25 +21,27 @@ export default function GlassRoot() {
   const { tint, referenceWall } = b.desktop;
   const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
   const userWallpaperKey = b.wallpaperKey === null ? undefined : b.wallpaperKey ?? "wp:user";
-  const userWp = useBlobUrl(ready && b.wp === "user" ? userWallpaperKey : undefined);
   const [note, setNote] = useState("");
   // 液态玻璃退到省电时的轻提示：几秒后自己消失，点一下也能关
   useEffect(() => {
-    let t = 0;
-    const on = (e: Event) => { setNote(String((e as CustomEvent).detail || "")); clearTimeout(t); t = window.setTimeout(() => setNote(""), 5200); };
+    let stop: (() => void) | undefined;
+    const on = (e: Event) => {
+      setNote(String((e as CustomEvent).detail || ""));
+      stop?.();
+      stop = whilePageVisible(() => {
+        const t = window.setTimeout(() => { setNote(""); stop?.(); stop = undefined; }, 5200);
+        return () => clearTimeout(t);
+      });
+    };
     window.addEventListener(GLASS_NOTE_EVENT, on);
-    return () => { window.removeEventListener(GLASS_NOTE_EVENT, on); clearTimeout(t); };
+    return () => { window.removeEventListener(GLASS_NOTE_EVENT, on); stop?.(); };
   }, []);
 
-  useEffect(() => { if (ref.current && wall.current) engine.init(ref.current, wall.current); }, []);
-  useEffect(() => { if (ready) engine.setLook(b); }, [b, ready]);
   useEffect(() => {
-    if (!ready) return;
-    if (b.wp !== "user" || !userWallpaperKey) { engine.setWallpaper(fallback); return; }
-    let current = true;
-    blobUrl(userWallpaperKey).then((url) => { if (current) engine.setWallpaper(url || fallback); });
-    return () => { current = false; };
-  }, [b.wp, userWallpaperKey, ready, fallback]);
+    if (!ref.current || !wall.current) return;
+    engine.init(ref.current, wall.current);
+    return () => engine.dispose();
+  }, []);
   useEffect(() => {
     const html = document.documentElement;
     for (const [key, value] of Object.entries(desktopColors(tint))) html.style.setProperty(key, String(value));
@@ -50,8 +53,7 @@ export default function GlassRoot() {
   useEffect(() => {
     const html = document.documentElement;
     if (!desktop) return;
-    const wallpaper = new Image();
-    wallpaper.onload = () => {
+    const unwatch = engine.watchWallpaper((wallpaper) => {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 16;
       const ctx = canvas.getContext("2d");
@@ -66,10 +68,17 @@ export default function GlassRoot() {
       }
       html.classList.toggle("desk-light", light > 190 && neutral > 190);
       html.classList.toggle("desk-chat-bright", light >= 128);
-    };
-    wallpaper.src = (b.wp === "user" && userWp) || fallback;
-    return () => { wallpaper.onload = null; html.classList.remove("desk-light", "desk-chat-bright"); };
-  }, [b.wp, desktop, fallback, userWp]);
+    });
+    return () => { unwatch(); html.classList.remove("desk-light", "desk-chat-bright"); };
+  }, [desktop]);
+  useEffect(() => {
+    if (!ready) return;
+    if (b.wp !== "user" || !userWallpaperKey) { engine.setWallpaper(fallback); return; }
+    let current = true;
+    blobUrl(userWallpaperKey).then((url) => { if (current) engine.setWallpaper(url || fallback); });
+    return () => { current = false; };
+  }, [b.wp, userWallpaperKey, ready, fallback]);
+  useEffect(() => { if (ready) engine.setLook(b); }, [b, ready]);
   // 霞鹜新致宋只在选中时才下载
   useEffect(() => {
     if (!ready || b.font !== "song" || b.songOrig || document.getElementById("zhisong-face")) return;
