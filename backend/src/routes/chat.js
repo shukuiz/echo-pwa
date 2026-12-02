@@ -1,7 +1,7 @@
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
-import { worldbookText } from "../worldbooks.js";
+import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat } from "../chat-store.js";
@@ -11,7 +11,8 @@ import { activeWindow, patchActiveWindow } from "../windows-store.js";
 import { isSereinGateway, normalizeBaseUrl } from "../connection.js";
 import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
-import { codexBridge, gentleCodexError } from "../codex.js";
+import { codexBridge, codexHistoryItems, gentleCodexError } from "../codex.js";
+import { innerVoicePrompt } from "../inner-voice.js";
 import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
 import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
@@ -220,31 +221,34 @@ export default async function chatRoute(app) {
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
+    const innerVoice = plan.mode === "innerVoice";
     const promptParts = await buildSystemPromptParts();
     let baseSystem = promptParts.text;
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
     const carried = !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
     baseSystem += carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
-    const recentText = history.slice(-6).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    const historyText = history.map((m) => m.content).join("\n");
+    const recentText = history.slice(-6).map((m) => m.content).join("\n");
+    const lastUserIndex = history.map((m) => m.role).lastIndexOf("user");
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
-    const wbConst = await worldbookText("", { onlyConstant: true }).catch(() => "");
-    const wbHit = await worldbookText(recentText, { skipConstant: true }).catch(() => "");
-    const wb = [wbConst, wbHit].filter(Boolean).join("\n\n");
+    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
+    const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
     const tail = [wbHit, pickedSkills, albumNote].filter(Boolean).join("\n\n");
-    if (tail) {
-      const li = history.map((m) => m.role).lastIndexOf("user");
-      if (li >= 0 && typeof history[li].content === "string") {
-        history[li] = { ...history[li], content: `【这一轮的参考资料 · 不是她说的话】\n${tail}\n\n【她说】\n${history[li].content}` };
-      }
+    const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
+    const tailEnd = "\n\n【她说】\n";
+    if (tail && lastUserIndex >= 0) {
+      const message = history[lastUserIndex];
+      history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
     }
     const usageParts = {
-      system: promptParts.manual + skillText + (plan.systemAppend || ""),
+      system: promptParts.manual + skillText + (plan.systemAppend || "") +
+        (tail && lastUserIndex >= 0 ? tailIntro + pickedSkills + albumNote + tailEnd : ""),
       memory: promptParts.memory + carried,
-      worldbook: wb,
-      history: history.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n"),
+      worldbook: worldbooks.text,
+      history: historyText,
     };
     let realUsage = null;
     const messages = [{ role: "system", content: system }, ...history];
@@ -265,7 +269,7 @@ export default async function chatRoute(app) {
     }
     // 旧客户端断线即停止。API 纯文本连接会用空写入冲刷思考首帧的响应头。
     const stream = createChatReply(reply, gen, {
-      structured, detached, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
     });
     const fail = (error, status) => {
       gen.finish("error", error);
@@ -275,9 +279,10 @@ export default async function chatRoute(app) {
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
     const t = cfg.thinking || {};
-    const responsesReasoning = plan.mode === "off" && t.saved
+    const native = plan.mode === "native" || (innerVoice && t.innerVoiceNative);
+    const responsesReasoning = (plan.mode === "off" && t.saved) || (innerVoice && !native)
       ? undefined
-      : { summary: "auto", ...(plan.mode === "native" ? { effort: t.effort } : {}) };
+      : { summary: "auto", ...(native ? { effort: t.effort } : {}) };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
@@ -470,7 +475,8 @@ export default async function chatRoute(app) {
         const tail = splitter.flush();
         if (gen.stopRequested) {
           gen.reasoning += tail.thought;
-          gen.text += held + tail.content;
+          if (innerVoice) emit({ content: held + tail.content });
+          else gen.text += held + tail.content;
         } else {
           if (tail.thought) emit({ thought: tail.thought });
           if (signal.aborted || result.interrupted || result.streamError) {
@@ -501,12 +507,13 @@ export default async function chatRoute(app) {
         const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
         if (!gen.stopRequested && !gen.timeout) {
           const searchText = formatResults(round.searchQuery, results);
-          usageParts.search = searchText;
+          const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
+          usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
           round = await runRound({
             messages: [
               messages[0],
               { role: "system", content: searchText },
-              { role: "system", content: "现在根据搜索结果直接回复她，不要再写搜索暗号" },
+              { role: "system", content: searchHint },
               ...messages.slice(1),
             ],
             intercept: false,
@@ -516,6 +523,7 @@ export default async function chatRoute(app) {
     } finally {
       stream.stopWatchingClose();
     }
+    stream.finishInnerVoice();
 
     const stopped = gen.stopRequested;
     if (!searched && round.beforeStream && stopped && stream.canSendJsonError()) {
@@ -541,13 +549,14 @@ export default async function chatRoute(app) {
       await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
     }
     // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-    if (status !== "error" && (gen.text || gen.reasoning)) {
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
       gen.usage = buildUsage({
-        parts: { ...usageParts, output: gen.reasoning + gen.text }, real: realUsage, model, via: "api",
+        parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
       });
+      gen.usage.worldbooks = worldbooks.details;
       stream.usage(gen.usage);
-      logUsage({ ...gen.usage, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
+      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: gen.text.slice(0, 40) });
     }
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     if (body.call !== true && status === "done" && gen.text) {
@@ -582,7 +591,7 @@ async function saveUserMessage({ incoming, userId, regenerate }) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.text && !gen.reasoning) return;
+  if (!gen.text && !gen.reasoning && !gen.innerVoice) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
@@ -590,6 +599,7 @@ async function saveEchoMessage(gen, { status, error }) {
       gen.messageId = id;
       chat.messages.push({
         id, role: "echo", text: gen.text, ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
         ...(gen.usage ? { usage: gen.usage } : {}),
@@ -629,6 +639,7 @@ async function codexChat(req, reply, cfg) {
   }
   const settings = cfg.codex || {};
   const showThinking = settings.showThinking !== false;
+  const paperPrompt = innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
   if (!call) await saveUserMessage({ incoming, userId, regenerate });
@@ -639,16 +650,20 @@ async function codexChat(req, reply, cfg) {
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
   const stream = createChatReply(reply, gen, {
-    structured, detached, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
-  // 世界书：Codex 自己记得上下文，只在聊到关键词时把那几条带上
-  const wb = await worldbookText(text, { onlyTriggered: true }).catch(() => "");
+  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit });
+  const wb = worldbooks.text;
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;
   try {
     result = await bridge.runTurn({
       text: prefix + text, images, regenerate,
+      ...(paperPrompt ? {
+        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)), win?.context) },
+        shouldStop: () => gen.stopRequested || !!gen.timeout,
+      } : {}),
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
         onContent: (t) => stream.delta("content", t),
@@ -661,6 +676,7 @@ async function codexChat(req, reply, cfg) {
   } finally {
     stream.stopWatchingClose();
   }
+  stream.finishInnerVoice();
   const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
   let error = null;
   if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds, via: "codex" });
@@ -673,16 +689,17 @@ async function codexChat(req, reply, cfg) {
   if (note && !error) stream.delta("note", note);
 
   const status = stopped ? "stopped" : error ? "error" : "done";
-  if (status !== "error" && (gen.text || gen.reasoning)) {
+  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
     const u = result.usage;
     gen.usage = buildUsage({
-      parts: { system: skillText, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text },
+      parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
       real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
       model: settings.model || "Codex", via: "codex",
       firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
     });
+    gen.usage.worldbooks = worldbooks.details;
     stream.usage(gen.usage);
-    logUsage({ ...gen.usage, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
+    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: gen.text.slice(0, 40) });
   }
   if (!call) await saveEchoMessage(gen, { status, error });
   if (!call && status === "done" && gen.text) {

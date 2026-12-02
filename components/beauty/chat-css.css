@@ -24,6 +24,7 @@
   background: var(--hl, #db6c94);
   color: var(--hl-ink, #fff);
 }
+.cs-actions button:disabled { opacity: .55; }
 .cs-notice { min-height: 1.5em; }
 .cs-presets { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
 .cs-preset { display: flex; flex: none; gap: 2px; max-width: 100%; }

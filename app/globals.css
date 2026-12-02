@@ -38,6 +38,21 @@ body {
 }
 input, textarea, select { font-size: 16px; }
 
+input:is([type="time"], [type="date"], [type="datetime-local"]) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+input:is([type="time"], [type="date"], [type="datetime-local"])::-webkit-date-and-time-value {
+  margin: 0;
+  min-width: 0;
+  text-align: start;
+}
+
 @layer components {
   /* iOS 控制中心风格 */
   .glass { background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }

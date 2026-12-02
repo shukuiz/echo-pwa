@@ -10,6 +10,16 @@ npm run build && npm start   # 生产（Service Worker 只在生产模式注册�
 ```
 手机上用 Safari 打开 → 分享 → 添加到主屏幕，即以独立 App 方式运行。
 
+### 单端口运行
+
+分别安装前后端依赖（`npm install` 和 `npm --prefix backend install`），再运行
+`NEXT_PUBLIC_ECHO_AUTH=1 npm run build && npm run serve`。Next 对外监听 `PORT`（默认 3000），
+通过 `/api/*` 转发到本机后端（默认 8787）。
+如果改用 `ECHO_BACKEND_PORT`，构建和运行时必须设成同一个值，例如
+`ECHO_BACKEND_PORT=8788 NEXT_PUBLIC_ECHO_AUTH=1 npm run build`，
+再运行 `ECHO_BACKEND_PORT=8788 npm run serve`。改端口后需要重新构建，
+启动脚本会在端口与构建清单不一致时退出。
+
 ## 后端（P0）
 见 [`backend/README.md`](backend/README.md)。启动后端后，在设置页填 API Key（或本地代理地址）即可真聊天；记忆本新增/改/删/置顶都落到后端。
 

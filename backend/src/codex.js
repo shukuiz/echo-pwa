@@ -12,6 +12,7 @@ import { paths, readJSON, readText, writeJSON, DATA_DIR } from "./storage.js";
 import { readChat } from "./chat-store.js";
 import { availableSkillsHint, getEnabledSkills } from "./skills.js";
 import { ALBUM_HINT, ECHO_ACTIONS_HINT } from "./echo-actions-hint.js";
+import { normThinking } from "./thinking.js";
 
 export const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 export const DEFAULT_CODEX = Object.freeze({ model: "", effort: "medium", showThinking: true });
@@ -32,7 +33,26 @@ export function normCodex(input, prev = DEFAULT_CODEX) {
     next.effort = input.effort;
   }
   if (input.showThinking !== undefined) next.showThinking = !!input.showThinking;
+  if (input.thinking !== undefined) next.thinking = normThinking(input.thinking, next.thinking);
   return next;
+}
+
+export function codexHistoryItems(messages, context) {
+  const item = (role, text) => ({
+    type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }],
+  });
+  const rows = [];
+  let left = 30_000;
+  for (const message of messages.slice(-30).reverse()) {
+    if (!message || !["user", "echo", "assistant"].includes(message.role)) continue;
+    const text = String(message.text ?? message.content ?? "").slice(-left);
+    if (!text.trim()) continue;
+    rows.unshift(item(message.role === "user" ? "user" : "assistant", text));
+    left -= text.length;
+    if (!left) break;
+  }
+  if (context) rows.unshift(item("developer", "【上一窗的续接资料】\n" + context));
+  return rows;
 }
 
 const statePath = (dir) => path.join(paths.settings(dir), "codex-thread.json");
@@ -310,14 +330,19 @@ export class CodexBridge extends EventEmitter {
    * （Serein docs/codex-continuity-packet.md 的顺序：thread/start → thread/inject_items → 保存新线程 ID）。
    * 只有注入成功才改用新线程；失败时旧线程照旧，抛错给调用方。ephemeral=true 只用来做一次性检查，不保存。
    */
-  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false } = {}) {
+  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "" } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
-    const dev = await codexDeveloperInstructions(this.dataDir);
+    const dev = [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n");
     const res = await this.call("thread/start", { ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}) });
     const threadId = res?.thread?.id || "";
     if (!threadId) throw new Error("Codex 没有返回对话 id");
-    if (items.length) await this.call("thread/inject_items", { threadId, items }, 60_000);
+    try {
+      if (items.length) await this.call("thread/inject_items", { threadId, items }, 60_000);
+    } catch (error) {
+      if (ephemeral && systemAppend) await this.releaseEphemeralThread(threadId);
+      throw error;
+    }
     if (ephemeral) return { threadId, injected: items.length };
     const old = (await this.loadState()).threadId;
     this.threadId = threadId;
@@ -336,18 +361,35 @@ export class CodexBridge extends EventEmitter {
     return { ok: true };
   }
 
-  get busy() { return !!this.turn; }
+  get busy() { return !!(this.turn || this.preparing); }
+
+  async releaseEphemeralThread(threadId) {
+    await this.call("thread/unsubscribe", { threadId }, 5000).catch(() => {});
+  }
 
   /**
    * 跑一轮。handlers: { onContent(text), onThought(text), onTool(label) }；返回 { status, error, note }
    * regenerate=true 时先把上一轮从 Codex 的记录里撤掉，再重新问。
    */
-  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {} }) {
-    if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再发吧"), { code: "busy" });
-    const { threadId, note } = await this.ensureThread(cfg);
-    const state = await this.loadState();
-    if (regenerate && state.lastTurnId) {
-      try { await this.call("thread/revert", { threadId, beforeTurnId: state.lastTurnId }); } catch {}
+  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {}, paper, shouldStop }) {
+    if (this.busy) throw Object.assign(new Error("上一条还在回复中，等它说完再发吧"), { code: "busy" });
+    this.preparing = true;
+    let threadId, note;
+    try {
+      // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
+      ({ threadId, note } = paper
+        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt })
+        : await this.ensureThread(cfg));
+      if (shouldStop?.()) {
+        if (paper) await this.releaseEphemeralThread(threadId);
+        return { status: "interrupted" };
+      }
+      if (!paper && regenerate) {
+        const state = await this.loadState();
+        if (state.lastTurnId) await this.call("thread/revert", { threadId, beforeTurnId: state.lastTurnId }).catch(() => {});
+      }
+    } finally {
+      this.preparing = false;
     }
     const input = [{ type: "text", text: String(text || "") || "（图片）", text_elements: [] }];
     for (const url of images) {
@@ -390,11 +432,12 @@ export class CodexBridge extends EventEmitter {
       });
       const turnId = res?.turn?.id || "";
       if (this.turn && !this.turn.turnId) this.turn.turnId = turnId;
-      if (turnId && this.threadId === threadId) await this.saveState({ lastTurnId: turnId });
+      if (!paper && turnId && this.threadId === threadId) await this.saveState({ lastTurnId: turnId });
     } catch (e) {
       this.#finishTurn({ status: "failed", error: e.message });
     }
     const result = await finished;
+    if (paper) await this.releaseEphemeralThread(threadId);
     return { ...result, note };
   }
 

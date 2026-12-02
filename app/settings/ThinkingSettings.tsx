@@ -1,6 +1,6 @@
 "use client";
 
-// 设置 → 思考：每个连接单独一份。关 / 原生思考 / 强制思考（CoT）。
+// 设置 → 思考：每个连接单独保存原生思考、强制 CoT 和心声设置。
 // 原生：看得到、改得了生成的参数（强度 / 预算）和附加参数 JSON，下面是后端算出的「最终请求附加内容」预览；
 // 强制 CoT：提示词原文就在这里，可以改，可以「恢复默认」，后端原样使用。
 import type { ThinkEffort, ThinkFormat, ThinkMode, ThinkingSettings } from "@/lib/model";
@@ -9,12 +9,13 @@ import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings, type ThinkingPlan } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
-export type ThinkTarget = { key: string; name: string; kind: "official" | "custom"; provider: string; id?: string; model: string; current: boolean };
+export type ThinkTarget = { key: string; name: string; kind: "official" | "custom" | "codex"; provider: string; id?: string; model: string; current: boolean };
 
 const MODES: [ThinkMode, string, string][] = [
   ["off", "关", "不额外要求思考；模型自己给的思考照样会显示"],
   ["native", "原生思考", "让接口用它自带的思考能力（按接口类型加参数）"],
   ["cot", "强制思考", "用一段提示词请模型先在 <think> 里想，再回复（任何模型都能用）"],
+  ["innerVoice", "心声", "请 echo 在回复旁留一张写给你的小纸条。"],
 ];
 const FORMATS: [ThinkFormat, string][] = [
   ["auto", "自动识别"], ["openai", "OpenAI 兼容"], ["anthropic", "Anthropic"], ["gemini", "Gemini 兼容"], ["deepseek", "DeepSeek"],
@@ -24,7 +25,9 @@ const EFFORTS: [ThinkEffort, string][] = [["minimal", "最少"], ["low", "低"],
 const FALLBACK: ThinkingSettings = { mode: "off", format: "auto", effort: "medium", budget: 4096, extra: "", cotPrompt: "" };
 
 function thinkingOf(config: EchoSettings, t: ThinkTarget): ThinkingSettings {
-  const raw = t.kind === "custom" ? config.presets.find((p) => p.id === t.id)?.thinking : config.officialThinking?.[t.provider];
+  const raw = t.kind === "codex" ? config.codex?.thinking
+    : t.kind === "custom" ? config.presets.find((p) => p.id === t.id)?.thinking
+    : config.officialThinking?.[t.provider];
   return { ...FALLBACK, ...(raw || {}) };
 }
 
@@ -52,10 +55,11 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
   const [planErr, setPlanErr] = useState("");
   const [status, setStatus] = useState<{ kind: "working" | "success" | "error"; text: string } | null>(null);
   const ids = { mode: useId(), fmt: useId(), eff: useId(), bud: useId(), extra: useId(), cot: useId(), tgt: useId() };
+  const paperId = useId();
   const pvT = useRef<ReturnType<typeof setTimeout>>();
 
   // 切换连接 / 保存后：草稿回到已保存的值
-  useEffect(() => { setDraft(saved); }, [saved]);
+  useEffect(() => { setDraft(saved); }, [saved, target?.key]);
   useEffect(() => { setStatus(null); }, [targetKey]);
   // 当前连接变了（在上面切换了当前连接），跟着切过去
   useEffect(() => {
@@ -68,7 +72,10 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
     if (!tProvider) return;
     clearTimeout(pvT.current);
     pvT.current = setTimeout(() => {
-      const body = { thinking: { ...draft, extra: extraError(draft.extra) ? "" : draft.extra, cotPrompt: draft.cotPrompt.trim() ? draft.cotPrompt : "-" }, provider: tProvider, model: tModel };
+      const body = { thinking: {
+        ...draft, extra: extraError(draft.extra) ? "" : draft.extra,
+        cotPrompt: draft.cotPrompt.trim() || undefined, innerVoicePrompt: draft.innerVoicePrompt?.trim() || undefined,
+      }, provider: tProvider, model: tModel };
       api.previewThinking(body).then((p) => { setPlan(p); setPlanErr(""); }).catch((e) => setPlanErr(e.message || "预览失败"));
     }, 300);
     return () => clearTimeout(pvT.current);
@@ -76,6 +83,7 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
 
   // 老数据没有提示词：用默认的填上，看得到改得了
   const defaultCot = plan?.defaults.cotPrompt ?? "";
+  const defaultPaper = plan?.defaults.innerVoicePrompt ?? "";
   useEffect(() => {
     if (defaultCot && !draft.cotPrompt) setDraft((d) => ({ ...d, cotPrompt: defaultCot }));
   }, [defaultCot, draft.cotPrompt]);
@@ -85,16 +93,24 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
   const exErr = extraError(draft.extra);
   const fmt = draft.format === "auto" ? plan?.format : draft.format;
   const cotEmpty = draft.mode === "cot" && !draft.cotPrompt.trim();
+  const paper = draft.innerVoicePrompt ?? defaultPaper;
+  const paperEmpty = draft.mode === "innerVoice" && !paper.trim();
+  const codex = target.kind === "codex";
+  const modes = codex ? MODES.filter(([mode]) => mode === "off" || mode === "innerVoice") : MODES;
+  const showNative = !codex && (draft.mode === "native" || (draft.mode === "innerVoice" && draft.innerVoiceNative));
   const up = (p: Partial<ThinkingSettings>) => { setDraft((d) => ({ ...d, ...p })); setStatus(null); };
 
   async function save() {
     if (exErr) { setStatus({ kind: "error", text: "附加参数" + exErr }); return; }
-    if (!draft.cotPrompt.trim()) { setStatus({ kind: "error", text: "强制思考的提示词不能是空的，可以点「恢复默认」" }); return; }
+    if (cotEmpty || paperEmpty) return;
     setStatus({ kind: "working", text: "正在保存思考设置…" });
     try {
-      const next = target.kind === "custom"
-        ? await api.updatePreset(target.id!, { thinking: draft })
-        : await api.saveSettings({ officialConnection: { provider: target.provider, model: target.model, thinking: draft } });
+      const thinking = { ...draft, cotPrompt: draft.cotPrompt || undefined };
+      const next = target.kind === "codex"
+        ? await api.saveSettings({ codex: { thinking } })
+        : target.kind === "custom"
+          ? await api.updatePreset(target.id!, { thinking })
+          : await api.saveSettings({ officialConnection: { provider: target.provider, model: target.model, thinking } });
       onSaved(next);
       setStatus({ kind: "success", text: "思考设置已保存 ✓" });
     } catch (e) {
@@ -113,7 +129,6 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
     <SettingsDrawer title="思考">
       <div className="space-y-4" data-testid="thinking-settings">
         <p className="text-[13px] text-mute">{config.thoughtTranslationReady ? "英文思考自动翻译已配置" : "英文思考自动翻译尚未接通"}</p>
-        {draft.mode === "native" && <label className="block text-[13px] text-mute">原生思考说明的风格偏好<textarea className="field" maxLength={4000} value={draft.nativeStyle ?? ""} onChange={e=>up({nativeStyle:e.target.value})} placeholder="例如：用简短、自然的中文说明" /></label>}
         {targets.length > 1 && (
           <label htmlFor={ids.tgt} className="block space-y-1 text-[13px] text-mute">
             <span className="block">给哪个连接设置（每个连接各存一份）</span>
@@ -124,17 +139,48 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
         )}
 
         <div className="space-y-2">
-          <p id={ids.mode} className="text-[13px] text-mute">思考方式</p>
+          <p id={ids.mode} className="text-[13px] text-mute">{codex ? "Codex 心声" : "思考方式"}</p>
           <div role="radiogroup" aria-labelledby={ids.mode} className="glass flex gap-1 rounded-capsule p-1">
-            {MODES.map(([v, l]) => (
-              <button key={v} type="button" role="radio" aria-checked={draft.mode === v} onClick={() => up({ mode: v })} className={chip(draft.mode === v)}>{l}</button>
+            {modes.map(([v, l]) => (
+              <button key={v} type="button" role="radio" aria-checked={draft.mode === v}
+                onClick={() => up({ mode: v, ...(v === "innerVoice" && draft.mode === "native" ? { innerVoiceNative: true } : {}) })}
+                className={chip(draft.mode === v)}>{l}</button>
             ))}
           </div>
-          <p className="text-[12.5px] text-mute">{MODES.find(([v]) => v === draft.mode)?.[2]}</p>
+          <p className="text-[12.5px] text-mute">{codex && draft.mode === "off" ? "Codex 的原生思考在聊天连接里设置。" : MODES.find(([v]) => v === draft.mode)?.[2]}</p>
         </div>
 
-        {draft.mode === "native" && (
+        {draft.mode === "innerVoice" && (
+          <div className="space-y-2 rounded-2xl bg-fog/70 p-3">
+            <label className="block space-y-1 text-[13px] text-mute">
+              <span className="block">心声里怎么叫我</span>
+              <input className="field" maxLength={40} value={draft.innerVoiceAddress ?? "她"} placeholder="她"
+                onChange={(e) => up({ innerVoiceAddress: e.target.value })} />
+            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={paperId} className="text-[13px] text-mute">心声提示词</label>
+              <button type="button" disabled={!defaultPaper || paper === defaultPaper}
+                onClick={() => up({ innerVoicePrompt: defaultPaper })}
+                className="btn-ghost min-h-11 shrink-0 px-3 text-[13px] disabled:opacity-45">恢复默认</button>
+            </div>
+            <textarea id={paperId} value={paper} rows={7} maxLength={4000} onChange={(e) => up({ innerVoicePrompt: e.target.value })}
+              className="field min-h-[168px] resize-y text-[15px] leading-[1.6]" aria-invalid={paperEmpty} />
+            <p className="flex justify-between gap-2 text-[12px] text-mute">
+              <span>{paperEmpty ? planErr || "提示词不能是空的" : "«{{她}}» 会换成你填的称呼。"}</span>
+              <span className="font-mono">{paper.length}/4000</span>
+            </p>
+            {!codex && (
+              <label className="flex min-h-11 items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={!!draft.innerVoiceNative} onChange={(e) => up({ innerVoiceNative: e.target.checked })} />
+                同时开启原生思考
+              </label>
+            )}
+          </div>
+        )}
+
+        {showNative && (
           <div className="space-y-3 rounded-2xl bg-fog/70 p-3">
+            <label className="block text-[13px] text-mute">原生思考说明的风格偏好<textarea className="field" maxLength={4000} value={draft.nativeStyle ?? ""} onChange={e=>up({nativeStyle:e.target.value})} placeholder="例如：用简短、自然的中文说明" /></label>
             <label htmlFor={ids.fmt} className="block space-y-1 text-[13px] text-mute">
               <span className="block">接口类型{draft.format === "auto" && plan ? ` · 现在识别为 ${FORMAT_NAME[plan.format]}` : ""}</span>
               <select id={ids.fmt} value={draft.format} onChange={(e) => up({ format: e.target.value as ThinkFormat })} className="field">
@@ -198,7 +244,7 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={save} disabled={!dirty || status?.kind === "working" || !!exErr || cotEmpty}
+          <button type="button" onClick={save} disabled={!dirty || status?.kind === "working" || !!exErr || cotEmpty || paperEmpty}
             className="btn-primary min-h-11 px-5 disabled:opacity-50">{status?.kind === "working" ? "保存中…" : "保存思考设置"}</button>
           {dirty && <button type="button" onClick={() => { setDraft({ ...saved, cotPrompt: saved.cotPrompt || defaultCot }); setStatus(null); }} className="btn-ghost min-h-11 px-4">撤销</button>}
         </div>

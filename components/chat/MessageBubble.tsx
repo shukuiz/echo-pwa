@@ -11,6 +11,7 @@ import { fileKindLabel, type Card, type Msg, type ReplyAction } from "@/lib/mode
 import { useStore } from "@/lib/store";
 import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
 import { FileChip, fileKey } from "./FilePreview";
+import InnerVoiceNote from "./InnerVoiceNote";
 
 /** 喇叭图标（图标库里没有，内联一个） */
 function IconSpeaker({ size = 15, className = "" }: { size?: number; className?: string }) {
@@ -230,6 +231,9 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   const thoughts = !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
     : !mine && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
+  const paper = !mine && m.status !== "streaming" && m.innerVoice?.trim()
+    ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} at={m.at} /></div>
+    : null;
   // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡
   const parts = m.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(m.text) : [m.text]) : [];
   const multi = parts.length > 1;
@@ -240,9 +244,10 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   }${multi ? " animate-rise" : ""}`;
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (!m.text && !m.card && !hasImages && m.status !== "error") {
-    return thoughts && (
+    return (thoughts || paper) && (
       <div className="pt-2">
         {thoughts}
+        {paper}
         {m.status === "stopped" && <p className="pl-10 text-[12px]" data-onwp>已停止生成</p>}
         {m.note && <p className="pl-10 text-[12px]" data-onwp>{m.note}</p>}
       </div>
@@ -252,6 +257,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
     return (
       <div className="pt-2">
         {thoughts}
+        {paper}
         <ErrorCard m={m} onAction={onAction} busy={busy} />
       </div>
     );
@@ -259,6 +265,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   return (
     <div className="pt-2 animate-rise">
     {thoughts}
+    {paper}
     <div className={`flex items-end gap-2 ${mine ? "justify-end" : ""}`}>
       {!mine && <Avatar hidden={!groupFirst} />}
       <div className={`max-w-[80%] ${m.card && m.status === "done" ? "w-[80%]" : ""}`}>

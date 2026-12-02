@@ -5,17 +5,18 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function loadModule(name) {
+function loadModule(name, globals = {}) {
   const file = path.join(__dirname, "..", "lib", name + ".ts");
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
   });
   const exports = {};
-  new Function("exports", "require", outputText)(exports, (specifier) => {
+  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
+    if (specifier === "postcss" || specifier === "postcss-selector-parser") return require(specifier);
     assert.match(specifier, /^\.\/[a-z-]+$/);
     return loadModule(specifier.slice(2));
-  });
+  }, ...Object.values(globals));
   return exports;
 }
 
@@ -35,6 +36,95 @@ function mountTheme(script, state, beauty) {
   });
   return classes;
 }
+
+test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
+  const { api } = loadModule("api");
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const subscription = { endpoint: "https://push.example/sub", keys: { p256dh: "a", auth: "b" } };
+  for (const [send, route, method, body] of [
+    [() => api.subscribePush(subscription), "/api/push/subscribe", "POST", { subscription }],
+    [() => api.unsubscribePush(subscription.endpoint), "/api/push/unsubscribe", "POST", { endpoint: subscription.endpoint }],
+    [() => api.pushPresence(false), "/api/push/presence", "POST", { visible: false }],
+    [() => api.updateProactive({ enabled: true }), "/api/proactive/settings", "PUT", { enabled: true }],
+    [api.testPush, "/api/push/test", "POST", undefined],
+    [api.runProactive, "/api/proactive/run", "POST", undefined],
+  ]) {
+    await send();
+    const [url, options] = fetch.mock.calls.at(-1).arguments;
+    assert.ok(url.endsWith(route));
+    assert.equal(options.method, method);
+    assert.equal(options.headers.get("content-type"), body ? "application/json" : null);
+    assert.equal(options.body, body && JSON.stringify(body));
+  }
+});
+
+test("DOCX 导入识别 Word 标题、加粗标题与括号标题，作者说明默认关闭", async () => {
+  // Node 没有 DOMParser，用与下方实际 DOCX 对应的 Word XML 节点测试浏览器读取逻辑。
+  const node = (localName, children = [], textContent = children.map((n) => n.textContent).join(""), val = null) => ({
+    localName, textContent,
+    getAttributeNS: () => val,
+    getElementsByTagNameNS: (ns, name) => children.flatMap((child) => [
+      ...(name === "*" || child.localName === name ? [child] : []), ...child.getElementsByTagNameNS(ns, name),
+    ]),
+  });
+  const paragraph = (text, { style, bold } = {}) => node("p", [
+    ...(style ? [node("pPr", [node("pStyle", [], "", style)])] : []),
+    node("r", [...(bold ? [node("rPr", [node("b")])] : []), node("t", [], text)]),
+  ]);
+  const long = "人物原文".repeat(3000);
+  const paragraphs = [
+    paragraph("小森林", { style: "Heading1" }),
+    paragraph("食用指南", { style: "Heading2" }), paragraph("阅读前请注意。"),
+    paragraph("角色设定", { bold: true }), paragraph(long),
+    paragraph("【场景】"), paragraph("深秋。"),
+    paragraph("【禁】二改二传"), paragraph("她走进森林。"),
+  ];
+  const { markdownToDocx } = loadModule("docx");
+  const { parseWorldbookFile } = loadModule("worldbook", { DOMParser: class {
+    parseFromString(xml, type) {
+      assert.equal(type, "application/xml");
+      assert.match(xml, /w:pStyle w:val="Heading2"/);
+      assert.match(xml, /<w:b\/><\/w:rPr><w:t[^>]*>角色设定<\/w:t>/);
+      assert.ok(xml.includes(long));
+      return node("document", paragraphs);
+    }
+  } });
+  const docx = markdownToDocx([
+    "# 小森林", "## 食用指南", "阅读前请注意。", "**角色设定**", long, "【场景】", "深秋。", "【禁】二改二传", "她走进森林。",
+  ].join("\n"));
+  const book = await parseWorldbookFile(new File([docx], "原名.docx", { type: docx.type }));
+  assert.equal(book.title, "小森林");
+  assert.equal(book.format, "DOCX");
+  assert.ok(book.sectioned);
+  assert.deepEqual(book.entries.map((e) => [e.title, e.enabled, e.authorNote]), [
+    ["食用指南", false, true], ["角色设定", true, undefined], ["场景", true, undefined],
+    ["【禁】二改二传", false, true], ["", true, undefined],
+  ]);
+  assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  assert.equal(book.entries[1].content, long);
+  assert.equal(book.entries.at(-1).content, "她走进森林。");
+});
+
+test("TXT 和 Markdown 共用标题拆分，说明保留且标为默认关闭", async () => {
+  const { parseWorldbookFile } = loadModule("worldbook");
+  const content = "# 书名\r\n## **免责声明**\r\n一行声明。\r\n### 补充\r\n另一行。\r\n## 角色\r\n主角是她。\r\n【更新日志】\r\n更新了设定。\r\n__地点__\r\n森林。";
+  for (const [extension, format] of [["txt", "TXT"], ["md", "MD"]]) {
+    const book = await parseWorldbookFile(new File([content], `测试.${extension}`));
+    assert.equal(book.format, format);
+    assert.equal(book.title, "书名");
+    assert.deepEqual(book.entries.map((e) => [e.title, e.enabled]), [
+      ["免责声明", false], ["补充", false], ["角色", true], ["更新日志", false], ["地点", true],
+    ]);
+    assert.ok(book.entries.every((e) => e.constant && !e.keys.length));
+  }
+});
+
+test("世界书使用量标签展示全部、截断和超限未注入", () => {
+  const { worldbookInjectionLabel } = loadModule("tokens");
+  assert.equal(worldbookInjectionLabel({ status: "all", injectedTokens: 108 }), "全部（108 token）");
+  assert.equal(worldbookInjectionLabel({ status: "partial", injectedTokens: 42, totalTokens: 90 }), "截断（42/90 token）");
+  assert.equal(worldbookInjectionLabel({ status: "over_limit" }), "未注入（超上限）");
+});
 
 test("首屏使用旧存储 key 与主题、字体类名", () => {
   const { earlyThemeScript } = loadModule("browser-preferences");
@@ -151,6 +241,83 @@ test("历史消息优先使用落盘卡片并按原有规则读取通话与用�
   assert.deepEqual(message.call, { turns, dur: 12, dir: "out", missed: true });
   assert.equal(hydrateHistoryMessage({ role: "echo", usage: { in: "8" }, call: { turns: null } }).usage, undefined);
   assert.equal(hydrateHistoryMessage({ role: "echo", call: { turns: null } }).call, undefined);
+});
+
+test("心声 CSS 的选择器逐项限定在纸条内，过滤危险声明和全局规则", () => {
+  const { scopeInnerVoiceCss } = loadModule("inner-voice-template");
+  const css = scopeInnerVoiceCss(String.raw`
+    @import url("other.css");
+    @font-face { font-family: other; src: url("other.woff2"); }
+    :root, .letter > p, .iv-note > strong {
+      color: #543;
+      background-image: url("j\61vascript:alert(1)");
+      width: expre\73 sion(alert(1));
+      b\65havior: url("other.htc");
+      user-select: none;
+    }
+    .iv-note + .outside, :scope ~ body, :root || td { display: none; }
+    @media (min-width: 320px) {
+      @supports (display: grid) {
+        p, a:is(.first, .second) { display: grid; }
+      }
+    }
+  `);
+  assert.equal(css, [
+    ".iv-note,.iv-note .letter>p,.iv-note>strong{color:#543;}",
+    "@media (min-width: 320px){@supports (display: grid){.iv-note p,.iv-note a:is(.first,.second){display:grid;}}}",
+  ].join("\n"));
+  assert.equal(scopeInnerVoiceCss(css), css);
+  assert.equal(scopeInnerVoiceCss("p { broken"), "");
+});
+
+test("心声 HTML 只保留安全节点、属性与链接，内嵌样式也限定作用域", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  // 这些节点对应浏览器解析后的 template.content，链接实体在此时已解码。
+  const text = (textContent) => ({ nodeType: 3, textContent });
+  const tag = (localName, attrs = {}, childNodes = [], namespaceURI = "http://www.w3.org/1999/xhtml") => ({
+    nodeType: 1, localName, namespaceURI, childNodes,
+    attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+    textContent: childNodes.map((node) => node.textContent).join(""),
+  });
+  const template = compileInnerVoiceTemplate({ childNodes: [
+    tag("style", { onload: "bad()" }, [text('@import "other.css"; p { color: #678; }')]),
+    ...["script", "iframe", "object", "embed", "form", "template"].map((name) => tag(name, {}, [text("不显示")])),
+    tag("svg", {}, [tag("script", {}, [text("不显示")])], "http://www.w3.org/2000/svg"),
+    tag("article", { class: 'letter" x="1', onclick: "bad()", onmouseover: "bad()", id: "app" }, [
+      tag("header", { title: "{{name}}" }, [text("{{name}} · {{time}}")]),
+      tag("a", { href: "JaVaScript:bad()" }, [text("链接一")]),
+      tag("a", { href: "java\tscript:bad()" }, [text("链接二")]),
+      tag("a", { href: "https://example.invalid/?x=1&y=2", target: "app" }, [text("链接三")]),
+      tag("img", { src: "javascript:bad()", onerror: "bad()", srcset: "other.jpg", alt: "插图" }),
+      tag("div", { style: 'color:#654;background-image:url("javascript:bad()");' }, [text("{{content}}")]),
+    ]),
+  ] });
+  assert.equal(template.css, ".iv-note p{color:#678;}");
+  assert.equal(template.source, '<style>\n.iv-note p{color:#678;}\n</style>\n' +
+    '<article class="letter&quot; x=&quot;1"><header title="{{name}}">{{name}} · {{time}}</header>' +
+    '<a>链接一</a><a>链接二</a><a href="https://example.invalid/?x=1&amp;y=2">链接三</a>' +
+    '<img alt="插图"><div style="color:#654;">{{content}}</div></article>');
+  assert.equal(compileInnerVoiceTemplate({ childNodes: [tag("script", {}, [text("{{content}}")])] }), undefined);
+});
+
+test("心声占位符只填文字位置，正文转义后按段落排版", () => {
+  const { compileInnerVoiceTemplate } = loadModule("inner-voice-template");
+  const template = compileInnerVoiceTemplate({ childNodes: [{ nodeType: 3, textContent: "{{name}} {{time}}\n{{content}}" }] });
+  assert.equal(template.render({
+    text: '<img src=x onerror=bad()> & "引号"\r\n换行\r\n \r\n</style><script>bad()</script> {{time}}',
+    name: '<b>角色</b>', time: "'21:08'",
+  }), "&lt;b&gt;角色&lt;/b&gt; &#39;21:08&#39;\n" +
+    "<p>&lt;img src=x onerror=bad()&gt; &amp; &quot;引号&quot;<br>换行</p>" +
+    "<p>&lt;/style&gt;&lt;script&gt;bad()&lt;/script&gt; {{time}}</p>");
+});
+
+test("旧美化备份可以省略纸条样式，恢复默认与保存源代码使用同一设置形状", () => {
+  const { DEFAULT_INNER_VOICE_STYLE, readInnerVoiceStyle } = loadModule("inner-voice-style");
+  assert.equal(readInnerVoiceStyle(undefined), undefined);
+  assert.deepEqual(readInnerVoiceStyle({ ...DEFAULT_INNER_VOICE_STYLE }), { css: "", html: "" });
+  const custom = { css: ".iv-note{color:teal}", html: "<div>{{content}}</div>" };
+  assert.deepEqual(readInnerVoiceStyle(JSON.parse(JSON.stringify(custom))), custom);
+  assert.equal(readInnerVoiceStyle({ css: "\0".repeat(40_000) }), undefined);
 });
 
 function loadWorker(overrides = {}) {

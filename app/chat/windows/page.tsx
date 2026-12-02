@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import GlassPage from "@/components/glass/GlassPage";
+import InnerVoiceNote from "@/components/chat/InnerVoiceNote";
 import { GIcon } from "@/components/glass/Wall";
 import { api, type ChatWindow, type WindowList } from "@/lib/api";
 import { useStore } from "@/lib/store";
@@ -74,9 +75,10 @@ function WindowView({ id }: { id: string }) {
         </section>
       )}
       <div className="wlog" aria-label="这一窗的聊天（只读）">
-        {data?.messages.filter((m) => m.text).map((m) => (
+        {data?.messages.filter((m) => m.text || (m.role === "echo" && m.innerVoice?.trim())).map((m) => (
           <div key={m.id} className={`wmsg ${m.role === "user" ? "me" : ""}`}>
-            <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-cssg data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{m.text}</div>
+            {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
+            {m.text && <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-cssg data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{m.text}</div>}
             <small data-onwp>{hm(m.at)}</small>
           </div>
         ))}

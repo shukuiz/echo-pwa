@@ -22,6 +22,7 @@ export type Msg = {
   model?: string;
   via?: string;
   reasoning?: string;
+  innerVoice?: string;
   /** 后端的小提示（比如思考参数被接口拒绝后已去掉重试） */
   note?: string;
   at: number;
@@ -103,17 +104,27 @@ export type Settings = {
   activeModelPresetId: string;
 };
 
-export type ThinkMode = "off" | "native" | "cot";
+export type ThinkMode = "off" | "native" | "cot" | "innerVoice";
 export type ThinkFormat = "auto" | "openai" | "anthropic" | "gemini" | "deepseek";
 export type ThinkEffort = "minimal" | "low" | "medium" | "high";
-export type ThinkingSettings = { nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string };
+export type ThinkingSettings = {
+  nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string;
+  innerVoicePrompt?: string; innerVoiceAddress?: string; innerVoiceNative?: boolean;
+};
 
 export type ReplyStatus = "streaming" | "done" | "error" | "stopped";
 export type ReplyErrorKind = "login" | "quota" | "network" | "param" | "timeout" | "busy" | "other";
 export type ReplyAction = "retry" | "settings" | "relogin" | "continue";
 
 export type UsageParts = { system: number; memory: number; worldbook: number; history: number; output: number };
-export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number };
+export type WorldbookInjection = {
+  id: string;
+  title: string;
+  status: "all" | "partial" | "over_limit" | "no_match";
+  injectedTokens: number;
+  totalTokens: number;
+};
+export type Usage = { in: number; out: number; cached?: number; real: boolean; parts: UsageParts; model?: string; via?: string; firstMs?: number; ms?: number; worldbooks?: WorldbookInjection[]; estimateReason?: "input_underreported" };
 
 export type ModelPreset = {
   id: string; name: string; note: string; mode: "official" | "custom" | "codex"; provider?: string; presetId?: string; model: string;

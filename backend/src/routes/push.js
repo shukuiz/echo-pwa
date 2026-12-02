@@ -1,3 +1,4 @@
+import { errorCodes } from "fastify";
 import {
   pushPublicKey,
   pushTitle,
@@ -20,8 +21,12 @@ function badInput(reply, message) {
 
 function validEndpoint(endpoint) {
   if (typeof endpoint !== "string" || endpoint.trim() !== endpoint) return false;
-  const url = URL.parse(endpoint);
-  return url?.protocol === "https:" && !url.username && !url.password && !url.hash;
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash;
+  } catch {
+    return false;
+  }
 }
 
 function nonEmptyString(value) {
@@ -29,6 +34,18 @@ function nonEmptyString(value) {
 }
 
 export default async function (app) {
+  // 转发层可能用 chunked 发送空 POST，Fastify 仍会走正文解析。
+  app.addContentTypeParser("*", { parseAs: "buffer" }, (req, body, done) => {
+    if (req.method === "POST" && body.length === 0) return done(null, undefined);
+    done(new errorCodes.FST_ERR_CTP_INVALID_MEDIA_TYPE(req.headers["content-type"]));
+  });
+  const parseJson = app.getDefaultJsonParser("error", "error");
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    if (req.method === "POST" && body.length === 0) return done(null, undefined);
+    parseJson(req, body, done);
+  });
+
   app.get("/api/push/vapid", async () => ({ publicKey: await pushPublicKey() }));
 
   app.post("/api/push/subscribe", async (req, reply) => {
