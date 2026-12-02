@@ -9,12 +9,13 @@ import { DESKTOP_COLORS, desktopHex, desktopName, type DesktopTint, type IconPre
 import { exportDesktopPreset, importDesktopPreset } from "@/lib/desktop-images";
 import { useStore } from "@/lib/store";
 
-export function RangeRow({ label, value, onChange, max = 100, suffix = "%" }: {
-  label: string; value: number; onChange: (v: number) => void; max?: number; suffix?: string;
+export function RangeRow({ label, value, onChange, max = 100, suffix = "%", disabled }: {
+  label: string; value: number; onChange: (v: number) => void; max?: number; suffix?: string; disabled?: boolean;
 }) {
   return <label className="ios-row ios-range-row">
     <span>{label}</span>
-    <input type="range" min={0} max={max} value={value} onChange={(e) => onChange(+e.target.value)}
+    <input type="range" aria-label={label} aria-valuetext={`${value}${suffix}`} min={0} max={max} value={value} disabled={disabled}
+      onChange={(e) => onChange(+e.target.value)}
       style={{ "--ios-range-value": `${value / max * 100}%` } as React.CSSProperties} />
     <output>{value}{suffix}</output>
   </label>;
@@ -118,7 +119,7 @@ export default function DesktopSettings({ onBack, save }: { onBack: () => void; 
       <button type="button" className="ios-row" onClick={() => { setHex(tint.color); setColorOpen(true); }}>
         <span className="ios-row-text">自定义颜色</span><span className="ios-value">{tint.color}<NativeChevron /></span>
       </button>
-      <RangeRow label="浓度" value={tint.strength} onChange={(strength) => updateTint({ strength })} />
+      <RangeRow label="玻璃染色" value={tint.strength} disabled={tint.reduceTransparency} onChange={(strength) => updateTint({ strength })} />
       <RangeRow label="图标透明度" value={tint.opacity} onChange={(opacity) => updateTint({ opacity, solid: opacity === 100 })} />
       <div className="desk-opacity">
         <NativeSegments label="图标材质" value={tint.solid ? "solid" : "frost"} options={[{ value: "frost", label: "半透" }, { value: "solid", label: "实色" }]}
@@ -129,7 +130,8 @@ export default function DesktopSettings({ onBack, save }: { onBack: () => void; 
     </div>
     <h2 className="ios-group-title">壁纸</h2>
     <div className="ios-group">
-      <SwitchRow label="模糊" value={tint.wallpaperBlur} onChange={(wallpaperBlur) => updateTint({ wallpaperBlur })} />
+      <RangeRow label="背景模糊" max={30} suffix="px" value={tint.wallpaperBlur ? tint.wallpaperBlurPx : 0} disabled={tint.reduceTransparency}
+        onChange={(wallpaperBlurPx) => updateTint({ wallpaperBlurPx, wallpaperBlur: wallpaperBlurPx > 0 })} />
       <SwitchRow label="染色蒙层" value={tint.wallpaperTint} onChange={(wallpaperTint) => updateTint({ wallpaperTint })} />
       <SwitchRow label="减少透明" value={tint.reduceTransparency} onChange={(reduceTransparency) => updateTint({ reduceTransparency })} />
     </div>

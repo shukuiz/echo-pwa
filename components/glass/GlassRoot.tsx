@@ -43,7 +43,7 @@ export default function GlassRoot() {
     const html = document.documentElement;
     for (const [key, value] of Object.entries(desktopColors(tint))) html.style.setProperty(key, String(value));
     html.classList.toggle("desk-wall", desktop);
-    html.classList.toggle("desk-wall-blur", desktop && tint.wallpaperBlur && !tint.reduceTransparency);
+    html.classList.toggle("desk-wall-blur", desktop && tint.wallpaperBlur && tint.wallpaperBlurPx > 0 && !tint.reduceTransparency);
     html.classList.toggle("desk-wall-color", desktop && tint.wallpaperTint);
     return () => html.classList.remove("desk-wall", "desk-wall-blur", "desk-wall-color");
   }, [desktop, tint]);
