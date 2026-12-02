@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.3";
+export const APP_VERSION = "0.16.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "写给你的小纸条",
+    version: APP_VERSION, date: "2026-12-02", title: "世界书翻开啦 ✿",
+    items: [
+      { t: "世界书", d: "打开「世界书」就能调每轮上限，看看哪本读了多少。文档按标题分条，作者说明先收起来，想读随时打开。点「这一轮 → 世界书」也能看逐本用量。需要更新并接通 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.16.3", date: "2026-12-02", title: "写给你的小纸条",
     items: [
       { t: "心声", d: "设置 → 思考里给聊天连接选「心声」，还能改称呼和提示词。普通 API 和 Codex 都能用。写完后，点回复上方的「心声」就能读小纸条。需要更新并接通 Echo 后端。" },
       { t: "推送和主动消息", d: "修复了「发一条测试」和「现在试一下」遇到的请求错误。在主屏幕打开「主动消息」就能重试，需要更新 Echo 后端。" },
