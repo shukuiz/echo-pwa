@@ -1,6 +1,6 @@
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
-  ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
+  FileItem, ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
 } from "./model";
 
 // 后端 API 封装：聊天流式、记忆、文件、设置、提醒
@@ -131,7 +131,7 @@ export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; c
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
 export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };
-export type Worldbook = { id: string; at: number; via?: string; title: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
+export type Worldbook = { id: string; at: number; via?: string; title: string; author?: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
@@ -337,7 +337,7 @@ export const api = {
     jsonFetch<Favorite>("/api/favorites", { method: "POST", body: JSON.stringify(f) }),
   updateFavorite: (id: string, patch: { title?: string; note?: string }) =>
     jsonFetch<Favorite>(`/api/favorites/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
-  deleteFavorite: (id: string) => jsonFetch(`/api/favorites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteFavorite: (id: string) => jsonFetch(`/api/favorites/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
 
   // 美化设置云端备份（不含图片）
   getBeauty: () => jsonFetch<{ beauty: unknown; savedAt: number }>("/api/beauty", { cache: "no-store" }),
@@ -351,7 +351,7 @@ export const api = {
     jsonFetch<EchoSettings>("/api/presets", { method: "POST", body: JSON.stringify(p) }),
   updatePreset: (id: string, p: { name?: string; url?: string; apiKey?: string; model?: string; activate?: boolean; thinking?: Partial<ThinkingSettings> }) =>
     jsonFetch<EchoSettings>(`/api/presets/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(p) }),
-  deletePreset: (id: string) => jsonFetch<EchoSettings>(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deletePreset: (id: string) => jsonFetch<EchoSettings>(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
   /** 思考设置预览：后端算出「最终会加到请求里的参数」，和聊天时同一个函数 */
   previewThinking: (body: { thinking: Partial<ThinkingSettings>; provider: string; model?: string }) =>
     jsonFetch<ThinkingPlan>("/api/settings/thinking-preview", { method: "POST", body: JSON.stringify(body) }),
@@ -392,9 +392,9 @@ export const api = {
   getMemory: () => jsonFetch<{ shared?: boolean; memory: MemoryItem[]; reminders: Reminder[] }>("/api/memory"),
   addMemory: (m: { tab?: string; title?: string; text: string; pinned?: boolean } & MemoryExtra) =>
     jsonFetch("/api/memory", { method: "POST", body: JSON.stringify(m) }),
-  updateMemory: (id: string, patch: Record<string, unknown>) =>
-    jsonFetch(`/api/memory/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
-  deleteMemory: (id: string, version?: number) => jsonFetch(`/api/memory/${encodeURIComponent(id)}?version=${version ?? ""}`, { method: "DELETE" }),
+  updateMemory: (id: string, patch: Record<string, unknown>, keepalive = false) =>
+    jsonFetch(`/api/memory/${id}`, { method: "PUT", keepalive, body: JSON.stringify(patch) }),
+  deleteMemory: (id: string, version?: number) => jsonFetch(`/api/memory/${encodeURIComponent(id)}?version=${version ?? ""}`, { method: "DELETE", keepalive: true }),
   /** 记忆召回测试：先向量筛选再重排；没配置模型时后端回 503 memory_recall_unconfigured */
   recallMemory: (query: string, limit = 5) =>
     jsonFetch<{ results: RecallHit[] }>("/api/memory/recall", { method: "POST", body: JSON.stringify({ query, limit }) }),
@@ -404,12 +404,14 @@ export const api = {
     jsonFetch("/api/reminders", { method: "POST", body: JSON.stringify(r) }),
   updateReminder: (id: string, patch: Record<string, unknown>) =>
     jsonFetch(`/api/reminders/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
-  deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE" }),
+  deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE", keepalive: true }),
 
   // 文件
+  listFiles: () => jsonFetch<{ files: Omit<FileItem, "content">[] }>("/api/files", { cache: "no-store" }),
+  getFile: (id: string) => jsonFetch<FileItem>(`/api/files/${encodeURIComponent(id)}`, { cache: "no-store" }),
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
-  deleteFile: (id: string) => jsonFetch(`/api/files/${id}`, { method: "DELETE" }),
+  deleteFile: (id: string) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
   updateFile: (id: string, patch: { name?: string; content?: string }) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
 
   // tokens 日志 / Codex 额度

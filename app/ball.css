@@ -122,36 +122,6 @@ html.dark .tk-seg button.on { background: rgba(255,255,255,.14); }
 .tk-btn:disabled { opacity: .45; }
 .tk-range { width: 100%; accent-color: var(--tk-blue); }
 
-/* ---------- 设置页：原生白（iOS 分组列表 · 宋体标题 · 线条图标） ---------- */
-div:has(> main .nv) { background: #f2f2f7 !important; }
-html.dark div:has(> main .nv) { background: #000 !important; }
-div:has(> main .nv) h1 { font-family: "LXGW Neo ZhiSong", "Songti SC", "Noto Serif SC", serif; font-weight: 500; font-size: 22px; letter-spacing: 1px; }
-main:has(.nv) .block-white { background: #fff; border-radius: 12px; box-shadow: none; }
-html.dark main:has(.nv) .block-white { background: #1c1c1e; }
-.nv { color: #1c1c1e; }
-html.dark .nv { color: #f2f2f7; }
-.nv-cap { margin: -6px 0 14px 4px; font-size: 10px; letter-spacing: 2px; color: #6c6c70; }
-.nv-h { margin: 22px 0 7px 16px; font-family: "LXGW Neo ZhiSong", "Songti SC", "Noto Serif SC", serif; font-size: 12.5px; color: #6c6c70; }
-.nv-group { overflow: hidden; border-radius: 12px; background: #fff; }
-html.dark .nv-group { background: #1c1c1e; }
-.nv-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; }
-.nv-row + .nv-row::before { content: ""; position: absolute; top: 0; left: 50px; right: 0; height: .5px; background: #d8d8dc; }
-html.dark .nv-row + .nv-row::before { background: #38383a; }
-.nv-row:active { background: #e5e5ea; }
-html.dark .nv-row:active { background: #2c2c2e; }
-.nv-ic { flex: none; color: currentColor; }
-.nv-t { flex: 1; font-size: 16px; }
-.nv-v { font-size: 15px; color: #6c6c70; }
-.nv-chev { flex: none; width: 8px; height: 8px; border-right: 1.6px solid #c4c4c7; border-top: 1.6px solid #c4c4c7; transform: rotate(45deg); margin-right: 2px; }
-.nv-me { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
-.nv-av { width: 54px; height: 54px; flex: none; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: #e9e9ee; font-family: "LXGW Neo ZhiSong", "Songti SC", "Noto Serif SC", serif; font-size: 22px; }
-html.dark .nv-av { background: #2c2c2e; }
-.nv-name { display: block; width: 100%; text-align: left; font-family: "LXGW Neo ZhiSong", "Songti SC", "Noto Serif SC", serif; font-size: 20px; line-height: 28px; color: inherit; }
-.nv-input { border: 0; outline: none; background: transparent; border-bottom: 1px solid #d8d8dc; }
-.nv-sub { margin-top: 2px; font-size: 12.5px; color: #6c6c70; }
-.nv-chev-link { display: grid; place-items: center; width: 32px; height: 44px; }
-.nv-foot { margin: 8px 16px 6px; font-size: 12px; color: #6c6c70; }
-
 /* tokens 趋势：圆角柱子 */
 .tk-bars { display: flex; align-items: flex-end; gap: 6px; height: 150px; margin-top: 14px; padding-top: 22px; }
 .tk-col { position: relative; flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; }

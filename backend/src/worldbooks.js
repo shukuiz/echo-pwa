@@ -78,11 +78,13 @@ export function parseBook(meta, content) {
       enabled: e.enabled !== false,
       ...(e.authorNote === true ? { authorNote: true } : {}),
     }));
+    const author = typeof data.author === "string" ? data.author.trim().slice(0, 80) : "";
     const kind = format.toUpperCase();
     const sectioned = data.sectioned === true || TEXT_FORMATS.has(kind);
     return {
       title: String(data.title || meta.name || "世界书").slice(0, 80),
       format,
+      ...(author ? { author } : {}),
       entries: sectioned && data.sectioned !== true ? entries.flatMap((entry) => splitLegacyEntry(entry, kind)) : entries,
       ...(sectioned ? { sectioned: true } : {}),
     };

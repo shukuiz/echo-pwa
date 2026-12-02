@@ -5,7 +5,6 @@ import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrom
 import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
 import { useStore, CharName } from "@/lib/store";
 import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
-import { DEFAULT_ACCENT, useBeauty } from "@/lib/beauty";
 import ChatConnectionSettings from "./ChatConnectionSettings";
 import NativeTop from "./NativeTop";
 import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
@@ -23,7 +22,6 @@ const MCP_SERVERS = [
 
 export default function SettingsPage() {
   const { settings, set, theme, toast } = useStore();
-  const { b, setB } = useBeauty();
 
   // 本地乐观更新 + 异步写后端
   const upd = (p: Partial<typeof settings>) => {
@@ -47,7 +45,7 @@ export default function SettingsPage() {
         <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
           <span className="min-w-0">
             <span className="block font-semibold">说明书</span>
-            <span className="block truncate text-[13px] text-mute"><CharName /> 是谁、怎么说话（AGENTS.md），随时改</span>
+            <span className="block text-[13px] text-mute"><CharName /> 是谁、怎么说话（AGENTS.md），随时改</span>
           </span>
           <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
@@ -103,7 +101,7 @@ export default function SettingsPage() {
           <Link href="/settings/code-rules" className="press flex min-h-14 items-center justify-between gap-3 rounded-[20px] px-1 py-2">
             <span className="min-w-0">
               <span className="block font-semibold">代码规矩</span>
-              <span className="block truncate text-[13px] text-mute">给写代码的 AI 看，不是 <CharName /> 的人设（仓库 AGENTS.md）</span>
+              <span className="block text-[13px] text-mute">给写代码的 AI 看，不是 <CharName /> 的人设（仓库 AGENTS.md）</span>
             </span>
             <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
           </Link>
@@ -138,23 +136,10 @@ export default function SettingsPage() {
           </div>
         </SettingsDrawer>
 
-        <SettingsDrawer title="外观">
-          <div className="space-y-3">
-            <div>
-              <Segmented
-                value={theme}
-                onChange={(v) => set("theme", v)}
-                options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]}
-              />
-            </div>
-            <div className="flex items-center gap-3 border-t border-line pt-3">
-              <label className="flex min-w-0 flex-1 items-center justify-between gap-2 text-[15px]">
-                重点色
-                <input type="color" value={b.accent} onChange={(e) => setB({ accent: e.target.value })} className="h-10 w-12 cursor-pointer rounded-lg bg-transparent" />
-              </label>
-              <button type="button" className="btn-ghost min-h-10 shrink-0 px-3 text-[13px]" onClick={() => setB({ accent: DEFAULT_ACCENT })}>恢复默认</button>
-            </div>
-          </div>
+        <SettingsDrawer title="聊天外观">
+          <Segmented value={theme} onChange={(value) => set("theme", value)}
+            options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]} />
+          <Link href="/beauty" className="ios-text-button mt-2">打开美化</Link>
         </SettingsDrawer>
 
         <SettingsDrawer title="关于">
@@ -189,7 +174,7 @@ function AvatarPicker({ label, value, onChange }: { label: string; value: string
       <span className="mt-2 block text-[13px]">{label}</span>
       <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; onChange(await squareImage(file, 256)); e.currentTarget.value = ""; }} />
     </label>
-    {value && <button type="button" className="mt-1 text-[12px] text-mute underline" onClick={() => onChange("")}>清除</button>}
+    {value && <button type="button" className="mt-1 ios-text-button text-[12px] text-mute underline" onClick={() => onChange("")}>清除</button>}
   </div>;
 }
 

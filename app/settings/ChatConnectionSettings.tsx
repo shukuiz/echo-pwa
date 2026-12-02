@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings } from "@/lib/api";
 import { applyChatConnection } from "@/lib/settings-sync";
+import { useUndo } from "@/components/useUndo";
 import { useStore } from "@/lib/store";
 import MemoryModelSettingsSection from "./MemoryModelSettings";
 import ThinkingSettingsSection, { type ThinkTarget } from "./ThinkingSettings";
@@ -222,6 +223,8 @@ export default function ChatConnectionSettings() {
   const [settingsStatus, setSettingsStatus] = useState<Feedback | null>({ kind: "working", message: "正在读取聊天连接…" });
   const [testStatus, setTestStatus] = useState<Feedback | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [deleting, setDeleting] = useState<string[]>([]);
+  const undo = useUndo();
   const pending = settingsStatus?.kind === "working" || testStatus?.kind === "working";
   const edit = editor?.connection;
 
@@ -267,15 +270,18 @@ export default function ChatConnectionSettings() {
     }
   }
 
-  async function remove(connection: Extract<Connection, { kind: "custom" }>) {
-    if (!window.confirm(`删除连接「${connection.name}」？`)) return;
-    setSettingsStatus({ kind: "working", message: "正在删除连接…" });
-    setTestStatus(null);
-    try {
-      applyConfig(await api.deletePreset(connection.id), "已删除连接。");
-    } catch (error) {
-      setSettingsStatus({ kind: "error", message: errorMessage(error, "删除连接失败") });
-    }
+  function remove(connection: Extract<Connection, { kind: "custom" }>) {
+    const id = connection.id;
+    setDeleting((ids) => [...ids, id]);
+    const release = () => setDeleting((ids) => ids.filter((key) => key !== id));
+    undo.enqueue({
+      label: "已删除聊天连接", restore: release,
+      commit: async () => {
+        applyConfig(await api.deletePreset(id), "已删除连接。");
+        release();
+      },
+      onError: (error) => setSettingsStatus({ kind: "error", message: errorMessage(error, "删除连接失败") }),
+    });
   }
 
   async function testCurrent() {
@@ -306,7 +312,7 @@ export default function ChatConnectionSettings() {
       workspaceId: provider === "anthropic" ? config.anthropicWorkspaceId : "",
     })),
     { kind: "codex", name: CODEX_NAME, url: "", keyMask: "", model: config.codex?.model || "跟随 Codex 默认模型" },
-    ...config.presets.map((preset): Connection => ({
+    ...config.presets.filter(({ id }) => !deleting.includes(id)).map((preset): Connection => ({
       kind: "custom", id: preset.id, name: preset.name, url: preset.url, keyMask: preset.keyMask,
       model: config.apiMode === "custom" && config.activePresetId === preset.id ? config.model : preset.model || "",
     })),
@@ -411,6 +417,7 @@ export default function ChatConnectionSettings() {
       )}
       <MemoryModelSettingsSection owner={config?.memoryOwner ?? (config ? "echo" : undefined)}
         sereinSettingsUrl={config?.sereinSettingsUrl} />
+      {undo.notice}
     </>
   );
 }

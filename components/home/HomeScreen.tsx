@@ -1,71 +1,74 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, useBeauty } from "@/lib/beauty";
+import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
+import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
 import { hex2rgb } from "@/lib/color";
-import { useGlassRect } from "@/components/glass/hooks";
+import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
 import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { BgImage, WidgetBody, isMedia, useNow } from "./widgets";
 import { AddSheet, WidgetSheet } from "./Sheets";
 import { HomeGrid } from "./grid";
+import { AppFace, EditIcon, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
+const DOCK: AppId[] = ["chat", "workbench", "memory", "album"];
 
-function DockIcon({ n, label, href }: { n: string; label: string; href: string }) {
-  const ref = useRef<HTMLButtonElement>(null);
+function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => void }) {
   const router = useRouter();
-  useGlassRect(ref, true);
-  return (
-    <button ref={ref} className="g icn" data-glass data-icn aria-label={label} onClick={() => router.push(href)} style={{ border: 0, padding: 0 }}>
-      <GIcon n={n} s={28} />
-    </button>
-  );
-}
-function Dock() {
-  const ref = useRef<HTMLElement>(null);
-  useGlassRect(ref, true);
-  return (
-    <nav ref={ref} className="g dock" data-glass data-tint="0.06">
-      <DockIcon n="chat" label="聊天" href="/chat" />
-      <DockIcon n="tool" label="技能" href="/workbench" />
-      <DockIcon n="book" label="记忆本" href="/memory" />
-      <DockIcon n="photo" label="相册" href="/album" />
-    </nav>
-  );
+  const start = useRef(0);
+  return <nav className="desk-dock" aria-label="常用应用">
+    {DOCK.map((app) => <button key={app} aria-label={icons[app]?.name || APPS[app].n} onPointerDown={() => { start.current = Date.now(); }}
+      onPointerCancel={() => { start.current = 0; }} onContextMenu={(e) => { e.preventDefault(); onEdit(app); }}
+      onClick={(e) => {
+        if (e.detail && start.current && Date.now() - start.current >= 500) onEdit(app);
+        else router.push(APPS[app].href);
+        start.current = 0;
+      }}><AppFace app={app} icon={icons[app]} /></button>)}
+  </nav>;
 }
 
-function Item({ it, editing, wA, onDelete, onText }: { it: HomeItem; editing: boolean; wA: number; onDelete: (id: string) => void; onText: (id: string, t: string) => void }) {
+function Item({ it, editing, wA, liquid, icons, badge, onDelete, onText, onTap, onMenu }: {
+  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+  onDelete: (id: string) => void; onText: (id: string, t: string) => void;
+  onTap: (id: string) => void; onMenu: (id: string) => void;
+}) {
   const dl = useRef((-Math.random() * 0.3).toFixed(2) + "s").current;
   const del = (
-    <button className="del" aria-label={it.kind === "app" ? "移除" : "删除"} onClick={(e) => { e.stopPropagation(); onDelete(it.id); }}>
+    <button className="del" aria-label={it.kind === "folder" ? "解散文件夹" : it.kind === "app" ? "移除应用" : "删除小组件"} onClick={(e) => { e.stopPropagation(); onDelete(it.id); }}>
       <GIcon n="minus" s={16} w={2.6} />
     </button>
   );
-  if (it.kind === "app") {
-    const a = APPS[it.app];
-    return (
-      <div className="it ic" data-id={it.id} style={{ "--dl": dl } as React.CSSProperties}>
-        <div className="jig">
-          <div className="app"><div className="g icn" data-glass data-icn><GIcon n={a.i} s={28} /></div><span data-onwp>{a.n}</span></div>
-          {del}
-        </div>
+  if (it.kind !== "w") {
+    const icon = it.kind === "app" ? icons[it.app] : undefined;
+    const label = it.kind === "folder" ? it.folder.name : icon?.name || APPS[it.app].n;
+    return <div className="it ic" data-id={it.id} style={{ "--dl": dl } as React.CSSProperties}>
+      <div className="jig">
+        <button className="desk-app" aria-label={label} onClick={(e) => { if (!e.detail) onTap(it.id); }}
+          onKeyDown={(e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); onMenu(it.id); } }}>
+          {it.kind === "folder" ? <span className="desk-icon desk-folder-face"><span>{it.apps.slice(0, 9).map((app) => <i key={app.id} />)}</span></span>
+            : <AppFace app={it.app} icon={icon} />}
+          <span className="desk-label">{label}</span>
+        </button>
+        {badge && badge.count > 0 && <span className="desk-badge" aria-label={badge.label}>{badge.count > 99 ? "99+" : badge.count}</span>}
+        {del}
       </div>
-    );
+    </div>;
   }
   const w = it, solid = w.bg === "solid", im = w.bg === "image" && !!w.img && !isMedia(w), rim = isMedia(w) || im;
   const a = rim ? 1 : (w.op ?? wA) / 100;
+  const refract = liquid && !solid && !rim;
   const col = hex2rgb(w.color || "#ffe3ea");
   const style = { "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
   return (
-    <div className="it wid" data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
+    <div className={`it wid ${w.size === "s" ? "desk-small" : ""}`} data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
       <div className="jig">
         <div
-          className={`g wsh ${solid ? "solid" : ""} ${rim ? "rim" : ""}`}
-          data-glass={solid ? undefined : ""}
+          className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""}`}
+          data-glass={refract ? "" : undefined}
           data-rim={rim ? "" : undefined}
           data-solid={solid ? "" : undefined}
           data-sbg={solid ? w.color || "#ffe3ea" : undefined}
@@ -76,6 +79,7 @@ function Item({ it, editing, wA, onDelete, onText }: { it: HomeItem; editing: bo
             <><BgImage k={w.img!} /><div className="imgink"><WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} /></div></>
           ) : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />}
         </div>
+        {w.size === "s" && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
         {del}
       </div>
     </div>
@@ -84,26 +88,46 @@ function Item({ it, editing, wA, onDelete, onText }: { it: HomeItem; editing: bo
 
 export default function HomeScreen() {
   const { b, setB, ready } = useBeauty();
-  const { toast, settings } = useStore();
+  const { toast, reminders } = useStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [wid, setWid] = useState<string | null>(null);
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<AppId | null>(null);
+  const [editIcon, setEditIcon] = useState<AppId | null>(null);
+  const [imports, setImports] = useState<File[] | null>(null);
+  const [sentToday, setSentToday] = useState(0);
+  const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
+  const tilesRef = useRef(tiles); tilesRef.current = tiles;
+  const { tint, icons } = b.desktop;
+  const liquid = b.theme === "glass" && !tint.reduceTransparency;
+  const currentFolder = tiles.find((it) => it.kind === "folder" && it.id === folderId);
+  const now = useNow(60_000);
+  const appOrder = orderedApps(b.items.filter((it) => it.kind === "app"));
   const pagerRef = useRef<HTMLDivElement>(null), pagesRef = useRef<HTMLDivElement>(null), dotsRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HomeGrid | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pickCb = useRef<((fs: File[]) => void) | null>(null);
   const bRef = useRef(b); bRef.current = b;
-  const now = useNow(15_000);
+
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    api.getProactive().then(({ sentToday }) => { if (current) setSentToday(sentToday?.count ?? 0); }).catch(() => {});
+    return () => { current = false; };
+  }, [ready]);
 
   const updateItem = useCallback((id: string, patch: Partial<WidgetItem>) => {
     setB((p) => ({ items: p.items.map((i) => (i.id === id && i.kind === "w" ? { ...i, ...patch } : i)) }));
   }, [setB]);
 
   const tap = useCallback((id: string) => {
-    const it = bRef.current.items.find((i) => i.id === id); if (!it) return;
+    const it = tilesRef.current.find((i) => i.id === id); if (!it) return;
+    if (it.kind === "folder") { setFolderId(id); return; }
     const g = gridRef.current;
-    if (g?.editing) { if (it.kind === "w") setWid(id); return; }
+    if (g?.editing) { if (it.kind === "w") setWid(id); else setMenu(it.app); return; }
     if (it.kind === "app") { router.push(APPS[it.app].href); return; }
     if (it.type === "photo") pickFor(it, "photos");
     else if (it.type === "gif") pickFor(it, "gif");
@@ -113,32 +137,44 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
+  const showMenu = useCallback((id: string) => {
+    const tile = tilesRef.current.find((it) => it.id === id);
+    if (tile?.kind === "app") setMenu(tile.app);
+  }, []);
+  const commit = useCallback((layout: DesktopTile[]) => {
+    const items = expandTiles(layout);
+    const folders = layout.flatMap((tile) => tile.kind === "folder" ? [tile.folder] : []);
+    setB((prev) => ({ items, desktop: { ...prev.desktop, folders } }));
+  }, [setB]);
+
   // 网格引擎：只建一次
   useLayoutEffect(() => {
     if (!pagerRef.current || !pagesRef.current || !dotsRef.current) return;
     const g = new HomeGrid(pagerRef.current, pagesRef.current, dotsRef.current, {
       tap: (id) => tapRef.current(id),
-      longPress: () => { setEditing(true); (document.activeElement as HTMLElement | null)?.blur?.(); },
+      beginEditing: () => { setEditing(true); (document.activeElement as HTMLElement | null)?.blur(); },
+      longPress: showMenu,
+      group: (items, source, target) => commit(groupTiles(items, source, target, nid())),
       emptyTap: () => setEditing(false),
-      commit: (items) => setB({ items }),
+      commit,
     });
-    g.items = bRef.current.items;
+    g.items = tilesRef.current;
     gridRef.current = g;
     g.attach();
     g.layout(true);
     return () => { g.detach(); gridRef.current = null; };
-  }, [setB]);
+  }, [commit, showMenu]);
   const tapRef = useRef(tap); tapRef.current = tap;
 
   // 内容变了（加/删/改尺寸/拖完）→ 重新排
   const first = useRef(true);
   useLayoutEffect(() => {
     const g = gridRef.current; if (!g || g.drag) return;
-    g.items = b.items;
+    g.items = tiles;
     g.layout(first.current || !ready);
     first.current = false;
-  }, [b.items, ready]);
-  useEffect(() => { if (gridRef.current) gridRef.current.editing = editing; }, [editing]);
+  }, [tiles, ready, liquid]);
+  useLayoutEffect(() => { const grid = gridRef.current; grid?.setEditing(editing); grid?.layout(true); }, [editing]);
   // 字体/主题换了，字宽和圆角会变：等这一帧的样式生效、字体到位后再排（不靠定时器猜时间）
   useEffect(() => {
     let alive = true;
@@ -152,6 +188,11 @@ export default function HomeScreen() {
     const f = fileRef.current; if (!f) return;
     f.value = ""; f.accept = accept; f.multiple = multiple; pickCb.current = cb; f.click();
   }
+  function keepPresetMedia(keys: (string | undefined)[]) {
+    const saved = new Set(bRef.current.desktop.presets.flatMap((preset) => preset.items.flatMap(blobKeys)));
+    void delBlobs(keys.filter((key) => !saved.has(key)));
+  }
+
   function pickFor(w: WidgetItem, what: "photos" | "gif" | "bgimg") {
     if (what === "photos") pick("image/*", true, async (fs) => {
       const ts = Date.now().toString(36), keys: string[] = [];
@@ -160,7 +201,7 @@ export default function HomeScreen() {
       } catch { toast("存照片失败了，可能是空间不够 (；´д｀)"); return; }
       const old = (bRef.current.items.find((i) => i.id === w.id) as WidgetItem | undefined)?.photos || [];
       updateItem(w.id, { photos: keys });
-      delBlobs(old);
+      keepPresetMedia(old);
       toast(fs.length > 1 ? `${Math.min(fs.length, 12)} 张照片会轮流播放` : "换好啦");
     });
     if (what === "gif") pick("image/gif,image/webp,image/png,image/apng,video/*", false, async (fs) => {
@@ -170,7 +211,7 @@ export default function HomeScreen() {
       try { await putBlob(k, f); } catch { toast("存动图失败了 (；´д｀)"); return; }
       const old = (bRef.current.items.find((i) => i.id === w.id) as WidgetItem | undefined)?.media?.key;
       updateItem(w.id, { media: { key: k, kind: f.type.startsWith("video") ? "video" : "img" } });
-      delBlobs([old]);
+      keepPresetMedia([old]);
       toast("动起来啦");
     });
     if (what === "bgimg") pick("image/*", false, async (fs) => {
@@ -178,17 +219,22 @@ export default function HomeScreen() {
       try { await putBlob(k, await downscale(fs[0], 1600)); } catch { toast("存图片失败了 (；´д｀)"); return; }
       const old = (bRef.current.items.find((i) => i.id === w.id) as WidgetItem | undefined)?.img;
       updateItem(w.id, { img: k, bg: "image" });
-      delBlobs([old]);
+      keepPresetMedia([old]);
     });
   }
 
   function removeItem(id: string) {
-    const it = bRef.current.items.find((x) => x.id === id); if (!it) return;
-    setB((p) => ({
-      items: p.items.filter((x) => x.id !== id),
-      removed: it.kind === "app" && !p.removed.includes(it.app) ? [...p.removed, it.app] : p.removed,
-    }));
-    delBlobs(blobKeys(it));
+    const it = tilesRef.current.find((x) => x.id === id); if (!it) return;
+    if (it.kind === "folder") {
+      setB((p) => ({ desktop: { ...p.desktop, folders: p.desktop.folders.filter((folder) => folder.id !== id) } }));
+      return;
+    }
+    setB((p) => {
+      const items = p.items.filter((x) => x.id !== id);
+      const removed = it.kind === "app" && !p.removed.includes(it.app) ? [...p.removed, it.app] : p.removed;
+      return { items, removed, desktop: { ...p.desktop, folders: cleanFolders(p.desktop.folders, items) } };
+    });
+    keepPresetMedia(blobKeys(it));
     if (it.kind === "app") toast(`「${APPS[it.app].n}」挪到添加面板里啦`);
     if (wid === id) setWid(null);
   }
@@ -207,27 +253,59 @@ export default function HomeScreen() {
   }
 
   const sheetW = (wid && (b.items.find((i) => i.id === wid && i.kind === "w") as WidgetItem | undefined)) || null;
-  const showBar = settings.showStatusBar !== false;
+  function saveIcons(patch: DesktopIcons, replace = false) {
+    setB((p) => {
+      const next = { ...p.desktop.icons };
+      for (const [app, icon] of Object.entries(patch) as [AppId, AppIcon][]) {
+        if (!icon.name && !icon.image) delete next[app];
+        else next[app] = replace ? icon : { ...next[app], ...icon };
+      }
+      return { desktop: { ...p.desktop, icons: next } };
+    });
+  }
+  const due = reminders.filter((r) => !r.done && r.time > 0 && r.time <= now.getTime()).length;
+  const badges: Partial<Record<AppId, { count: number; label: string }>> = {
+    remind: { count: due, label: `${due} 条到期提醒` },
+    proactive: { count: sentToday, label: `今天已发出 ${sentToday} 条主动消息` },
+  };
 
   return (
-    <WallScreen gl fixed className={`home ${editing ? "editing" : ""}`}>
-      <div className="hstatus" data-onwp>
-        <span style={{ fontVariantNumeric: "tabular-nums" }}>{showBar ? `${now.getHours()}:${pad2(now.getMinutes())}` : ""}</span>
-        <span className="r">{showBar && <>5G <span className="bat" /></>}</span>
-        <div className="ebar">
-          <button className="pill" onClick={() => setEditing(false)}>完成</button>
-          <button className="pill round" aria-label="添加小组件" onClick={() => setAdding(true)}><GIcon n="plus" s={20} /></button>
-        </div>
+    <WallScreen gl={liquid} fixed className={`home desk-home ${editing ? "editing" : ""} ${tint.solid ? "desk-opaque" : ""} ${b.theme === "real" && b.mat === "solid" ? "desk-real-solid" : ""} ${tint.reduceTransparency ? "desk-reduce" : ""} ${!tint.highlights ? "desk-upper" : ""} ${tint.photos && tint.strength > 0 ? "desk-tint-photos" : ""} ${tint.strength === 0 ? "desk-neutral" : ""}`}>
+      <div className="desk-top">
+        {editing && <div className="desk-edit-bar">
+          <button onClick={() => setAdding(true)}>＋ 添加</button>
+          <button onClick={() => pick("image/*", true, (files) => setImports(files))}>导入图标</button>
+          <button onClick={() => { setEditing(false); setMenu(null); }}>完成</button>
+        </div>}
       </div>
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
-          {b.items.map((it) => (
-            <Item key={it.id} it={it} editing={editing} wA={b.wA} onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
+          {tiles.map((it) => (
+            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} icons={icons}
+              badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
+              onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
           ))}
         </div>
       </div>
-      <div className="hdots" ref={dotsRef} data-onwp />
-      <Dock />
+      <div className="desk-drag-tip">拖到另一个图标上停一下 → 合成文件夹</div>
+      <div className="hdots desk-dots" ref={dotsRef} aria-hidden />
+      <Dock icons={icons} onEdit={(app) => { setEditing(true); setMenu(app); }} />
+      {menu && <>
+        <button className="desk-menu-mask" aria-label="关闭图标菜单" onClick={() => setMenu(null)} />
+        <div className="desk-icon-menu" role="dialog" aria-label={icons[menu]?.name || APPS[menu].n}>
+          <button onClick={() => { setEditIcon(menu); setMenu(null); }}><GIcon n="pen" s={18} />编辑图标</button>
+          <button onClick={() => { setEditing(true); setMenu(null); }}><GIcon n="apps" s={18} />编辑桌面</button>
+        </div>
+      </>}
+      {currentFolder?.kind === "folder" && !editIcon && <FolderPanel key={currentFolder.id} tile={currentFolder} icons={icons}
+        onClose={() => setFolderId(null)} onLaunch={(app) => router.push(APPS[app].href)}
+        onRename={(name) => setB((p) => ({ desktop: { ...p.desktop, folders: p.desktop.folders.map((f) => f.id === currentFolder.id ? { ...f, name } : f) } }))}
+        onEject={(id) => { commit(ungroupTile(tiles, currentFolder.id, id)); setFolderId(null); }}
+        onEdit={(app) => { setEditIcon(app); setFolderId(null); }} />}
+      {editIcon && <EditIcon key={editIcon} app={editIcon} icon={icons[editIcon]} onClose={() => setEditIcon(null)} onError={toast}
+        onSave={(icon) => { saveIcons({ [editIcon]: icon }, true); setEditIcon(null); }} />}
+      {imports && <ImportIcons files={imports} order={appOrder} onClose={() => setImports(null)} onError={toast}
+        onSave={(next) => { saveIcons(next); setImports(null); toast("图标已应用"); }} />}
       <input ref={fileRef} type="file" hidden onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) pickCb.current?.(fs); }} />
       <AddSheet open={adding} removed={b.removed} onClose={() => setAdding(false)} onAdd={addWidget} onAddApp={addApp} />
       <WidgetSheet

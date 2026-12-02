@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.16.5";
+export const APP_VERSION = "0.17.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-02", title: "心声纸条可以换样式啦 ✿",
+    version: APP_VERSION, date: "2026-12-02", title: "给桌面换一套颜色",
+    items: [
+      { t: "桌面染色", d: "打开「美化 → 桌面」，选主色、调浓度和透明度，图标、照片和 Dock 会一起换色。长按应用可改名字、换图片，也能把图标拖到一起建文件夹。桌面编辑、导入图标和图标预设可在本机使用。" },
+      { t: "内页统一", d: "收藏本、记忆本、世界书、文件柜和美化统一成系统浅色和深色。记忆卡片左滑可置顶或归档，长按可收藏。归档或删除后，可以用底部的「撤销」恢复。" },
+      { t: "后端连接", d: "连接 Echo 后端后可备份美化设置，读取云端收藏、记忆、文件和世界书。世界书作者随新后端返回，未署名的旧书仍可正常开启和编辑。" },
+    ],
+  },
+  {
+    version: "0.16.5", date: "2026-12-02", title: "心声纸条可以换样式啦 ✿",
     items: [
       { t: "心声纸条", d: "去「美化 → 心声纸条」，贴上或导入 CSS、HTML 模板，先看看效果，再点「应用」。想换回米白纸条，点「恢复默认」就好。本机可直接用，连接 Echo 后端后会随美化设置备份同步。" },
     ],

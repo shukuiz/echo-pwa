@@ -8,7 +8,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Worldbook } from "@/lib/api";
-import { saveBall, useBall } from "@/lib/ball";
+import { useBeauty } from "@/lib/beauty";
+import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
 import { sourceLabel, speedText } from "@/lib/presets";
 import { applyModelPreset } from "@/lib/settings-sync";
 import { charNameOf, useStore } from "@/lib/store";
@@ -22,6 +23,9 @@ const HIDE_ON = ["/login"];
 export default function FloatingBall() {
   const b = useBall();
   const path = usePathname();
+  const { b: beauty } = useBeauty();
+  const desktop = path === "/";
+  const inner = !desktop && !path?.startsWith("/chat");
   const { ready } = useStore();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
@@ -43,7 +47,9 @@ export default function FloatingBall() {
 
   if (!ready || !b.enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
 
-  const size = b.size;
+  const reduced = desktop && beauty.desktop.tint.reduceTransparency;
+  const size = Math.max(44, b.size);
+  const y = inner && b.y === DEFAULT_BALL.y ? 0.855 : b.y;
   const onDown = (e: React.PointerEvent) => {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     start.current = { px: e.clientX, py: e.clientY, moved: false, t: Date.now() };
@@ -51,7 +57,7 @@ export default function FloatingBall() {
   };
   const onMove = (e: React.PointerEvent) => {
     const s = start.current;
-    if (!s) return;
+    if (!s || inner) return;
     if (!s.moved && Math.hypot(e.clientX - s.px, e.clientY - s.py) < 6) return;
     s.moved = true;
     setDrag({ x: e.clientX - size / 2, y: e.clientY - size / 2 });
@@ -69,13 +75,14 @@ export default function FloatingBall() {
 
   const style: React.CSSProperties = drag
     ? { left: drag.x, top: drag.y }
-    : { [b.side]: 10, top: `calc(${b.y * 100}% - ${size / 2}px)` };
+    : { [b.side]: inner ? -Math.round(size * .48) : 10, top: `calc(${y * 100}% - ${size / 2}px)` };
 
   return (
     <>
-      <div className={`ball-wrap ${drag ? "dragging" : ""}`} style={{ ...style, opacity: open ? 0 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
-        <button type="button" aria-label="打开悬浮球" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { start.current = null; setDrag(null); }}>
+      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
+        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) setOpen(true); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { start.current = null; setDrag(null); }}>
           <BallFace style={b.style} customKey={b.customKey} size={size} spinning={b.style === "vinyl"} />
+          {desktop && b.style !== "glass" && <span className="ball-tint-overlay" />}
         </button>
       </div>
       {open && <BallPanel tab={tab} setTab={setTab} onClose={() => { setOpen(false); wake(); }} />}
