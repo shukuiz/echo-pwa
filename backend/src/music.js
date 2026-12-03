@@ -1,24 +1,10 @@
 import path from "node:path";
 import { DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
 
-export class MusicError extends Error {
-  constructor(statusCode, message) { super(message); this.statusCode = statusCode; }
-}
+import { MusicError, musicId, text, number, https, playbackSnapshot } from "./music-data.js";
+import { createListeningHistory } from "./music-history.js";
+export { MusicError, musicId } from "./music-data.js";
 
-const text = (value, max = 240) => typeof value === "string" ? value.trim().slice(0, max) : "";
-const number = (value) => Math.max(0, Number.isFinite(Number(value)) ? Math.floor(Number(value)) : 0);
-export function musicId(value) {
-  const id = typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value)) ? Number(value) : NaN;
-  if (!Number.isSafeInteger(id) || id < 1) throw new MusicError(400, "歌曲或歌单编号无效");
-  return id;
-}
-function https(value) {
-  try {
-    const url = new URL(value);
-    if (["http:", "https:"].includes(url.protocol)) { url.protocol = "https:"; return url.href; }
-  } catch {}
-  return "";
-}
 function songs(rows = []) {
   return rows.filter(row => row?.id && row.name).map(row => ({
     id: musicId(row.id), name: text(row.name), artists: text((row.ar || row.artists || []).map(a => a.name).join(" / ")),
@@ -31,7 +17,7 @@ function playlists(rows = []) {
 const musicLevels = ["standard", "higher", "exhigher", "lossless"];
 const clock = (ms) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-export function createMusic({ dir = DATA_DIR, request = fetch, base = process.env.ECHO_MUSIC_API || "http://127.0.0.1:3010" } = {}) {
+export function createMusic({ dir = DATA_DIR, request = fetch, base = process.env.ECHO_MUSIC_API || "http://127.0.0.1:3010", timeZone = process.env.ECHO_TZ || "Asia/Shanghai" } = {}) {
   const file = path.join(dir, "music.json"), nowFile = path.join(dir, "music-now.json");
   const account = () => readJSON(file, {});
   let pending = Promise.resolve(), current, loginEpoch = 0, lastRequest = 0;
@@ -40,6 +26,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     pending = task.catch(() => {});
     return task;
   }
+  const history = createListeningHistory(dir, serialize, timeZone);
   const update = (patch) => serialize(async () => writeJSONAtomic(file, { ...await account(), ...patch }, { mode: 0o600 }));
   async function upstream(route, params = {}, guest = false) {
     const { cookie } = guest ? {} : await account();
@@ -67,13 +54,13 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     }
   }
   async function status() {
-    const { cookie, aware = true, allowPlaylists = false } = await account();
+    const { cookie, aware = true, allowPlaylists = false, allowControl = true } = await account();
     let profile;
     if (cookie) {
       try { profile = (await upstream("/login/status")).data?.profile; }
       catch (e) { if (e.statusCode !== 409) throw e; }
     }
-    return { loggedIn: !!profile, nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists };
+    return { loggedIn: !!profile, nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists, allowControl, timeZone };
   }
   async function userId() {
     const profile = (await upstream("/login/status")).data?.profile;
@@ -81,7 +68,12 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     return musicId(profile.userId);
   }
   return {
-    status,
+    status, history,
+    async canControl() { const prefs = await account(); return !!prefs.cookie && prefs.allowControl !== false; },
+    async roomPlaylists() {
+      if (!(await account()).allowPlaylists) throw new MusicError(403, "请先打开「允许 echo 看我的歌单」");
+      return this.playlists();
+    },
     qrKey: async () => ({ key: (await upstream("/login/qr/key", {}, true)).data.unikey }),
     qrCreate: async key => ({ image: (await upstream("/login/qr/create", { key, qrimg: true }, true)).data.qrimg }),
     async qrCheck(key) {
@@ -101,7 +93,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       await update({ cookie: "" });
       await this.clearNow();
     },
-    settings: patch => update(Object.fromEntries(["aware", "allowPlaylists"].filter(k => typeof patch?.[k] === "boolean").map(k => [k, patch[k]]))),
+    settings: patch => update(Object.fromEntries(["aware", "allowPlaylists", "allowControl"].filter(k => typeof patch?.[k] === "boolean").map(k => [k, patch[k]]))),
     async playlists() {
       const uid = await userId(), rows = [];
       for (;;) {
@@ -146,10 +138,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     likes: async () => (await upstream("/likelist", { uid: await userId() })).ids || [],
     async clearNow() { await serialize(async () => { await writeJSONAtomic(nowFile, null, { mode: 0o600 }); current = null; }); },
     async now(body) {
-      const songId = musicId(body?.songId);
-      const next = { songId, name: text(body.name), artists: text(body.artists), album: text(body.album), cover: https(body.cover),
-        positionMs: number(body.positionMs), durationMs: number(body.durationMs), playing: body.playing === true,
-        currentLyric: text(body.currentLyric), nextLyric: text(body.nextLyric), updatedAt: Math.min(Date.now(), number(body.updatedAt)) };
+      const next = playbackSnapshot(body);
       await serialize(async () => {
         if (!(await account()).cookie) throw new MusicError(409, "请先连接网易云");
         const old = current ?? await readJSON(nowFile, null);
@@ -158,13 +147,32 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
         current = next;
       });
     },
-    async context() {
-      const { cookie, aware } = await account();
-      if (!cookie) return "";
-      const now = current === undefined ? await readJSON(nowFile, null) : current;
-      const hint = "她想听歌、换歌或气氛合适时才点歌，不要每轮都点。要搜索时整条回复只写 [[echo:music_search:歌名或歌手]] 搜索，得到结果后用 [[echo:music_send:歌曲ID|给她的话]] 发歌卡。只用已知的歌曲编号。";
-      if (aware === false || !now?.playing || Date.now() - now.updatedAt >= 600000 || now.updatedAt > Date.now()) return hint;
-      return hint + "\n【播放资料】她正在听《" + now.name + "》- " + now.artists + "，进度 " + clock(now.positionMs) + "/" + clock(now.durationMs) + (now.currentLyric ? "，正唱到：" + now.currentLyric : "");
+    async context() { return (await this.turnContext()).hint; },
+    async turnContext(room, suppliedNow) {
+      const { cookie, aware, allowControl, allowPlaylists } = await account();
+      if (!cookie) return { hint: "", allowControl: false };
+      const parts = ["她想听歌、换歌或气氛合适时才点歌，不要每轮都点。要搜索时整条回复只写 [[echo:music_search:歌名或歌手]] 搜索，得到结果后用 [[echo:music_send:歌曲ID|给她的话]] 发歌卡。只用已知的歌曲编号。"];
+      if (allowControl !== false) parts.push("她想让你操作播放器时，每次在单独一行写一条指令：[[echo:music_queue_add:歌曲ID|next]] 加为下一首，end 表示队尾；[[echo:music_play_now:歌曲ID]] 立刻播放；[[echo:music_skip]] 下一首；[[echo:music_pause]] 暂停；[[echo:music_resume]] 继续。每轮最多执行一条。");
+      const inRoom = room === "music";
+      if (inRoom) {
+        parts.push("【一起听房间】你和她在同一个播放器旁聊天。");
+        if (allowPlaylists) {
+          const lists = await this.roomPlaylists().catch(() => []);
+          if (lists.length) parts.push("她的歌单：" + lists.slice(0, 20).map(list => list.name + "（" + list.count + "首）").join("、"));
+        }
+      }
+      if (aware !== false) {
+        const now = inRoom && suppliedNow !== undefined ? (suppliedNow?.songId ? playbackSnapshot(suppliedNow) : null)
+          : current === undefined ? await readJSON(nowFile, null) : current;
+        const fresh = now && Date.now() - now.updatedAt < 600000 && now.updatedAt <= Date.now();
+        if (fresh && (now.playing || inRoom)) {
+          parts.push("【播放资料】" + (now.playing ? "她正在听" : "已暂停") + "《" + now.name + "》- " + now.artists + "，进度 " + clock(now.positionMs) + "/" + clock(now.durationMs) + (now.currentLyric ? "，正唱到：" + now.currentLyric : ""));
+          if (inRoom && now.queue?.length) parts.push("最近队列：" + now.queue.map(s => `《${s.name}》${s.artists}（ID ${s.id}）`).join("、"));
+        } else if (inRoom) parts.push("目前没有正在播放的歌曲。");
+        const summary = await history.summary().catch(() => "");
+        if (summary) parts.push("【收听记录摘要】" + summary);
+      }
+      return { hint: parts.join("\n"), allowControl: allowControl !== false };
     },
   };
 }

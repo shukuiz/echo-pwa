@@ -88,7 +88,8 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
 export type GenSnapshot = {
-  card?: Extract<Card, { type: "song" }>;
+  room?: Msg["room"];
+  card?: Extract<Card, { type: "song" | "player_command" }>;
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: ReplyStatus; text: string; reasoning: string; note: string;
   innerVoice?: string;
@@ -97,7 +98,7 @@ export type GenSnapshot = {
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "room" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
@@ -227,6 +228,8 @@ async function chatStream(
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onFinalText?: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onSong?: (card: Extract<Card, { type: "song" }>) => void;
+    onPlayerCommand?: (card: Extract<Card, { type: "player_command" }>) => void;
+    room?: Msg["room"]; musicNow?: object | null;
     onNote?: (text: string) => void;
     onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
@@ -246,7 +249,7 @@ async function chatStream(
     res = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -269,6 +272,7 @@ async function chatStream(
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "song" && event.card?.type === "song") opts.onSong?.(event.card);
+    if (event.type === "player_command" && event.card?.type === "player_command") opts.onPlayerCommand?.(event.card);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
     if (event.type === "error") throw Object.assign(new ApiError(event.text || "回复中途出错了", 502, "reply_error"), { kind: event.kind, actions: event.actions });
   };

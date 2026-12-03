@@ -9,8 +9,8 @@ const KEEP_FINISHED_MS = 10 * 60_000;
 export const cleanGenId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{6,48}$/.test(v) ? v : null);
 
 class Generation {
-  constructor({ genId, messageId, windowId, via, model, timeouts, firstTokenSeconds, abort, now = Date.now }) {
-    Object.assign(this, { genId, messageId, windowId: windowId || "", via, model: model || "" });
+  constructor({ genId, messageId, windowId, room, via, model, timeouts, firstTokenSeconds, abort, now = Date.now }) {
+    Object.assign(this, { genId, messageId, windowId: windowId || "", room, via, model: model || "" });
     this.status = "streaming";
     this.text = ""; this.reasoning = ""; this.note = "";
     this.error = null; // { kind, message, actions }
@@ -73,6 +73,7 @@ class Generation {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
       status: this.status, text: this.text, reasoning: this.reasoning, note: this.note,
+      ...(this.room ? { room: this.room } : {}),
       ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),
       ...(this.error ? { errorKind: this.error.kind, errorMessage: this.error.message, actions: this.error.actions } : {}),

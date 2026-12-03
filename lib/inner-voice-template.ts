@@ -1,81 +1,8 @@
-import { parse, type Container } from "postcss";
-import selectorParser from "postcss-selector-parser";
+import { parse } from "postcss";
+import { declarations, scopedCss } from "./scoped-css";
 import type { InnerVoiceStyle } from "./inner-voice-style";
 
-const SCOPE = "iv-note";
-const GROUPS = new Set(["media", "supports"]);
-const BLOCKED_PROPERTIES = new Set(["behavior", "-ms-behavior", "-moz-binding", "user-select", "-webkit-user-select"]);
-
-function decodeCss(value: string) {
-  return value.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/gi, (_, hex: string | undefined, char: string) => {
-    if (!hex) return /[\r\n\f]/.test(char) ? "" : char;
-    const code = parseInt(hex, 16);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
-  });
-}
-
-function safeCssValue(value: string) {
-  const normalized = decodeCss(value).replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\u0000-\u0020\u007f]/g, "").toLowerCase();
-  return !/(?:javascript|vbscript):|expression\(/.test(normalized);
-}
-
-function declarations(container: Container) {
-  return container.nodes?.flatMap((node) => {
-    if (node.type !== "decl") return [];
-    const property = decodeCss(node.prop).toLowerCase();
-    if (!/^[-_a-z][-_a-z0-9]*$/.test(property) || BLOCKED_PROPERTIES.has(property) || !safeCssValue(node.value)) return [];
-    return [`${node.prop}:${node.value}${node.important ? "!important" : ""};`];
-  }).join("") ?? "";
-}
-
-function scopedSelector(value: string) {
-  return selectorParser((list) => {
-    list.each((selector) => {
-      let allowed = true;
-      selector.walk((node) => {
-        if (node.type === "nesting" || (node.type === "combinator" && ![" ", ">", "+", "~"].includes(node.value.trim() || " "))) {
-          allowed = false;
-        }
-      });
-      const first = selector.first;
-      if (!first || first.type === "combinator" || !allowed) { selector.remove(); return; }
-      const root = (first.type === "class" && first.value === SCOPE) ||
-        (first.type === "pseudo" && [":root", ":scope"].includes(first.value) && !first.nodes?.length);
-      if (root) {
-        const combinator = selector.nodes.find((node) => node.type === "combinator");
-        if (combinator && ["+", "~"].includes(combinator.value.trim())) { selector.remove(); return; }
-        first.replaceWith(selectorParser.className({ value: SCOPE }));
-      } else {
-        selector.prepend(selectorParser.combinator({ value: " " }));
-        selector.prepend(selectorParser.className({ value: SCOPE }));
-      }
-    });
-  }).processSync(value, { lossless: false });
-}
-
-function scopedRules(container: Container): string {
-  return container.nodes?.flatMap((node) => {
-    if (node.type === "rule") {
-      const body = declarations(node);
-      if (!body) return [];
-      try {
-        const selector = scopedSelector(node.selector);
-        return selector ? [`${selector}{${body}}`] : [];
-      } catch { return []; }
-    }
-    if (node.type === "atrule" && GROUPS.has(node.name.toLowerCase()) && node.nodes && safeCssValue(node.params)) {
-      const body = scopedRules(node);
-      return body ? [`@${node.name} ${node.params}{${body}}`] : [];
-    }
-    return [];
-  }).join("\n") ?? "";
-}
-
-export function scopeInnerVoiceCss(css: string) {
-  try {
-    return scopedRules(parse(css, { map: false })).replace(/<\/style/gi, "<\\/style");
-  } catch { return ""; }
-}
+export const scopeInnerVoiceCss = (css: string) => scopedCss(css, "inner-voice");
 
 function inlineStyle(value: string) {
   try {

@@ -159,8 +159,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const body = req.body || {};
     const cfg = body.modelConnection ? await configForChatModel(body.modelConnection, body.model).catch(() => null) : await getConfig();
     if (!cfg) return reply.code(400).send({ message: "这一个窗口使用的模型连接已不可用" });
-    const musicHint = secured && body.call !== true ? await musicService.context() : "";
-    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicHint, musicService);
+    if (body.room === "music" && !secured) return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
+    const room = body.room === "music" && body.call !== true ? "music" : undefined;
+    const musicTurn = secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
+    const musicHint = musicTurn.hint;
+    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room);
     if (!cfg.apiKey) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
@@ -259,13 +262,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const messages = [{ role: "system", content: system }, ...history];
 
     // 落盘：保存这次的用户消息到聊天记录
-    if (body.call !== true) await saveUserMessage({ incoming, userId, regenerate });
+    if (body.call !== true) await saveUserMessage({ incoming, userId, regenerate, room });
 
     const upstreamAbort = new AbortController();
     let gen;
     try {
       gen = generations().start({
-        genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: win?.id,
+        genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: win?.id, room,
         timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(),
       });
     } catch (e) {
@@ -551,7 +554,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return fail(error, errorStatus);
     }
 
-    if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream);
+    if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
     stream.finalText(filterStickerReply(gen.text, body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
@@ -559,7 +562,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
     }
     // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
       gen.usage = buildUsage({
         parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
@@ -588,14 +591,14 @@ export default async function chatRoute(app, { secured = false, musicService = m
 }
 
 /** 存一条用户消息（和普通接口同一套规则：重新生成 / 已存在的 id 不重复存） */
-async function saveUserMessage({ incoming, userId, regenerate }) {
+async function saveUserMessage({ incoming, userId, regenerate, room }) {
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   if (!lastUser || incoming[incoming.length - 1]?.role !== "user" || regenerate) return;
   try {
     const sticker = userStickerContext(lastUser) !== null;
     await mutateChat((chat) => {
       if (userId && chat.messages.some((m) => m.id === userId)) return false;
-      chat.messages.push({ id: userId || uid(), role: "user", text: sticker ? "" : lastUser.text, ...(sticker ? { sticker: true } : {}), at: Date.now() });
+      chat.messages.push({ id: userId || uid(), role: "user", ...(room ? { room } : {}), text: sticker ? "" : lastUser.text, ...(sticker ? { sticker: true } : {}), at: Date.now() });
     });
   } catch {}
 }
@@ -609,7 +612,7 @@ async function saveEchoMessage(gen, { status, error }) {
       const id = gen.messageId && !chat.messages.some((m) => m.id === gen.messageId) ? gen.messageId : uid();
       gen.messageId = id;
       chat.messages.push({
-        id, role: "echo", text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
@@ -624,7 +627,8 @@ async function saveEchoMessage(gen, { status, error }) {
  * Codex（ChatGPT 订阅）：只把这一轮的新消息交给常驻的 codex app-server，
  * Codex 自己保管对话上下文；echo 的聊天记录仍然记一份，用来显示历史。
  */
-async function codexChat(req, reply, cfg, musicHint, musicService) {
+async function codexChat(req, reply, cfg, musicTurn, musicService, room) {
+  const musicHint = musicTurn.hint;
   const body = req.body || {};
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -653,11 +657,11 @@ async function codexChat(req, reply, cfg, musicHint, musicService) {
   const paperPrompt = innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
-  if (!call) await saveUserMessage({ incoming, userId, regenerate });
+  if (!call) await saveUserMessage({ incoming, userId, regenerate, room });
 
   const win = await activeWindow().catch(() => null);
   const gen = generations().start({
-    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: win?.id,
+    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: win?.id, room,
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
   const stream = createChatReply(reply, gen, {
@@ -708,10 +712,10 @@ async function codexChat(req, reply, cfg, musicHint, musicService) {
   const note = result.note || "";
   if (note && !error) stream.delta("note", note);
 
-  if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream);
+  if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
   stream.finalText(filterStickerReply(gen.text, body));
   const status = stopped ? "stopped" : error ? "error" : "done";
-  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {
+  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
     const u = result.usage;
     gen.usage = buildUsage({
       parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },

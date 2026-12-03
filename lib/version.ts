@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.20.1";
+export const APP_VERSION = "0.21.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "钥匙串余额查询修复",
+    version: APP_VERSION, date: "2026-12-03", title: "一起听：和 echo 一起听歌、收听记录、聊天室样式",
+    items: [
+      { t: "一起听", d: "打开音乐底部的「一起听」，就能边听边聊。回到主聊天，也能接着看到房间里的对话。" },
+      { t: "让 echo 接手下一首", d: "可以请 echo 加歌、切歌或暂停。想自己掌控播放，在音乐设置里关掉「允许 echo 操作播放器」就好。" },
+      { t: "她的音乐", d: "点房间右上角的「她的音乐」，能看见分享给 echo 的歌单，也能翻看每天听过的歌和听了多久。房间聊天、播放器指令和收听记录需要登录新版 Echo 后端，在线曲库沿用网易云连接。" },
+      { t: "聊天室样式", d: "在房间右上角打开「聊天室样式」，可以调气泡颜色、换 CSS，把喜欢的样式存成手机上的预设，或导出 ZIP 备份。" },
+    ],
+  },
+  {
+    version: "0.20.1", date: "2026-12-03", title: "钥匙串余额查询修复",
     items: [
       { t: "钥匙串余额", d: "钥匙串余额：走代理查询，支持 New API 账户余额，查不到会写原因。打开中转站详情可以查看原因和重试，在编辑页填写系统访问令牌和用户 ID 可以查账户余额。这些功能需要登录并连接新版 Echo 后端。" },
     ],
