@@ -1,13 +1,13 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.24.0";
+export const APP_VERSION = "0.26.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "后台连播、组件实时歌词与封面跟随",
+    version: APP_VERSION, date: "2026-12-04", title: "后台连播、组件实时歌词与封面跟随",
     items: [
       { t: "后台自动连播", d: "网易云播放器在锁屏或退到后台时会提前准备下一首，私人 FM 和一起听也能接着播。沿用已接通网易云的 Echo 后端。" },
       { t: "音乐组件实时歌词", d: "桌面六款音乐小组件随进度显示歌词。无歌词时显示歌手。长按桌面进入编辑，再点小组件可开关「显示歌词」，设置随桌面备份。" },
