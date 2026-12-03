@@ -1,3 +1,5 @@
+import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
+import type { ExpressionContext, Recognition, StickerRef } from "./sticker-contract";
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
   FileItem, ReplyStatus, Role, Settings, ThinkFormat, ThinkMode, ThinkingSettings, Usage, WorldbookInjection,
@@ -97,6 +99,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     text?: string | null;
     status?: ReplyStatus | null;
     card?: Card | null;
+    sticker?: boolean;
     usage?: Usage | null;
     call?: {
       turns?: NonNullable<Msg["call"]>["turns"] | null;
@@ -208,6 +211,8 @@ export type RecallHit = { id: string; tab?: string; kind?: MemoryKind; title: st
 export interface ChatMsgInput {
   role: Role;
   text: string;
+  sticker?: StickerRef;
+  usedSticker?: boolean;
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];
 }
@@ -216,7 +221,7 @@ export interface ChatMsgInput {
 async function chatStream(
   messages: ChatMsgInput[],
   opts: {
-    model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
+    model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onFinalText?: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onNote?: (text: string) => void;
     onInnerVoice?: (text: string, content?: string) => void;
@@ -227,7 +232,7 @@ async function chatStream(
     /** 重新生成本轮：用户消息已经在记录里，后端不再存一遍 */
     regenerate?: boolean;
     /** 这次生成的请求 ID：断开连接后端也不取消，回来按它接上；只更新带这个 ID 的消息 */
-    genId?: string; skillIds?: string[];
+    genId?: string; skillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
     call?: boolean;
   }
@@ -237,7 +242,7 @@ async function chatStream(
     res = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -256,6 +261,7 @@ async function chatStream(
     if (event.type === "reasoning_translated") opts.onReasoningTranslated?.(event.text);
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
+    if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
@@ -326,9 +332,14 @@ export const api = {
   switchWindow: (body: { selection: ResumeSelection; skipShadow?: boolean; skipContinuity?: boolean }) =>
     jsonFetch<SwitchResult>("/api/windows/switch", { method: "POST", body: JSON.stringify(body) }),
 
+  recognizeSticker: (connection: string, model: string, image: string) =>
+    jsonFetch<Recognition>("/api/stickers/recognize", { method: "POST", body: JSON.stringify({ connection, model, image }) }),
+  searchKaomoji: (q: string, signal?: AbortSignal) =>
+    jsonFetch<{ faces: string[] }>(`/api/stickers/kaomoji?q=${encodeURIComponent(q)}`, { signal, cache: "no-store" }),
+
   // 技能库
   getSkills: () => jsonFetch<{ skills: EchoSkill[] }>("/api/skills", { cache: "no-store" }),
-  saveSkill: (payload: Partial<EchoSkill>) => jsonFetch<EchoSkill>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
+  saveSkill: (payload: Partial<EchoSkill>) => jsonFetch<{ skills: EchoSkill[] }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (id: string) => jsonFetch(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // 收藏本
@@ -413,6 +424,13 @@ export const api = {
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
   deleteFile: (id: string) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
   updateFile: (id: string, patch: { name?: string; content?: string }) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
+
+  // 服务器只读状态
+  serverOverview: (signal: AbortSignal) => jsonFetch<ServerOverview>("/api/server/overview", { signal, cache: "no-store" }),
+  serverServices: (signal: AbortSignal) => jsonFetch<ServerServices>("/api/server/services", { signal, cache: "no-store" }),
+  serverLogs: (id: string, errors: boolean, signal: AbortSignal) => jsonFetch<ServerLogs>(
+    `/api/server/services/${encodeURIComponent(id)}/logs${errors ? "?errors=1" : ""}`, { signal, cache: "no-store" }),
+  serverCodex: (signal: AbortSignal) => jsonFetch<ServerCodex>("/api/server/codex", { signal, cache: "no-store" }),
 
   // tokens 日志 / Codex 额度
   getUsage: (days = 7) => jsonFetch<{ rows: UsageRow[] }>(`/api/usage?days=${days}`, { cache: "no-store" }),

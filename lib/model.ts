@@ -29,6 +29,8 @@ export type Msg = {
   card?: Card;
   /** 用户发的图片（base64 dataURL）：只随这一次请求走，绝不写入 localStorage */
   images?: string[];
+  sticker?: boolean;
+  expression?: string;
   /** 用户发的文件：只留名字、字数和抽出来的文字，同样不落盘 */
   files?: { name: string; chars: number; text: string }[];
   think?: { text: string; tags: { kind: "memory" | "tool" | "hand"; label: string }[] };

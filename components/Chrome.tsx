@@ -62,26 +62,45 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
     const viewport = window.visualViewport;
     if (!viewport) return;
     const root = document.documentElement.style;
+    const key = "echo-keyboard-inset";
+    const panelHeight = (height: number) => root.setProperty("--composer-panel-height", `${Math.max(160, Math.round(height))}px`);
+    try { const stored = Number(localStorage.getItem(key)); if (stored > 100) panelHeight(stored); } catch {}
+    let lastInset = 0;
+    let frame = 0;
     const resize = () => {
       const focused = document.activeElement;
-      if (focused instanceof HTMLTextAreaElement && focused.closest(".chat-shell") && viewport.height + 64 < document.documentElement.clientHeight) {
+      const field = focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement;
+      const withinChat = field && focused.closest(".chat-shell");
+      const inset = Math.max(0, document.documentElement.clientHeight - viewport.height);
+      if (viewport.scale === 1 && (withinChat || lastInset) && inset > 64) {
         root.setProperty("--chat-keyboard-height", `${Math.floor(viewport.height)}px`);
         root.setProperty("--chat-keyboard-top", `${Math.max(0, viewport.offsetTop)}px`);
+        root.setProperty("--chat-keyboard-inset", `${Math.round(inset)}px`);
+        if (focused instanceof HTMLTextAreaElement && focused.classList.contains("ec-input")) {
+          panelHeight(inset);
+          try { if (Math.abs(lastInset - inset) > 3) localStorage.setItem(key, String(inset)); } catch {}
+        }
+        lastInset = inset;
       } else {
+        lastInset = 0;
         root.removeProperty("--chat-keyboard-height");
         root.removeProperty("--chat-keyboard-top");
+        root.removeProperty("--chat-keyboard-inset");
       }
     };
+    const onFocus = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(resize); };
     resize();
     viewport.addEventListener("resize", resize);
     viewport.addEventListener("scroll", resize);
-    document.addEventListener("focusout", resize);
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onFocus);
     return () => {
+      cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", resize);
       viewport.removeEventListener("scroll", resize);
-      document.removeEventListener("focusout", resize);
-      root.removeProperty("--chat-keyboard-height");
-      root.removeProperty("--chat-keyboard-top");
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onFocus);
+      for (const name of ["--chat-keyboard-height", "--chat-keyboard-top", "--chat-keyboard-inset", "--composer-panel-height"]) root.removeProperty(name);
     };
   }, []);
   return (

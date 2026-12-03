@@ -5,19 +5,22 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function loadModule(name, globals = {}) {
-  const file = path.join(__dirname, "..", "lib", name + ".ts");
+function loadTypeScript(file, globals, requireModule) {
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
   });
   const exports = {};
-  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, (specifier) => {
+  new Function("exports", "require", ...Object.keys(globals), outputText)(exports, requireModule, ...Object.values(globals));
+  return exports;
+}
+
+function loadModule(name, globals = {}) {
+  return loadTypeScript(path.join(__dirname, "..", "lib", name + ".ts"), globals, (specifier) => {
     if (specifier === "postcss" || specifier === "postcss-selector-parser") return require(specifier);
     assert.match(specifier, /^\.\/[a-z-]+$/);
     return loadModule(specifier.slice(2));
-  }, ...Object.values(globals));
-  return exports;
+  });
 }
 
 function mountTheme(script, state, beauty) {
@@ -582,6 +585,199 @@ test("拖入文件夹保留应用身份、占用一个格子，移出后自动�
   assert.deepEqual(cleanFolders([{ id: "fold", name: "", members: ["one", "one", "missing"] }], items), []);
 });
 
+function mountHomeGrid(items) {
+  let now = 1_000;
+  const engine = { invalidate() {}, requestFrame() {} };
+  const { HomeGrid } = loadTypeScript(path.join(__dirname, "../components/home/grid.ts"), {
+    performance: { now: () => now },
+    CSS: { escape: (id) => id },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  }, (specifier) => {
+    if (specifier === "@/components/glass/engine") return { engine };
+    assert.equal(specifier, "@/lib/glassclock");
+    return loadModule("glassclock");
+  });
+  const elements = new Map(items.map(({ id }) => {
+    const classes = new Set();
+    const el = {
+      dataset: { id },
+      style: {},
+      classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
+      closest: (selector) => selector === ".it" ? el : null,
+      querySelector: () => null,
+      getBoundingClientRect: () => {
+        const box = grid.itemBox(id);
+        return { left: grid.G.px + grid.PG.xNow + box.x, top: grid.G.py + box.y };
+      },
+    };
+    return [id, el];
+  }));
+  const pager = { clientWidth: 390, clientHeight: 660, getBoundingClientRect: () => ({ left: 13, top: 96 }), closest: () => null };
+  const pages = {
+    style: {},
+    querySelectorAll: () => elements.values(),
+    querySelector: (selector) => elements.get(selector.match(/data-id="([^"]+)"/)[1]),
+  };
+  const { groupTiles } = loadModule("desktop");
+  const drops = [];
+  const grid = new HomeGrid(pager, pages, { children: [] }, {
+    commit: (layout) => drops.push({ layout }),
+    group: (layout, source, target) => drops.push({ source, target, layout: groupTiles(layout, source, target, "new-folder") }),
+  });
+  grid.items = items;
+  grid.editing = true;
+  grid.layout(true);
+  return {
+    grid, drops,
+    highlighted: (id) => elements.get(id).classList.contains("folder-target"),
+    at: (id, fx = .5, fy = .5) => {
+      const { x, y, w, h } = grid.itemBox(id);
+      return { clientX: grid.G.px + grid.PG.xNow + x + w * fx, clientY: grid.G.py + y + h * fy };
+    },
+    down: (id, point) => grid.onDown({ ...point, target: elements.get(id), button: 0, isPrimary: true }),
+    move: (point) => grid.onMove(point),
+    up: (point) => grid.onUp(point),
+    wait: (ms) => { now += ms; grid.tick(); },
+  };
+}
+
+const gridApp = (id) => ({ id, kind: "app", app: "chat" });
+const tileIds = (tiles) => tiles.map(({ id }) => id);
+
+test("从玻璃时钟中间抓住拖到首排，重新打包后依然由时钟占满首排", () => {
+  const { DEFAULT_GLASS_CLOCK, glassClockInkHeight, glassClockLayout } = loadModule("glassclock");
+  const settings = { ...DEFAULT_GLASS_CLOCK, size: 140, stretch: 1.9 };
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass", glassClock: settings };
+  const apps = ["one", "two", "three", "four"].map(gridApp);
+  const home = mountHomeGrid([...apps, clock]);
+  const { grid } = home;
+  assert.equal(grid.G.pos.clock.r, 1);
+  const grab = home.at("clock", .77, .55);
+  const drop = { ...grab, clientY: grab.clientY - grid.G.rp };
+  assert.ok(drop.clientY > grid.G.py + grid.G.top + grid.G.rp, "手指在首排下面时，组件左上角已到首排");
+  home.down("clock", grab);
+  home.move(drop);
+  assert.ok(apps.every(({ id }) => !home.highlighted(id)));
+  home.up(drop);
+  assert.deepEqual(tileIds(home.drops[0].layout), ["clock", "one", "two", "three", "four"]);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.deepEqual(packed.occ[0].slice(0, 4), Array(4).fill("clock"));
+  assert.equal(packed.pos.clock.r, 0);
+  for (const { id } of apps) assert.ok(packed.pos[id].r >= packed.pos.clock.h);
+  const { w, h } = grid.itemBox("clock");
+  const oversized = { ...settings, size: 160, stretch: 2.6 };
+  const height = glassClockInkHeight(w, h, oversized);
+  const metrics = Array(10).fill({ width: 51, actualBoundingBoxLeft: -4, actualBoundingBoxRight: 47 });
+  const { dateTop, top } = glassClockLayout("1:42", w, h, height, metrics, 76, 4, oversized);
+  assert.ok(dateTop >= 0 && dateTop + 22 <= top && top + height <= h);
+});
+
+test("大组件贴边翻页后可落到新页面的首排", () => {
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass" };
+  const home = mountHomeGrid([clock, gridApp("one")]);
+  const grab = home.at("clock");
+  const { grid } = home;
+  const edge = { ...grab, clientX: grid.G.px + grid.G.W - 10 };
+  home.down("clock", grab);
+  home.move(edge);
+  grid.edgeFlip();
+  assert.equal(grid.PG.cur, 1);
+  assert.equal(grid.G.pos.clock.p, 0);
+  home.wait(280);
+  home.up(edge);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.equal(packed.pos.clock.p, 1);
+  assert.equal(packed.pos.clock.r, 0);
+});
+
+test("第二页的时钟移到本页首排时不会回填到上一页", () => {
+  const { DEFAULT_GLASS_CLOCK } = loadModule("glassclock");
+  const photo = { id: "photo", kind: "w", type: "photo", size: "l", bg: "glass" };
+  const music = { id: "music", kind: "w", type: "music", size: "m", bg: "glass", page: 1 };
+  const clock = { id: "clock", kind: "w", type: "glassclock", size: "m", bg: "glass",
+    glassClock: { ...DEFAULT_GLASS_CLOCK, size: 60, stretch: 1, date: false } };
+  const apps = Array.from({ length: 8 }, (_, i) => gridApp(`app-${i}`));
+  const home = mountHomeGrid([photo, music, ...apps, clock]);
+  const { grid } = home;
+  grid.goPage(1, true);
+  home.wait(0);
+  assert.equal(grid.G.pos.clock.p, 1);
+  assert.equal(grid.G.pos.clock.r, 2);
+  const grab = home.at("clock");
+  const top = { ...grab, clientY: grab.clientY - 2 * grid.G.rp };
+  home.down("clock", grab);
+  home.move(top);
+  home.up(top);
+  const packed = grid.pack(home.drops[0].layout);
+  assert.equal(packed.pos.clock.p, 1);
+  assert.equal(packed.pos.clock.r, 0);
+});
+
+test("应用经过格子边缘再悬停中央，保持顺序直到松手合并", () => {
+  const items = ["one", "two", "three"].map(gridApp);
+  const home = mountHomeGrid(items);
+  home.down("one", home.at("one"));
+  home.move(home.at("two", .5, .1));
+  home.wait(100);
+  const center = home.at("two", .5, .8);
+  home.move(center);
+  assert.ok(home.highlighted("two"));
+  home.wait(450);
+  assert.strictEqual(home.grid.items, items);
+  assert.deepEqual(home.drops, []);
+  home.up(center);
+  assert.equal(home.drops[0].target, "two");
+  assert.deepEqual(home.drops[0].layout[0].folder.members, ["two", "one"]);
+  assert.ok(!home.highlighted("two"));
+
+  const add = mountHomeGrid(home.drops[0].layout);
+  const folder = add.at("new-folder");
+  add.down("three", add.at("three"));
+  add.move(folder);
+  add.wait(400);
+  add.up(folder);
+  assert.equal(add.drops[0].target, "new-folder");
+  assert.deepEqual(add.drops[0].layout[0].folder.members, ["two", "one", "three"]);
+});
+
+test("应用悬停未到合并时间即松手时保持顺序，停满 700ms 则重排", () => {
+  const items = ["one", "two", "three"].map(gridApp);
+  const quick = mountHomeGrid(items);
+  const center = quick.at("two");
+  quick.down("one", quick.at("one"));
+  quick.move(center);
+  quick.wait(399);
+  quick.up(center);
+  assert.deepEqual(quick.drops, [{ layout: items }]);
+
+  const slow = mountHomeGrid(items);
+  slow.down("one", slow.at("one"));
+  slow.move(center);
+  slow.wait(699);
+  assert.strictEqual(slow.grid.items, items);
+  slow.wait(1);
+  assert.deepEqual(tileIds(slow.grid.items), ["two", "one", "three"]);
+  assert.ok(!slow.highlighted("two"));
+});
+
+test("停在格子边缘会重排，刚移走的图标在冷却期内不高亮", () => {
+  const home = mountHomeGrid(["one", "two", "three"].map(gridApp));
+  home.down("one", home.at("one"));
+  home.move(home.at("two", .1, .5));
+  assert.ok(!home.highlighted("two"));
+  home.wait(199);
+  assert.deepEqual(tileIds(home.grid.items), ["one", "two", "three"]);
+  home.wait(1);
+  assert.deepEqual(tileIds(home.grid.items), ["two", "one", "three"]);
+  const movedIcon = home.at("two");
+  home.move(movedIcon);
+  home.wait(199);
+  assert.ok(!home.highlighted("two"));
+  home.wait(1);
+  assert.ok(home.highlighted("two"));
+});
+
 test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色，可重新导入", () => {
   const { defaultTint, encodeIconPreset, decodeIconPreset } = loadModule("desktop");
   const { APPIDS, cleanHomeItems } = loadModule("beauty-data");
@@ -928,4 +1124,185 @@ test("同一张壁纸在加载中重复登记只准备一套玻璃纹理", () =>
   const f = glassFixture(undefined, true);
   f.measure(40);
   assert.deepEqual(f.totals(), { imageRequests: 1, uploads: 4, canvases: 2 });
+});
+
+test("服务器默认图标会迁移到旧桌面，小组件保留页码并固定 2×2 玻璃外壳", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const legacy = defaultBeauty();
+  legacy.items = legacy.items.filter((item) => item.app !== "server");
+  const migrated = migrateBeauty(legacy);
+  assert.equal(migrated.items.filter((item) => item.app === "server").length, 1);
+  const removed = migrateBeauty({ ...legacy, removed: ["server"] });
+  assert.equal(removed.items.some((item) => item.app === "server"), false);
+  const widget = newWidget("server", "l");
+  const stored = { ...widget, size: "m", bg: "solid", page: 3 };
+  const withWidget = migrateBeauty({ ...legacy, items: [...legacy.items, stored] });
+  const restored = withWidget.items.find((item) => item.id === widget.id);
+  assert.deepEqual([widget.size, restored.size, restored.bg, restored.page], ["s", "s", "glass", 3]);
+});
+
+test("服务器轮询在后台、中止或桌面小组件不可见时停止", async () => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const win = new EventTarget();
+  const scheduled = new Map();
+  let effect;
+  let id = 0;
+  const { useServerPoll } = loadTypeScript(path.join(__dirname, "../components/server/useServerPoll.ts"), {
+    document: doc, window: win, performance: { now: () => 0 },
+    setTimeout(fn, ms) { scheduled.set(++id, { fn, ms }); return id; },
+    clearTimeout(timer) { scheduled.delete(timer); },
+  }, (name) => name === "react" ? {
+    useState: () => [undefined, () => {}],
+    useEffect: (callback) => { effect = callback; },
+  } : { ApiError: Error });
+  const requests = [];
+  const read = (signal) => new Promise((resolve) => { requests.push({ signal, resolve }); });
+  const flush = () => Promise.resolve();
+  function visibility(value) {
+    doc.visibilityState = value;
+    doc.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  useServerPoll(read);
+  const cleanup = effect();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({});
+  await flush();
+  assert.deepEqual([...scheduled.values()].map((timer) => timer.ms), [2000]);
+  visibility("hidden");
+  assert.equal(scheduled.size, 0);
+  assert.equal(requests.length, 1);
+  visibility("visible");
+  assert.equal(requests.length, 2);
+  visibility("hidden");
+  assert.equal(requests[1].signal.aborted, true);
+  requests[1].resolve({});
+  await flush();
+  assert.equal(scheduled.size, 0);
+  cleanup();
+
+  visibility("visible");
+  useServerPoll(read, 30_000, false);
+  assert.equal(effect(), undefined);
+  assert.equal(requests.length, 2);
+  useServerPoll(read, 30_000, true);
+  const leaveWidget = effect();
+  requests[2].resolve({});
+  await flush();
+  assert.deepEqual([...scheduled.values()].map((timer) => timer.ms), [30_000]);
+  leaveWidget();
+  assert.equal(scheduled.size, 0);
+});
+
+test("表情导入从文本、Markdown、CSV、嵌套 JSON 和 HTML 提取链接", () => {
+  const { extractImageLinks, stickerName } = loadModule("sticker-import");
+  const a = "https://img.example/happy.png";
+  const b = "https://assets.example/sad.gif?t=2&k=1";
+  for (const [source, format] of [
+    [`好开心 ${a}\n${b}`, "txt"],
+    [`![开心](${a})\n[哭哭](${b})`, "md"],
+    [`name,url\n开心,"${a}"\n哭哭,"${b}"`, "csv"],
+    [JSON.stringify({ entries: [[{ url: a }], { content: `哭哭： ${b}` }] }), "json"],
+    [`<IMG SRC="${a}"><a href='${b.replace("&", "&amp;")}'>哭哭</a>`, "html"],
+  ]) assert.deepEqual(extractImageLinks(source, format), [a, b]);
+  assert.deepEqual(extractImageLinks("https://example.org/direct"), ["https://example.org/direct"]);
+  assert.deepEqual(extractImageLinks('<img src="//img.example/happy.png#hi">', "html"), [a]);
+  assert.deepEqual(extractImageLinks(`${a}#one\n${a}#two`), [a]);
+  assert.equal(stickerName("https://img.example/IMG_0958.jpg"), "");
+  assert.equal(stickerName("https://img.example/%E5%BC%80%E5%BF%83.gif"), "开心");
+});
+
+test("表情导入先对 URL 去重，再对图片字节算 SHA-256", async () => {
+  const { sha256, uniqueStickers } = loadModule("sticker-import");
+  const hash = await sha256(new Blob(["same picture"]));
+  assert.equal(hash, await sha256(new Blob(["same picture"], { type: "image/gif" })));
+  assert.notEqual(hash, await sha256(new Blob(["another picture"])));
+  const known = [{ url: "https://img.example/a.png", hash }];
+  const other = { url: "https://img.example/d.png", hash: await sha256(new Blob(["another picture"])) };
+  assert.deepEqual(uniqueStickers([
+    { url: known[0].url, hash: "changed" }, { url: "https://img.example/b.png", hash }, other,
+    { url: "https://img.example/e.png", hash: other.hash }, { url: other.url },
+  ], known), [other]);
+});
+
+test("表情标记从正文剥离，流式半个标记不闪出", () => {
+  const { parseStickerMarkers } = loadModule("sticker-contract");
+  assert.deepEqual(parseStickerMarkers("你好 [表情:开心]"), { text: "你好", name: "开心" });
+  assert.deepEqual(parseStickerMarkers("来啦[表情：未知][表情:猫猫]"), { text: "来啦", name: "未知" });
+  assert.deepEqual(parseStickerMarkers("[表情：不存在]"), { text: "", name: "不存在" });
+  assert.deepEqual(parseStickerMarkers("正文[表", true), { text: "正文", name: "" });
+  assert.deepEqual(parseStickerMarkers("正文[表情:开", true), { text: "正文", name: "" });
+  assert.deepEqual(parseStickerMarkers("正文 [原文]"), { text: "正文 [原文]", name: "" });
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const m = hydrateHistoryMessage({ id: "a", role: "echo", text: "你好 [表情:开心]" });
+  assert.equal(m.text, "你好");
+  assert.equal(m.expression, "开心");
+  assert.equal(hydrateHistoryMessage({ id: "u", role: "user", sticker: true }).sticker, true);
+});
+
+test("识图结果保留用户手动修改，并回填建议分组", () => {
+  const { applyRecognition } = loadModule("sticker-contract");
+  const result = { name: "偷偷乐", tags: ["开心", "害羞"], group: "日常" };
+  const manual = { id: "a", name: "", tags: [], manualName: true, manualTags: true };
+  assert.deepEqual(applyRecognition(manual, result), { ...manual, suggestedGroup: "日常", recognized: true });
+  assert.deepEqual(applyRecognition({ name: "照片", tags: [], manualTags: true }, result), {
+    name: "偷偷乐", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
+  });
+});
+
+test("颜文字库过滤 emoji、组合旗标和罕见字形，中文英文都能搜", () => {
+  const { isKaomoji } = loadModule("sticker-contract");
+  const { KAOMOJI, searchKaomoji } = loadModule("kaomoji");
+  for (const face of ["(๑^‿^๑)", "(◕‿◕)", "♡(•ω•)♡", "(｡•́︿•̀｡)"]) assert.ok(isKaomoji(face), face);
+  for (const face of ["(❤_❤)", "(^_^)🙂", "(・∀・)🇨🇳", "(1️⃣)", "♡𓍢♡", "(\u200D_)", "(\uFE0F_)", "abc"]) assert.equal(isKaomoji(face), false, face);
+  assert.equal(KAOMOJI.length, 10);
+  assert.ok(KAOMOJI.flatMap((g) => g.faces).length >= 240);
+  assert.deepEqual(searchKaomoji("伤心", "", [], []), searchKaomoji("crying", "", [], []));
+  assert.ok(searchKaomoji("猫猫", "", [], []).includes("(=^･ω･^=)"));
+});
+
+test("技能读取 SKILL.md 的 YAML 头，导出后可重新导入", async () => {
+  const { parseSkill, exportSkill } = loadModule("skill-import");
+  const data = parseSkill('---\nname: "整理笔记"\ndescription: >-\n  把笔记按主题整理\n  并补齐索引\n---\n# 任务\n\n整理成 Markdown\n');
+  assert.deepEqual(data, { name: "整理笔记", desc: "把笔记按主题整理 并补齐索引", prompt: "# 任务\n\n整理成 Markdown" });
+  assert.deepEqual(parseSkill(await exportSkill(data).text()), data);
+  assert.throws(() => parseSkill("---\nname: only\n---\n"), /指令正文/);
+});
+
+test("ZIP 图片包支持存储与 Deflate 文件，跳过非图片条目", async () => {
+  const { deflateRawSync } = require("node:zlib");
+  const { fileSources } = loadModule("sticker-import");
+  const local = [];
+  const directory = [];
+  let offset = 0;
+  for (const [name, content, compress] of [["开心.png", "image-one", true], ["难过.gif", "image-two", false], ["README.txt", "readme", false]]) {
+    const nameBytes = Buffer.from(name);
+    const raw = Buffer.from(content);
+    const payload = compress ? deflateRawSync(raw) : raw;
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50);
+    head.writeUInt16LE(compress ? 8 : 0, 8);
+    head.writeUInt32LE(payload.length, 18);
+    head.writeUInt32LE(raw.length, 22);
+    head.writeUInt16LE(nameBytes.length, 26);
+    local.push(head, nameBytes, payload);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50);
+    central.writeUInt16LE(compress ? 8 : 0, 10);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    directory.push(central, nameBytes);
+    offset += head.length + nameBytes.length + payload.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(3, 8);
+  end.writeUInt16LE(3, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  const images = await fileSources(new File([...local, ...directory, end], "表情.zip"));
+  assert.deepEqual(images.map((item) => item.name), ["开心", "难过"]);
+  assert.deepEqual(await Promise.all(images.map((item) => item.blob.text())), ["image-one", "image-two"]);
 });

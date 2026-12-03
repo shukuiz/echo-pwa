@@ -1,0 +1,5 @@
+{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12},"secondary":{"used_percent":2}}}}
+{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":37.5},"secondary":{"used_percent":3}}}}
+{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}
+{"type":"event_msg","payload":{"type":"task_complete"}}
+{"type":"event_msg","payload":{
