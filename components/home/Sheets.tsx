@@ -7,6 +7,7 @@ import { GIcon } from "@/components/glass/Wall";
 import type { ChatWindow } from "@/lib/api";
 import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
+import { DesktopGlyph } from "./DesktopIcons";
 import { ChatWidgetPreview } from "./ChatWidget";
 import { DEFAULT_GLASS_CLOCK, type GlassClockSettings } from "@/lib/glassclock";
 import { GlassClock } from "./GlassClock";
@@ -65,14 +66,14 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
             <ChatStyleChoices onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
           </section>;
           const t = WT[k];
-          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
+          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
-              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <GIcon n={t.i} s={22} w={2} />}</div>
+              <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <DesktopGlyph name={t.i} size={22} weight={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
-                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "music" ? `添加${l}音乐卡片` : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
+                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "server" ? "添加服务器小组件" : k === "music" ? `添加${l}音乐卡片` : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
                 ))}
               </div>
             </div>
@@ -85,7 +86,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
           <div className="addl">
             {removed.map((a) => (
               <div key={a} className="addr" style={{ "--c1": "#cfd7e2", "--c2": "#97a5b7", padding: "6px 0" } as React.CSSProperties}>
-                <div className="ai"><GIcon n={APPS[a].i} s={22} w={2} /></div>
+                <div className="ai"><DesktopGlyph name={APPS[a].i} size={22} weight={2} /></div>
                 <div className="tx"><b>{APPS[a].n}</b></div>
                 <div className="szs"><button onClick={() => onAddApp(a)}>放回</button></div>
               </div>
@@ -179,6 +180,12 @@ export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
       <ClockSettings settings={x.glassClock ?? DEFAULT_GLASS_CLOCK} onChange={(glassClock) => onChange({ glassClock })} />
+      <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
+    </GSheet>
+  );
+  if (x.type === "server") return (
+    <GSheet open={open} onClose={onClose}>
+      <div className="sh-h"><b><DesktopGlyph name={T.i} size={20} weight={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
     </GSheet>
   );

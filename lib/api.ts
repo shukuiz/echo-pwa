@@ -1,4 +1,5 @@
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
+import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
 import type { ExpressionContext, Recognition, StickerRef } from "./sticker-contract";
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
@@ -443,6 +444,13 @@ export const api = {
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
   deleteFile: (id: string) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
   updateFile: (id: string, patch: { name?: string; content?: string }) => jsonFetch(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(patch) }),
+
+  // 服务器只读状态
+  serverOverview: (signal: AbortSignal) => jsonFetch<ServerOverview>("/api/server/overview", { signal, cache: "no-store" }),
+  serverServices: (signal: AbortSignal) => jsonFetch<ServerServices>("/api/server/services", { signal, cache: "no-store" }),
+  serverLogs: (id: string, errors: boolean, signal: AbortSignal) => jsonFetch<ServerLogs>(
+    `/api/server/services/${encodeURIComponent(id)}/logs${errors ? "?errors=1" : ""}`, { signal, cache: "no-store" }),
+  serverCodex: (signal: AbortSignal) => jsonFetch<ServerCodex>("/api/server/codex", { signal, cache: "no-store" }),
 
   // tokens 日志 / Codex 额度
   getUsage: (days = 7) => jsonFetch<{ rows: UsageRow[] }>(`/api/usage?days=${days}`, { cache: "no-store" }),

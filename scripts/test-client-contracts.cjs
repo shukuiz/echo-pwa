@@ -1084,6 +1084,74 @@ test("钥匙串图标沿用桌面注册与迁移，尊重用户移出的图标",
   assert.deepEqual(migrateBeauty({ ...legacy, removed: ["keychain"] }).items.map((item) => item.id), legacy.items.map((item) => item.id));
 });
 
+test("服务器默认图标会迁移到旧桌面，小组件保留页码并固定 2×2 玻璃外壳", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const legacy = defaultBeauty();
+  legacy.items = legacy.items.filter((item) => item.app !== "server");
+  const migrated = migrateBeauty(legacy);
+  assert.equal(migrated.items.filter((item) => item.app === "server").length, 1);
+  const removed = migrateBeauty({ ...legacy, removed: ["server"] });
+  assert.equal(removed.items.some((item) => item.app === "server"), false);
+  const widget = newWidget("server", "l");
+  const stored = { ...widget, size: "m", bg: "solid", page: 3 };
+  const withWidget = migrateBeauty({ ...legacy, items: [...legacy.items, stored] });
+  const restored = withWidget.items.find((item) => item.id === widget.id);
+  assert.deepEqual([widget.size, restored.size, restored.bg, restored.page], ["s", "s", "glass", 3]);
+});
+
+test("服务器轮询在后台、中止或桌面小组件不可见时停止", async () => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const win = new EventTarget();
+  const scheduled = new Map();
+  let effect;
+  let id = 0;
+  const { useServerPoll } = loadTypeScript(path.join(__dirname, "../components/server/useServerPoll.ts"), {
+    document: doc, window: win, performance: { now: () => 0 },
+    setTimeout(fn, ms) { scheduled.set(++id, { fn, ms }); return id; },
+    clearTimeout(timer) { scheduled.delete(timer); },
+  }, (name) => name === "react" ? {
+    useState: () => [undefined, () => {}],
+    useEffect: (callback) => { effect = callback; },
+  } : { ApiError: Error });
+  const requests = [];
+  const read = (signal) => new Promise((resolve) => { requests.push({ signal, resolve }); });
+  const flush = () => Promise.resolve();
+  function visibility(value) {
+    doc.visibilityState = value;
+    doc.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  useServerPoll(read);
+  const cleanup = effect();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({});
+  await flush();
+  assert.deepEqual([...scheduled.values()].map((timer) => timer.ms), [2000]);
+  visibility("hidden");
+  assert.equal(scheduled.size, 0);
+  assert.equal(requests.length, 1);
+  visibility("visible");
+  assert.equal(requests.length, 2);
+  visibility("hidden");
+  assert.equal(requests[1].signal.aborted, true);
+  requests[1].resolve({});
+  await flush();
+  assert.equal(scheduled.size, 0);
+  cleanup();
+
+  visibility("visible");
+  useServerPoll(read, 30_000, false);
+  assert.equal(effect(), undefined);
+  assert.equal(requests.length, 2);
+  useServerPoll(read, 30_000, true);
+  const leaveWidget = effect();
+  requests[2].resolve({});
+  await flush();
+  assert.deepEqual([...scheduled.values()].map((timer) => timer.ms), [30_000]);
+  leaveWidget();
+  assert.equal(scheduled.size, 0);
+});
+
 test("表情导入从文本、Markdown、CSV、嵌套 JSON 和 HTML 提取链接", () => {
   const { extractImageLinks, stickerName } = loadModule("sticker-import");
   const a = "https://img.example/happy.png";

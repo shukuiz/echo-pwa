@@ -64,8 +64,10 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   workbench: { n: "技能", i: "tool", href: "/workbench" },
   album: { n: "相册", i: "photo", href: "/album" },
   keychain: { n: "钥匙串", i: "key", href: "/keychain" },
+  server: { n: "服务器", i: "server", href: "/server" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
+  server: { n: "服务器", i: "server", d: "查看在线状态、CPU 和内存", c: ["#a7a7ab", "#555558"] },
   chat: { n: "聊天", i: "chat", d: "从桌面看消息、打开聊天", c: ["#aeb9c9", "#556171"] },
   music: { n: "音乐卡片", i: "music", d: "播放导入到这台设备的歌", c: ["#b8a2b7", "#79677c"] },
   glassclock: { n: "玻璃时钟", i: "clock", d: "折射壁纸的窄长大数字", c: ["#efd1e2", "#ad7997"] },
@@ -90,6 +92,7 @@ function nextChristmas() {
 export function newWidget(type: WidgetType, size: WidgetSize, chat?: ChatWidgetSettings): WidgetItem {
   const w: WidgetItem = { id: nid(), kind: "w", type, size, bg: "glass" };
   if (type === "chat") { w.chat = cleanChatWidget(chat ?? { style: size === "s" ? "c" : "a" }); w.size = chatWidgetSize(w.chat.style); }
+  if (type === "server") w.size = "s";
   if (type === "music") w.size = size === "s" ? "s" : "m";
   if (type === "glassclock") { w.size = "m"; w.glassClock = { ...DEFAULT_GLASS_CLOCK }; }
   if (type === "clock") w.style = "analog";
@@ -114,6 +117,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-album", kind: "app", app: "album" },
   { id: "a-proactive", kind: "app", app: "proactive" },
   { id: "a-keychain", kind: "app", app: "keychain" },
+  { id: "a-server", kind: "app", app: "server" },
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -159,7 +163,8 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
     w.size = chatWidgetSize(w.chat.style);
     w.bg = "glass";
   }
-  if ((w.type === "glassclock" || w.type === "music" || w.type === "chat") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
+  if (w.type === "server") { w.size = "s"; w.bg = "glass"; }
+  if ((w.type === "glassclock" || w.type === "music" || w.type === "chat" || w.type === "server") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
   if (r.style) w.style = oneOf(r.style, ["analog", "flip", "digital"] as const, "analog");
   if (isHex(r.color)) w.color = r.color;
   if (typeof r.img === "string") w.img = r.img;

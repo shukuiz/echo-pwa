@@ -23,6 +23,7 @@ import usageRoute from "./src/routes/usage.js";
 import worldbooksRoute from "./src/routes/worldbooks.js";
 import pushRoute from "./src/routes/push.js";
 import keychainRoute from "./src/routes/keychain.js";
+import serverRoute from "./src/routes/server.js";
 import { codexBridge } from "./src/codex.js";
 import { startProactive } from "./src/proactive.js";
 
@@ -64,6 +65,7 @@ await app.register(usageRoute);
 await app.register(worldbooksRoute);
 await app.register(pushRoute);
 await app.register(keychainRoute, { secured });
+await app.register(serverRoute, { secured });
 
 const PORT = Number(process.env.ECHO_PORT || 8787);
 const HOST = process.env.ECHO_HOST || "0.0.0.0";
