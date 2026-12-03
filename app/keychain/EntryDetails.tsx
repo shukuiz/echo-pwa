@@ -37,7 +37,7 @@ function copyText(getText: () => Promise<string>, immediate?: string) {
 }
 
 export default function EntryDetails({ entry, refreshing, onRetry, onDelete }: {
-  entry: LocalKeychainEntry; refreshing: boolean; onRetry: () => Promise<KeychainBalance | undefined>; onDelete: () => Promise<void>;
+  entry: LocalKeychainEntry; refreshing: boolean; onRetry: () => Promise<KeychainBalance>; onDelete: () => Promise<void>;
 }) {
   const [secret, setSecret] = useState("");
   const [reading, setReading] = useState(false);
@@ -118,7 +118,7 @@ export default function EntryDetails({ entry, refreshing, onRetry, onDelete }: {
     setRetryMessage("");
     try {
       const result = await onRetry();
-      if (active.current && result && !result.supported && result.checkedAt === entry.balance?.checkedAt) {
+      if (active.current && !result.supported && result.checkedAt === entry.balance?.checkedAt) {
         setRetryMessage("刚查询过，请稍后重试");
       }
     } catch (error) {
@@ -130,20 +130,22 @@ export default function EntryDetails({ entry, refreshing, onRetry, onDelete }: {
 
   const balance = entry.balance;
   const loading = retrying || refreshing;
-  const tokenUnlimited = balance?.supported && balance.source === "token" && "unlimited" in balance;
+  const accountUnavailable = !entry.hasAccountCredentials && (!balance?.supported || balance.source !== "account");
 
   return <>
     <h2 className="ios-group-title">可用余额</h2>
     <div className="ios-card kc-balance-card">
       <div role="status">
-        {balance?.supported ? <strong className="kc-amount">{tokenUnlimited ? "令牌不限额" : balanceLabel(balance)}</strong>
-          : <strong>{loading && !balance ? "查询中…" : "查不到"}</strong>}
+        <strong className={balance?.supported ? "kc-amount" : undefined}>
+          {entry.pending ? "中转站尚未同步到 Echo 后端" : loading && !balance ? "查询中…" : balanceLabel(balance)}
+        </strong>
         {balance?.supported ? <>
-          {tokenUnlimited && !entry.hasAccountCredentials && <p className="ios-caption">填系统访问令牌可看账户余额</p>}
           {balance.accountReason && <p className="ios-caption">账户查询失败 · {balance.accountReason}</p>}
-          <p className="ios-caption">{balance.source === "account" ? "账户 · " : ""}{relativeTime(balance.checkedAt)}</p>
-        </> : <p className="ios-caption">{entry.pending ? "中转站尚未同步到 Echo 后端" :
-          balance?.reason || (balance ? "站点暂时无法查询余额" : "暂无余额记录")}</p>}
+          <p className="ios-caption">
+            {balance.source === "account" ? "账户 · " : balance.source === "token" ? "API 令牌 · " : ""}{relativeTime(balance.checkedAt)}
+          </p>
+        </> : null}
+        {accountUnavailable && <p className="ios-caption">在编辑页填系统访问令牌和用户 ID 才能查账户余额</p>}
         {retryMessage && (balance?.supported || retryMessage !== balance?.reason) && <p className="ios-caption">{retryMessage}</p>}
       </div>
       <div className="kc-secret-actions">

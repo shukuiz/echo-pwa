@@ -51,9 +51,12 @@ body:has(.keychain-page) {
   gap: 8px;
   min-width: 44px;
   min-height: 44px;
-  white-space: nowrap;
+  max-width: 58%;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
+.kc-station-more .ios-chevron { flex: none; }
 .kc-station + .kc-station::before { left: 58px; }
 .kc-station-amount,
 .kc-amount { font-variant-numeric: tabular-nums; font-weight: 650; }
@@ -91,6 +94,7 @@ body:has(.keychain-page) {
 }
 
 .kc-balance-card { min-height: 100px; }
+.kc-balance-card [role="status"] { min-width: 0; overflow-wrap: anywhere; }
 .kc-balance-card p { margin-top: 3px; }
 .kc-amount { font-size: 2rem; line-height: 1.15; letter-spacing: -.03em; }
 

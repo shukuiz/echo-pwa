@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.21.0";
+export const APP_VERSION = "0.21.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "一起听：和 echo 一起听歌、收听记录、聊天室样式",
+    version: APP_VERSION, date: "2026-12-03", title: "修复钥匙串余额查询",
+    items: [
+      { t: "余额查询", d: "打开钥匙串或保存中转站后，可以通过 Echo 后端查询余额。列表和详情会显示具体失败原因，无限额的 API 令牌会显示「不限额度」。" },
+      { t: "账户余额", d: "在中转站详情点「编辑」，填写系统访问令牌和用户 ID，即可查询支持此功能的站点账户余额。需要登录并连接 Echo 后端，已运行 0.21.0 对应后端的用户无需更新后端。" },
+    ],
+  },
+  {
+    version: "0.21.0", date: "2026-12-03", title: "一起听：和 echo 一起听歌、收听记录、聊天室样式",
     items: [
       { t: "一起听", d: "打开音乐底部的「一起听」，就能边听边聊。回到主聊天，也能接着看到房间里的对话。" },
       { t: "让 echo 接手下一首", d: "可以请 echo 加歌、切歌或暂停。想自己掌控播放，在音乐设置里关掉「允许 echo 操作播放器」就好。" },

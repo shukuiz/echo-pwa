@@ -232,8 +232,19 @@ test("钥匙串鉴权、加密落盘、脱敏、版本合并、导入去重及�
   const balanceCalls = [];
   const balances = balanceCache(async (url, key, { account }) => {
     balanceCalls.push({ url, key, account });
-    return { supported: true, amount: 24.8 };
-  });
+    return queryBalance(url, key, { account, read: async (target, credential, _signal, userId) => {
+      if (account) {
+        assert.equal(target, "https://relay.example/api/user/self");
+        assert.equal(credential, account.accessToken);
+        assert.equal(userId, account.userId);
+        return { success: true, data: { id: 12547, quota: 208583, used_quota: 3000000 } };
+      }
+      assert.equal(target, "https://relay.example/api/usage/token/");
+      assert.equal(credential, key);
+      assert.equal(userId, undefined);
+      return { code: true, data: { unlimited_quota: true, total_available: 100000000 } };
+    } });
+  }, () => 12345);
   await app.register(routes, { secured: auth, store, balances });
   t.after(async () => {
     await app.close();
@@ -261,7 +272,7 @@ test("钥匙串鉴权、加密落盘、脱敏、版本合并、导入去重及�
   };
   const draft = { name: "中转站", website: "https://relay.example/", apiUrl: "https://relay.example/v1/", topupUrl: "" };
   const secret = "test-fake-credential-ABCD";
-  const account = { accessToken: "test-fake-account-token", userId: "120042" };
+  const account = { accessToken: "test-fake-account-token", userId: "12547" };
 
   const master = randomBytes(32);
   const encrypted = encryptSecret(secret, master, "relay:one");
@@ -290,7 +301,19 @@ test("钥匙串鉴权、加密落盘、脱敏、版本合并、导入去重及�
   assert.equal(logs.length, 1);
   const restarted = keychainStore({ dataDir: directory, env: {}, log: () => assert.fail("主密钥不应重新生成") });
   assert.equal(await restarted.secret((await restarted.read())[0]), secret);
-  assert.equal((await success("POST", "/api/keychain/relay/balance")).amount, 24.8);
+  const balanceUrl = `/api/keychain/${list.entries[0].id}/balance`;
+  const chunked = (headers, payload) => app.inject({
+    method: "POST", url: balanceUrl, payload,
+    headers: { origin, cookie: cookie.name + "=" + cookie.value, "transfer-encoding": "chunked", ...headers },
+  });
+  const empty = await chunked({});
+  assert.equal(empty.statusCode, 415);
+  assert.equal(empty.json().code, "FST_ERR_CTP_INVALID_MEDIA_TYPE");
+  assert.equal(balanceCalls.length, 0);
+  const withJson = await chunked({ "content-type": "application/json" }, "{}");
+  assert.equal(withJson.statusCode, 200, withJson.body);
+  assert.equal(withJson.headers["cache-control"], "no-store");
+  assert.deepEqual(withJson.json(), { supported: true, source: "account", amount: 0.417166, checkedAt: 12345, revision: "one" });
   assert.deepEqual(balanceCalls.at(-1), { url: saved.apiUrl, key: secret, account });
   assert.equal((await request("GET", "/api/keychain/relay/secret?revision=older")).statusCode, 409);
 
@@ -311,7 +334,9 @@ test("钥匙串鉴权、加密落盘、脱敏、版本合并、导入去重及�
 
   const second = { ...draft, apiKey: "new-test-key-EFGH", updatedAt: 200, revision: "two" };
   assert.equal((await success("PUT", "/api/keychain/relay", { ...second, syncPreset: false })).hasAccountCredentials, true);
-  await success("POST", "/api/keychain/relay/balance");
+  assert.deepEqual(await success("POST", balanceUrl, {}), {
+    supported: true, source: "account", amount: 0.417166, checkedAt: 12345, revision: "two",
+  });
   assert.deepEqual(balanceCalls.at(-1).account, account);
   assert.equal((await config.getRawConfig()).presets[0].apiKey, secret);
   const stale = await success("PUT", "/api/keychain/relay", { ...draft, apiKey: secret, updatedAt: 99, revision: "stale", syncPreset: true });
@@ -319,7 +344,9 @@ test("钥匙串鉴权、加密落盘、脱敏、版本合并、导入去重及�
   assert.equal((await config.getRawConfig()).presets[0].apiKey, secret);
   const third = { ...second, apiKey: "third-test-key-IJKL", updatedAt: 300, revision: "three", syncPreset: true, account: null };
   assert.equal((await success("PUT", "/api/keychain/relay", third)).hasAccountCredentials, undefined);
-  await success("POST", "/api/keychain/relay/balance");
+  assert.deepEqual(await success("POST", balanceUrl, {}), {
+    supported: true, source: "token", unlimited: true, checkedAt: 12345, revision: "three",
+  });
   assert.equal(balanceCalls.at(-1).account, undefined);
   assert.equal((await config.getRawConfig()).presets[0].apiKey, third.apiKey);
 
