@@ -87,6 +87,14 @@ async function capture() {
     await fs.mkdir(output, { recursive: true });
     await page.goto(origin + "/music");
     await page.getByText("玫瑰收藏", { exact: true }).waitFor();
+    const nav = page.getByRole("navigation", { name: "音乐导航" });
+    assert.deepEqual(await nav.getByRole("link").allTextContents(), ["音乐", "一起听", "我的"]);
+    const { width, links } = await nav.evaluate(el => ({
+      width: el.getBoundingClientRect().width,
+      links: Array.from(el.querySelectorAll("a"), link => link.getBoundingClientRect().width),
+    }));
+    assert.equal(links.length, 3);
+    assert.ok(links.every(linkWidth => Math.abs(linkWidth - width / 3) < 1));
     await page.locator(".cm-hero").getByRole("button", { name: "播放" }).click();
     const position = page.getByRole("slider", { name: "播放进度" });
     await position.waitFor();
@@ -103,6 +111,11 @@ async function capture() {
       await page.getByText("那我们就从这首开始。", { exact: true }).waitFor();
       assert.equal(await page.getByText("睡前听这个", { exact: true }).count(), 0);
       await page.screenshot({ path: path.join(output, "01-together.png") });
+      for (const route of ["/music?tab=chat", "/music?view=chat", "/music/chat"]) {
+        await page.goto(origin + route);
+        assert.equal(page.url(), origin + "/music?view=together");
+        await page.getByRole("log", { name: "一起听房间消息" }).waitFor();
+      }
       for (const [file, route, text] of [
         ["02-perspective", "/music?view=perspective", "玫瑰收藏"],
         ["03-room-style", "/music/room-style", "我的预设"],
@@ -121,7 +134,8 @@ async function capture() {
     await page.getByText("玫瑰收藏", { exact: true }).waitFor();
     await page.locator(".cm-mini").getByRole("button", { name: "暂停" }).waitFor();
     await page.screenshot({ path: path.join(output, "01-home.png") });
-    await page.getByRole("link", { name: "聊天", exact: true }).click();
+    await page.getByRole("link", { name: "桌面", exact: true }).click();
+    await page.getByRole("navigation", { name: "常用应用" }).getByRole("button", { name: "聊天", exact: true }).click();
     await page.getByRole("button", { name: "播放 海边来信" }).waitFor();
     await page.locator(".cm-chat-pill").waitFor();
     await page.screenshot({ path: path.join(output, "03-chat.png") });
