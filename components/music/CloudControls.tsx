@@ -7,14 +7,27 @@ import { GIcon } from "@/components/glass/Wall";
 import { songTime, type Song } from "@/lib/cloud-music";
 import { playCard, stepCloud, toggleCloud, useCloudPlayer } from "@/lib/cloud-player";
 
-export function Art({ src, className = "", size = 96, eager = false }: { src?: string; className?: string; size?: number; eager?: boolean }) {
-  const [corsFailed, setCorsFailed] = useState("");
-  const url = src ? musicCoverUrl(src, size) : "";
-  const cors = url !== src && corsFailed !== url;
-  // eslint-disable-next-line @next/next/no-img-element -- 保持网易云原地址和 CORS 缓存模式
-  return src ? <img key={cors ? url + "#cors" : url} className={"cm-art " + className} src={url} alt="" referrerPolicy="no-referrer"
+type ArtProps = {
+  src?: string; className?: string; size?: number; eager?: boolean; onLoad?: () => void; onUnavailable?: () => void;
+};
+
+export function Art(props: ArtProps) {
+  return <CoverImage key={props.src} {...props} />;
+}
+
+function CoverImage({ src, className = "", size = 96, eager = false, onLoad, onUnavailable }: ArtProps) {
+  const [attempt, setAttempt] = useState(0);
+  const sized = src ? musicCoverUrl(src, size) : "";
+  const url = attempt === 2 ? src : sized;
+  const cors = sized !== src && attempt === 0;
+  const failed = attempt === 3;
+  // eslint-disable-next-line @next/next/no-img-element -- 网易云封面优先使用可缓存的小图
+  return url && !failed ? <img key={attempt} className={"cm-art " + className} src={url} alt="" referrerPolicy="no-referrer"
     crossOrigin={cors ? "anonymous" : undefined} decoding="async" loading={eager ? "eager" : "lazy"}
-    onError={cors ? () => setCorsFailed(url) : undefined} /> :
+    onLoad={onLoad} onError={() => {
+      if (sized !== src && attempt < 2) setAttempt(attempt + 1);
+      else { setAttempt(3); onUnavailable?.(); }
+    }} /> :
     <span className={"cm-art cm-noart " + className}><GIcon n="music" /></span>;
 }
 export function PlayButton({ playing, run = toggleCloud, disabled = false }: { playing: boolean; run?: () => void; disabled?: boolean }) {

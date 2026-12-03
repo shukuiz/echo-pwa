@@ -32,7 +32,7 @@ export function useMusic() {
   return player;
 }
 
-function CloudPlayback({ audioRef, stopLocal }: { audioRef: RefObject<HTMLAudioElement>; stopLocal: () => void }) {
+function CloudPlayback({ audioRef, stopLocal }: { audioRef: RefObject<HTMLAudioElement>; stopLocal: (switchingSource: boolean) => void }) {
   useEffect(() => {
     if (audioRef.current) return bindCloudAudio(audioRef.current, stopLocal);
   }, [audioRef, stopLocal]);
@@ -49,6 +49,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const visible = useRef(false);
   const source = useRef<{ id: string; url: string }>();
+  const clearLocalSession = useRef<() => void>();
   const libraryRef = useRef(EMPTY_MUSIC);
   const channel = useRef<BroadcastChannel | null>(null);
   const [library, setLibrary] = useState(EMPTY_MUSIC);
@@ -58,19 +59,25 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const current = library.tracks.find((track) => track.id === activeId);
 
-  const stop = useCallback(() => {
+  const stopLocal = useCallback((switchingSource: boolean, keepSource: boolean) => {
     const audio = audioRef.current, previous = source.current;
     source.current = undefined;
     if (previous) {
-      audio?.pause();
-      audio?.removeAttribute("src");
-      audio?.load();
+      clearLocalSession.current?.();
+      if (!switchingSource) audio?.pause();
+      if (!keepSource) {
+        audio?.removeAttribute("src");
+        audio?.load();
+      }
       URL.revokeObjectURL(previous.url);
     }
     setActiveId(null);
     setPosition(INITIAL_POSITION);
     setError("");
   }, []);
+
+  const stop = useCallback(() => stopLocal(false, false), [stopLocal]);
+  const handOff = useCallback((switchingSource: boolean) => stopLocal(switchingSource, true), [stopLocal]);
 
   const applyLibrary = useCallback((next: MusicLibrary) => {
     libraryRef.current = next;
@@ -134,7 +141,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const play = useCallback((track: MusicTrack) => {
     const audio = audioRef.current;
     if (!audio) return;
-    releaseCloudAudio();
+    releaseCloudAudio(true);
     setError("");
     const previous = source.current;
     if (previous?.id !== track.id) {
@@ -179,6 +186,22 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     else syncPosition();
   }, [play, syncPosition]);
 
+  const timeUpdate = useCallback(() => {
+    const audio = audioRef.current, id = source.current?.id;
+    const { tracks, mode } = libraryRef.current;
+    if (audio && id && mode !== "repeat" && !audio.paused && !audio.ended && !audio.seeking && !audio.error) {
+      const remaining = audio.duration - audio.currentTime;
+      if (audio.currentTime > 0 && remaining >= 0 && remaining < 0.5) {
+        const next = adjacentMusicTrack(tracks, id, mode, 1, true);
+        if (next && next.id !== id) {
+          play(next);
+          return;
+        }
+      }
+    }
+    if (visible.current) syncPosition();
+  }, [play, syncPosition]);
+
   const seek = useCallback((time: number) => {
     const audio = audioRef.current;
     if (audio && Number.isFinite(audio.duration) && Number.isFinite(time)) {
@@ -195,7 +218,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const id = current?.id, title = current?.title, artist = current?.artist, cover = current?.cover;
   useEffect(() => {
     const session = navigator.mediaSession;
-    if (!session || !id) return;
+    if (!session || !id || source.current?.id !== id) return;
+    let active = true;
     const actions: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
       play: resume,
       pause: () => audioRef.current?.pause(),
@@ -211,7 +235,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       try { session.setActionHandler(action, handler); } catch {}
     }
     const metadata = (src: string, type: string) => {
-      if (typeof MediaMetadata !== "undefined") session.metadata = new MediaMetadata({ title, artist, artwork: [{ src, type }] });
+      if (active && source.current?.id === id && typeof MediaMetadata !== "undefined") session.metadata = new MediaMetadata({ title, artist, artwork: [{ src, type }] });
     };
     metadata("/icon-192.png", "image/png");
     const artwork = cover && new FileReader();
@@ -220,7 +244,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       artwork.readAsDataURL(cover);
     }
     syncPosition();
-    return () => {
+    function clearSession() {
+      if (!active || !session) return;
+      active = false;
       if (artwork?.readyState === FileReader.LOADING) artwork.abort();
       for (const [action] of registrations) {
         try { session.setActionHandler(action, null); } catch {}
@@ -228,7 +254,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       session.metadata = null;
       session.playbackState = "none";
       try { session.setPositionState?.(); } catch {}
-    };
+    }
+    clearLocalSession.current = clearSession;
+    return clearSession;
   }, [id, title, artist, cover, resume, stop, advance, seek, syncPosition]);
 
   async function importFiles(files: File[]) {
@@ -255,11 +283,11 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles }}>
     {/* Keep the shared media element outside and ahead of the route subtree. */}
     <audio ref={audioRef} preload="metadata" hidden
-      onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={() => { if (visible.current) syncPosition(); }}
+      onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={timeUpdate}
       onDurationChange={syncPosition} onRateChange={syncPosition} onSeeked={syncPosition}
-      onEnded={() => { if (source.current) advance(1, true); }}
+      onEnded={() => { if (source.current && audioRef.current?.ended) advance(1, true); }}
       onError={() => { if (source.current) { setError("这首歌在这台设备上无法播放"); syncPosition(); } }} />
-    <CloudPlayback audioRef={audioRef} stopLocal={stop} />
+    <CloudPlayback audioRef={audioRef} stopLocal={handOff} />
     {children}
   </MusicContext.Provider>;
 }

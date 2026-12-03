@@ -4,6 +4,7 @@ import { MUSIC_WIDGETS, type MusicWidgetStyle } from "@/lib/music-widget";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
+import { NativeSwitch } from "@/components/NativePage";
 import { GIcon } from "@/components/glass/Wall";
 import { whilePageVisible } from "@/lib/page-visibility";
 import type { ChatWindow } from "@/lib/api";
@@ -247,6 +248,9 @@ export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, act
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n="music" s={20} />{T.n}</b><button onClick={onClose}>完成</button></div>
       <div className="sec"><h4>样式</h4><MusicStyleChoices current={x} onChoose={(musicStyle, size) => onChange({ musicStyle, size })} /></div>
+      <div className="sec music-widget-settings-row"><span>显示歌词</span>
+        <NativeSwitch label="显示歌词" checked={x.musicShowLyrics !== false} onChange={musicShowLyrics => onChange({ musicShowLyrics })} />
+      </div>
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} />删除这个小组件</button>
     </GSheet>
   );

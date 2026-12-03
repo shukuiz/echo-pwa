@@ -2,7 +2,9 @@
 
 // 更新公告：更新后第一次打开弹一次（记在 localStorage），设置 → 关于 里可以再打开
 import { useEffect, useState } from "react";
-import { APP_VERSION, CHANGELOG, SEEN_VERSION_KEY } from "@/lib/version";
+import { CHANGELOG, SEEN_VERSION_KEY } from "@/lib/version";
+
+import { release } from "@/lib/release";
 
 const OPEN_EVENT = "echo-open-changelog";
 export const openUpdateNotes = () => window.dispatchEvent(new Event(OPEN_EVENT));
@@ -14,7 +16,7 @@ export default function UpdateNotes() {
   useEffect(() => {
     let seen: string | null = null;
     try { seen = localStorage.getItem(SEEN_VERSION_KEY); } catch {}
-    if (seen !== APP_VERSION) setOpen(true);
+    if (seen !== release.version) setOpen(true);
     const onOpen = () => setOpen(true);
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
@@ -28,7 +30,7 @@ export default function UpdateNotes() {
   }, [open]);
 
   function close() {
-    try { localStorage.setItem(SEEN_VERSION_KEY, APP_VERSION); } catch {}
+    try { localStorage.setItem(SEEN_VERSION_KEY, release.version); } catch {}
     setOpen(false);
   }
   if (!open) return null;
