@@ -63,6 +63,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   proactive: { n: "主动消息", i: "spark", href: "/proactive" },
   workbench: { n: "技能", i: "tool", href: "/workbench" },
   album: { n: "相册", i: "photo", href: "/album" },
+  keychain: { n: "钥匙串", i: "key", href: "/keychain" },
   server: { n: "服务器", i: "server", href: "/server" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
@@ -115,6 +116,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-files", kind: "app", app: "files" },
   { id: "a-album", kind: "app", app: "album" },
   { id: "a-proactive", kind: "app", app: "proactive" },
+  { id: "a-keychain", kind: "app", app: "keychain" },
   { id: "a-server", kind: "app", app: "server" },
 ];
 

@@ -12,6 +12,7 @@ import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
 import PushPresence from "@/components/PushPresence";
 import AuthGate from "@/components/AuthGate";
+import KeychainSync from "@/components/KeychainSync";
 import { BeautyProvider, BeautySync } from "@/lib/beauty";
 import { defaultTint } from "@/lib/desktop";
 import { desktopColors } from "@/lib/desktop-color";
@@ -47,7 +48,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <BeautyProvider>
           <GlassMount />
-          <AuthGate><StoreProvider><MusicProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
+          <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
         <PushPresence />

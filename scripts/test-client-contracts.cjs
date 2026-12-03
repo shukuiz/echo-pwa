@@ -1127,6 +1127,40 @@ test("同一张壁纸在加载中重复登记只准备一套玻璃纹理", () =>
   assert.deepEqual(f.totals(), { imageRequests: 1, uploads: 4, canvases: 2 });
 });
 
+test("钥匙串只在关联连接的密钥实际改变时确认，并保留可编辑的地址建议", () => {
+  const { shouldConfirmPresetKey, defaultSiteUrls, keyTail } = loadModule("keychain-types");
+  const linked = { presetId: "relay" };
+  assert.equal(shouldConfirmPresetKey(undefined, "test-key-1", "test-key-2"), false);
+  assert.equal(shouldConfirmPresetKey(linked, "test-key-1", " test-key-1 "), false);
+  assert.equal(shouldConfirmPresetKey(linked, "test-key-1", ""), false);
+  assert.equal(shouldConfirmPresetKey(linked, "test-key-1", "test-key-2"), true);
+  assert.deepEqual(defaultSiteUrls("https://relay.example/proxy/"), { apiUrl: "https://relay.example/proxy/v1", topupUrl: "https://relay.example/topup" });
+  assert.equal(keyTail("abcd"), "");
+  assert.equal(keyTail("test-key-ABCD"), "ABCD");
+});
+
+test("WebCrypto 加解密钥匙串密钥，密文只能用于原记录版本", async () => {
+  const { webcrypto: crypto } = require("node:crypto");
+  const { sealKeychainSecret, openKeychainSecret } = loadModule("keychain", { crypto });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const version = { id: "relay", updatedAt: 1, revision: "one" };
+  const value = "test-fake-webcrypto-key";
+  const sealed = await sealKeychainSecret(key, version, value);
+  assert.ok(!Buffer.from(sealed.bytes).includes(value));
+  assert.equal(await openKeychainSecret(key, version, sealed), value);
+  await assert.rejects(openKeychainSecret(key, { ...version, revision: "two" }, sealed));
+});
+
+test("钥匙串图标沿用桌面注册与迁移，尊重用户移出的图标", () => {
+  const { APPS, defaultBeauty, migrateBeauty } = loadModule("beauty-data");
+  assert.deepEqual(APPS.keychain, { n: "钥匙串", i: "key", href: "/keychain" });
+  const initial = defaultBeauty();
+  assert.equal(initial.items.filter((item) => item.app === "keychain").length, 1);
+  const legacy = { ...initial, items: initial.items.filter((item) => item.app !== "keychain") };
+  assert.equal(migrateBeauty(legacy).items.at(-1).app, "keychain");
+  assert.deepEqual(migrateBeauty({ ...legacy, removed: ["keychain"] }).items.map((item) => item.id), legacy.items.map((item) => item.id));
+});
+
 test("服务器默认图标会迁移到旧桌面，小组件保留页码并固定 2×2 玻璃外壳", () => {
   const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
   const legacy = defaultBeauty();
