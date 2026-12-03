@@ -1,5 +1,6 @@
 "use client";
 
+import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import { StickerImage, useMessageExpression } from "./StickerImage";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -13,7 +14,8 @@ import { type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { useStore } from "@/lib/store";
 import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
 import { ProactiveThinking } from "@/components/ProactiveThinking";
-import { FileChip, fileKey } from "./FilePreview";
+import { fileKey } from "@/lib/chat-files";
+import { FileChip } from "./FilePreview";
 import InnerVoiceNote from "./InnerVoiceNote";
 
 /** 喇叭图标（图标库里没有，内联一个） */
@@ -227,7 +229,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 }
 
 export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecting, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
-  const mine = m.role === "user";
+  const mine = messageSide(m.role) === "me";
   const expression = useMessageExpression(m);
   const [zoom, setZoom] = useState<string | null>(null);
   const hasImages = !!(m.images && m.images.length);
@@ -249,7 +251,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
     return <p className="cm-command-note">{m.card.label}</p>;
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.files?.length && m.status !== "error") {
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
     return (thoughts || paper) && (
       <div className="pt-2">
         {thoughts}
@@ -285,6 +287,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
             ))}
           </div>
         )}
+        {!hasImages && !!m.imageCount && <p className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>此处没有可预览的原图</p>}
         {!!m.files?.length && (
           <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
             {m.files.map((f, i) => (
@@ -318,8 +321,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
           ); })}
         </div>}
         {mine && <div className="clear-both" />}
-        {expression.sticker && <div {...press} className="ep-message-sticker" data-part="0"><StickerImage sticker={expression.sticker} /></div>}
-        {expression.unavailable && <p {...press} className="ep-message-sticker-missing" data-onwp>表情包不在这台设备上</p>}
+        {expression.sticker && <div {...press} className="ep-message-sticker" data-who={messageSide(m.role)} data-part="0"><StickerImage sticker={expression.sticker} /></div>}
+        {expression.unavailable && <p {...press} className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>表情包不在这台设备上</p>}
         {translation && translateShow !== "off" && (
           translateShow === "tap" && !showTranslation ? (
             <button type="button" onClick={() => setShowTranslation(true)} className="mt-1 min-h-11 px-2 text-left text-[13px] text-mute">看翻译</button>

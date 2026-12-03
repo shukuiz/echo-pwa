@@ -140,3 +140,8 @@
 .cm-history-group .cm-art { width:40px; height:40px; border-radius:8px; }
 .cm-history-group li > span:not(.cm-art) { flex:1; min-width:0; }
 .cm-history-group time { font-size:12px; color:#6e6e73; }
+
+.cm-room-attachment { width: min(150px, 100%); max-height: 180px; object-fit: contain; border-radius: 12px; }
+.cm-room-pending { display: flex; flex-wrap: wrap; padding: 0 10px 5px; gap: 6px; }
+.cm-room-pending button { display: flex; align-items: center; gap: 4px; max-width: 100%; background: var(--ios-fill); border-radius: 9px; padding: 4px 6px; }
+.cm-room-pending img { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; }

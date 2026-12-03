@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeChevron, NativeEmpty, NativeIcon, NativeIconButton, NativePage, NativeSearch, NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
+import { peekRead } from "@/lib/read-cache";
 import { api, type Worldbook, type WorldbookEntry } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
@@ -17,11 +18,12 @@ type Pending = ParsedBook & { file: string; error?: string };
 export default function WorldbookPage() {
   const { toast } = useStore();
   const undo = useUndo();
-  const [books, setBooks] = useState<Worldbook[] | null>(null);
-  const [active, setActive] = useState<string[]>([]);
+  const cached = peekRead<Awaited<ReturnType<typeof api.getWorldbooks>>>("/api/worldbooks");
+  const [books, setBooks] = useState<Worldbook[] | null>(cached?.books ?? null);
+  const [active, setActive] = useState<string[]>(cached?.active ?? []);
   const [savingActive, setSavingActive] = useState(false);
-  const [limit, setLimit] = useState<number>();
-  const [defaultLimit, setDefaultLimit] = useState<number>();
+  const [limit, setLimit] = useState<number | undefined>(cached?.tokenLimit);
+  const [defaultLimit, setDefaultLimit] = useState<number | undefined>(cached?.defaultTokenLimit);
   const [draftLimit, setDraftLimit] = useState("");
   const [adjusting, setAdjusting] = useState(false);
   const [savingLimit, setSavingLimit] = useState(false);

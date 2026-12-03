@@ -227,3 +227,11 @@ html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
 .chat-widget-binding select, .chat-widget-privacy, .chat-widget-delete { min-height: 44px; }
 .chat-widget-privacy { margin-top: 8px; }
 .chat-widget-privacy:focus-within i { outline: 2px solid var(--hl-deep); outline-offset: 2px; }
+
+.desk-home .desk-widget.desk-chat-widget[data-chat-widget-appearance],
+html.wall-gl .desk-widget.desk-chat-widget[data-chat-widget-appearance],
+.chat-widget-thumb-face[data-chat-widget-appearance] {
+  background: color-mix(in srgb, var(--chat-widget-color) calc(64% + 36% * var(--chat-widget-alpha)), transparent);
+}
+[data-chat-widget-appearance] :is(.chat-widget, .chat-widget-muted, .chat-widget-reply-text) { color: var(--chat-widget-ink); }
+.chat-widget-live-preview { margin-bottom: 12px; }

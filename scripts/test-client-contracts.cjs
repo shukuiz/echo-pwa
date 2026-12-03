@@ -655,52 +655,66 @@ test("拖入文件夹保留应用身份、占用一个格子，移出后自动�
   assert.deepEqual(cleanFolders([{ id: "fold", name: "", members: ["one", "one", "missing"] }], items), []);
 });
 
-function mountHomeGrid(items) {
+function mountHomeGrid(items, dockItems = []) {
   let now = 1_000;
   const engine = { invalidate() {}, requestFrame() {} };
   const { HomeGrid } = loadTypeScript(path.join(__dirname, "../components/home/grid.ts"), {
     performance: { now: () => now },
+    window: { matchMedia: () => ({ matches: false }) },
     CSS: { escape: (id) => id },
     setTimeout: () => 1,
     clearTimeout() {},
   }, (specifier) => {
     if (specifier === "@/components/glass/engine") return { engine };
     if (specifier === "@/lib/page-visibility") return { watchPageVisibility: () => () => {} };
-    assert.equal(specifier, "@/lib/glassclock");
-    return loadModule("glassclock");
+    assert.match(specifier, /^@\/lib\/(?:glassclock|desktop)$/);
+    return loadModule(specifier.split("/").at(-1));
   });
-  const elements = new Map(items.map(({ id }) => {
+  const elements = new Map([...items, ...dockItems].map(({ id }) => {
     const classes = new Set();
     const el = {
       dataset: { id },
       style: {},
       classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
-      closest: (selector) => selector === ".it" ? el : null,
+      closest: (selector) => selector === ".it, .dock-item" ? el : null,
+      cloneNode: () => ({ style: {}, setAttribute() {}, remove() {} }),
       querySelector: () => null,
       getBoundingClientRect: () => {
+        const slot = dockItems.findIndex(item => item.id === id);
+        if (slot >= 0) return { left: 24 + slot * 85, top: 780, width: 60, height: 60 };
         const box = grid.itemBox(id);
-        return { left: grid.G.px + grid.PG.xNow + box.x, top: grid.G.py + box.y };
+        return { left: grid.G.px + grid.PG.xNow + box.x, top: grid.G.py + box.y, width: box.w, height: box.h };
       },
     };
     return [id, el];
   }));
-  const pager = { clientWidth: 390, clientHeight: 660, getBoundingClientRect: () => ({ left: 13, top: 96 }), closest: () => null };
+  const pager = { clientWidth: 390, clientHeight: 660, getBoundingClientRect: () => ({ left: 13, top: 96, bottom: 756 }), closest: () => null };
   const pages = {
     style: {},
-    querySelectorAll: () => elements.values(),
+    querySelectorAll: () => items.map(item => elements.get(item.id)),
     querySelector: (selector) => elements.get(selector.match(/data-id="([^"]+)"/)[1]),
   };
   const { groupTiles } = loadModule("desktop");
   const drops = [];
-  const grid = new HomeGrid(pager, pages, { children: [] }, {
-    commit: (layout) => drops.push({ layout }),
+  const dock = {
+    children: dockItems.map(item => elements.get(item.id)),
+    contains: el => dockItems.some(item => elements.get(item.id) === el),
+    getBoundingClientRect: () => ({ left: 13, right: 403, top: 760, bottom: 860 }),
+    querySelector: () => null,
+  };
+  let dockOrder, savedPages;
+  const grid = new HomeGrid(pager, pages, { dataset: {}, replaceChildren() {} }, dock, {
+    commit: (layout, dock, pages) => { drops.push({ layout }); dockOrder = dock; savedPages = pages; },
     group: (layout, source, target) => drops.push({ source, target, layout: groupTiles(layout, source, target, "new-folder") }),
   });
   grid.items = items;
+  grid.dockItems = dockItems;
   grid.editing = true;
   grid.layout(true);
   return {
-    grid, drops,
+    grid, drops, saved: () => ({ dockOrder, savedPages }),
+    pageControl: value => grid.pageControl({ target: { closest: () => ({ dataset: { page: value } }) } }),
+    dockAt: index => ({ clientX: 54 + index * 85, clientY: 810 }),
     highlighted: (id) => elements.get(id).classList.contains("folder-target"),
     at: (id, fx = .5, fy = .5) => {
       const { x, y, w, h } = grid.itemBox(id);
@@ -854,7 +868,7 @@ test("图标预设 JSON 带图标图片、名字、文件夹、布局和染色�
   const { APPIDS, cleanHomeItems } = loadModule("beauty-data");
   const inline = "data:image/png;base64,aW1hZ2U=";
   const preset = {
-    id: "blue", name: "冷雾蓝", tint: { ...defaultTint(), color: "#8E9FB8", strength: 42, wallpaperBlurPx: 16 },
+    id: "blue", name: "冷雾蓝", pageCount: 3, dock: [{ id: "dock-1", kind: "app", app: "workbench" }], tint: { ...defaultTint(), color: "#8E9FB8", strength: 42, wallpaperBlurPx: 16 },
     icons: { chat: { name: "信箱", image: "desk-icon:blue", followTint: false } },
     folders: [{ id: "fold", name: "小抽屉", members: ["chat", "fav"] }],
     items: [{ id: "chat", kind: "app", app: "chat" }, { id: "fav", kind: "app", app: "favorites" }],
@@ -1521,7 +1535,7 @@ function musicFixture() {
   };
   const openPlayer = () => loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
     if (name === "react") return { useSyncExternalStore: (listen, read) => { subscribe = listen; return read(); } };
-    if (name === "./cloud-music") return loadModule("cloud-music");
+    if (name === "./cloud-music" || name === "./cloud-queue") return loadModule(name.slice(2));
     if (name === "./cloud-listening") return loadTypeScript(path.join(__dirname, "../lib/cloud-listening.ts"),
       { ...globals, performance: { now: () => elapsed } }, () => ({ musicPost: async (_route, row) => { history.push(row); } }));
     assert.equal(name, "./music-api");
@@ -1541,6 +1555,8 @@ function musicFixture() {
   class AudioElement extends EventTarget {
     currentTime = 0; duration = 200; readyState = 1; paused = true; ended = false;
     loads = 0; plays = 0; pauses = 0; error = null;
+    set src(value) { this.currentSrc = value; this.ended = false; this.currentTime = 0; }
+    get src() { return this.currentSrc; }
     removeAttribute() { this.src = ""; }
     load() { this.loads++; this.error = null; this.ended = false; this.currentTime = 0; }
     async play() { this.plays++; this.paused = false; this.dispatchEvent(new Event("loadedmetadata")); this.dispatchEvent(new Event("playing")); }
@@ -1886,4 +1902,170 @@ test("一起听只拆呈现文字，保留标点和段落顺序", () => {
   assert.deepEqual(splitRoomReply("你好\n\n再见。"), ["你好", "再见。"]);
   assert.equal(showRoomTime(100000, 20000), false);
   assert.equal(showRoomTime(260000, 20000), true);
+});
+
+test("顺序、随机、单曲、一起听插队和 FM 的下一首与音源过期", () => {
+  const { queueCandidates, streamExpiresAt, streamFresh } = loadModule("cloud-queue");
+  const next = (mode, count = 0, fm = false, index = 1, ended = true, delta = 1) => queueCandidates(4, index, count, mode, delta, ended, fm, () => 0);
+  assert.deepEqual(next("列表循环"), [2, 3, 0]);
+  assert.deepEqual(next("列表循环", 0, false, 0, false, -1), [3, 2, 1]);
+  assert.deepEqual(next("随机播放"), [3, 0, 2]);
+  assert.deepEqual(next("随机播放", 2), [2, 3, 0]);
+  assert.deepEqual(next("单曲循环"), [1, 2, 3, 0]);
+  assert.deepEqual(next("单曲循环", 1), [2, 3, 0]);
+  assert.deepEqual(next("单曲循环", 0, false, 1, false), [2, 3, 0]);
+  assert.deepEqual(next("列表循环", 0, true, 3), []);
+  assert.equal(streamExpiresAt(1000, 30), 31000);
+  assert.equal(streamExpiresAt(1000, -1), 61000);
+  assert.equal(streamFresh(31000, 25999), true);
+  assert.equal(streamFresh(31000, 26000), false);
+});
+
+test("后台 ended 在事件内同步接上已预取的下一首", async () => {
+  const { player, audio, song, urls, tick } = musicFixture();
+  const detach = player.bindCloudAudio(audio, () => {});
+  try {
+    player.playList([song(2), song(3)]);
+    await tick();
+    assert.ok(urls.some(({ id }) => id === 3), "下一首提前取得播放地址");
+    const count = audio.plays;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    assert.equal(audio.plays, count + 1);
+    assert.match(audio.src, /\/3\//);
+  } finally { detach(); }
+});
+
+test("Dock 拖动排序，满位交换，并能拖回桌面", () => {
+  const items = ["one", "two"].map(gridApp);
+  const dock = ["a", "b", "c", "d"].map(gridApp);
+  const reorder = mountHomeGrid(items, dock);
+  reorder.down("a", reorder.dockAt(0));
+  reorder.move(reorder.dockAt(2));
+  reorder.up(reorder.dockAt(2));
+  assert.deepEqual(tileIds(reorder.saved().dockOrder), ["b", "c", "a", "d"]);
+
+  const swap = mountHomeGrid(items, dock);
+  swap.down("one", swap.at("one"));
+  swap.move(swap.dockAt(1));
+  swap.up(swap.dockAt(1));
+  assert.deepEqual(tileIds(swap.drops[0].layout), ["b", "two"]);
+  assert.deepEqual(tileIds(swap.saved().dockOrder), ["a", "one", "c", "d"]);
+
+  const move = mountHomeGrid(items, dock);
+  move.down("b", move.dockAt(1));
+  move.move(move.at("one"));
+  move.up(move.at("one"));
+  assert.deepEqual(tileIds(move.drops[0].layout), ["b", "one", "two"]);
+  assert.deepEqual(tileIds(move.saved().dockOrder), ["a", "c", "d"]);
+});
+
+test("空白页在布局中可单独保存和删除，旧 Dock 默认顺序保留", () => {
+  const { migrateBeauty } = loadModule("beauty-data");
+  const home = mountHomeGrid([gridApp("one")]);
+  home.pageControl("add");
+  assert.equal(home.grid.PG.cur, 1);
+  assert.equal(home.saved().savedPages, 2);
+  const saved = migrateBeauty({ desktop: { pageCount: home.saved().savedPages, dock: [] } });
+  assert.equal(saved.desktop.pageCount, 2);
+  assert.deepEqual(saved.desktop.dock, []);
+  assert.deepEqual(migrateBeauty({ desktop: {} }).desktop.dock.map(app => app.app), ["chat", "workbench", "memory", "album"]);
+  home.pageControl("remove");
+  assert.equal(home.saved().savedPages, 1);
+});
+
+test("旧表情按 role 选方向，空点只回复本会话所有尚未回复的用户消息", () => {
+  const { composerAction, pendingUserMessages, messageSide } = loadModule("chat-send");
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  assert.equal(composerAction("  "), "reply");
+  assert.equal(composerAction("下一首"), "send");
+  assert.equal(composerAction("", 1), "send");
+  const user = hydrateHistoryMessage({ id: "old-user", role: "user", text: "", sticker: true });
+  const echo = hydrateHistoryMessage({ id: "old-echo", role: "echo", text: "[表情:开心]" });
+  assert.equal(messageSide(user.role), "me");
+  assert.equal(messageSide(echo.role), "ai");
+  assert.equal(user.sticker, true);
+  assert.equal(echo.expression, "开心");
+  const history = [user, echo, { ...user, id: "one" }, { ...echo, proactive: true },
+    { ...user, id: "two", text: "第二条" }, { ...user, id: "room", room: "music" }, { ...echo, status: "error" }];
+  assert.deepEqual(pendingUserMessages(history).map(m => m.id), ["one", "two"]);
+  assert.deepEqual(pendingUserMessages(history, "music").map(m => m.id), ["room"]);
+  assert.deepEqual(pendingUserMessages([...history, echo]), []);
+});
+
+test("读取缓存复用并发请求，变更后重新读取，切换账号不接收旧结果", async () => {
+  const { refreshRead, peekRead, invalidateReads, resetReads } = loadModule("read-cache");
+  let runs = 0;
+  const fetcher = async () => ++runs;
+  assert.deepEqual(await Promise.all([refreshRead("/api/files", fetcher), refreshRead("/api/files", fetcher)]), [1, 1]);
+  assert.equal(peekRead("/api/files"), 1);
+  invalidateReads("/api/files");
+  assert.equal(peekRead("/api/files"), undefined);
+  assert.equal(await refreshRead("/api/files", fetcher), 2);
+  let resolve;
+  const old = refreshRead("/api/files", () => new Promise(done => { resolve = done; }));
+  resetReads();
+  resolve(3);
+  await assert.rejects(old, { name: "AbortError" });
+  assert.equal(peekRead("/api/files"), undefined);
+});
+
+test("网易云封面只缓存可验证的图片，并限制为 120 张", async () => {
+  const { musicCoverUrl } = loadModule("music-cover");
+  assert.equal(musicCoverUrl("https://p1.music.126.net/cover?x=1", 96), "https://p1.music.126.net/cover?x=1&param=96y96");
+  assert.equal(musicCoverUrl("https://other.example/cover", 96), "https://other.example/cover");
+  const entries = new Map();
+  let hits = 0;
+  let status = 404;
+  const worker = loadWorker({
+    async fetch() { hits++; return new Response(null, { status, headers: { "content-type": "image/jpeg" } }); },
+    caches: {
+      async open(key) {
+        assert.equal(key, "echo-v53-music-covers");
+        return {
+          match: async req => entries.get(req.url),
+          put: async (req, res) => entries.set(req.url, res),
+          keys: async () => [...entries.keys()].map(url => ({ url })),
+          delete: async req => entries.delete(req.url),
+        };
+      },
+    },
+  });
+  async function load(n) {
+    let result;
+    const writes = [];
+    await worker.dispatch("fetch", {
+      request: { url: `https://p1.music.126.net/${n}?param=96y96`, method: "GET", mode: "cors", destination: "image" },
+      respondWith(promise) { result = promise; },
+      waitUntil(promise) { writes.push(promise); },
+    });
+    const response = await result;
+    await Promise.all(writes);
+    return response.status;
+  }
+  assert.equal(await load(0), 404);
+  assert.equal(entries.size, 0);
+  status = 200;
+  assert.equal(await load(0), 200);
+  assert.equal(await load(0), 200);
+  assert.equal(hits, 2);
+  for (let i = 1; i <= 120; i++) await load(i);
+  assert.equal(entries.size, 120);
+  assert.ok(!entries.has("https://p1.music.126.net/0?param=96y96"));
+});
+
+test("聊天壁纸和组件染色随美化 JSON 往返，旧样式无改动", () => {
+  const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
+  const { chatWidgetAppearance } = loadModule("chat-widget");
+  const beauty = defaultBeauty();
+  assert.equal(beauty.chatWallpaper.mode, "desktop");
+  const appearance = { mode: "custom", color: "#1a2233", strength: 70, opacity: 55 };
+  const widget = newWidget("chat", "s", { style: "c", appearance });
+  beauty.items.push(widget);
+  beauty.chatWallpaper = { mode: "image", imageKey: "wp:chat-1", color: "#000000", blur: 9, dim: 27 };
+  const restored = migrateBeauty(JSON.parse(JSON.stringify(beauty)));
+  assert.deepEqual(restored.chatWallpaper, beauty.chatWallpaper);
+  assert.deepEqual(restored.items.at(-1).chat.appearance, appearance);
+  assert.equal(chatWidgetAppearance(undefined, "#ffffff"), undefined);
+  assert.equal(chatWidgetAppearance(appearance, "#ffffff")["--chat-widget-alpha"], .55);
 });

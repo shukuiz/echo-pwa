@@ -28,9 +28,20 @@ function cleanMessages(list) {
 }
 
 export default async function favoritesRoute(app) {
-  app.get("/api/favorites", async () => {
+  app.get("/api/favorites", async (req, reply) => {
     const { favorites } = await load();
-    return { favorites };
+    if (req.query.limit === undefined) return { favorites };
+    const limit = Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 60) return reply.code(400).send({ message: "分页大小无效" });
+    const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120).toLowerCase() : "";
+    const cursor = typeof req.query.cursor === "string" ? /^(\d+):([a-z0-9_-]{1,64})$/i.exec(req.query.cursor) : null;
+    if (req.query.cursor && !cursor) return reply.code(400).send({ message: "分页位置无效" });
+    const rows = favorites.filter(f => !q || [f.title, f.note, ...f.messages.map(m => m.text)].some(text => text?.toLowerCase().includes(q)))
+      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    const offset = cursor ? rows.findIndex(f => f.createdAt < Number(cursor[1]) || (f.createdAt === Number(cursor[1]) && f.id.localeCompare(cursor[2]) < 0)) : 0;
+    const items = offset < 0 ? [] : rows.slice(offset, offset + limit);
+    const last = items.at(-1);
+    return { favorites: items, total: rows.length, nextCursor: last && offset + items.length < rows.length ? `${last.createdAt}:${last.id}` : null };
   });
 
   // 新增 { messages: [{id, role, text, at}], title?, note?, source? }

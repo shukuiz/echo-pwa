@@ -19,6 +19,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     ...(m.room === "music" ? { room: m.room } : {}),
     text: expression?.text ?? rawText,
     ...(expression?.name ? { expression: expression.name } : {}),
+    ...(m.imageCount ? { imageCount: m.imageCount } : {}),
     ...(m.sticker ? { sticker: true } : {}),
     ...(card ? { card } : {}),
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,

@@ -66,7 +66,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       try { profile = (await upstream("/login/status")).data?.profile; }
       catch (e) { if (e.statusCode !== 409) throw e; }
     }
-    return { loggedIn: !!profile, nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists, allowControl, noticeAnomalies, timeZone };
+    return { loggedIn: !!profile, ...(profile?.userId ? { accountId: musicId(profile.userId) } : {}), nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists, allowControl, noticeAnomalies, timeZone };
   }
   async function userId() {
     const profile = (await upstream("/login/status")).data?.profile;
@@ -144,9 +144,10 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     },
     async url(id, level = "exhigh") {
       if (!musicLevels.includes(level)) throw new MusicError(400, "音质无效");
-      const url = https((await upstream("/song/url/v1", { id: musicId(id), level: upstreamLevel(level) })).data?.[0]?.url);
+      const data = (await upstream("/song/url/v1", { id: musicId(id), level: upstreamLevel(level) })).data?.[0];
+      const url = https(data?.url);
       if (!url) throw new MusicError(404, "这首歌暂时无法播放");
-      return { url };
+      return { url, ...(Number.isFinite(data?.expi) && data.expi > 0 ? { expiresIn: data.expi } : {}) };
     },
     async lyric(id, timeline = false) {
       const query = { id: musicId(id) };

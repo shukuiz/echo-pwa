@@ -10,8 +10,10 @@ import { api, ApiError, type GenSnapshot } from "./api";
 import { cloudMusicNow, receivePlayerCommand } from "./cloud-player";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 
-import { expressionContext, forgetStickerMessage, stickerSnapshot } from "./stickers";
-import { parseStickerMarkers, stickerKey, type StickerRef } from "./sticker-contract";
+import { fileKey, loadFileText } from "./chat-files";
+import { pendingUserMessages } from "./chat-send";
+import { expressionContext, forgetStickerMessage, recognizeOnSend, stickerSnapshot } from "./stickers";
+import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };
@@ -107,7 +109,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 }
 
 export async function startGeneration(opts: {
-  set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; currentSticker?: StickerRef;
+  set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onActions?: (actions: EchoAction[], ctx: { text: string; echoId: string }) => void;
 }) {
@@ -116,8 +118,10 @@ export async function startGeneration(opts: {
   const genId = newGenId();
   const echoId = opts.echoId ?? uid();
   const model = opts.model || "";
-  const latestUser = [...opts.history].reverse().find(m => m.role === "user");
-  const room = latestUser?.room;
+  const pending = opts.replyOnly ? pendingUserMessages(opts.history, opts.room) : [];
+  if (opts.replyOnly && !pending.length) return;
+  const latestUser = pending.at(-1) ?? [...opts.history].reverse().find(m => m.role === "user");
+  const room = opts.replyOnly ? opts.room : latestUser?.room;
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
@@ -134,8 +138,10 @@ export async function startGeneration(opts: {
   const expressions = expressionContext(library);
   let streamText = "";
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
-  const usable = opts.history.filter((m) => m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
-  const recent = usable.slice(Math.max(0, Math.floor((usable.length - 20) / 10) * 10));
+  const usable = opts.history.filter((m) => m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || m.imageCount || (m.images && m.images.length));
+  const pendingIds = new Set(pending.map(m => m.id));
+  const context = usable.filter(m => !pendingIds.has(m.id));
+  const recent = context.slice(Math.max(0, Math.floor((context.length - 20) / 10) * 10));
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }
@@ -144,14 +150,14 @@ export async function startGeneration(opts: {
     if (m.card?.type === "song") return [m.text, `【分享歌曲：《${m.card.name}》 - ${m.card.artists}，ID ${m.card.id}】`].filter(Boolean).join("\n");
     if (m.sticker) return "【她发了一张表情包】";
     if (m.expression) return [m.text, "【echo 发了一张表情包】"].filter(Boolean).join("\n");
-    if (!m.files?.length) return m.text;
-    if (i !== lastUser) {
+    if (!m.files?.length) return m.text || (m.images?.length || m.imageCount ? "【发了图片】" : "");
+    if (i !== lastUser && !pendingIds.has(m.id)) {
       return [m.text, ...m.files.map((f) => `【附件：${f.name}（前面发过，内容略）】`)].filter(Boolean).join("\n");
     }
     return [m.text, ...m.files.map(f => f.text ? `【附件：${f.name}】\n${f.text}` : `【附件：${f.name}（仅文件名）】`)].filter(Boolean).join("\n\n");
   };
   const input = recent.map((m, i) => {
-    const item = m.sticker ? (i === lastUser && opts.currentSticker) || library.stickers.find((s) => s.id === library.messages[m.id]) : undefined;
+    const item = m.sticker ? library.stickers.find((s) => s.id === library.messages[m.id]) : undefined;
     return {
       role: m.role,
       text: textOf(m, i),
@@ -160,13 +166,31 @@ export async function startGeneration(opts: {
       } } : {}),
       ...(m.sticker ? { sticker: { name: item?.name || "", tags: item?.tags || [] } } : {}),
       ...(m.expression || (m.role === "echo" && library.messages[m.id]) ? { usedSticker: true } : {}),
-      ...(m.images && m.images.length ? { images: m.images } : {}),
+      ...(i === lastUser && !opts.replyOnly && m.images?.length ? { images: m.images } : {}),
     };
   });
-  const userId = latestUser?.id;
   try {
+    if (pending.length) {
+      for (const message of pending) {
+        const stickerId = message.sticker && library.messages[message.id];
+        if (stickerId) void recognizeOnSend(stickerId);
+      }
+      const text = (await Promise.all(pending.map(async m => {
+        const item = library.stickers.find(s => s.id === library.messages[m.id]);
+        if (m.sticker && item?.name) return `【她发了一张表情包：${item.name}】`;
+        const files = m.files && await Promise.all(m.files.map(async (file, i) => ({
+          ...file, text: file.text || await loadFileText(fileKey(m.id, i)),
+        })));
+        return textOf({ ...m, files }, -1);
+      }))).join("\n\n");
+      if (liveGen()?.genId !== genId) return;
+      controller.signal.throwIfAborted();
+      const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
+      input.push({ role: "user", text, ...(images.length ? { images } : {}) });
+    }
+    const userId = latestUser?.id;
     await api.chatStream(input, {
-      room, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
+      room, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),

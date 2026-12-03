@@ -1,9 +1,10 @@
 "use client";
 
 // 相册：我的 / echo 的，两个分开的册子。我的这本 echo 看不到图，只知道我截图了
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { IconTrash } from "@/components/Icons";
+import { peekRead } from "@/lib/read-cache";
 import { albumDelete, albumFileUrl, albumList, type AlbumItem } from "@/lib/api";
 import { CharName } from "@/lib/store";
 
@@ -40,8 +41,8 @@ async function saveToPhone(items: AlbumItem[], toast: (t: string) => void) {
 
 export default function AlbumPage() {
   const [who, setWho] = useState<Who>("mine");
-  const [items, setItems] = useState<AlbumItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<AlbumItem[]>(() => peekRead<{ items: AlbumItem[] }>("/api/album/list?who=mine")?.items ?? []);
+  const [loading, setLoading] = useState(() => !peekRead("/api/album/list?who=mine"));
   const [pick, setPick] = useState<AlbumItem | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState<string[]>([]);
@@ -52,15 +53,17 @@ export default function AlbumPage() {
     setTimeout(() => setNote(null), 1800);
   };
 
-  const load = useCallback(() => {
-    setLoading(true);
+  useEffect(() => {
+    let active = true;
+    const cached = peekRead<{ items: AlbumItem[] }>(`/api/album/list?who=${who}`);
+    setItems(cached?.items ?? []);
+    setLoading(!cached);
     albumList(who)
-      .then((r) => setItems(r.items || []))
-      .catch(() => setItems([]))
-      .finally(() => setLoading(false));
+      .then(r => { if (active) setItems(r.items || []); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [who]);
-
-  useEffect(load, [load]);
 
   const remove = async (ids: string[]) => {
     try {

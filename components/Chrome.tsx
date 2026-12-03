@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { IconBack, IconChevron } from "./Icons";
+import { useBeauty } from "@/lib/beauty";
+import { adaptTint } from "@/lib/tint-adapt";
 import { useStore } from "@/lib/store";
 import { useClockDate } from "./useClockDate";
 import { WallScreen } from "./glass/Wall";
@@ -53,7 +55,11 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
   page?: "chat";
   title: string; sub?: React.ReactNode; right?: React.ReactNode; footer?: React.ReactNode; onBack: () => void; children: React.ReactNode;
 }) {
-  const { settings } = useStore();
+  const { settings, theme } = useStore();
+  const { b } = useBeauty();
+  const { mode, dim, blur } = b.chatWallpaper;
+  const customWall = page === "chat" && (mode !== "desktop" || dim > 0 || blur > 0);
+  const palette = customWall ? adaptTint("#808080", theme, 0) : undefined;
   const now = useClockDate(60_000, settings.showStatusBar !== false);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -105,6 +111,7 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
   }, []);
   return (
     <WallScreen gl={false} fixed page={page} className={`chat-shell mx-auto flex w-full max-w-[430px] flex-col${page ? " ec-page" : ""}`}>
+      {palette && <style>{`.echo-chat-wall .chat-shell { --chat-wall-surface: ${palette.surface}; --chat-wall-ink: ${palette.text}; --chat-wall-mute: ${palette.subtext}; }`}</style>}
       <div className={`gstick relative z-30 shrink-0 pt-[env(safe-area-inset-top)]${page ? " ec-nav" : ""}`}>
         {settings.showStatusBar !== false && (
           <div className="fake-sb flex h-11 items-center justify-between px-7 text-[15px] font-semibold" data-onwp aria-hidden>

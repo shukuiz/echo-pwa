@@ -4,7 +4,7 @@ import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 import { whilePageVisible } from "@/lib/page-visibility";
 
 import { ListeningPill } from "@/components/music/CloudControls";
-import { uid, type ChatFile, type Msg, type ReplyAction } from "@/lib/model";
+import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
@@ -13,7 +13,7 @@ import ChatCss from "@/components/chat/ChatCss";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import {
-  IconHand, IconSend, IconStop, IconMic, IconChevron, IconFolder,
+  IconHand, IconReply, IconSend, IconStop, IconMic, IconChevron, IconFolder,
 } from "@/components/Icons";
 import { charNameOf, useStore } from "@/lib/store";
 import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill } from "@/lib/api";
@@ -25,60 +25,25 @@ import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { renderChatShot } from "@/lib/shot";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
-import { fileBlobKey, fileKey, keepFileText } from "@/components/chat/FilePreview";
-import { fileCardKind, fileSize } from "@/lib/file-card";
-import { delBlobs, putBlob } from "@/lib/idb";
+import { fileBlobKey, fileKey } from "@/lib/chat-files";
+import { fileSize } from "@/lib/file-card";
+import { delBlobs } from "@/lib/idb";
 import { focusWidgetReply } from "@/components/chat/reply-focus";
 import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import ExpressionPanel from "@/components/chat/ExpressionPanel";
 import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { StickerImage } from "@/components/chat/StickerImage";
-import { rememberStickerMessage, recognizeOnSend, useStickers, type Sticker } from "@/lib/stickers";
+import { rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
+import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
+import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
+import { composerAction, pendingUserMessages } from "@/lib/chat-send";
 import { suggestStickers } from "@/lib/sticker-contract";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
 type Menu = { id: string; part: number; mine: boolean; rect: { top: number; left: number; width: number; height: number }; text: string; cls: string };
-
-/** 把选中的图片压到长边 ≤1280、JPEG 0.78，返回 dataURL；手机大图直接发会卡、也容易超限 */
-function compressImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("read"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("image"));
-      img.onload = () => {
-        const max = 1280;
-        let { width, height } = img;
-        if (width > max || height > max) {
-          const r = Math.min(max / width, max / height);
-          width = Math.round(width * r);
-          height = Math.round(height * r);
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("ctx"));
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", 0.78));
-      };
-      img.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
-  });
-}
-const fileToBase64 = (f: File) => new Promise<string>((resolve, reject) => {
-  const r = new FileReader();
-  r.onerror = () => reject(new Error("read"));
-  r.onload = () => resolve(String(r.result || ""));
-  r.readAsDataURL(f);
-});
-
-type PendingFile = ChatFile & { original: File };
 
 type Work = {
   hand: string;
@@ -170,6 +135,7 @@ function Chat() {
   const liveMsg = streamingId ? messages.find((m) => m.id === streamingId) : undefined;
   // 还没出第一个字时显示「正在想」
   const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning ? (live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
+  const sending = useRef(false);
   const busy = !!live || !!work;
   const workOpen = !!work && !work.collapsed;
 
@@ -247,13 +213,13 @@ function Chat() {
   // 从工作台带入的预设指令：自动发送
   useEffect(() => {
     const preset = params.get("preset");
-    if (preset && !presetDone.current) {
+    if (preset && ready && (!ECHO_AUTH_ENABLED || chatWindowId) && !presetDone.current) {
       presetDone.current = true;
       router.replace("/chat");
       setTimeout(() => sendText(preset), 300);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params]);
+  }, [params, ready, chatWindowId]);
 
   // 只清本页的小计时器；正在生成的回复放在页面外面，离开聊天页也会写完
   function clearAll() {
@@ -262,17 +228,17 @@ function Chat() {
   }
 
   /** 把最近 20 条消息发给后端，流式逐字回显；模型在这一刻定下，生成中途换模型不影响这一条 */
-  function doChat(history: Msg[], errId?: string, regenerate = false, currentSticker?: Sticker) {
+  function doChat(history: Msg[], errId?: string, regenerate = false, replyOnly = false) {
     void startGeneration({
-      set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, currentSticker,
+      set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
       onActions: (acts, ctx) => runEchoActions(acts, ctx),
     });
   }
 
-  function sendText(raw: string, imgs: string[] = [], files: PendingFile[] = [], sticker?: Sticker) {
+  async function sendText(raw: string, imgs: string[] = [], files: PendingFile[] = [], sticker?: Sticker) {
     const text = raw.trim();
-    if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm) return;
+    if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return false;
     followLatest.current = true;
     const userMsg: Msg = {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
@@ -280,28 +246,40 @@ function Chat() {
       ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       ...(sticker ? { sticker: true } : {}),
     };
-    set("messages", (ms) => [...ms, userMsg]);
-    files.forEach((f, i) => {
-      const key = fileKey(userMsg.id, i);
-      void keepFileText(key, f.text);
-      void putBlob(fileBlobKey(key), f.original).catch(() => toast(`「${f.name}」原文件没能保存在这台设备`));
-    });
+    sending.current = true;
+    try {
+      await api.appendMessage(userMsg, chatWindowId);
+    } catch (e) {
+      if (ECHO_AUTH_ENABLED || (e as { status?: number }).status !== 0) {
+        toast((e as Error).message);
+        return false;
+      }
+    } finally {
+      sending.current = false;
+    }
+    messagesRef.current = [...messagesRef.current, userMsg];
+    set("messages", (ms) => ms.some(m => m.id === userMsg.id) ? ms.map(m => m.id === userMsg.id ? { ...m, ...userMsg } : m) : [...ms, userMsg]);
+    keepChatAttachments(userMsg.id, files, toast);
     if (sticker) void rememberStickerMessage(userMsg.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
-    doChat([...messagesRef.current, userMsg], undefined, false, sticker);
-    if (sticker) void recognizeOnSend(sticker.id);
-    setSkillId(null);
+    return true;
   }
 
-  function send() {
+  async function send() {
     unlockAudio();
-    if ((!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || busy || confirm) return;
+    if (busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return;
+    if (sendAction === "reply") {
+      if (!pendingUserMessages(messagesRef.current).length) return;
+      followLatest.current = true;
+      doChat(messagesRef.current, undefined, false, true);
+      setSkillId(null);
+      return;
+    }
     const imgs = pendingImages;
     const files = pendingFiles;
-    sendText(input, imgs, files);
-    setInput("");
-    insertion.current = { start: 0, end: 0 };
-    setPendingImages([]);
-    setPendingFiles([]);
+    if (!await sendText(input, imgs, files)) return;
+    if (inputRef.current?.value === input) { setInput(""); insertion.current = { start: 0, end: 0 }; }
+    setPendingImages(current => current.filter(src => !imgs.includes(src)));
+    setPendingFiles(current => current.filter(file => !files.includes(file)));
   }
 
   function togglePanel(next: "expression" | "attachment") {
@@ -364,22 +342,10 @@ function Chat() {
     if (room <= 0) { toast("最多 3 个文件"); return; }
     if (files.length > room) toast("最多 3 个文件");
     for (const f of files.slice(0, room)) {
-      if (f.size > 64 * 1024 * 1024) { toast(`${f.name} 超过 64 MB`); continue; }
-      const { preview } = fileCardKind(f.name);
-      let attachment: PendingFile = { name: f.name, chars: 0, text: "", bytes: f.size, original: f };
-      if ((preview === "text" || preview === "pdf") && f.size <= 3 * 1024 * 1024) {
-        try {
-          const out = await api.extractFile(f.name, f.type, await fileToBase64(f));
-          attachment = { ...attachment, name: out.name, chars: out.chars, text: out.text };
-          if (out.truncated) toast(`${f.name} 太长，只读了前 20 万字`);
-        } catch (err) {
-          if (preview === "text") {
-            toast((err as Error).message || `${f.name} 读不了`);
-            continue;
-          }
-        }
-      }
-      setPendingFiles(p => [...p, attachment].slice(0, 3));
+      try {
+        const attachment = await prepareChatFile(f, toast);
+        setPendingFiles(p => [...p, attachment].slice(0, 3));
+      } catch (e) { toast((e as Error).message); }
     }
   }
 
@@ -551,7 +517,8 @@ function Chat() {
     const idx = messages.findIndex((m) => m.id === errId);
     if (idx < 0) return;
     try { await api.deleteMessages([errId]); } catch {}
-    doChat(messages.slice(0, idx), errId);
+    const context = messages.slice(0, idx);
+    doChat(context, errId, false, !!pendingUserMessages(context).length);
   }
 
   /** 报错卡片上的按钮：重试 / 去设置 / 重新登录 */
@@ -660,7 +627,8 @@ function Chat() {
       set("messages", (list) => list.filter((m) => !old.includes(m.id)));
     }
     followLatest.current = true;
-    doChat(ms.slice(0, u + 1), undefined, true);
+    const context = ms.slice(0, u + 1);
+    doChat(context, undefined, true, !!pendingUserMessages(context).length);
   }
 
   // ---------- 多选 ----------
@@ -734,6 +702,8 @@ function Chat() {
   );
   const suggestions = !panel && !busy && dismissedSuggestions !== input && library.preferences.recommendations
     ? suggestStickers(library.stickers.filter((sticker) => sticker.blob), input) : [];
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const sendAction = composerAction(input, pendingImages.length + pendingFiles.length);
   const composer = (
     <div className="ec-composer relative z-30 shrink-0">
       <div className="relative px-3">
@@ -830,8 +800,8 @@ function Chat() {
                 <IconStop size={18} />
               </button>
             ) : (
-              <button aria-label="发送" data-state="send" onClick={send} disabled={(!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || !!confirm} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
-                <IconSend size={18} />
+              <button aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} data-state={sendAction} onClick={send} disabled={!!confirm || (sendAction === "reply" && !pendingUserMessages(messages).length)} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
+                {sendAction === "send" ? <IconSend size={18} /> : <IconReply size={18} />}
               </button>
             )}
           </div>
@@ -877,6 +847,8 @@ function Chat() {
           {displayMenu && <>
             <div className="fixed inset-0 z-20" onClick={() => setDisplayMenu(false)} />
             <div className="absolute right-0 top-full z-30 mt-2 w-[176px] rounded-[18px] bg-tile p-1 shadow-soft">
+              <button type="button" className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]"
+                onClick={() => { setDisplayMenu(false); setWallpaperOpen(true); }}>聊天壁纸<GIcon n="image" s={17} /></button>
               <button type="button" onClick={() => set("settings", (s) => ({ ...s, quietThink: !s.quietThink }))} className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]">自动展开思考<span className={`relative h-[16px] w-[28px] rounded-capsule ${!quiet ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${!quiet ? "left-[14px]" : "left-[2px]"}`} /></span></button>
               <button type="button" onClick={() => set("settings", (s) => ({ ...s, splitBubbles: !s.splitBubbles }))} className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]">分气泡<span className={`relative h-[16px] w-[28px] rounded-capsule ${settings.splitBubbles ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${settings.splitBubbles ? "left-[14px]" : "left-[2px]"}`} /></span></button>
             </div>
@@ -885,6 +857,7 @@ function Chat() {
       }
     >
       <ChatCss />
+      {wallpaperOpen && <ChatWallpaperSettings onClose={() => setWallpaperOpen(false)} /> }
       <ListeningPill />
       {confirm && (
         <div className="sticky top-0 z-20 -mx-1 mb-3 animate-pop">

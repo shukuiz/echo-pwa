@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { whilePageVisible } from "@/lib/page-visibility";
 
 import {
-  chatWidgetMessages, chatWidgetTime, chatWidgetUnread, DEFAULT_CHAT_WIDGET,
+  chatWidgetAppearance, chatWidgetMessages, chatWidgetTime, chatWidgetUnread, DEFAULT_CHAT_WIDGET,
   type ChatWidgetMessage, type ChatWidgetSettings, type ChatWidgetStyle,
 } from "@/lib/chat-widget";
 import { charNameOf, useStore } from "@/lib/store";
@@ -125,9 +125,12 @@ const SAMPLE: ChatWidgetConversation = {
   ],
 };
 
-export function ChatWidgetPreview({ style }: { style: ChatWidgetStyle }) {
+export function ChatWidgetPreview({ style, appearance, tintColor }: {
+  style: ChatWidgetStyle; appearance?: ChatWidgetSettings["appearance"]; tintColor?: string;
+}) {
+  const look = chatWidgetAppearance(appearance, tintColor);
   return <span className={`chat-widget-thumb chat-widget-thumb-${style}`} aria-hidden="true">
-    <span className="chat-widget-thumb-face"><ChatWidgetFace settings={{ ...DEFAULT_CHAT_WIDGET, style }} conversation={SAMPLE}
+    <span className="chat-widget-thumb-face" data-chat-widget-appearance={look ? "" : undefined} style={look as React.CSSProperties}><ChatWidgetFace settings={{ ...DEFAULT_CHAT_WIDGET, style }} conversation={SAMPLE}
       name="TA" avatar="" now={SAMPLE_NOW} unread={3} /></span>
   </span>;
 }
