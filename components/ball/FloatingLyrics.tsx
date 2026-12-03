@@ -5,8 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { useBeauty } from "@/lib/beauty";
 import { cloudClock } from "@/lib/cloud-player";
-import { lineAt, type LyricLine } from "@/lib/cloud-music";
-import { clampOverlay, exceedsDragThreshold, placeOverlay, sungFraction, type Anchor, type Point, type Viewport } from "@/lib/floating-lyrics";
+import type { LyricLine } from "@/lib/cloud-music";
+import { clampOverlay, exceedsDragThreshold, placeOverlay, playbackLyrics, sungFraction, type Anchor, type Point, type Viewport } from "@/lib/floating-lyrics";
 import { LYRIC_COLORS, setDisplayedLyricPosition, updateLyricPreferences, useLyricPreferences } from "@/lib/lyric-preferences";
 import { adaptTint, tintProgress } from "@/lib/tint-adapt";
 
@@ -56,7 +56,7 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
   const router = useRouter();
   const prefs = useLyricPreferences();
   const { b: { desktop: { tint } } } = useBeauty();
-  const [active, setActive] = useState(() => lineAt(lines, cloudClock().ms));
+  const [active, setActive] = useState(() => ({ lines, index: playbackLyrics(lines, cloudClock().ms).index }));
   const [drag, setDrag] = useState<Point>();
   const [height, setHeight] = useState(52);
   const capsule = useRef<HTMLButtonElement>(null);
@@ -68,9 +68,10 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
   const attached = placeOverlay(ball, box, view);
   const position = drag ?? (!prefs.follow && prefs.point ? clampOverlay(prefs.point, box, view) : attached);
 
-  const line = lines[active];
+  const index = active.lines === lines ? active.index : playbackLyrics(lines, cloudClock().ms).index;
+  const line = lines[index];
   const text = instrumental ? "纯音乐，请欣赏" : line?.text;
-  const secondary = line?.translation || lines[active + 1]?.text;
+  const secondary = line?.translation || lines[index + 1]?.text;
   const surface = adaptTint(tint.color, "dark", tint.strength).surface;
   // On a white wallpaper the dark glass is still at least 94% opaque.
   const lightest = "#" + (surface.match(/\w\w/g) || []).map(channel =>
@@ -96,14 +97,13 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
     let measure: ((end: number) => number) | undefined;
     const update = () => {
       const { ms, duration } = cloudClock();
-      const index = lineAt(lines, ms);
+      const { index, current: line, next } = playbackLyrics(lines, ms);
       if (index !== current) {
         current = index;
-        setActive(index);
+        setActive({ lines, index });
         measure = undefined;
       }
       const node = fill.current;
-      const line = lines[index];
       if (node && line && node.textContent === line.text) {
         if (line.words && !measure) {
           const canvas = document.createElement("canvas").getContext("2d");
@@ -117,7 +117,7 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
             };
           }
         }
-        const amount = sungFraction(line, lines[index + 1], ms, duration, measure);
+        const amount = sungFraction(line, next, ms, duration, measure);
         node.style.setProperty("--lyric-sung", `${amount * 100}%`);
       }
       frame = requestAnimationFrame(update);
@@ -160,7 +160,7 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
     onPointerCancel={() => { press.current = undefined; setDrag(undefined); }}
     onClick={() => { if (!prefs.locked && !suppressClick.current) router.push("/music?view=player"); }}>
     <span className="floating-lyric-title"><span className="floating-lyric-line">
-      {text}{!instrumental && <span key={active} ref={fill} aria-hidden="true">{text}</span>}
+      {text}{!instrumental && <span key={index} ref={fill} aria-hidden="true">{text}</span>}
     </span>{prefs.locked && <GIcon n="lock" s={14} />}</span>
     {!instrumental && secondary && <small>{secondary}</small>}
   </button>;

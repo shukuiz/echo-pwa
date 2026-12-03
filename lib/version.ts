@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.25.0";
+export const APP_VERSION = "0.24.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "思考和工具看得见了",
+    version: APP_VERSION, date: "2026-12-03", title: "后台连播、组件实时歌词与封面跟随",
+    items: [
+      { t: "后台自动连播", d: "网易云播放器在锁屏或退到后台时会提前准备下一首，私人 FM 和一起听也能接着播。沿用已接通网易云的 Echo 后端。" },
+      { t: "音乐组件实时歌词", d: "桌面六款音乐小组件随进度显示歌词。无歌词时显示歌手。长按桌面进入编辑，再点小组件可开关「显示歌词」，设置随桌面备份。" },
+      { t: "封面款跟随切歌", d: "桌面满版封面和其他音乐小组件跟随当前歌曲换封面，新图加载好后淡入。组件和封面更新无需升级后端。" },
+    ],
+  },
+  {
+    version: "0.25.0", date: "2026-12-03", title: "思考和工具看得见了",
     items: [
       { t: "思考和工具看得见了", d: "聊天和一起听里，回复上方会显示正在进行的步骤。做完打勾、失败标红，点开能看详情，完成后还能重播。需要更新 Echo 后端。" },
       { t: "聊天滚动不乱跳了", d: "聊天和一起听里，新一轮会留一截上一轮。往上翻时回复在下面继续写，点「跳到最新」就能接着看。" },

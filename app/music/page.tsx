@@ -125,8 +125,7 @@ function MusicPage() {
         <Art src={s.cover} /><span>{s.name}<small>{s.artists}</small></span><small>{songTime(s.durationMs)}</small></button>)}</div>)}
     {active && view === "settings" && <><h2 className="cm-heading">外观主色</h2><div className="cm-group cm-swatches">{Object.entries(colors).map(([name, color]) =>
       <button aria-pressed={color === p.color} key={color} onClick={() => configureCloud({ color })}><i style={{ background: color }} />{name}</button>)}</div>
-      <div className="cm-group"><label className="cm-row"><span>默认音质</span><Quality /></label>
-      <div className="cm-row"><span>桌面小组件显示歌词</span><NativeSwitch label="桌面小组件显示歌词" checked={p.widgetLyrics} onChange={widgetLyrics => configureCloud({ widgetLyrics })} /></div></div>
+      <div className="cm-group"><label className="cm-row"><span>默认音质</span><Quality /></label></div>
       <div className="cm-group">{([["aware","让 echo 知道我在听什么"],["allowPlaylists","允许 echo 看我的歌单"],["allowControl","允许 echo 操作播放器"],["noticeAnomalies","让 echo 留意我的反常"]] as const).map(([key, label]) =>
         <div className="cm-row" key={key}><span>{label}</span><NativeSwitch label={label} checked={key === "allowControl" || key === "noticeAnomalies" ? user[key] !== false : user[key]} disabled={busy} onChange={value => void update(key, value)} /></div>)}</div>
       <div className="cm-group"><LyricSettings /></div>

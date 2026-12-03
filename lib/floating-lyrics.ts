@@ -1,4 +1,4 @@
-import type { LyricLine } from "./cloud-music";
+import { lineAt, type LyricLine } from "./cloud-music";
 
 export const LONG_PRESS_MS = 500;
 export const DRAG_THRESHOLD = 6;
@@ -52,4 +52,9 @@ export function sungFraction(line: LyricLine, next: LyricLine | undefined, ms: n
     previous = word.end;
   }
   return 1;
+}
+
+export function playbackLyrics(lines: LyricLine[], ms: number) {
+  const index = lineAt(lines, ms);
+  return { index, current: lines[index], next: lines[index + 1] };
 }

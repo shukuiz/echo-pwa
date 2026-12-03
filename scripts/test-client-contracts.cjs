@@ -1523,14 +1523,17 @@ test("网易云逐句歌词支持多时间戳、翻译、前奏以及拖回上�
   assert.equal(songTime(123200), "2:03");
 });
 
-function musicFixture() {
-  const song = id => ({ id, name: "歌" + id, artists: "乐队", album: "晚安", cover: "", durationMs: 200000 });
-  const posts = [], history = [], urls = [], handlers = {}, storage = new Map();
-  let elapsed = 0;
+function musicFixture({ expiresIn, activated = false } = {}) {
+  const song = id => ({ id, name: "歌" + id, artists: "乐队", album: "晚安", cover: "https://cover.example/" + id, durationMs: 200000 });
+  const posts = [], history = [], urls = [], handlers = {}, warnings = [], storage = new Map();
+  let elapsed = 0, now = Date.now();
   let resolveOld, subscribe;
   const globals = {
     window: new EventTarget(),
-    navigator: { mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
+    Date: class extends Date { static now() { return now; } },
+    console: { warn: (...args) => warnings.push(args) },
+    MediaMetadata: class { constructor(value) { Object.assign(this, value); } },
+    navigator: { userActivation: { isActive: activated }, mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   };
   const openPlayer = () => loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
@@ -1547,7 +1550,7 @@ function musicFixture() {
         assert.equal(route, "song/url/v1");
         urls.push(params);
         if (params.id === 1) await new Promise(resolve => { resolveOld = resolve; });
-        return { url: "https://cdn.example/" + params.id + "/" + urls.length };
+        return { url: "https://cdn.example/" + params.id + "/" + urls.length, expiresIn };
       },
     };
   });
@@ -1555,7 +1558,9 @@ function musicFixture() {
   class AudioElement extends EventTarget {
     currentTime = 0; duration = 200; readyState = 1; paused = true; ended = false;
     loads = 0; plays = 0; pauses = 0; error = null;
-    set src(value) { this.currentSrc = value; this.ended = false; this.currentTime = 0; }
+    sources = [];
+    set src(value) { this.sources.push(value); this.currentSrc = value; this.error = null; this.ended = false; this.currentTime = 0; }
+    getAttribute() { return this.currentSrc || null; }
     get src() { return this.currentSrc; }
     removeAttribute() { this.src = ""; }
     load() { this.loads++; this.error = null; this.ended = false; this.currentTime = 0; }
@@ -1565,8 +1570,8 @@ function musicFixture() {
   const audio = new AudioElement();
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const mountView = listener => { player.useCloudPlayer(); return subscribe(listener); };
-  return { openPlayer, player, audio, song, history, posts, urls, handlers, storage, tick, window: globals.window,
-    resolveOld: () => resolveOld(), elapse: ms => { elapsed += ms; }, mountView };
+  return { openPlayer, player, audio, song, history, posts, urls, handlers, warnings, storage, tick, window: globals.window, mediaSession: globals.navigator.mediaSession,
+    resolveOld: () => resolveOld(), elapse: ms => { elapsed += ms; }, advanceClock: ms => { now += ms; }, mountView };
 }
 
 test("音乐主色立即通知界面，设置页使用本页主色，重新打开仍沿用选择", () => {
@@ -1692,6 +1697,105 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
   } finally { detach(); }
 });
 
+test("自动连播的 ended 回调是同步的", () => {
+  const file = path.join(__dirname, "../lib/cloud-player.ts");
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  let ended;
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "ended") ended = node;
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  assert.ok(ended);
+  assert.ok(!ended.modifiers?.some(node => node.kind === ts.SyntaxKind.AsyncKeyword));
+  function noAwait(node) {
+    assert.ok(!ts.isAwaitExpression(node));
+    ts.forEachChild(node, noAwait);
+  }
+  noAwait(ended);
+});
+
+test("后台直接用已预取音源，顺序、随机、房间插队、单曲和私人 FM 均在音频事件内续播", async () => {
+  for (const mode of ["列表循环", "随机播放", "单曲循环", "私人 FM", "一起听"]) {
+    const { player, audio, song, tick, mediaSession, warnings, urls, window } = musicFixture({ activated: true });
+    const detach = player.bindCloudAudio(audio, () => {});
+    try {
+      if (mode === "一起听") player.setCloudRoom("room-test");
+      else if (mode !== "私人 FM") player.configureCloud({ mode });
+      player.playList(mode === "私人 FM" ? [song(2)] : [song(2), song(3)], 0, mode === "私人 FM");
+      await tick();
+      if (mode === "一起听") {
+        player.receiveSong("room-track", song(4), "next");
+        await tick();
+      }
+      window.dispatchEvent(new Event("pagehide"));
+      const before = { plays: audio.plays, pauses: audio.pauses, loads: audio.loads, urls: urls.length, sources: audio.sources.length };
+      audio.currentTime = 200;
+      audio.ended = true;
+      audio.paused = true;
+      audio.dispatchEvent(new Event("ended"));
+      const expected = { "列表循环": 3, "随机播放": 3, "单曲循环": 2, "私人 FM": 99, "一起听": 4 }[mode];
+      assert.equal(player.cloudMusicNow().songId, expected, mode);
+      assert.match(audio.src, new RegExp("/" + expected + "/"), mode);
+      assert.deepEqual(mediaSession.metadata.artwork, [{ src: song(expected).cover }], mode);
+      assert.equal(audio.plays, before.plays + 1, mode);
+      assert.equal(audio.currentTime, 0, mode);
+      assert.deepEqual([audio.pauses, audio.loads, urls.length], [before.pauses, before.loads, before.urls], mode);
+      assert.ok(audio.sources.slice(before.sources).every(src => src.startsWith("https://")), mode);
+      assert.deepEqual(warnings, [], mode);
+    } finally { detach(); }
+  }
+});
+
+test("后台音频时钟刷新过期前的地址，timeupdate 提前接上且后到的 ended 不重复切歌", async () => {
+  const { player, audio, song, tick, urls, advanceClock, window } = musicFixture({ expiresIn: 60 });
+  const detach = player.bindCloudAudio(audio, () => {});
+  try {
+    player.playList([song(2), song(3), song(4)]);
+    await tick();
+    window.dispatchEvent(new Event("pagehide"));
+    for (const seconds of [32, 32, 32, 32, 32, 32]) {
+      advanceClock(seconds * 1000);
+      audio.currentTime += seconds;
+      audio.dispatchEvent(new Event("timeupdate"));
+      await tick();
+    }
+    assert.ok(urls.filter(({ id }) => id === 3).length > 1);
+    const nextLookups = urls.filter(({ id }) => id === 3).length;
+    audio.currentTime = 199.7;
+    audio.dispatchEvent(new Event("timeupdate"));
+    assert.match(audio.src, /\/3\//);
+    assert.equal(urls.filter(({ id }) => id === 3).length, nextLookups);
+    audio.dispatchEvent(new Event("ended"));
+    assert.match(audio.src, /\/3\//);
+  } finally { detach(); }
+});
+
+test("后台地址未就绪时保留共享音频的真实 src，记录未命中后才异步取地址", async () => {
+  const { player, audio, song, tick, resolveOld, warnings } = musicFixture({ activated: true });
+  const detach = player.bindCloudAudio(audio, () => {});
+  try {
+    player.playList([song(2), song(1)]);
+    await tick();
+    const before = audio.sources.slice();
+    audio.currentTime = 199.7;
+    audio.dispatchEvent(new Event("timeupdate"));
+    assert.deepEqual(audio.sources, before);
+    assert.equal(warnings.length, 0);
+    audio.ended = true;
+    audio.paused = true;
+    audio.dispatchEvent(new Event("ended"));
+    assert.deepEqual(audio.sources, before);
+    assert.equal(audio.loads, 0);
+    assert.equal(audio.pauses, 0);
+    assert.match(warnings[0][0], /预取未命中/);
+    resolveOld();
+    await tick();
+    assert.deepEqual(audio.sources.slice(before.length), [audio.src]);
+    assert.match(audio.src, /\/1\//);
+  } finally { detach(); }
+});
+
 test("旧音乐聊天链接跳转到一起听，主聊天和其他音乐链接仍可直接打开", () => {
   const { NextRequest } = require("next/server");
   const { middleware } = loadTypeScript(path.join(__dirname, "../middleware.ts"), {}, require);
@@ -1733,6 +1837,8 @@ test("收到历史歌卡保留元数据，旧桌面追加音乐入口，旧音�
       assert.equal(added.musicStyle, id);
       assert.equal(added.size, size);
       assert.deepEqual(cleanHomeItems([added]), [{ ...added, op: null }]);
+      const saved = JSON.parse(JSON.stringify({ items: [{ ...added, musicShowLyrics: false }] }));
+      assert.equal(migrateBeauty(saved).items.find(item => item.id === added.id).musicShowLyrics, false);
     }
   }
 });

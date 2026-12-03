@@ -25,6 +25,7 @@ export type WidgetItem = {
   glassClock?: GlassClockSettings;
   chat?: ChatWidgetSettings;
   musicStyle?: MusicWidgetStyle;
+  musicShowLyrics?: boolean;
   page?: number;
 };
 export type AppItem = { id: string; kind: "app"; app: AppId; page?: number };

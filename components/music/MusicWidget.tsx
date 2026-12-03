@@ -1,38 +1,55 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { GIcon } from "@/components/glass/Wall";
-import { lineAt, songTime, type LyricLine } from "@/lib/cloud-music";
-import { stepCloud, toggleCloud, useCloudPlayer } from "@/lib/cloud-player";
+import { songTime, type LyricLine } from "@/lib/cloud-music";
+import { cloudClock, stepCloud, toggleCloud, useCloudPlayer } from "@/lib/cloud-player";
 import type { MusicWidgetStyle } from "@/lib/music-widget";
 import { Art } from "./CloudControls";
-import { MusicCover } from "./MusicCover";
+import { playbackLyrics } from "@/lib/floating-lyrics";
 import { useMusic } from "./MusicProvider";
 
-type Layout = { variant: MusicWidgetStyle; small: boolean };
+type Layout = { variant: MusicWidgetStyle; small: boolean; showLyrics?: boolean };
 type Display = {
-  cover: ReactNode; title: string; artist?: string; playing?: boolean; together?: boolean; lyrics?: LyricLine[];
-  time?: number; duration?: number; instrumental?: boolean; error?: string; showLyrics?: boolean;
+  cover?: string | Blob; title: string; artist?: string; playing?: boolean; together?: boolean; lyrics?: LyricLine[];
+  time?: number; duration?: number; error?: string;
   toggle?: () => void; step?: (delta: -1 | 1) => void; open?: () => void;
 };
 
-function RollingLyrics({ lines, time }: { lines: LyricLine[]; time: number }) {
-  const row = useRef<HTMLParagraphElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const index = lineAt(lines, time);
+function WidgetArtwork({ cover, full }: { cover?: string | Blob; full: boolean }) {
+  const [local, setLocal] = useState<{ cover: Blob; url?: string }>();
+  const [art, setArt] = useState<{ current?: string; previous?: string; failed?: string }>({});
+  const blob = cover instanceof Blob ? cover : undefined;
   useEffect(() => {
-    const item = row.current, container = list.current;
-    if (item && container) {
-      const top = item.offsetTop - container.clientHeight * .28;
-      container.scrollTo({ top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    }
-  }, [index, lines]);
-  return <div className="music-widget-lyrics" ref={list}>
-    {lines.map((line, i) => <p key={i} ref={i === index ? row : null} aria-current={i === index ? "true" : undefined}>{line.text}</p>)}
+    if (!blob) return;
+    const reader = new FileReader();
+    reader.onload = () => setLocal({ cover: blob, url: String(reader.result) });
+    reader.onerror = () => setLocal({ cover: blob });
+    reader.readAsDataURL(blob);
+    return () => { if (reader.readyState === FileReader.LOADING) reader.abort(); };
+  }, [blob]);
+
+  const reading = !!blob && local?.cover !== blob;
+  const url = typeof cover === "string" ? cover : reading ? undefined : local?.cover === blob ? local?.url : undefined;
+  const pending = url && url !== art.current && url !== art.failed ? url : undefined;
+  const current = (reading || (url && url !== art.failed)) ? art.current : undefined;
+  const previous = current ? art.previous : undefined;
+  const layers = [...new Set([previous, current, pending])];
+  return <div className="music-widget-art" aria-hidden="true">
+    <div className="music-widget-cover">
+      <span className="music-widget-cover-placeholder"><GIcon n="music" s={23} /></span>
+      {layers.map(src => src && <Art key={src} src={src} eager size={full ? 640 : 256}
+        className={src === pending ? "is-loading" : src === current ? "is-current" : "is-previous"}
+        onLoad={() => {
+          if (src === pending) setArt(state => ({ current: src, previous: state.current }));
+        }}
+        onUnavailable={() => { if (src === pending) setArt({ failed: src }); }} />)}
+    </div>
   </div>;
 }
 
-function WidgetDisplay({ variant, small, cover, title, artist, playing, together, lyrics, time = 0, duration = 0, instrumental, error, toggle, step, open, showLyrics = true }: Layout & Display) {
+function WidgetDisplay({ variant, small, cover, title, artist, playing, together, lyrics, time = 0, duration = 0, error, toggle, step, open, showLyrics = true }: Layout & Display) {
+  const { current, next } = playbackLyrics(showLyrics ? lyrics ?? [] : [], time);
   const control = (icon: string, label: string, action?: () => void, play = false) =>
     <button data-home-control type="button" className={play ? "music-widget-play" : undefined} onClick={action} disabled={!action}
       tabIndex={open ? undefined : -1} aria-label={label}><GIcon n={icon} s={small ? 16 : 22} /></button>;
@@ -40,18 +57,17 @@ function WidgetDisplay({ variant, small, cover, title, artist, playing, together
   const progress = <div className={`music-widget-progress${time > 0 ? "" : " resting"}`} aria-hidden="true"><i style={{ width: `${Math.min(100, duration ? time / duration * 100 : 0)}%` }} /></div>;
   return <div className={`music-widget music-widget-${variant}${small ? " music-widget-small" : ""}`}>
     {open && <button type="button" className="music-widget-open" aria-label={`打开音乐，${title}`} onClick={event => { if (event.detail === 0) open(); }} />}
-    <div className="music-widget-art">{cover}</div>
+    <WidgetArtwork cover={cover} full={variant === "f"} />
     <div className="music-widget-info">
       {together && <span className="music-widget-together"><GIcon n="headphones" s={13} />echo 也在听</span>}
       <strong title={title}>{title}</strong>
-      <span className="music-widget-artist">{artist}</span>
+      {current ? <div className="music-widget-lyrics">
+        <span key={current.ms} className="music-widget-lyric-current">{current.text}</span>
+        {!small && next && <span className="music-widget-lyric-next">{next.text}</span>}
+      </div> : artist && <span className="music-widget-artist">{artist}</span>}
       {error && <small className="music-widget-error" role="status">{error}</small>}
     </div>
-    {variant === "b" && <>
-      {showLyrics && lyrics?.length ? <RollingLyrics lines={lyrics} time={time} /> :
-        <p className="music-widget-lyrics">{showLyrics ? (instrumental ? "纯音乐，请欣赏" : "暂无歌词") : null}</p>}
-      <div className="music-widget-meter">{progress}<div><span>{songTime(time)}</span><span>−{songTime(duration - time)}</span></div></div>
-    </>}
+    {variant === "b" && <div className="music-widget-meter">{progress}<div><span>{songTime(time)}</span><span>−{songTime(duration - time)}</span></div></div>}
     {!small && (variant === "d" || variant === "e") && progress}
     <div className="music-widget-controls">
       {!small && control("music-prev", "上一首", step && (() => step(-1)))}
@@ -63,15 +79,15 @@ function WidgetDisplay({ variant, small, cover, title, artist, playing, together
 
 export function CloudMusicWidget({ editing, open, ...layout }: Layout & { editing: boolean; open: () => void }) {
   const p = useCloudPlayer(), song = p.queue[p.index];
-  return <WidgetDisplay {...layout} cover={<Art src={song?.cover} />} title={song?.name || "打开音乐"} artist={song?.artists}
-    playing={p.playing} together={!!p.roomId} lyrics={p.lyrics} showLyrics={p.widgetLyrics} instrumental={p.instrumental}
-    time={p.positionMs} duration={p.durationMs} error={p.error} open={editing ? undefined : open}
+  return <WidgetDisplay {...layout} cover={song?.cover} title={song?.name || "打开音乐"} artist={song?.artists}
+    playing={p.playing} together={!!p.roomId} lyrics={p.lyrics}
+    time={cloudClock().ms} duration={p.durationMs} error={p.error} open={editing ? undefined : open}
     toggle={!editing && song ? toggleCloud : undefined} step={!editing && song ? delta => void stepCloud(delta) : undefined} />;
 }
 
 export function LocalMusicWidget({ editing, open, ...layout }: Layout & { editing: boolean; open: () => void }) {
   const p = useMusic(), track = p.current ?? p.tracks[0];
-  return <WidgetDisplay {...layout} cover={<MusicCover cover={track?.cover} />} title={track?.title || "打开本地歌单"} artist={track?.artist}
+  return <WidgetDisplay {...layout} cover={track?.cover} title={track?.title || "打开本地歌单"} artist={track?.artist}
     playing={p.position.playing} time={p.position.time * 1000} duration={p.position.duration * 1000}
     error={p.error} open={editing ? undefined : open} toggle={!editing && track ? p.toggle : undefined} step={!editing && track ? p.advance : undefined} />;
 }

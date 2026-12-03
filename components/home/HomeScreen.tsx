@@ -69,7 +69,7 @@ function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, b
   if (it.type === "music" || it.type === "cloudmusic") {
     const Widget = it.type === "music" ? LocalMusicWidget : CloudMusicWidget;
     return <div className="it wid desk-music-widget" data-id={it.id} style={{ "--dl": dl } as React.CSSProperties}>
-      <div className="jig"><Widget small={it.size === "s"} variant={it.musicStyle ?? "a"} editing={editing} open={() => onTap(it.id)} />{del}</div>
+      <div className="jig"><Widget small={it.size === "s"} variant={it.musicStyle ?? "a"} showLyrics={it.musicShowLyrics} editing={editing} open={() => onTap(it.id)} />{del}</div>
     </div>;
   }
   const w = it, solid = w.bg === "solid", im = w.bg === "image" && !!w.img && !isMedia(w), rim = isMedia(w) || im;

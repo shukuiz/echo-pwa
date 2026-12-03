@@ -183,6 +183,7 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
   if (w.type === "music" || w.type === "cloudmusic") {
     const layout = musicWidgetLayout(r.musicStyle, r.size);
     w.musicStyle = layout.id;
+    if (typeof r.musicShowLyrics === "boolean") w.musicShowLyrics = r.musicShowLyrics;
     w.size = layout.size;
     w.bg = "glass";
   }
