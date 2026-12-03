@@ -18,6 +18,10 @@ export default function EntryEditor({ entry, source, onSaved }: {
   const [manualApi, setManualApi] = useState(Boolean(entry || source));
   const [key, setKey] = useState("");
   const [visible, setVisible] = useState(false);
+  const [accessToken, setAccessToken] = useState("");
+  const [userId, setUserId] = useState("");
+  const [accountVisible, setAccountVisible] = useState(false);
+  const [removeAccount, setRemoveAccount] = useState(false);
   const [makePreset, setMakePreset] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -46,10 +50,12 @@ export default function EntryEditor({ entry, source, onSaved }: {
         ? `同时更新关联接口预设「${entry?.presetName}」的密钥？`
         : `同时更新关联接口预设「${entry?.presetName}」的 API 地址和密钥？`;
       const syncPreset = shouldConfirmPresetKey(entry, previousKey, key) && window.confirm(confirmText);
+      const account = removeAccount ? null : accessToken.trim() || userId.trim()
+        ? { accessToken: accessToken.trim(), userId: userId.trim() } : undefined;
       const result = await saveKeychainEntry(draft, newKey, entry, {
         ...(!entry && { makePreset }),
         ...(entry && changed && { syncPreset }),
-      });
+      }, account);
       onSaved(result.id);
     } catch (error) {
       setError(error instanceof Error ? error.message : "保存中转站失败");
@@ -87,6 +93,32 @@ export default function EntryEditor({ entry, source, onSaved }: {
       </label>
       {!draft.topupUrl && suggested.topupUrl && <button type="button" className="kc-use-suggestion" onClick={() => setField("topupUrl", suggested.topupUrl)}>填入建议的充值链接</button>}
     </div>
+    {!source && <>
+      <h2 className="ios-group-title">账户余额（选填）</h2>
+      <div className="ios-group kc-form-group">
+        <div className="kc-form-key">
+          <label htmlFor="kc-account-token">系统访问令牌</label>
+          <div>
+            <input id="kc-account-token" type={accountVisible ? "text" : "password"} autoComplete="off" autoCapitalize="none" spellCheck={false}
+              maxLength={4096} disabled={removeAccount} required={Boolean(userId)} value={accessToken}
+              placeholder={entry?.hasAccountCredentials && !removeAccount ? "已保存，留空保留" : "粘贴系统访问令牌"}
+              onChange={(event) => setAccessToken(event.target.value)} />
+            <button type="button" className="ios-icon-button" aria-label={accountVisible ? "隐藏系统访问令牌输入" : "显示系统访问令牌输入"}
+              aria-pressed={accountVisible} disabled={removeAccount} onClick={() => setAccountVisible(!accountVisible)}>
+              <GIcon n="eye" s={19} />{accountVisible && <span className="kc-eye-strike" />}
+            </button>
+          </div>
+        </div>
+        <label>用户 ID<input inputMode="numeric" autoComplete="off" maxLength={20} disabled={removeAccount} required={Boolean(accessToken)}
+          placeholder={entry?.hasAccountCredentials && !removeAccount ? "已保存，留空保留" : "输入用户 ID"}
+          value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
+      </div>
+      <p className="ios-caption kc-account-note">在中转站 个人设置 → 系统访问令牌 生成。更新凭据时请一并填写用户 ID。</p>
+      {entry?.hasAccountCredentials && <label className="kc-check">
+        <input type="checkbox" checked={removeAccount} onChange={(event) => setRemoveAccount(event.target.checked)} />
+        <span>移除已保存的账户凭据</span>
+      </label>}
+    </>}
     {!entry && !source && <label className="kc-check">
       <input type="checkbox" checked={makePreset} onChange={(event) => setMakePreset(event.target.checked)} />
       <span>同时建接口预设</span>

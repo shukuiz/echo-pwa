@@ -5,7 +5,7 @@ import { GIcon } from "@/components/glass/Wall";
 import { NativeChevron, NativeEmpty, NativeIcon, NativePage, NativeSheet } from "@/components/NativePage";
 import { api } from "@/lib/api";
 import {
-  deleteKeychainEntry, keychainSyncStatus, readKeychainState, refreshKeychainBalances, subscribeKeychain, syncKeychain,
+  deleteKeychainEntry, keychainSyncStatus, readKeychainState, refreshKeychainBalance, refreshKeychainBalances, subscribeKeychain, syncKeychain,
   type LocalKeychainEntry,
 } from "@/lib/keychain";
 import { balanceLabel } from "@/lib/keychain-types";
@@ -34,6 +34,7 @@ export default function KeychainPage() {
   const [pending, setPending] = useState(false);
   const [sync, setSync] = useState(keychainSyncStatus);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkingId, setCheckingId] = useState<string>();
   const [notice, setNotice] = useState("");
   const [localError, setLocalError] = useState(false);
   const [pulled, setPulled] = useState(false);
@@ -146,13 +147,16 @@ export default function KeychainPage() {
       setNotice("已存到本机，联网后同步");
       return;
     }
-    syncKeychain().then(() => {
+    setCheckingId(next);
+    syncKeychain().then(async () => {
       if (mounted.current) {
         if (keychainSyncStatus().message) setNotice(keychainSyncStatus().message ?? "");
-        if (!onList.current) refreshKeychainBalances().catch(() => {});
+        if (!onList.current) await refreshKeychainBalance(next).catch(() => {});
       }
     }).catch(() => {
       if (mounted.current) setNotice((current) => current || "已存到本机，联网后同步");
+    }).finally(() => {
+      if (mounted.current) setCheckingId((current) => current === next ? undefined : current);
     });
   }
 
@@ -171,7 +175,10 @@ export default function KeychainPage() {
     className="keychain-page" onBack={() => { setNotice(""); navigate(null, true); }} backLabel="钥匙串"
     right={entry && <button onClick={() => setEditor({ editing: entry })}>编辑</button>}>
     {notice && <p className="kc-notice" role="status">{notice}</p>}
-    {entry ? <EntryDetails key={entry.revision} entry={entry} refreshing={refreshing} onDelete={() => remove(entry)} />
+    {entry ? <EntryDetails key={entry.revision} entry={entry} refreshing={refreshing || checkingId === id} onRetry={async () => {
+      if (entry.pending) await syncKeychain().catch(() => { throw new Error("同步失败，请连接 Echo 后端后重试"); });
+      return refreshKeychainBalance(entry.id);
+    }} onDelete={() => remove(entry)} />
       : <p className="kc-notice" role="status">{localError ? "无法读取本机钥匙串" : refreshing || local === null ? "正在读取中转站…" : "中转站不存在"}</p>}
   </NativePage>;
 
@@ -198,10 +205,10 @@ export default function KeychainPage() {
             <NativeIcon name="globe" />
             <span className="ios-row-text"><strong>{item.name}</strong><small>{domain(item.website)}</small></span>
           </button>
-          {item.balance?.supported ? <button type="button" className="kc-station-amount" onClick={() => navigate(item.id)}>{balanceLabel(item.balance)}</button>
-            : refreshing && !item.balance ? <span className="ios-caption">查询中…</span>
-              : <a className="kc-station-query" href={item.website} target="_blank" rel="noopener noreferrer">站内查询</a>}
-          <button type="button" className="kc-station-more" aria-label={`打开${item.name}详情`} onClick={() => navigate(item.id)}><NativeChevron /></button>
+          <button type="button" className={`kc-station-more ${item.balance?.supported ? "kc-station-amount" : "kc-station-query"}`}
+            onClick={() => { setNotice(""); navigate(item.id); }}>
+            {refreshing && !item.balance ? "查询中…" : balanceLabel(item.balance)}<NativeChevron />
+          </button>
         </div>)}
         {localError ? <p className="kc-notice">无法读取本机钥匙串</p> : !local ? <p className="kc-notice">正在读取中转站…</p>
           : local.length === 0 && <NativeEmpty icon="key" title="还没有中转站">点右上角添加，或从接口预设导入。</NativeEmpty>}

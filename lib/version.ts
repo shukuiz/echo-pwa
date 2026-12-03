@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.19.1";
+export const APP_VERSION = "0.19.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "桌面多了服务器和钥匙串",
+    version: APP_VERSION, date: "2026-12-03", title: "钥匙串余额查询修复",
+    items: [
+      { t: "钥匙串余额", d: "钥匙串余额：走代理查询，支持 New API 账户余额，查不到会写原因。打开中转站详情可以查看原因和重试，在编辑页填写系统访问令牌和用户 ID 可以查账户余额。这些功能需要登录并连接新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.19.1", date: "2026-12-03", title: "桌面多了服务器和钥匙串",
     items: [
       { t: "服务器", d: "桌面新增服务器 App 和 2×2 玻璃小组件，只读查看 VPS 是否在线、CPU、内存、磁盘、服务和日志，日志里的密钥会自动打码。切到后台会停止刷新。" },
       { t: "钥匙串", d: "桌面新增钥匙串 App，记下中转站的网址、接口地址、密钥和充值链接，进列表自动查余额，点「去充值」直接跳转。密钥确认后显示 30 秒，也可以一键建成接口预设。" },

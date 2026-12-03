@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { NativeChevron } from "@/components/NativePage";
 import { createKeychainPreset, getKeychainSecret, type LocalKeychainEntry } from "@/lib/keychain";
-import { balanceLabel } from "@/lib/keychain-types";
+import { balanceLabel, type KeychainBalance } from "@/lib/keychain-types";
 
 function relativeTime(at: number) {
   const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
@@ -36,13 +36,15 @@ function copyText(getText: () => Promise<string>, immediate?: string) {
   return getText().then((text) => clipboard.writeText(text));
 }
 
-export default function EntryDetails({ entry, refreshing, onDelete }: {
-  entry: LocalKeychainEntry; refreshing: boolean; onDelete: () => Promise<void>;
+export default function EntryDetails({ entry, refreshing, onRetry, onDelete }: {
+  entry: LocalKeychainEntry; refreshing: boolean; onRetry: () => Promise<KeychainBalance | undefined>; onDelete: () => Promise<void>;
 }) {
   const [secret, setSecret] = useState("");
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const [retryMessage, setRetryMessage] = useState("");
   const [, tick] = useState(0);
   const active = useRef(false);
   const hideTimer = useRef<number>();
@@ -111,15 +113,45 @@ export default function EntryDetails({ entry, refreshing, onDelete }: {
     }
   }
 
+  async function retry() {
+    setRetrying(true);
+    setRetryMessage("");
+    try {
+      const result = await onRetry();
+      if (active.current && result && !result.supported && result.checkedAt === entry.balance?.checkedAt) {
+        setRetryMessage("刚查询过，请稍后重试");
+      }
+    } catch (error) {
+      if (active.current) setRetryMessage(error instanceof Error ? error.message : "查询失败，请重试");
+    } finally {
+      if (active.current) setRetrying(false);
+    }
+  }
+
+  const balance = entry.balance;
+  const loading = retrying || refreshing;
+  const tokenUnlimited = balance?.supported && balance.source === "token" && "unlimited" in balance;
+
   return <>
     <h2 className="ios-group-title">可用余额</h2>
     <div className="ios-card kc-balance-card">
-      <div>
-        {entry.balance?.supported ? <strong className="kc-amount">{balanceLabel(entry.balance)}</strong>
-          : <a className="kc-query" href={entry.website} target="_blank" rel="noopener noreferrer">{refreshing && !entry.balance ? "查询中…" : "站内查询"}</a>}
-        <p className="ios-caption">{entry.balance ? relativeTime(entry.balance.checkedAt) : "暂无余额记录"}</p>
+      <div role="status">
+        {balance?.supported ? <strong className="kc-amount">{tokenUnlimited ? "令牌不限额" : balanceLabel(balance)}</strong>
+          : <strong>{loading && !balance ? "查询中…" : "查不到"}</strong>}
+        {balance?.supported ? <>
+          {tokenUnlimited && !entry.hasAccountCredentials && <p className="ios-caption">填系统访问令牌可看账户余额</p>}
+          {balance.accountReason && <p className="ios-caption">账户查询失败 · {balance.accountReason}</p>}
+          <p className="ios-caption">{balance.source === "account" ? "账户 · " : ""}{relativeTime(balance.checkedAt)}</p>
+        </> : <p className="ios-caption">{entry.pending ? "中转站尚未同步到 Echo 后端" :
+          balance?.reason || (balance ? "站点暂时无法查询余额" : "暂无余额记录")}</p>}
+        {retryMessage && (balance?.supported || retryMessage !== balance?.reason) && <p className="ios-caption">{retryMessage}</p>}
       </div>
-      {entry.topupUrl && <ExternalLink href={entry.topupUrl} className="kc-chip">去充值</ExternalLink>}
+      <div className="kc-secret-actions">
+        {(!balance?.supported || balance.accountReason) && <button type="button" className="kc-chip" disabled={loading} onClick={retry}>
+          {loading ? "查询中…" : "重试"}
+        </button>}
+        {entry.topupUrl && <ExternalLink href={entry.topupUrl} className="kc-chip">去充值</ExternalLink>}
+      </div>
     </div>
 
     <h2 className="ios-group-title">API 密钥</h2>

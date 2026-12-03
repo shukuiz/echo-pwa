@@ -1149,6 +1149,18 @@ test("WebCrypto 加解密钥匙串密钥，密文只能用于原记录版本", a
   assert.ok(!Buffer.from(sealed.bytes).includes(value));
   assert.equal(await openKeychainSecret(key, version, sealed), value);
   await assert.rejects(openKeychainSecret(key, { ...version, revision: "two" }, sealed));
+  const account = JSON.stringify({ accessToken: "test-fake-system-access-token", userId: "123" });
+  const encryptedAccount = await sealKeychainSecret(key, version, account, "account");
+  assert.equal(await openKeychainSecret(key, version, encryptedAccount, "account"), account);
+  await assert.rejects(openKeychainSecret(key, version, encryptedAccount));
+  await assert.rejects(openKeychainSecret(key, { ...version, revision: "two" }, encryptedAccount, "account"));
+});
+
+test("钥匙串列表区分零余额、不限额和查不到", () => {
+  const { balanceLabel } = loadModule("keychain-types");
+  assert.equal(balanceLabel({ supported: true, source: "account", amount: 0 }), "$0.00");
+  assert.equal(balanceLabel({ supported: true, source: "token", unlimited: true }), "不限额");
+  assert.equal(balanceLabel({ supported: false, reason: "查询超时" }), "查不到");
 });
 
 test("钥匙串图标沿用桌面注册与迁移，尊重用户移出的图标", () => {

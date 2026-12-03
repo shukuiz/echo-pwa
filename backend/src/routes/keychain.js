@@ -41,7 +41,7 @@ export default async function keychainRoute(app, { secured, store = keychainStor
         const current = entries.get(entry.id);
         const order = current ? versionOrder(entry, current) : 1;
         if (order > 0) {
-          entries.set(entry.id, entry.deleted ? entry : await store.seal(entry));
+          entries.set(entry.id, entry.deleted ? entry : await store.seal(entry, current));
           balances.clear(entry.id);
           dirty = true;
         }
@@ -127,7 +127,7 @@ export default async function keychainRoute(app, { secured, store = keychainStor
   app.post(path + "/:id/balance", handle(async ({ params }, reply) => {
     const entry = (await store.read()).find((item) => item.id === params.id);
     if (!live(entry)) return missing(reply);
-    return balances.read(entry, store.secret);
+    return balances.read(entry, store.secret, store.account);
   }));
 
   app.post(path + "/:id/preset", handle(async ({ params }, reply) => store.transaction(async (entries) => {

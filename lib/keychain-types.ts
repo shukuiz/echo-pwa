@@ -1,18 +1,22 @@
 export type KeychainVersion = { id: string; updatedAt: number; revision: string };
 export type KeychainDraft = { name: string; website: string; apiUrl: string; topupUrl: string };
+export type KeychainAccount = { accessToken: string; userId: string };
 export type KeychainEntry = KeychainVersion & KeychainDraft & {
   deleted?: false;
   keyTail: string;
+  hasAccountCredentials?: boolean;
   presetId?: string;
   presetName?: string;
 };
 export type KeychainRecord = KeychainEntry | (KeychainVersion & { deleted: true });
 
-type BalanceValue = { supported: false } | { supported: true; unlimited: true } | { supported: true; amount: number };
+type BalanceValue = { supported: false; reason?: string } | ({
+  supported: true; source?: "account" | "token" | "billing"; accountReason?: string;
+} & ({ unlimited: true } | { amount: number }));
 export type KeychainBalance = BalanceValue & { checkedAt: number; revision: string };
 
 export function balanceLabel(balance: KeychainBalance | undefined) {
-  if (!balance?.supported) return "站内查询";
+  if (!balance?.supported) return "查不到";
   return "unlimited" in balance ? "不限额" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(balance.amount);
 }
 
