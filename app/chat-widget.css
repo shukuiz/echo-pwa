@@ -229,9 +229,32 @@ html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
 .chat-widget-privacy:focus-within i { outline: 2px solid var(--hl-deep); outline-offset: 2px; }
 
 .desk-home .desk-widget.desk-chat-widget[data-chat-widget-appearance],
-html.wall-gl .desk-widget.desk-chat-widget[data-chat-widget-appearance],
-.chat-widget-thumb-face[data-chat-widget-appearance] {
-  background: color-mix(in srgb, var(--chat-widget-color) calc(64% + 36% * var(--chat-widget-alpha)), transparent);
+html.wall-gl .desk-widget.desk-chat-widget[data-chat-widget-appearance] {
+  background: var(--chat-widget-background);
 }
-[data-chat-widget-appearance] :is(.chat-widget, .chat-widget-muted, .chat-widget-reply-text) { color: var(--chat-widget-ink); }
+.chat-widget-thumb-face[data-chat-widget-appearance] {
+  background:
+    linear-gradient(var(--chat-widget-background), var(--chat-widget-background)),
+    var(--g-wpimg) center / cover var(--chat-widget-wallpaper);
+}
+[data-chat-widget-appearance] .chat-widget {
+  color: var(--chat-widget-ink);
+  text-shadow: var(--chat-widget-shadow);
+}
+[data-chat-widget-appearance] :is(.chat-widget-muted, .chat-widget-reply-text) { color: inherit; }
+[data-chat-widget-appearance] .chat-widget button:focus-visible { outline-color: currentColor; }
+[data-chat-widget-appearance] .chat-widget-reply {
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+[data-chat-widget-appearance] .chat-widget-bubble {
+  background: var(--chat-widget-bubble);
+  color: var(--chat-widget-bubble-ink);
+  text-shadow: var(--chat-widget-bubble-shadow);
+  box-shadow: inset 0 0 0 .5px color-mix(in srgb, currentColor 20%, transparent);
+}
+[data-chat-widget-appearance] .chat-widget-bubble.is-mine {
+  background: var(--chat-widget-mine);
+  color: var(--chat-widget-mine-ink);
+  text-shadow: var(--chat-widget-mine-shadow);
+}
 .chat-widget-live-preview { margin-bottom: 12px; }

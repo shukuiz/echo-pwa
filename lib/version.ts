@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.23.0";
+export const APP_VERSION = "0.23.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "连续听歌、编辑桌面和聊天新设置",
+    version: APP_VERSION, date: "2026-12-03", title: "修复聊天卡片透明度",
+    items: [
+      { t: "聊天卡片", d: "聊天卡片透明度修好了：在桌面编辑里点聊天卡片，滑到最透就能透出壁纸，编辑预览会同步更新。这个修复无需更新后端。" },
+    ],
+  },
+  {
+    version: "0.23.0", date: "2026-12-03", title: "连续听歌、编辑桌面和聊天新设置",
     items: [
       { t: "连续听歌", d: "网易云会提前准备下一首，锁屏可以切歌和拖进度；跳过暂时播不了的歌时，播放器会提示。" },
       { t: "Dock", d: "长按进入桌面编辑后，底栏图标能排序、移回桌面，也能和桌面图标互换。" },

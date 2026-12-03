@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { whilePageVisible } from "@/lib/page-visibility";
+import type { RGB } from "@/lib/color";
 
 import {
   chatWidgetAppearance, chatWidgetMessages, chatWidgetTime, chatWidgetUnread, DEFAULT_CHAT_WIDGET,
@@ -125,10 +126,10 @@ const SAMPLE: ChatWidgetConversation = {
   ],
 };
 
-export function ChatWidgetPreview({ style, appearance, tintColor }: {
-  style: ChatWidgetStyle; appearance?: ChatWidgetSettings["appearance"]; tintColor?: string;
+export function ChatWidgetPreview({ style, appearance, tintColor, wallpaper }: {
+  style: ChatWidgetStyle; appearance?: ChatWidgetSettings["appearance"]; tintColor?: string; wallpaper?: RGB;
 }) {
-  const look = chatWidgetAppearance(appearance, tintColor);
+  const look = chatWidgetAppearance(appearance, tintColor, wallpaper);
   return <span className={`chat-widget-thumb chat-widget-thumb-${style}`} aria-hidden="true">
     <span className="chat-widget-thumb-face" data-chat-widget-appearance={look ? "" : undefined} style={look as React.CSSProperties}><ChatWidgetFace settings={{ ...DEFAULT_CHAT_WIDGET, style }} conversation={SAMPLE}
       name="TA" avatar="" now={SAMPLE_NOW} unread={3} /></span>
