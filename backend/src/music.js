@@ -2,6 +2,8 @@ import path from "node:path";
 import { DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
 
 import { MusicError, musicId, text, number, https, playbackSnapshot } from "./music-data.js";
+import { createAnomalyMemory } from "./music-anomalies.js";
+import { createMusicRoom } from "./music-room.js";
 import { createListeningHistory } from "./music-history.js";
 export { MusicError, musicId } from "./music-data.js";
 
@@ -19,7 +21,7 @@ const musicLevels = ["standard", "higher", "exhigh", "exhigher", "lossless"];
 const upstreamLevel = (level) => level === "exhigher" ? "exhigh" : level;
 const clock = (ms) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-export function createMusic({ dir = DATA_DIR, request = fetch, base = process.env.ECHO_MUSIC_API || "http://127.0.0.1:3010", timeZone = process.env.ECHO_TZ || "Asia/Shanghai" } = {}) {
+export function createMusic({ dir = DATA_DIR, request = fetch, base = process.env.ECHO_MUSIC_API || "http://127.0.0.1:3010", timeZone = process.env.ECHO_TZ || "Asia/Shanghai", summarize } = {}) {
   const file = path.join(dir, "music.json"), nowFile = path.join(dir, "music-now.json");
   const account = () => readJSON(file, {});
   let pending = Promise.resolve(), current, loginEpoch = 0, lastRequest = 0;
@@ -29,6 +31,8 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     return task;
   }
   const history = createListeningHistory(dir, serialize, timeZone);
+  const anomalies = createAnomalyMemory({ dir, history, preferences: account, timeZone });
+  const roomService = createMusicRoom({ dir, timeZone, summarize });
   const update = (patch) => serialize(async () => writeJSONAtomic(file, { ...await account(), ...patch }, { mode: 0o600 }));
   async function upstream(route, params = {}, guest = false) {
     const { cookie } = guest ? {} : await account();
@@ -56,13 +60,13 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     }
   }
   async function status() {
-    const { cookie, aware = true, allowPlaylists = false, allowControl = true } = await account();
+    const { cookie, aware = true, allowPlaylists = false, allowControl = true, noticeAnomalies = true } = await account();
     let profile;
     if (cookie) {
       try { profile = (await upstream("/login/status")).data?.profile; }
       catch (e) { if (e.statusCode !== 409) throw e; }
     }
-    return { loggedIn: !!profile, nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists, allowControl, timeZone };
+    return { loggedIn: !!profile, nickname: text(profile?.nickname), avatar: https(profile?.avatarUrl), vip: number(profile?.vipType) > 0, aware, allowPlaylists, allowControl, noticeAnomalies, timeZone };
   }
   async function userId() {
     const profile = (await upstream("/login/status")).data?.profile;
@@ -70,7 +74,11 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     return musicId(profile.userId);
   }
   return {
-    status, history,
+    status, history, anomalies, room: roomService,
+    async joinRoom(snapshot) {
+      if (!(await account()).cookie) throw new MusicError(409, "请先连接网易云");
+      return roomService.join(snapshot?.songId ? playbackSnapshot(snapshot) : null);
+    },
     async canControl() { const prefs = await account(); return !!prefs.cookie && prefs.allowControl !== false; },
     async roomPlaylists() {
       if (!(await account()).allowPlaylists) throw new MusicError(403, "请先打开「允许 echo 看我的歌单」");
@@ -92,10 +100,18 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     async logout() {
       ++loginEpoch;
       await upstream("/logout").catch(() => {});
+      const room = await roomService.status();
+      if (room.id) await roomService.end(room.id);
       await update({ cookie: "" });
       await this.clearNow();
     },
-    settings: patch => update(Object.fromEntries(["aware", "allowPlaylists", "allowControl"].filter(k => typeof patch?.[k] === "boolean").map(k => [k, patch[k]]))),
+    settings: patch => serialize(async () => {
+      const old = await account();
+      const next = { ...old, ...Object.fromEntries(["aware", "allowPlaylists", "allowControl", "noticeAnomalies"]
+        .filter(k => typeof patch?.[k] === "boolean").map(k => [k, patch[k]])) };
+      if (old.noticeAnomalies === false && next.noticeAnomalies) next.anomalySince = Date.now();
+      await writeJSONAtomic(file, next, { mode: 0o600 });
+    }),
     async playlists() {
       const uid = await userId(), rows = [];
       for (;;) {
@@ -132,9 +148,17 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       if (!url) throw new MusicError(404, "这首歌暂时无法播放");
       return { url };
     },
-    async lyric(id) {
-      const data = await upstream("/lyric", { id: musicId(id) });
-      return { original: text(data.lrc?.lyric, 120000), translation: text(data.tlyric?.lyric, 120000) };
+    async lyric(id, timeline = false) {
+      const query = { id: musicId(id) };
+      const timed = timeline ? await upstream("/lyric/new", query).catch(() => null) : null;
+      const data = timed && (timed.lrc?.lyric || timed.yrc?.lyric || timed.nolyric === true)
+        ? timed : await upstream("/lyric", query);
+      const original = text(data.lrc?.lyric, 120000);
+      const translation = text(data.tlyric?.lyric || data.ytlrc?.lyric, 120000);
+      const wordTimed = text(data.yrc?.lyric, 200000);
+      const instrumental = data.nolyric === true || /纯音乐[，,、 ]*请欣赏/.test(original);
+      return { original, translation, ...(timeline && wordTimed ? { wordTimed } : {}),
+        ...(timeline && instrumental ? { instrumental } : {}) };
     },
     like: (id, like) => upstream("/like", { id: musicId(id), like: String(like) }),
     likes: async () => (await upstream("/likelist", { uid: await userId() })).ids || [],
@@ -148,6 +172,10 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
         await writeJSONAtomic(nowFile, next, { mode: 0o600 });
         current = next;
       });
+      if (typeof body.roomId === "string" && body.roomId) {
+        await roomService.record(next, body.roomId);
+        return { ok: true, roomId: (await roomService.status()).id };
+      }
     },
     async context() { return (await this.turnContext()).hint; },
     async turnContext(room, suppliedNow) {
@@ -171,11 +199,23 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
           parts.push("【播放资料】" + (now.playing ? "她正在听" : "已暂停") + "《" + now.name + "》- " + now.artists + "，进度 " + clock(now.positionMs) + "/" + clock(now.durationMs) + (now.currentLyric ? "，正唱到：" + now.currentLyric : ""));
           if (inRoom && now.queue?.length) parts.push("最近队列：" + now.queue.map(s => `《${s.name}》${s.artists}（ID ${s.id}）`).join("、"));
         } else if (inRoom) parts.push("目前没有正在播放的歌曲。");
-        const summary = await history.summary().catch(() => "");
-        if (summary) parts.push("【收听记录摘要】" + summary);
+      }
+      if (!inRoom) {
+        const note = await anomalies.latest().catch(() => "");
+        if (note) parts.push("【近三天的收听小记】" + note);
       }
       return { hint: parts.join("\n"), allowControl: allowControl !== false };
     },
   };
 }
 export const music = createMusic();
+
+
+export function startMusicMemory() {
+  const run = () => {
+    void music.anomalies.scan().catch(() => console.warn("收听反常扫描失败"));
+    void music.room.flush().catch(() => console.warn("一起听摘要保存失败"));
+  };
+  run();
+  setInterval(run, 5 * 60_000).unref();
+}

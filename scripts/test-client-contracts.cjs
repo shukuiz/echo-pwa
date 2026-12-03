@@ -978,7 +978,7 @@ test("升级后保留旧桌面与美化备份，并保留两种音乐卡片尺�
   };
   assert.deepEqual(migrateBeauty(old).items, old.items);
   assert.ok(!defaultBeauty().items.some((item) => item.type === "music"));
-  const mini = { ...newWidget("music", "s"), page: 2, op: null };
+  const mini = { ...newWidget("music", "s", undefined, "e"), page: 2, op: null };
   const main = { ...newWidget("music", "l"), op: null };
   assert.equal(mini.size, "s");
   assert.equal(main.size, "m");
@@ -1568,9 +1568,10 @@ test("音乐主色立即通知界面，设置页使用本页主色，重新打�
   close();
   const css = require("postcss").parse(fs.readFileSync(path.join(__dirname, "../app/cloud-music.css"), "utf8"));
   const theme = css.nodes.find(rule => rule.selector === ".cm-app");
-  for (const prop of ["--ios-action", "--ios-icon-fg", "--ios-switch-on"]) {
+  for (const prop of ["--ios-action", "--ios-icon-fg"]) {
     assert.equal(theme.nodes.find(decl => decl.prop === prop).value, "var(--music-ac)");
   }
+  assert.equal(theme.nodes.find(decl => decl.prop === "--ios-switch-on").value, "#34c759");
   css.walkRules(rule => {
     if (rule.selector.includes(".cm-art") || rule.selector.includes(".room-avatar")) {
       assert.ok(!rule.nodes.some(decl => decl.prop === "filter"), rule.selector);
@@ -1697,7 +1698,7 @@ test("旧音乐聊天链接跳转到一起听，主聊天和其他音乐链接�
   }
 });
 
-test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号网易云不改变本地音乐卡", () => {
+test("收到历史歌卡保留元数据，旧桌面追加音乐入口，旧音乐组件迁移到中号玻璃，所有尺寸可选", () => {
   const card = { type: "song", id: 7, name: "夜航", artists: "乐队", cover: "", album: "", durationMs: 90000 };
   assert.deepEqual(loadModule("chat-history").hydrateHistoryMessage({ role: "echo", text: "", card }).card, card);
   const { APPS, newWidget, defaultBeauty, migrateBeauty } = loadModule("beauty-data");
@@ -1706,7 +1707,18 @@ test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号�
   old.items = old.items.filter(it => it.app !== "music");
   assert.equal(migrateBeauty(old).items.filter(it => it.app === "music").length, 1);
   assert.equal(newWidget("cloudmusic", "s").size, "m");
-  assert.equal(newWidget("music", "s").size, "s");
+  const { MUSIC_WIDGETS } = loadModule("music-widget");
+  const { cleanHomeItems } = loadModule("beauty-data");
+  for (const type of ["music", "cloudmusic"]) {
+    assert.deepEqual(cleanHomeItems([{ id: "w-old", kind: "w", type, size: "s", page: 3 }]),
+      [{ id: "w-old", kind: "w", type, size: "m", bg: "glass", page: 3, musicStyle: "a", op: null }]);
+    for (const { id, size } of MUSIC_WIDGETS) {
+      const added = newWidget(type, size, undefined, id);
+      assert.equal(added.musicStyle, id);
+      assert.equal(added.size, size);
+      assert.deepEqual(cleanHomeItems([added]), [{ ...added, op: null }]);
+    }
+  }
 });
 
 test("一起听 CSS 逐项限定在房间，保留相对图片、数据图片和媒体规则", () => {
@@ -1778,4 +1790,100 @@ test("一起听 ZIP 包含完整目录和实际样式，ZIP 和 JSON 都能还�
     { name: "css/custom.css", text: ".room-player { color: gray; }" }])], "changed.zip");
   assert.equal((await importTheme(modified)).css, ".room-player { color: gray; }");
   await assert.rejects(importTheme(new File(["{}"], "theme.json")), /无法识别/);
+});
+
+test("桌面染色压低荧光色饱和度，正文和次要文字满足 WCAG", () => {
+  const { adaptTint, contrastRatio, tintProgress, tintVariables } = loadModule("tint-adapt");
+  const extremes = ["#39FF14", "#FF00FF", "#00FFFF", "#FFFF00", "#000000", "#FFFFFF", "#f4a1c3", "#123", "#bada55"];
+  const composite = (color, alpha, background) => "#" + color.slice(1).match(/../g).map(channel =>
+    Math.round(parseInt(channel, 16) * alpha + background * (1 - alpha)).toString(16).padStart(2, "0")).join("");
+  for (const hex of extremes) for (const mode of ["auto", "light", "dark", "black"]) {
+    const result = adaptTint(hex, mode);
+    for (const key of ["text", "subtext", "accent"]) {
+      assert.ok(contrastRatio(result[key], result.surface) >= 4.5, `${hex} ${mode} ${key}`);
+      for (const background of [0, 255]) {
+        const glass = composite(result.surface, .89, background);
+        assert.ok(contrastRatio(result[key], glass) >= 4.5, `${hex} ${mode} ${key} over ${background}`);
+      }
+    }
+    assert.notEqual(result.surface.toLowerCase(), hex.toLowerCase());
+    assert.notEqual(result.tint.toLowerCase(), hex.toLowerCase());
+    const glass = composite(result.surface, .94, mode === "light" ? 0 : 255);
+    for (const progress of ["#E8757C", "#8EB6F5", "#E7A1BC", "#78C9A1"]) {
+      assert.ok(contrastRatio(tintProgress(progress, glass), glass) >= 4.5);
+    }
+  }
+  assert.notEqual(tintVariables("#00FFFF", 70)["--feature-tint"], tintVariables("#FF00FF", 70)["--feature-tint"]);
+  assert.equal(tintVariables("#00FFFF", 0)["--feature-light-tint"], tintVariables("#FF00FF", 0)["--feature-light-tint"]);
+});
+
+test("悬浮球 500ms 长按、拖动阈值与松手分类各自明确", () => {
+  const { pressAction } = loadModule("floating-lyrics");
+  const start = { x: 10, y: 10 };
+  assert.equal(pressAction(start, { x: 13, y: 13 }, 499), "tap");
+  assert.equal(pressAction(start, start, 500), "long");
+  assert.equal(pressAction(start, { x: 16, y: 10 }, 80), "drag");
+  assert.equal(pressAction(start, { x: 19, y: 10 }, 700), "drag");
+  assert.equal(pressAction(start, start, 700, true), "drag");
+  assert.equal(pressAction(start, { x: 19, y: 10 }, 701, false, true), "consumed");
+});
+
+test("歌词胶囊优先左右、够不到才放上方，而且固定拖动会夹进当前视口", () => {
+  const { placeOverlay, clampOverlay } = loadModule("floating-lyrics");
+  const view = { x: 0, y: 20, width: 390, height: 700 }, size = { width: 269, height: 52 };
+  const ball = { x: 333, y: 680, width: 46, height: 46 };
+  assert.deepEqual(placeOverlay(ball, size, view), { side: "left", x: 55, y: 658 });
+  assert.equal(placeOverlay({ ...ball, x: 10 }, size, view).side, "right");
+  assert.equal(placeOverlay({ ...ball, x: 175 }, size, view).side, "above");
+  assert.equal(placeOverlay({ ...ball, x: 175, y: 34 }, size, view).side, "below");
+  assert.deepEqual(clampOverlay({ x: -20, y: 812 }, size, view), { x: 10, y: 658 });
+});
+
+test("逐字计时优先，逐行歌词按段插值并可倒回", () => {
+  const { parseLyrics } = loadModule("cloud-music");
+  const { sungFraction } = loadModule("floating-lyrics");
+  const [line] = parseLyrics("", "[1003,1900]翻译", '{"t":0,"c":[]}\n[1000,2000](1000,300,0)雨(1900,1000,0)停');
+  assert.equal(line.text, "雨停");
+  assert.equal(line.translation, "翻译");
+  assert.equal(sungFraction(line, undefined, 1450, 3000), .5);
+  assert.equal(sungFraction(line, undefined, 2400, 3000), .75);
+  assert.equal(sungFraction(line, undefined, 1000, 3000), 0);
+  assert.equal(sungFraction(line, undefined, 3100, 3000), 1);
+  const [first, next] = parseLyrics("[00:01]雨\n[00:05]停", "");
+  assert.equal(sungFraction(first, next, 2000, 6000), .25);
+  assert.equal(sungFraction(next, undefined, 5500, 6000), .5);
+});
+
+test("文件卡片保留长名后缀，识别预览能力，ZIP 进度可取消", async () => {
+  const { fileNameParts, fileCardKind, fileSize, collectDownload } = loadModule("file-card");
+  assert.deepEqual(fileNameParts("短文件.pdf"), { head: "短文件", tail: ".pdf" });
+  const longName = "2026秋季学期四十页期末复习资料与批注及补充练习修订完整版.pdf";
+  const { head, tail } = fileNameParts(longName);
+  assert.match(head, /^2026/);
+  assert.equal(tail, "订完整版.pdf");
+  assert.equal(head + tail, longName);
+  for (const [name, preview] of [["a.PDF", "pdf"], ["b.JPG", "image"], ["c.MD", "text"], ["d.m4a", "audio"], ["e.zip", undefined], ["f.bak", undefined]]) {
+    assert.equal(fileCardKind(name).preview, preview);
+  }
+  assert.equal(fileSize(1572864), "1.5 MB");
+  const a = new AbortController(), bytes = [];
+  const stream = new ReadableStream({ start(c) { c.enqueue(Uint8Array.of(1, 2)); c.enqueue(Uint8Array.of(3)); c.close(); } });
+  const output = await collectDownload(stream, a.signal, read => bytes.push(read), "application/zip");
+  assert.equal(output.type, "application/zip");
+  assert.deepEqual([...new Uint8Array(await output.arrayBuffer())], [1, 2, 3]);
+  assert.deepEqual(bytes, [2, 3]);
+  let cancelled = false;
+  const unfinished = new ReadableStream({ start(c) { c.enqueue(Uint8Array.of(1)); }, cancel() { cancelled = true; } });
+  await assert.rejects(collectDownload(unfinished, a.signal, () => a.abort(), "application/zip"), { name: "AbortError" });
+  assert.equal(cancelled, true);
+});
+
+test("一起听只拆呈现文字，保留标点和段落顺序", () => {
+  const { splitRoomReply, showRoomTime } = loadModule("room-bubbles");
+  const long = "嗯，我也听出来了。钢琴底下垫了一层很轻的白噪音。像窗外的雨声被一起录进去了！你那边下雨了吗？";
+  assert.equal(splitRoomReply(long).length, 4);
+  assert.equal(splitRoomReply(long).join(""), long);
+  assert.deepEqual(splitRoomReply("你好\n\n再见。"), ["你好", "再见。"]);
+  assert.equal(showRoomTime(100000, 20000), false);
+  assert.equal(showRoomTime(260000, 20000), true);
 });

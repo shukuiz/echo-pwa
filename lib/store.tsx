@@ -107,7 +107,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // 图片和文件正文不持久化：写盘前剥掉，避免几 MB base64 / 整本书撑爆 localStorage
       const strip = (m: Msg) => {
         if (!m.images?.length && !m.files?.length && !m.expression) return m;
-        return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ name: f.name, chars: f.chars, text: "" })) };
+        return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ ...f, text: "" })) };
       };
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme }
@@ -132,7 +132,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev, chatWindowId: history.windowId,
         messages: messages.map((message) => {
           const saved = local?.get(message.id);
-          return saved ? { ...message, images: saved.images, files: saved.files, voice: saved.voice } : message;
+          return saved ? { ...message, images: saved.images, files: saved.files ?? message.files, voice: saved.voice } : message;
         }),
       };
     });

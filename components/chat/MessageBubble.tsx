@@ -4,14 +4,15 @@ import { SongCard } from "@/components/music/CloudControls";
 import { StickerImage, useMessageExpression } from "./StickerImage";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
-  IconChevron, IconClock, IconCode, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool, IconWand,
+  IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
 import { api } from "@/lib/api";
 import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
 import { splitTr, stripTr } from "@/lib/echo-actions";
-import { fileKindLabel, type Card, type Msg, type ReplyAction } from "@/lib/model";
+import { type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { useStore } from "@/lib/store";
 import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
+import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { FileChip, fileKey } from "./FilePreview";
 import InnerVoiceNote from "./InnerVoiceNote";
 
@@ -248,7 +249,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
     return <p className="cm-command-note">{m.card.label}</p>;
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && m.status !== "error") {
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.files?.length && m.status !== "error") {
     return (thoughts || paper) && (
       <div className="pt-2">
         {thoughts}
@@ -287,9 +288,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
         {!!m.files?.length && (
           <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
             {m.files.map((f, i) => (
-              <FileChip key={i} mine={mine} name={f.name}
-                sub={`${f.chars > 1000 ? `${Math.round(f.chars / 1000)}k 字` : `${f.chars} 字`} · 点开预览`}
-                onOpen={() => window.dispatchEvent(new CustomEvent("echo-file-preview", { detail: { name: f.name, text: f.text || undefined, key: fileKey(m.id, i), from: mine ? "me" : "ta", chars: f.chars } }))} />
+              <FileChip key={i} mine={mine} name={f.name} bytes={f.bytes} chars={f.chars}
+                cacheKey={fileKey(m.id, i)} text={f.text} toast={toast} />
             ))}
           </div>
         )}
@@ -327,6 +327,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
             <button type="button" onClick={() => setShowTranslation(false)} className="mt-1 min-h-11 px-2 text-left text-[13px] leading-5 text-mute">{translation}</button>
           ) : <div className="mt-1 px-2 text-[13px] leading-5 text-mute">{translation}</div>
         )}
+        {m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
         {m.card && m.card.type !== "translate" && m.card.type !== "player_command" && m.status === "done" && <ResultCard card={m.card} />}
         {m.status === "stopped" && <p className="mt-1 pl-2 text-[12px]" data-onwp>已停止生成，写出的字留着</p>}
         {m.note && <p className="mt-1 pl-2 text-[12px]" data-onwp>{m.note}</p>}
@@ -393,20 +394,8 @@ function ResultCard({ card }: { card: Exclude<Card, { type: "player_command" }> 
       </div>
     );
 
-  if (card.type === "file")
-    return (
-      <div className={shell}>
-        <div className="flex items-center gap-3 px-4 pt-3">
-          <span className="orb h-9 w-9 shrink-0">{card.kind === "miniapp" ? <IconCode size={18} /> : <IconWand size={18} />}</span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium">{card.name}</p>
-            <p className="text-[12px] text-mute">{fileKindLabel[card.kind]} · 已存入文件柜</p>
-          </div>
-        </div>
-        <pre className="mx-3 mt-2 max-h-28 overflow-hidden whitespace-pre-wrap rounded-xl bg-fog px-3 py-2 font-mono text-[12px] leading-5 text-ink/80">{card.preview}</pre>
-        <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("echo-file-preview", { detail: { name: card.name, text: card.content || card.preview, from: "ta" } }))} className="press m-3 block w-[calc(100%-24px)] rounded-capsule bg-sakura/40 py-2 text-center text-[15px] text-rose">点开预览</button>
-      </div>
-    );
+  if (card.type === "file") return <FileChip name={card.name} text={card.content}
+    fileId={card.fileId} excerpt={card.preview} />;
 
   if (card.type === "diff")
     return (

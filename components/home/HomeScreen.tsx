@@ -17,9 +17,8 @@ import { useClockDate } from "@/components/useClockDate";
 import { whilePageVisible } from "@/lib/page-visibility";
 import { AddSheet, WidgetSheet } from "./Sheets";
 import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
-import { CloudWidget } from "@/components/music/CloudControls";
-import { MusicCard } from "@/components/music/MusicCard";
-import { Playlist } from "@/components/music/Playlist";
+import { CloudMusicWidget, LocalMusicWidget } from "@/components/music/MusicWidget";
+import type { MusicWidgetStyle } from "@/lib/music-widget";
 import { ServerWidget } from "@/components/server/ServerWidget";
 import { GlassClock } from "./GlassClock";
 import { ChatWidget } from "./ChatWidget";
@@ -44,11 +43,11 @@ function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => 
   </nav>;
 }
 
-function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversation, onDelete, onText, onTap, onMenu, onPlaylist }: {
-  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; motion: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+function Item({ it, editing, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
+  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
   conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
-  onTap: (id: string, reply?: boolean, keyboard?: boolean) => void; onMenu: (id: string) => void; onPlaylist: () => void;
+  onTap: (id: string, reply?: boolean, keyboard?: boolean) => void; onMenu: (id: string) => void;
 }) {
   const dl = useRef((-Math.random() * 0.3).toFixed(2) + "s").current;
   const del = (
@@ -77,18 +76,22 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversa
       <div className="jig"><GlassClock settings={it.glassClock ?? DEFAULT_GLASS_CLOCK} enabled={clockGL} />{del}</div>
     </div>;
   }
+  if (it.type === "music" || it.type === "cloudmusic") {
+    const Widget = it.type === "music" ? LocalMusicWidget : CloudMusicWidget;
+    return <div className="it wid desk-music-widget" data-id={it.id} style={{ "--dl": dl } as React.CSSProperties}>
+      <div className="jig"><Widget small={it.size === "s"} variant={it.musicStyle ?? "a"} editing={editing} open={() => onTap(it.id)} />{del}</div>
+    </div>;
+  }
   const w = it, solid = w.bg === "solid", im = w.bg === "image" && !!w.img && !isMedia(w), rim = isMedia(w) || im;
   const a = rim ? 1 : (w.op ?? wA) / 100;
   const refract = liquid && !solid && !rim;
   const col = hex2rgb(w.color || "#ffe3ea");
   const style = { "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
-  const body = w.type === "music" ? <MusicCard mini={w.size === "s"} editing={editing} motion={motion} onPlaylist={onPlaylist} />
-    : w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
+  const body = w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
         onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
-    : w.type === "cloudmusic" ? <CloudWidget editing={editing} />
     : w.type === "server" ? <ServerWidget editing={editing} onOpen={() => onTap(w.id)} />
     : <WidgetBody w={w} editing={editing} onText={(t) => onText(w.id, t)} />;
-  const small = w.size === "s" && w.type !== "music" && w.type !== "chat";
+  const small = w.size === "s" && w.type !== "chat";
   return (
     <div className={`it wid ${small ? "desk-small" : ""}`} data-id={w.id} style={{ "--dl": dl } as React.CSSProperties}>
       <div className="jig">
@@ -103,7 +106,7 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversa
           style={style}
         >
           {im ? (
-            <><BgImage k={w.img!} /><div className={w.type === "music" ? "music-image-body" : "imgink"}>{body}</div></>
+            <><BgImage k={w.img!} /><div className="imgink">{body}</div></>
           ) : body}
         </div>
         {small && w.type !== "server" && <div className="desk-label desk-widget-label">{WT[w.type].n}</div>}
@@ -119,7 +122,6 @@ export default function HomeScreen() {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [playlistOpen, setPlaylistOpen] = useState(false);
   const [wid, setWid] = useState<string | null>(null);
   const [folderId, setFolderId] = useState<string | null>(null);
   const [menu, setMenu] = useState<AppId | null>(null);
@@ -193,7 +195,8 @@ export default function HomeScreen() {
     else if (it.type === "gif") pickFor(it, "gif");
     else if (it.type === "echo") router.push("/chat");
     else if (it.type === "remind") router.push("/reminders");
-    else if (it.type === "cloudmusic") router.push(APPS.music.href);
+    else if (it.type === "cloudmusic") router.push("/music?view=player");
+    else if (it.type === "music") router.push("/music?view=local");
     else if (it.type === "server") router.push(APPS.server.href);
     else if (it.type === "note") (document.querySelector(`.it[data-id="${CSS.escape(id)}"] [data-note]`) as HTMLElement | null)?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,12 +312,12 @@ export default function HomeScreen() {
     });
   }, [newMedia]);
 
-  function addWidget(type: WidgetType, size: WidgetSize, chatStyle?: ChatWidgetStyle) {
+  function addWidget(type: WidgetType, size: WidgetSize, chatStyle?: ChatWidgetStyle, musicStyle?: MusicWidgetStyle) {
     const currentChat = chatStyle ? chat.conversation(null) : undefined;
     const w = newWidget(type, size, chatStyle && currentChat ? {
       ...DEFAULT_CHAT_WIDGET, style: chatStyle, windowId: currentChat.windowId,
       lastSeen: seenChatMessage(currentChat.messages, currentChat.windowId),
-    } : undefined);
+    } : undefined, musicStyle);
     const g = gridRef.current, cur = g?.PG.cur ?? 0;
     if ((type === "glassclock" || type === "music" || type === "chat" || type === "server" || type === "cloudmusic") && cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
@@ -358,7 +361,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} motion={b.motion === 1} icons={icons} onPlaylist={() => setPlaylistOpen(true)}
+            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
               conversation={it.kind === "w" && it.type === "chat" ? chat.conversation(it.chat?.windowId ?? null) : undefined}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
@@ -385,7 +388,6 @@ export default function HomeScreen() {
       {imports && <ImportIcons files={imports} order={appOrder} onClose={() => setImports(null)} onError={toast}
         onSave={(next) => { saveIcons(next); setImports(null); toast("图标已应用"); }} />}
       <input ref={fileRef} type="file" hidden onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) pickCb.current?.(fs); }} />
-      <Playlist open={playlistOpen} onClose={() => setPlaylistOpen(false)} />
       <AddSheet open={adding} removed={b.removed} onClose={() => setAdding(false)} onAdd={addWidget} onAddApp={addApp} />
       <WidgetSheet
         w={sheetW}

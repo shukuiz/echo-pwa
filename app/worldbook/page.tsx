@@ -120,7 +120,7 @@ export default function WorldbookPage() {
   const list = useMemo(() => {
     const query = q.trim().toLowerCase();
     return present
-      .filter((b) => filter === "全部" || active.includes(b.id) === (filter === "已开启"))
+      .filter(b => filter === "全部" || (active.includes(b.id) || b.category === "音乐记忆") === (filter === "已开启"))
       .filter((b) => !query || b.title.toLowerCase().includes(query) || b.entries.some((e) => e.title.toLowerCase().includes(query) || e.keys.some((key) => key.toLowerCase().includes(query))))
       .sort((a, b) => b.at - a.at);
   }, [present, filter, q, active]);
@@ -136,15 +136,22 @@ export default function WorldbookPage() {
     <h2 className="ios-group-title"><span>已导入</span>{books && <span>每轮约 {progress}</span>}</h2>
     {!books ? <p className="ios-caption" role="status">正在读取…</p> : !list.length
       ? <NativeEmpty icon="book" title={present.length ? "没有符合条件的世界书" : "还没有世界书"}>{!present.length && "点右上角 + 导入，可以一次选多本"}</NativeEmpty>
-      : <div className="ios-group">
-        {list.map((book) => <div key={book.id} className="ios-file-row">
-          <button onClick={() => setOpen(book)}>
-            <NativeIcon name="book" file />
-            <span className="ios-row-text">{book.title}<small>by {book.author || "未署名"} · 约 {fmtK(book.tokens)} tokens</small></span>
-          </button>
-          <NativeSwitch label={`这一窗注入 ${book.title}`} checked={active.includes(book.id)} onChange={() => toggle(book.id)} disabled={savingActive} />
-        </div>)}
-      </div>}
+      : [undefined, "音乐记忆"].map(category => {
+        const group = list.filter(book => book.category === category);
+        if (!group.length) return null;
+        return <section key={category ?? "imported"}>
+          {category && <h2 className="ios-group-title">{category}</h2>}
+          <div className="ios-group">
+            {group.map(book => <div key={book.id} className="ios-file-row">
+              <button onClick={() => setOpen(book)}>
+                <NativeIcon name="book" file />
+                <span className="ios-row-text">{book.title}<small>{category ? "房间常驻 · 聊天关键词唤醒" : `by ${book.author || "未署名"} · 约 ${fmtK(book.tokens)} tokens`}</small></span>
+              </button>
+              {!category && <NativeSwitch label={`这一窗注入 ${book.title}`} checked={active.includes(book.id)} onChange={() => toggle(book.id)} disabled={savingActive} />}
+            </div>)}
+          </div>
+        </section>;
+      })}
 
     {limit !== undefined && <>
       <h2 className="ios-group-title px-1">设置</h2>

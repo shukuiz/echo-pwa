@@ -20,7 +20,7 @@ export default function NowPlaying({ close }: { close: () => void }) {
   const [sheet, setSheet] = useState<"queue" | "lyrics" | null>(null), [liked, setLiked] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const focus = useRef<HTMLButtonElement>(null);
-  const { set, toast, settings } = useStore();
+  const { set, toast } = useStore();
   useEffect(() => { const ac = new AbortController(); void musicGet<number[]>("likelist", {}, ac.signal).then(setLiked).catch(() => {}); return () => ac.abort(); }, []);
   useEffect(() => { if (sheet === "lyrics") focus.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [sheet, line]);
   async function like() {
@@ -47,20 +47,20 @@ export default function NowPlaying({ close }: { close: () => void }) {
       {p.lyrics.length ? p.lyrics.map((lyric, i) => <button ref={i === line ? focus : undefined}
         className="cm-line" aria-current={i === line} key={i} onClick={() => seekCloud(lyric.ms)}>
         {lyric.text}{lyric.translation && <small>{lyric.translation}</small>}
-      </button>) : <p className="cm-empty">暂无歌词</p>}
+      </button>) : <p className="cm-empty">{p.instrumental ? "纯音乐，请欣赏" : "暂无歌词"}</p>}
     </div>
     <footer><Skip /><PlayButton playing={p.playing} /><Skip next /></footer>
   </main>;
   return <main className="cm-player">
     <header><button onClick={close} aria-label="收起播放器"><GIcon n="chev" /></button>
-    {p.aware && song && <span className="cm-pill">{settings.avatarEcho ? <Art src={settings.avatarEcho} /> : <GIcon n="music" s={15} />}echo 也在听</span>}
+    {p.roomId && song && <span className="cm-pill"><GIcon n="headphones" s={15} />echo 也在听</span>}
     <button onClick={share} disabled={saving || !song} aria-label="分享给 echo" title="分享给 echo"><GIcon n="jump" /></button></header>
     {!song ? <p className="cm-empty">还没有选择歌曲</p> : <>
     <Art src={song.cover} className="cm-album" />
     <section className="cm-player-body"><div className="cm-title"><div><h1>{song.name}</h1><small>{[song.artists, song.album].filter(Boolean).join(" · ")}</small></div>
       <button disabled={saving} aria-label="喜欢这首歌" aria-pressed={liked.includes(song.id)} onClick={like}><GIcon n="heart" s={29} /></button></div>
       <button className="cm-lyrics" onClick={() => setSheet("lyrics")} aria-label="展开完整歌词">
-        <span>{p.lyrics[line - 1]?.text || " "}</span><b>{p.lyrics[line]?.text || (p.lyrics.length ? "前奏" : "暂无歌词")}</b><span>{p.lyrics[line + 1]?.text || " "}</span>
+        <span>{p.lyrics[line - 1]?.text || " "}</span><b>{p.lyrics[line]?.text || (p.lyrics.length ? "前奏" : p.instrumental ? "纯音乐，请欣赏" : "暂无歌词")}</b><span>{p.lyrics[line + 1]?.text || " "}</span>
       </button>
       <input className="cm-range" type="range" aria-label="播放进度" min="0" max={p.durationMs || 1} step="100" value={Math.min(p.positionMs, p.durationMs)} onChange={e => seekCloud(e.target.valueAsNumber)} />
       <div className="cm-times"><span>{songTime(p.positionMs)}</span>{songTime(p.durationMs)}</div>

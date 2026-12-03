@@ -163,7 +163,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
     const musicTurn = secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
     const musicHint = musicTurn.hint;
-    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room);
+    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured);
     if (!cfg.apiKey) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
@@ -241,7 +241,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const lastUserIndex = history.map((m) => m.role).lastIndexOf("user");
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
-    const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
+    const worldbooks = await worldbookContext(win, recentText, {
+      limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0,
+      musicMemory: secured && body.call !== true, inMusicRoom: room === "music",
+      musicQuery: plainText(lastUserMsg?.attachmentMeta?.text ?? lastUserMsg?.text ?? lastUserMsg?.content),
+    });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
     const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body)].filter(Boolean).join("\n\n");
@@ -596,9 +600,15 @@ async function saveUserMessage({ incoming, userId, regenerate, room }) {
   if (!lastUser || incoming[incoming.length - 1]?.role !== "user" || regenerate) return;
   try {
     const sticker = userStickerContext(lastUser) !== null;
+    const data = lastUser.attachmentMeta;
+    const files = Array.isArray(data?.files) ? data.files.slice(0, 3)
+      .filter(f => typeof f?.name === "string" && f.name.trim() && Number.isSafeInteger(f.chars) && f.chars >= 0)
+      .map(f => ({ name: f.name.slice(0, 255), chars: f.chars,
+        ...(Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= 64 * 1024 * 1024 ? { bytes: f.bytes } : {}) })) : [];
+    const text = sticker ? "" : files.length && typeof data.text === "string" ? data.text.slice(0, 64000) : lastUser.text;
     await mutateChat((chat) => {
       if (userId && chat.messages.some((m) => m.id === userId)) return false;
-      chat.messages.push({ id: userId || uid(), role: "user", ...(room ? { room } : {}), text: sticker ? "" : lastUser.text, ...(sticker ? { sticker: true } : {}), at: Date.now() });
+      chat.messages.push({ id: userId || uid(), role: "user", ...(room ? { room } : {}), text, ...(files.length ? { files } : {}), ...(sticker ? { sticker: true } : {}), at: Date.now() });
     });
   } catch {}
 }
@@ -627,7 +637,7 @@ async function saveEchoMessage(gen, { status, error }) {
  * Codex（ChatGPT 订阅）：只把这一轮的新消息交给常驻的 codex app-server，
  * Codex 自己保管对话上下文；echo 的聊天记录仍然记一份，用来显示历史。
  */
-async function codexChat(req, reply, cfg, musicTurn, musicService, room) {
+async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured) {
   const musicHint = musicTurn.hint;
   const body = req.body || {};
   const structured = body.streamFormat === "ndjson";
@@ -668,7 +678,10 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room) {
     structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
-  const worldbooks = await worldbookContext(win, text, { limit: cfg.worldbookTokenLimit });
+  const worldbooks = await worldbookContext(win, text, {
+    limit: cfg.worldbookTokenLimit, musicMemory: secured && !call, inMusicRoom: room === "music",
+    musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
+  });
   const wb = worldbooks.text;
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;

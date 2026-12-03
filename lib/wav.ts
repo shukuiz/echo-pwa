@@ -113,48 +113,56 @@ export async function startRecording(onLevel?: (level: number) => void, onAutoSt
 const sharedAudio = typeof Audio !== "undefined" ? new Audio() : null;
 let audioUnlocked = false;
 export function unlockAudio() {
-  if (audioUnlocked || !sharedAudio) return;
+  if (audioUnlocked || !sharedAudio || current) return;
   sharedAudio.src = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
   void sharedAudio.play().then(() => { sharedAudio.pause(); sharedAudio.currentTime = 0; audioUnlocked = true; }).catch(() => {});
 }
-let current: { audio: HTMLAudioElement; url: string } | null = null;
+let current: { url: string; done: () => void; owner?: object } | null = null;
 
-export function voicePlaybackState(): { currentTime: number; duration: number } {
-  const audio = current?.audio;
+export function voicePlaybackState(owner?: object): { currentTime: number; duration: number } {
+  const audio = current && (!owner || owner === current.owner) ? sharedAudio : null;
   return audio ? { currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0, duration: Number.isFinite(audio.duration) ? audio.duration : 0 } : { currentTime: 0, duration: 0 };
 }
 
-export function seekVoice(seconds: number) {
-  if (current?.audio) current.audio.currentTime = Math.max(0, seconds);
+export function seekVoice(seconds: number, owner?: object) {
+  if (sharedAudio && current && (!owner || owner === current.owner)) sharedAudio.currentTime = Math.max(0, seconds);
 }
 
-/** 播放一段音频 Blob（TTS 回来的 mp3）；同时只放一条，新的会顶掉旧的 */
-export function playBlob(blob: Blob): Promise<void> {
-  if (!sharedAudio) return Promise.reject(new Error("当前设备不支持语音播放"));
+/** 同一只语音播放器用于语音条和音频附件，新的音频会结束旧的播放。 */
+export function playBlob(blob: Blob, owner?: object, start = 0): Promise<void> {
+  const audio = sharedAudio;
+  if (!audio) return Promise.reject(new Error("当前设备不支持语音播放"));
   stopPlaying();
   const url = URL.createObjectURL(blob);
-  const audio = sharedAudio;
   audio.src = url;
-  current = { audio, url };
   return new Promise((resolve, reject) => {
-    const done = () => {
-      if (current?.audio === audio) { URL.revokeObjectURL(url); current = null; }
-      resolve();
+    const track = { url, done: resolve, owner };
+    current = track;
+    const finish = (error?: string) => {
+      if (current !== track) return;
+      current = null;
+      audio.onloadedmetadata = audio.onended = audio.onerror = null;
+      URL.revokeObjectURL(url);
+      if (error) reject(new Error(error));
+      else resolve();
     };
-    audio.onended = done;
-    audio.onerror = () => { done(); reject(new Error("语音播放失败，请点一下语音条再试")); };
-    audio.play().catch(() => { if (current?.audio === audio) { URL.revokeObjectURL(url); current = null; } reject(new Error("iPhone 拦住了声音，点一下语音条再听")); });
+    if (start > 0) audio.onloadedmetadata = () => { audio.currentTime = Math.min(start, audio.duration || start); };
+    audio.onended = () => finish();
+    audio.onerror = () => finish("音频播放失败，请再试一次");
+    audio.play().catch(() => finish("浏览器拦住了声音，请再点一次播放"));
   });
 }
 
-export function stopPlaying() {
-  if (!current) return;
-  const { audio, url } = current;
+export function stopPlaying(owner?: object) {
+  const audio = sharedAudio, track = current;
+  if (!audio || !track || (owner && owner !== track.owner)) return;
   current = null;
+  audio.onloadedmetadata = audio.onended = audio.onerror = null;
   try { audio.pause(); } catch {}
   audio.removeAttribute("src");
   audio.load();
-  URL.revokeObjectURL(url);
+  URL.revokeObjectURL(track.url);
+  track.done();
 }
 
 /* ---------- 语音条缓存 ---------- */

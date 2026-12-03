@@ -15,6 +15,12 @@ import { charNameOf, useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
 import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import BallFace from "./BallFace";
+import { FloatingLyrics, VinylProgress, useOverlayViewport } from "./FloatingLyrics";
+import { useMusic } from "@/components/music/MusicProvider";
+import { LyricSettings } from "@/components/music/LyricSettings";
+import { useCloudPlaybackLyrics } from "@/lib/cloud-player";
+import { LONG_PRESS_MS, clampOverlay, exceedsDragThreshold, placeOverlay, pressAction, type Point } from "@/lib/floating-lyrics";
+import { useLyricPreferences } from "@/lib/lyric-preferences";
 import ModelTab from "./ModelTab";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 
@@ -23,6 +29,13 @@ const HIDE_ON = ["/login"];
 
 export default function FloatingBall() {
   const b = useBall();
+  const view = useOverlayViewport();
+  const { playing: cloudPlaying, lines, instrumental } = useCloudPlaybackLyrics();
+  const { position: local } = useMusic();
+  const playing = cloudPlaying || local.playing;
+  const prefs = useLyricPreferences();
+  const [lyricSettings, setLyricSettings] = useState(false);
+  const longTimer = useRef<ReturnType<typeof setTimeout>>();
   const path = usePathname();
   const { b: beauty } = useBeauty();
   const desktop = path === "/";
@@ -32,7 +45,7 @@ export default function FloatingBall() {
   const [tab, setTab] = useState<Tab>("log");
   const [faded, setFaded] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const start = useRef<{ px: number; py: number; moved: boolean; t: number } | null>(null);
+  const start = useRef<{ point: Point; moved: boolean; long: boolean; t: number } | null>(null);
   const fadeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const wake = () => {
@@ -46,46 +59,88 @@ export default function FloatingBall() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [b.autoFade]);
 
+  useEffect(() => {
+    setLyricSettings(false);
+    return () => { clearTimeout(longTimer.current); start.current = null; };
+  }, [path]);
+  useEffect(() => {
+    if (!lyricSettings) return;
+    const dismiss = (event: KeyboardEvent) => { if (event.key === "Escape") setLyricSettings(false); };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [lyricSettings]);
+
   if (!ready || !b.enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
 
   const reduced = desktop && beauty.desktop.tint.reduceTransparency;
   const size = Math.max(44, b.size);
   const y = inner && b.y === DEFAULT_BALL.y ? 0.855 : b.y;
+  const parked = inner && !playing ? -Math.round(size * .48) : 10;
+  const ball = { width: size, height: size, ...(drag ?? {
+    x: b.side === "left" ? parked : view.width - parked - size,
+    y: view.height * y - size / 2,
+  }) };
+  const openLyricSettings = () => {
+    navigator.vibrate?.(10);
+    setLyricSettings(true);
+  };
   const onDown = (e: React.PointerEvent) => {
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    start.current = { px: e.clientX, py: e.clientY, moved: false, t: Date.now() };
+    if (!e.isPrimary || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const gesture = { point: { x: e.clientX, y: e.clientY }, moved: false, long: false, t: performance.now() };
+    start.current = gesture;
     wake();
+    longTimer.current = setTimeout(() => {
+      if (start.current !== gesture || gesture.moved) return;
+      gesture.long = true;
+      openLyricSettings();
+    }, LONG_PRESS_MS);
   };
   const onMove = (e: React.PointerEvent) => {
     const s = start.current;
-    if (!s || inner) return;
-    if (!s.moved && Math.hypot(e.clientX - s.px, e.clientY - s.py) < 6) return;
+    if (!e.isPrimary || !s || s.long) return;
+    if (!s.moved && !exceedsDragThreshold(s.point, { x: e.clientX, y: e.clientY })) return;
     s.moved = true;
-    setDrag({ x: e.clientX - size / 2, y: e.clientY - size / 2 });
+    clearTimeout(longTimer.current);
+    setDrag(clampOverlay({ x: e.clientX - size / 2, y: e.clientY - size / 2 }, ball, view));
   };
   const onUp = (e: React.PointerEvent) => {
+    if (!e.isPrimary) return;
     const s = start.current;
     start.current = null;
+    clearTimeout(longTimer.current);
     if (!s) return;
-    if (!s.moved) { setOpen(true); return; }
-    const side = e.clientX < window.innerWidth / 2 ? "left" : "right";
-    saveBall({ side, y: Math.min(0.9, Math.max(0.1, e.clientY / window.innerHeight)) });
-    setDrag(null);
-    wake();
+    const action = pressAction(s.point, { x: e.clientX, y: e.clientY }, performance.now() - s.t, s.moved, s.long);
+    if (action === "tap") setOpen(true);
+    if (action === "long") openLyricSettings();
+    if (action === "drag") {
+      saveBall({ side: e.clientX < view.width / 2 ? "left" : "right", y: Math.min(.9, Math.max(.1, e.clientY / view.height)) });
+      setDrag(null);
+      wake();
+    }
   };
-
-  const style: React.CSSProperties = drag
-    ? { left: drag.x, top: drag.y }
-    : { [b.side]: inner ? -Math.round(size * .48) : 10, top: `calc(${y * 100}% - ${size / 2}px)` };
-
+  const settingsWidth = Math.min(view.width - 20, 306);
+  const settingsHeight = Math.min(view.height - 20, 276);
+  const settingsPos = placeOverlay(ball, { width: settingsWidth, height: settingsHeight }, view);
+  const style = { left: ball.x, top: ball.y };
   return (
     <>
-      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
-        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) setOpen(true); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { start.current = null; setDrag(null); }}>
-          <BallFace style={b.style} customKey={b.customKey} size={size} spinning={b.style === "vinyl"} />
-          {desktop && b.style !== "glass" && <span className="ball-tint-overlay" />}
+      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""} ${playing ? "ball-playing" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
+        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) setOpen(true); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(longTimer.current); start.current = null; setDrag(null); }}>
+          <BallFace style={playing ? "vinyl" : b.style} customKey={b.customKey} size={size} spinning={playing || b.style === "vinyl"} />
+          {desktop && !playing && b.style !== "glass" && <span className="ball-tint-overlay" />}
+          {playing && <VinylProgress localProgress={cloudPlaying ? undefined : local.duration ? local.time / local.duration : 0} />}
         </button>
       </div>
+      {!open && cloudPlaying && prefs.enabled && (lines.length > 0 || instrumental) &&
+        <FloatingLyrics ball={ball} view={view} lines={lines} instrumental={instrumental} />}
+      {lyricSettings && !open && <>
+        <div className="floating-lyric-mask" onClick={() => setLyricSettings(false)} />
+        <div className="floating-lyric-panel" role="dialog" aria-label="悬浮歌词设置"
+          style={{ left: settingsPos.x, top: settingsPos.y, width: settingsWidth, maxHeight: settingsHeight }}>
+          <LyricSettings />
+        </div>
+      </>}
       {open && <BallPanel tab={tab} setTab={setTab} onClose={() => { setOpen(false); wake(); }} />}
     </>
   );

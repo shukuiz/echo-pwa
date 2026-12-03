@@ -52,7 +52,7 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   assert.equal(unsupported.statusCode, 415);
 
   t.mock.method(globalThis, "fetch", async () => Response.json({
-    choices: [{ message: { content: JSON.stringify({ thought: "问候", send: true, message: "晚安" }) } }],
+    choices: [{ message: { content: JSON.stringify({ thought: "问候", summary: "想和你说声晚安。", send: true, message: "晚安" }) } }],
   }));
   assert.equal(typeof scheduledWake, "function");
   scheduledWake();
@@ -60,6 +60,8 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   assert.equal(automatic.kind, "sent", automatic.reason);
   assert.equal(automatic.forced, false);
   assert.equal((await readChat()).messages.at(-1).proactive, true);
+  assert.equal(automatic.proactiveThinking.summary, "想和你说声晚安。");
+  assert.deepEqual((await readChat()).messages.at(-1).proactiveThinking, automatic.proactiveThinking);
   const fired = await app.inject({
     method: "POST", url: "/api/proactive/run", headers: { "transfer-encoding": "chunked" },
   });

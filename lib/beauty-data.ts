@@ -1,3 +1,4 @@
+import { musicWidgetLayout, type MusicWidgetStyle } from "./music-widget";
 import { cleanGlassClock, DEFAULT_GLASS_CLOCK } from "./glassclock";
 import { chatWidgetSize, cleanChatWidget, type ChatWidgetSettings } from "./chat-widget";
 import { readInnerVoiceStyle, type InnerVoiceStyle } from "./inner-voice-style";
@@ -91,12 +92,15 @@ function nextChristmas() {
   return `${y}-12-25`;
 }
 
-export function newWidget(type: WidgetType, size: WidgetSize, chat?: ChatWidgetSettings): WidgetItem {
+export function newWidget(type: WidgetType, size: WidgetSize, chat?: ChatWidgetSettings, musicStyle?: MusicWidgetStyle): WidgetItem {
   const w: WidgetItem = { id: nid(), kind: "w", type, size, bg: "glass" };
   if (type === "chat") { w.chat = cleanChatWidget(chat ?? { style: size === "s" ? "c" : "a" }); w.size = chatWidgetSize(w.chat.style); }
-  if (type === "cloudmusic") w.size = "m";
+  if (type === "music" || type === "cloudmusic") {
+    const layout = musicWidgetLayout(musicStyle, size);
+    w.musicStyle = layout.id;
+    w.size = layout.size;
+  }
   if (type === "server") w.size = "s";
-  if (type === "music") w.size = size === "s" ? "s" : "m";
   if (type === "glassclock") { w.size = "m"; w.glassClock = { ...DEFAULT_GLASS_CLOCK }; }
   if (type === "clock") w.style = "analog";
   if (type === "photo") w.photos = [];
@@ -161,13 +165,17 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
   seen.add(id);
   const w: WidgetItem = { id, kind: "w", type: r.type as WidgetType, size: oneOf(r.size, ["s", "m", "l"] as const, "s"), bg: oneOf(r.bg, ["glass", "solid", "image"] as const, "glass") };
   if (w.type === "glassclock") { w.size = "m"; w.glassClock = cleanGlassClock(r.glassClock); }
-  if (w.type === "music") w.size = r.size === "s" ? "s" : "m";
+  if (w.type === "music" || w.type === "cloudmusic") {
+    const layout = musicWidgetLayout(r.musicStyle, r.size);
+    w.musicStyle = layout.id;
+    w.size = layout.size;
+    w.bg = "glass";
+  }
   if (w.type === "chat") {
     w.chat = cleanChatWidget(r.chat);
     w.size = chatWidgetSize(w.chat.style);
     w.bg = "glass";
   }
-  if (w.type === "cloudmusic") { w.size = "m"; w.bg = "glass"; }
   if (w.type === "server") { w.size = "s"; w.bg = "glass"; }
   if ((w.type === "glassclock" || w.type === "music" || w.type === "chat" || w.type === "server" || w.type === "cloudmusic") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
   if (r.style) w.style = oneOf(r.style, ["analog", "flip", "digital"] as const, "analog");

@@ -1,5 +1,6 @@
 "use client";
 
+import { MUSIC_WIDGETS, type MusicWidgetStyle } from "@/lib/music-widget";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
@@ -63,9 +64,23 @@ function ChatStyleChoices({ value, onChoose }: { value?: ChatWidgetStyle; onChoo
   </div>;
 }
 
+function MusicStyleChoices({ current, onChoose }: {
+  current?: Pick<WidgetItem, "musicStyle" | "size">;
+  onChoose: (style: MusicWidgetStyle, size: WidgetSize) => void;
+}) {
+  return <div className="music-widget-choices">
+    {MUSIC_WIDGETS.map(({ id, name, size, dimensions }) =>
+      <button key={id + size} type="button" aria-pressed={current ? (current.musicStyle ?? "a") === id && current.size === size : undefined}
+        onClick={() => onChoose(id, size)}>
+        <span className={`music-widget-sample music-widget-${id}`} aria-hidden="true"><GIcon n={id === "b" ? "music-list" : "music"} s={19} /></span>
+        <span>{id.toUpperCase()} · {name}<small>{dimensions}</small></span>
+      </button>)}
+  </div>;
+}
+
 export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
   open: boolean; removed: AppId[]; onClose: () => void;
-  onAdd: (t: WidgetType, s: WidgetSize, chatStyle?: ChatWidgetStyle) => void; onAddApp: (a: AppId) => void;
+  onAdd: (t: WidgetType, s: WidgetSize, chatStyle?: ChatWidgetStyle, musicStyle?: MusicWidgetStyle) => void; onAddApp: (a: AppId) => void;
 }) {
   return (
     <GSheet open={open} onClose={onClose}>
@@ -76,15 +91,19 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
             <h4>聊天</h4>
             <ChatStyleChoices onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
           </section>;
+          if (k === "music" || k === "cloudmusic") return <section key={k} className="sec">
+            <h4>{WT[k].n}</h4>
+            <MusicStyleChoices onChoose={(style, size) => onAdd(k, size, undefined, style)} />
+          </section>;
           const t = WT[k];
-          const sizes: [WidgetSize, string][] = k === "cloudmusic" ? [["m", "中号"]] : k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
+          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
               <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <DesktopGlyph name={t.i} size={22} weight={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
-                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "server" ? "添加服务器小组件" : k === "music" ? `添加${l}音乐卡片` : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
+                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "server" ? "添加服务器小组件" : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
                 ))}
               </div>
             </div>
@@ -194,7 +213,14 @@ export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
     </GSheet>
   );
-  if (x.type === "server" || x.type === "cloudmusic") return (
+  if (x.type === "music" || x.type === "cloudmusic") return (
+    <GSheet open={open} onClose={onClose}>
+      <div className="sh-h"><b><GIcon n="music" s={20} />{T.n}</b><button onClick={onClose}>完成</button></div>
+      <div className="sec"><h4>样式</h4><MusicStyleChoices current={x} onChoose={(musicStyle, size) => onChange({ musicStyle, size })} /></div>
+      <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} />删除这个小组件</button>
+    </GSheet>
+  );
+  if (x.type === "server") return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><DesktopGlyph name={T.i} size={20} weight={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
@@ -216,7 +242,7 @@ export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose
   return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
-      <div className="sec"><h4>尺寸</h4><Seg value={x.size} opts={x.type === "music" ? [["s", "迷你 4×1"], ["m", "标准 4×2"]] : [["s", "小 2×2"], ["m", "中 4×2"], ["l", "大 4×4"]]} onChange={(v) => onChange({ size: v })} /></div>
+      <div className="sec"><h4>尺寸</h4><Seg value={x.size} opts={[["s", "小 2×2"], ["m", "中 4×2"], ["l", "大 4×4"]]} onChange={(v) => onChange({ size: v })} /></div>
       {!media && (
         <div className="sec">
           <h4>背景</h4>

@@ -148,13 +148,16 @@ export async function startGeneration(opts: {
     if (i !== lastUser) {
       return [m.text, ...m.files.map((f) => `【附件：${f.name}（前面发过，内容略）】`)].filter(Boolean).join("\n");
     }
-    return [m.text, ...m.files.filter((f) => f.text).map((f) => `【附件：${f.name}】\n${f.text}`)].filter(Boolean).join("\n\n");
+    return [m.text, ...m.files.map(f => f.text ? `【附件：${f.name}】\n${f.text}` : `【附件：${f.name}（仅文件名）】`)].filter(Boolean).join("\n\n");
   };
   const input = recent.map((m, i) => {
     const item = m.sticker ? (i === lastUser && opts.currentSticker) || library.stickers.find((s) => s.id === library.messages[m.id]) : undefined;
     return {
       role: m.role,
       text: textOf(m, i),
+      ...(i === lastUser && m.files?.length ? { attachmentMeta: {
+        text: m.text, files: m.files.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
+      } } : {}),
       ...(m.sticker ? { sticker: { name: item?.name || "", tags: item?.tags || [] } } : {}),
       ...(m.expression || (m.role === "echo" && library.messages[m.id]) ? { usedSticker: true } : {}),
       ...(m.images && m.images.length ? { images: m.images } : {}),

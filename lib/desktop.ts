@@ -1,6 +1,8 @@
 import type { GlassClockSettings } from "./glassclock";
 import type { ChatWidgetSettings } from "./chat-widget";
 
+import type { MusicWidgetStyle } from "./music-widget";
+
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock" | "music" | "chat" | "server" | "cloudmusic";
 export type WidgetSize = "s" | "m" | "l";
 export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive" | "workbench" | "album" | "keychain" | "server" | "music";
@@ -22,6 +24,7 @@ export type WidgetItem = {
   op?: number | null;
   glassClock?: GlassClockSettings;
   chat?: ChatWidgetSettings;
+  musicStyle?: MusicWidgetStyle;
   page?: number;
 };
 export type AppItem = { id: string; kind: "app"; app: AppId };

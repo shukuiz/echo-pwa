@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { api } from "./api";
 import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
 import { accentFamily } from "./color";
+import { tintVariables } from "./tint-adapt";
 
 import { DEFAULT_ACCENT, defaultBeauty, migrateBeauty, type Beauty } from "./beauty-data";
 export * from "./beauty-data";
@@ -113,6 +114,12 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
     root.setProperty("--desktop-accent", accent);
     root.setProperty("--desktop-accent-ink", fam["--hl-ink"]);
   }, [b.accent]);
+
+  useEffect(() => {
+    for (const [key, value] of Object.entries(tintVariables(b.desktop.tint.color, b.desktop.tint.strength))) {
+      document.documentElement.style.setProperty(key, value);
+    }
+  }, [b.desktop.tint.color, b.desktop.tint.strength]);
 
   const setB: Ctx["setB"] = useCallback((patch) => {
     setState((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));

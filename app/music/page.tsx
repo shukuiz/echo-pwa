@@ -11,6 +11,8 @@ import { configureCloud, playList, primeCloudAudio, resetCloud, useCloudPlayer }
 import { musicGet, musicPost } from "@/lib/music-api";
 import { useStore } from "@/lib/store";
 import Connect from "./Connect";
+import { LyricSettings } from "@/components/music/LyricSettings";
+import { Playlist } from "@/components/music/Playlist";
 import NowPlaying, { Quality } from "./NowPlaying";
 import TogetherRoom from "./TogetherRoom";
 import MusicPerspective from "./MusicPerspective";
@@ -57,7 +59,7 @@ function MusicPage() {
   useEffect(() => {
     if (user) configureCloud({ aware: user.aware, allowControl: user.allowControl !== false });
   }, [user]);
-  async function update(key: "aware" | "allowPlaylists" | "allowControl", value: boolean) {
+  async function update(key: "aware" | "allowPlaylists" | "allowControl" | "noticeAnomalies", value: boolean) {
     setBusy(true);
     try {
       await musicPost("settings", { [key]: value });
@@ -83,6 +85,7 @@ function MusicPage() {
   const error = status?.error || lists?.error || charts?.error || tracks?.error;
   const showError = error && <div role="alert" className="cm-empty">{error} <button onClick={reload}>重试</button>{error.includes("扫码") && <button onClick={reload}>重新连接</button>}</div>;
   if (view === "player" && active) return <div className="cm-app" style={style}><NowPlaying close={() => router.back()} /></div>;
+  if (view === "local") return <div className="cm-app" style={style}><Playlist open onClose={() => go("home")} /></div>;
   if (view === "together" && active) return <div className="cm-app" style={style}><TogetherRoom /></div>;
   if (view === "perspective" && active) return <div className="cm-app" style={style}>
     <MusicPerspective account={user} from={params.get("from") === "mine" ? "mine" : "together"}
@@ -90,7 +93,7 @@ function MusicPage() {
       more={listening?.data?.length === historyLimit ? () => setHistoryLimit(n => n + 60) : undefined} />
   </div>;
   const tabbar = <div className="cm-bottom">
-    {current && <div className="cm-mini"><Link href={href("player")}><Art src={current.cover} /><span><b>{current.name}</b><small>{p.error || (p.aware ? "echo 也在听" : current.artists)}</small></span></Link><PlayButton playing={p.playing} /></div>}
+    {current && <div className="cm-mini"><Link href={href("player")}><Art src={current.cover} /><span><b>{current.name}</b><small>{p.error || (p.roomId ? "echo 也在听" : current.artists)}</small></span></Link><PlayButton playing={p.playing} /></div>}
     <nav aria-label="音乐导航">{[["home","音乐","music"],["together","一起听","together"],["mine","我的","person"]].map(([v, label, icon]) =>
       <Link href={href(v)} key={v} aria-current={view === v ? "page" : undefined}><NavIcon icon={icon} />{label}</Link>)}</nav>
   </div>;
@@ -118,8 +121,9 @@ function MusicPage() {
       <button aria-pressed={color === p.color} key={color} onClick={() => configureCloud({ color })}><i style={{ background: color }} />{name}</button>)}</div>
       <div className="cm-group"><label className="cm-row"><span>默认音质</span><Quality /></label>
       <div className="cm-row"><span>桌面小组件显示歌词</span><NativeSwitch label="桌面小组件显示歌词" checked={p.widgetLyrics} onChange={widgetLyrics => configureCloud({ widgetLyrics })} /></div></div>
-      <div className="cm-group">{([["aware","让 echo 知道我在听什么"],["allowPlaylists","允许 echo 看我的歌单"],["allowControl","允许 echo 操作播放器"]] as const).map(([key, label]) =>
-        <div className="cm-row" key={key}><span>{label}</span><NativeSwitch label={label} checked={key === "allowControl" ? user[key] !== false : user[key]} disabled={busy} onChange={value => void update(key, value)} /></div>)}</div>
+      <div className="cm-group">{([["aware","让 echo 知道我在听什么"],["allowPlaylists","允许 echo 看我的歌单"],["allowControl","允许 echo 操作播放器"],["noticeAnomalies","让 echo 留意我的反常"]] as const).map(([key, label]) =>
+        <div className="cm-row" key={key}><span>{label}</span><NativeSwitch label={label} checked={key === "allowControl" || key === "noticeAnomalies" ? user[key] !== false : user[key]} disabled={busy} onChange={value => void update(key, value)} /></div>)}</div>
+      <div className="cm-group"><LyricSettings /></div>
       <button className="cm-primary" disabled={busy} onClick={async () => { setBusy(true); try { await musicPost("logout"); resetCloud(); router.replace("/music"); reload(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); } }}>退出网易云登录</button></>}
   </NativePage></div>;
 }

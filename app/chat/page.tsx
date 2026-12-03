@@ -4,7 +4,7 @@ import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 import { whilePageVisible } from "@/lib/page-visibility";
 
 import { ListeningPill } from "@/components/music/CloudControls";
-import { uid, type Msg, type ReplyAction } from "@/lib/model";
+import { uid, type ChatFile, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
@@ -25,7 +25,9 @@ import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { renderChatShot } from "@/lib/shot";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
-import FilePreview, { fileKey, keepFileText, type PreviewFile } from "@/components/chat/FilePreview";
+import { fileBlobKey, fileKey, keepFileText } from "@/components/chat/FilePreview";
+import { fileCardKind, fileSize } from "@/lib/file-card";
+import { delBlobs, putBlob } from "@/lib/idb";
 import { focusWidgetReply } from "@/components/chat/reply-focus";
 import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import ExpressionPanel from "@/components/chat/ExpressionPanel";
@@ -76,6 +78,8 @@ const fileToBase64 = (f: File) => new Promise<string>((resolve, reject) => {
   r.readAsDataURL(f);
 });
 
+type PendingFile = ChatFile & { original: File };
+
 type Work = {
   hand: string;
   branch: string;
@@ -125,7 +129,7 @@ function Chat() {
   const imgInputRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   // 文件：只留文件名和抽出来的文字，原文不落盘
-  const [pendingFiles, setPendingFiles] = useState<{ name: string; chars: number; text: string }[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 截图：先选范围，再预览，最后选存哪本相册
   const [shot, setShot] = useState<{ id: string; img?: string; multi?: boolean } | null>(null);
@@ -142,12 +146,6 @@ function Chat() {
   // 打电话：全屏通话页；callLog = 正在看的那次通话记录
   const [calling, setCalling] = useState<false | "in" | "out">(false);
   // 文件预览：气泡里的附件 / TA 发来的文件卡片点开
-  const [preview, setPreview] = useState<PreviewFile | null>(null);
-  useEffect(() => {
-    const on = (e: Event) => setPreview((e as CustomEvent<PreviewFile>).detail);
-    window.addEventListener("echo-file-preview", on);
-    return () => window.removeEventListener("echo-file-preview", on);
-  }, []);
   const [ringing, setRinging] = useState(false);
   const [callLog, setCallLog] = useState<Msg["call"] | null>(null);
   // 语音气泡里展开了文字的那些消息（长按「转文字」）
@@ -272,18 +270,22 @@ function Chat() {
     });
   }
 
-  function sendText(raw: string, imgs: string[] = [], files: { name: string; chars: number; text: string }[] = [], sticker?: Sticker) {
+  function sendText(raw: string, imgs: string[] = [], files: PendingFile[] = [], sticker?: Sticker) {
     const text = raw.trim();
     if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm) return;
     followLatest.current = true;
     const userMsg: Msg = {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
       ...(imgs.length ? { images: imgs } : {}),
-      ...(files.length ? { files } : {}),
+      ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       ...(sticker ? { sticker: true } : {}),
     };
     set("messages", (ms) => [...ms, userMsg]);
-    files.forEach((f, i) => void keepFileText(fileKey(userMsg.id, i), f.text));
+    files.forEach((f, i) => {
+      const key = fileKey(userMsg.id, i);
+      void keepFileText(key, f.text);
+      void putBlob(fileBlobKey(key), f.original).catch(() => toast(`「${f.name}」原文件没能保存在这台设备`));
+    });
     if (sticker) void rememberStickerMessage(userMsg.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
     doChat([...messagesRef.current, userMsg], undefined, false, sticker);
     if (sticker) void recognizeOnSend(sticker.id);
@@ -362,15 +364,22 @@ function Chat() {
     if (room <= 0) { toast("最多 3 个文件"); return; }
     if (files.length > room) toast("最多 3 个文件");
     for (const f of files.slice(0, room)) {
-      if (f.size > 3 * 1024 * 1024) { toast(`${f.name} 超过 3MB，读不动`); continue; }
-      try {
-        const data = await fileToBase64(f);
-        const out = await api.extractFile(f.name, f.type, data);
-        setPendingFiles((p) => [...p, { name: out.name, chars: out.chars, text: out.text }].slice(0, 3));
-        if (out.truncated) toast(`${f.name} 太长，只读了前 20 万字`);
-      } catch (err) {
-        toast((err as Error).message || `${f.name} 读不了`);
+      if (f.size > 64 * 1024 * 1024) { toast(`${f.name} 超过 64 MB`); continue; }
+      const { preview } = fileCardKind(f.name);
+      let attachment: PendingFile = { name: f.name, chars: 0, text: "", bytes: f.size, original: f };
+      if ((preview === "text" || preview === "pdf") && f.size <= 3 * 1024 * 1024) {
+        try {
+          const out = await api.extractFile(f.name, f.type, await fileToBase64(f));
+          attachment = { ...attachment, name: out.name, chars: out.chars, text: out.text };
+          if (out.truncated) toast(`${f.name} 太长，只读了前 20 万字`);
+        } catch (err) {
+          if (preview === "text") {
+            toast((err as Error).message || `${f.name} 读不了`);
+            continue;
+          }
+        }
       }
+      setPendingFiles(p => [...p, attachment].slice(0, 3));
     }
   }
 
@@ -595,6 +604,10 @@ function Chat() {
     } catch (e) {
       if (ECHO_AUTH_ENABLED || !(e instanceof ApiError && e.status === 0)) { toast((e as Error).message || "删除失败"); return; }
     }
+    void delBlobs(byIds(ids).flatMap(m => m.files?.flatMap((_file, index) => {
+      const key = fileKey(m.id, index);
+      return [key, fileBlobKey(key)];
+    }) ?? []));
     set("messages", (ms) => ms.filter((m) => !ids.includes(m.id)));
     setSel(null); setAnchor(null);
     toast(ids.length > 1 ? `已删除 ${ids.length} 条` : "已删除");
@@ -731,8 +744,7 @@ function Chat() {
         <div className="g cbar px-3 pb-2.5 pt-2" data-cssg data-tint="0.08" style={{ "--r": "28px" } as React.CSSProperties}>
           <input ref={imgInputRef} type="file" accept="image/*" multiple onChange={onPickImages} className="hidden" />
           <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={onPickImages} className="hidden" />
-          <input ref={fileInputRef} type="file" multiple onChange={onPickFiles}
-            accept=".txt,.md,.markdown,.pdf,.docx,.csv,.json,.log,.yml,.yaml,.html,.htm,.xml,.srt,.vtt" className="hidden" />
+          <input ref={fileInputRef} type="file" multiple onChange={onPickFiles} className="hidden" />
           {recording && (
             <div className="mb-1.5 flex items-center gap-2 rounded-2xl bg-sakura/30 px-3 py-2 text-[13px] text-rose">
               <span className="h-2 w-2 animate-blink rounded-full bg-rose" />
@@ -762,7 +774,7 @@ function Chat() {
                 <div key={`f${i}`} className="flex max-w-[62%] items-center gap-1 rounded-xl bg-tile px-2 py-1.5 text-[12px]">
                   <IconFolder size={13} className="shrink-0 text-mute" />
                   <span className="truncate">{f.name}</span>
-                  <span className="shrink-0 text-mute">{f.chars > 1000 ? `${Math.round(f.chars / 1000)}k字` : `${f.chars}字`}</span>
+                  <span className="shrink-0 text-mute">{fileSize(f.original.size)}</span>
                   <button type="button" aria-label="移除这个文件" onClick={() => setPendingFiles((p) => p.filter((_, j) => j !== i))}
                     className="shrink-0 px-0.5 text-mute">×</button>
                 </div>
@@ -1067,7 +1079,6 @@ function Chat() {
         />
       )}
 
-      {preview && <FilePreview file={{ ...preview, who: cn }} onClose={() => setPreview(null)} toast={toast} />}
 
       {callLog && (
         <>

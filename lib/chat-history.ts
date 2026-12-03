@@ -14,6 +14,8 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     id,
     role: m.role,
     ...(m.proactive === true ? { proactive: true } : {}),
+    ...(m.proactiveThinking ? { proactiveThinking: m.proactiveThinking } : {}),
+    ...(Array.isArray(m.files) && m.files.length ? { files: m.files.filter(f => typeof f?.name === "string").map(f => ({ ...f, text: "" })) } : {}),
     ...(m.room === "music" ? { room: m.room } : {}),
     text: expression?.text ?? rawText,
     ...(expression?.name ? { expression: expression.name } : {}),

@@ -11,6 +11,7 @@ const song = { id: 71, name: "夜航", ar: [{ name: "乐队" }], al: { name: "�
 const list = { id: 17, name: "我喜欢的音乐", trackCount: 1, specialType: 5 };
 const origin = "https://echo.test", password = "music-test-password-12345";
 let app, directory, service, cookie, qrCode = 801;
+let summaries = 0;
 const calls = [];
 async function request(url, options) {
   const route = url.pathname, body = JSON.parse(options.body);
@@ -25,6 +26,7 @@ async function request(url, options) {
     "/playlist/track/all": { songs: [song] }, "/recommend/songs": { data: { dailySongs: [song] } },
     "/personal_fm": { data: [song] }, "/cloudsearch": { result: { songs: [song] } }, "/song/detail": { songs: [song] },
     "/song/url/v1": { data: [{ url: "http://m7.music.126.net/song.mp3" }] },
+    "/lyric/new": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" }, yrc: { lyric: "[0,1000](0,500,0)夜(500,500,0)风" } },
     "/lyric": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" } }, "/like": {}, "/likelist": { ids: [71] },
   };
   assert.ok(Object.hasOwn(fixtures, route), route);
@@ -38,11 +40,16 @@ before(async () => {
   const { createMusic } = await import("../src/music.js");
   const { default: route } = await import("../src/routes/music.js");
   const { default: chatRoute } = await import("../src/routes/chat.js");
-  service = createMusic({ dir: directory, request, timeZone: "Asia/Shanghai" });
+  service = createMusic({ dir: directory, request, timeZone: "Asia/Shanghai", summarize: async input => {
+    summaries++;
+    assert.match(input, /夜航/);
+    return "一起听了夜航。";
+  } });
   app = Fastify();
   const secured = installAuth(app, { ECHO_AUTH_ORIGIN: origin, ECHO_AUTH_PASSWORD: password, ECHO_DATA_DIR: directory });
   await app.register(route, { secured, service });
   await app.register(chatRoute, { secured, musicService: service });
+  await app.register((await import("../src/routes/worldbooks.js")).default);
   const storage = await import("../src/storage.js");
   await storage.ensureDataTree(directory);
   await storage.writeJSON(storage.paths.config(directory), {
@@ -57,7 +64,7 @@ test("音乐需要启用 Echo 登录，且登录会话和来源有效", async ()
   const result = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin }, payload: { password } });
   cookie = result.headers["set-cookie"].split(";")[0];
   const status = (await get("login/status")).json();
-  assert.deepEqual(status, { loggedIn: false, nickname: "", avatar: "", vip: false, aware: true, allowPlaylists: false, allowControl: true, timeZone: "Asia/Shanghai" });
+  assert.deepEqual(status, { loggedIn: false, nickname: "", avatar: "", vip: false, aware: true, allowPlaylists: false, allowControl: true, noticeAnomalies: true, timeZone: "Asia/Shanghai" });
   assert.equal((await app.inject({ method: "POST", url: "/api/music/logout", headers: { cookie } })).statusCode, 403);
   const direct = Fastify();
   await direct.register((await import("../src/routes/music.js")).default, { secured: false, service });
@@ -75,7 +82,7 @@ test("扫码状态、600 凭据文件、响应及响应头脱敏", async () => {
   const file = path.join(directory, "music.json");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(file)).cookie, secret);
-  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false, allowControl: true, timeZone: "Asia/Shanghai" });
+  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false, allowControl: true, noticeAnomalies: true, timeZone: "Asia/Shanghai" });
 });
 test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适配器", async () => {
   for (const route of ["user/playlist?uid=999", "toplist"]) assert.equal((await get(route)).json()[0].id, list.id);
@@ -87,6 +94,7 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
   }
   assert.equal((await get("song/detail?id=71")).json().id, 71);
   assert.deepEqual((await get("lyric?id=71")).json(), { original: "[00:00]夜风", translation: "[00:00]breeze" });
+  assert.equal((await get("lyric?id=71&timeline=1")).json().wordTimed, "[0,1000](0,500,0)夜(500,500,0)风");
   for (const level of ["", "standard", "higher", "exhigh", "exhigher", "lossless"]) {
     assert.equal((await get("song/url/v1?id=71" + (level ? "&level=" + level : ""))).json().url, "https://m7.music.126.net/song.mp3");
     assert.equal(calls.at(-1).body.level, level === "exhigher" || !level ? "exhigh" : level);
@@ -171,15 +179,13 @@ test("收听历史按起听时刻归日，过滤短试听，保留六十天且�
   assert.deepEqual(JSON.parse(await readFile(file)), []);
 });
 
-test("两个聊天入口按时区注入昨晚和今天的摘要，歌单和听歌感知独立授权", async t => {
+test("普通聊天只注入一行近三天收听反常，一起听保留独立的播放与歌单授权", async t => {
   const now = Date.parse("2026-10-02T06:00:00Z");
   t.mock.method(Date, "now", () => now);
-  const row = { id: 1, name: "昨晚听的歌", artist: "测试", cover: "", startedAt: now - 18 * 3600000, listenedSec: 77 };
+  const row = { id: 1, name: "凌晨听的歌", artist: "测试", cover: "", startedAt: now - 12 * 3600000, listenedSec: 77 };
   await post("history", row);
-  await post("history", { ...row, id: 2, name: "昨日白天不进摘要", startedAt: now - 27 * 3600000 });
-  for (let i = 0; i < 9; i++) {
-    await post("history", { ...row, id: i + 3, name: "白天的歌" + i, startedAt: now - 60000 * (10 - i), listenedSec: 60 });
-  }
+  await post("history", { ...row, id: 2, name: "白天听的歌", startedAt: now - 24 * 3600000 });
+  await service.anomalies.scan();
   const snapshot = {
     songId: 90, name: "正在听的歌", artists: "测试", currentLyric: "正在唱的词", durationMs: 180000, positionMs: 69000,
     playing: true, updatedAt: now, queue: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, name: "队列" + i, artists: "歌手" })),
@@ -187,20 +193,20 @@ test("两个聊天入口按时区注入昨晚和今天的摘要，歌单和听�
   await post("settings", { aware: true, allowPlaylists: false });
   assert.equal((await get("room/playlists")).statusCode, 403);
   const prompt = (await service.turnContext("music", snapshot)).hint;
-  assert.match(prompt, /昨晚：共听 1 分 17 秒/);
-  assert.match(prompt, /今天：共听 9 分 0 秒/);
-  assert.equal((prompt.match(/《白天的歌/g) || []).length, 8);
-  assert.doesNotMatch(prompt, /昨日白天不进摘要|队列5|我喜欢的音乐/);
+  assert.doesNotMatch(prompt, /收听记录摘要|收听小记|凌晨听的歌|白天听的歌|队列5|我喜欢的音乐/);
   assert.match(prompt, /队列4/);
   assert.match(prompt, /正在听的歌.*1:09\/3:00.*正在唱的词/);
-  assert.match(await service.context(), /今天：共听 9 分 0 秒/);
-  await post("settings", { aware: false, allowPlaylists: true });
+  const ordinary = await service.context();
+  assert.match(ordinary, /近三天的收听小记.*凌晨听的歌/);
+  assert.equal((ordinary.match(/收听小记/g) || []).length, 1);
+  assert.doesNotMatch(ordinary, /白天听的歌/);
+  await post("settings", { aware: false, allowPlaylists: true, noticeAnomalies: false });
   assert.equal((await get("room/playlists")).json()[0].name, "我喜欢的音乐");
   const privatePrompt = (await service.turnContext("music", snapshot)).hint;
   assert.match(privatePrompt, /我喜欢的音乐/);
-  assert.doesNotMatch(privatePrompt, /白天的歌|收听记录摘要|正在听的歌|正在唱的词|队列4/);
-  assert.doesNotMatch(await service.context(), /收听记录摘要/);
-  await post("settings", { aware: true, allowPlaylists: false });
+  assert.doesNotMatch(privatePrompt, /收听小记|正在听的歌|正在唱的词|队列4/);
+  assert.doesNotMatch(await service.context(), /收听小记/);
+  await post("settings", { aware: true, allowPlaylists: false, noticeAnomalies: true });
 });
 
 test("播放器工具在 API 和 Codex 共用回复帧、恢复快照和当前窗记录，关闭后拒绝执行", async t => {
@@ -246,7 +252,7 @@ test("播放器工具在 API 和 Codex 共用回复帧、恢复快照和当前�
     control = `[[echo:music_${syntax}]]`;
     const { frames, echo } = await turn(i, i % 2 === 0 ? "codex" : "custom:mock", room);
     assert.match(sent.at(-1), /music_queue_add/);
-    assert.match(sent.at(-1), /收听记录摘要/);
+    assert.doesNotMatch(sent.at(-1), /收听记录摘要/);
     if (room) assert.match(sent.at(-1), /实时听.*1:11\/3:04.*此刻歌词/);
     else assert.doesNotMatch(sent.at(-1), /一起听房间|此刻歌词/);
     assert.deepEqual(frames.find(f => f.type === "player_command").card, echo.card);
@@ -262,6 +268,39 @@ test("播放器工具在 API 和 Codex 共用回复帧、恢复快照和当前�
   assert.match(sent.at(-1), /music_send/);
   assert.equal(frames.some(f => f.type === "player_command"), false);
   assert.equal(echo.card, undefined);
+});
+
+test("一起听加入、播放上报、结束和世界书分类走现有登录边界", async () => {
+  const played = { songId: 71, name: "夜航", artists: "乐队", playing: true, updatedAt: Date.now() };
+  const joined = (await post("room/join", { now: played })).json();
+  assert.match(joined.id, /^[a-f\d-]{36}$/);
+  assert.deepEqual((await get("room")).json(), joined);
+  assert.equal((await post("now", { ...played, roomId: joined.id })).json().roomId, joined.id);
+  assert.equal((await post("room/end", { id: "bad" })).statusCode, 400);
+  assert.equal((await post("room/end", { id: joined.id })).json().id, "");
+  await service.room.flush();
+  assert.equal(summaries, 1);
+  const worldbooks = (await app.inject({ url: "/api/worldbooks", headers: { cookie } })).json();
+  assert.equal(worldbooks.books[0].category, "音乐记忆");
+  assert.deepEqual(worldbooks.books[0].entries[0].keys, ["那首歌", "夜航", "乐队"]);
+  assert.match(worldbooks.books[0].entries[0].content, /听了夜航/);
+});
+
+test("附件元资料在聊天刷新后保留，原文件与抽取正文没有写进聊天历史", async t => {
+  t.mock.method(global, "fetch", async () =>
+    Response.json({ choices: [{ message: { content: "收到文件了。" } }] }));
+  const name = "长文件名测试.zip";
+  const result = await app.inject({
+    method: "POST", url: "/api/chat", headers: { cookie, origin },
+    payload: { modelConnection: "custom:mock", model: "mock", streamFormat: "ndjson", ids: { user: "fixture-attachment" },
+      messages: [{ role: "user", text: "【附件：长文件名测试.zip（仅文件名）】",
+        attachmentMeta: { text: "", files: [{ name, bytes: 100022, chars: 0, text: "临时正文", raw: "binary" }] } }] },
+  });
+  assert.equal(result.statusCode, 200, result.body);
+  const { messages } = (await app.inject({ url: "/api/chat/history", headers: { cookie } })).json();
+  const entry = messages.find(m => m.id === "fixture-attachment");
+  assert.equal(entry.text, "");
+  assert.deepEqual(entry.files, [{ name, bytes: 100022, chars: 0 }]);
 });
 
 test("退出后清除凭据和播放记录", async () => {
