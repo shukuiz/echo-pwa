@@ -595,6 +595,7 @@ function mountHomeGrid(items) {
     clearTimeout() {},
   }, (specifier) => {
     if (specifier === "@/components/glass/engine") return { engine };
+    if (specifier === "@/lib/page-visibility") return { watchPageVisibility: () => () => {} };
     assert.equal(specifier, "@/lib/glassclock");
     return loadModule("glassclock");
   });
