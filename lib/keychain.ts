@@ -1,9 +1,9 @@
-import { api } from "./api";
-import { compareKeychainVersions, keychainUrl, keyTail, type KeychainBalance, type KeychainDraft, type KeychainEntry, type KeychainRecord, type KeychainVersion } from "./keychain-types";
+import { api, ApiError } from "./api";
+import { compareKeychainVersions, keychainUrl, keyTail, type KeychainAccount, type KeychainBalance, type KeychainDraft, type KeychainEntry, type KeychainRecord, type KeychainVersion } from "./keychain-types";
 
 type EncryptedSecret = { iv: Uint8Array; bytes: ArrayBuffer };
 type Pending = { makePreset?: boolean; syncPreset?: boolean };
-type LocalRecord = KeychainRecord & { secret?: EncryptedSecret; pending?: Pending; balance?: KeychainBalance };
+type LocalRecord = KeychainRecord & { secret?: EncryptedSecret; accountUpdate?: EncryptedSecret | null; pending?: Pending; balance?: KeychainBalance };
 export type LocalKeychainEntry = KeychainEntry & { balance?: KeychainBalance; pending?: Pending };
 type SyncStatus = { kind: "idle" | "syncing" | "synced" | "failed"; message?: string };
 const entries = "entries";
@@ -106,24 +106,24 @@ function deviceKey() {
   return deviceKeyPromise;
 }
 
-function secretContext(entry: KeychainVersion) {
-  return new TextEncoder().encode(`${entry.id}:${entry.revision}`);
+function secretContext(entry: KeychainVersion, field?: "account") {
+  return new TextEncoder().encode(`${entry.id}:${entry.revision}${field ? ":" + field : ""}`);
 }
 
-export async function sealKeychainSecret(key: CryptoKey, entry: KeychainVersion, value: string): Promise<EncryptedSecret> {
+export async function sealKeychainSecret(key: CryptoKey, entry: KeychainVersion, value: string, field?: "account"): Promise<EncryptedSecret> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const bytes = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: secretContext(entry) }, key, new TextEncoder().encode(value));
+  const bytes = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: secretContext(entry, field) }, key, new TextEncoder().encode(value));
   return { iv, bytes };
 }
 
-export async function openKeychainSecret(key: CryptoKey, entry: KeychainVersion, secret: EncryptedSecret) {
-  const value = await crypto.subtle.decrypt({ name: "AES-GCM", iv: secret.iv, additionalData: secretContext(entry) }, key, secret.bytes);
+export async function openKeychainSecret(key: CryptoKey, entry: KeychainVersion, secret: EncryptedSecret, field?: "account") {
+  const value = await crypto.subtle.decrypt({ name: "AES-GCM", iv: secret.iv, additionalData: secretContext(entry, field) }, key, secret.bytes);
   return new TextDecoder().decode(value);
 }
 
 function visibleEntries(local: LocalRecord[]) {
   return local.filter((record) => !record.deleted)
-    .map(({ secret: _secret, ...record }) => record as LocalKeychainEntry)
+    .map(({ secret: _secret, accountUpdate: _account, ...record }) => record as LocalKeychainEntry)
     .sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
 }
 
@@ -157,22 +157,38 @@ function nextVersion(existing?: KeychainVersion): KeychainVersion {
   };
 }
 
-export async function saveKeychainEntry(draft: KeychainDraft, apiKey: string, existing?: LocalKeychainEntry, pending: Pending = {}) {
+export async function saveKeychainEntry(draft: KeychainDraft, apiKey: string, existing?: LocalKeychainEntry, pending: Pending = {}, account?: KeychainAccount | null) {
   const version = nextVersion(existing);
   const name = draft.name.trim();
   apiKey = apiKey.trim();
   if (!name || name.length > 40) throw new Error("请输入站点名称，最多 40 个字符");
   if (!/^[!-~]{1,4096}$/.test(apiKey)) throw new Error("请输入有效的 API 密钥");
+  if (account && (!/^[!-~]{1,4096}$/.test(account.accessToken) || !/^[1-9]\d{0,19}$/.test(account.userId))) {
+    throw new Error("请填写有效的系统访问令牌和用户 ID");
+  }
+  const apiUrl = keychainUrl(draft.apiUrl, { api: true });
+  const sameOrigin = existing && new URL(existing.apiUrl).origin === new URL(apiUrl).origin;
+  if (existing && !sameOrigin && account === undefined) account = null;
   const entry: KeychainEntry = {
     ...version, name, keyTail: keyTail(apiKey),
     website: keychainUrl(draft.website),
-    apiUrl: keychainUrl(draft.apiUrl, { api: true }),
+    apiUrl,
     topupUrl: keychainUrl(draft.topupUrl, { optional: true }),
+    hasAccountCredentials: account === undefined ? Boolean(existing?.hasAccountCredentials) : Boolean(account),
     ...(existing?.presetId ? { presetId: existing.presetId, presetName: existing.presetName } : {}),
   };
-  const secret = await sealKeychainSecret(await deviceKey(), entry, apiKey);
+  const master = await deviceKey();
+  const secret = await sealKeychainSecret(master, entry, apiKey);
+  const previous = account === undefined && existing ? await getEntry(entry.id) : undefined;
+  let accountUpdate: EncryptedSecret | null | undefined;
+  if (account) accountUpdate = await sealKeychainSecret(master, entry, JSON.stringify(account), "account");
+  else if (account === null || previous?.accountUpdate === null) accountUpdate = null;
+  else if (previous?.accountUpdate && previous.revision === existing?.revision) {
+    const value = await openKeychainSecret(master, previous, previous.accountUpdate, "account");
+    accountUpdate = await sealKeychainSecret(master, entry, value, "account");
+  }
   const changed = await changeEntry(entry.id, (current) => current?.revision === existing?.revision
-    ? { ...entry, secret, pending: { ...current?.pending, ...pending } } : undefined);
+    ? { ...entry, secret, accountUpdate, pending: { ...current?.pending, ...pending } } : undefined);
   if (!changed) throw new Error("中转站已更新，请返回后重试");
   return entry;
 }
@@ -198,10 +214,17 @@ async function reconcile(remote: KeychainRecord, acknowledge = false) {
     if (order < 0) return;
     if (order === 0 && current) {
       if (remote.deleted) return acknowledge && current.pending ? remote : undefined;
-      const { presetId, presetName } = remote;
-      const metadataChanged = current.deleted || current.presetId !== presetId || current.presetName !== presetName;
+      const { presetId, presetName, hasAccountCredentials } = remote;
+      const metadataChanged = current.deleted || current.presetId !== presetId || current.presetName !== presetName ||
+        Boolean(current.hasAccountCredentials) !== Boolean(hasAccountCredentials);
       if (!metadataChanged && !secret && !(acknowledge && current.pending)) return;
-      return { ...current, ...remote, presetId, presetName, secret: secret ?? current.secret, pending: acknowledge ? undefined : current.pending };
+      return {
+        ...current, ...remote, presetId, presetName,
+        hasAccountCredentials: !current.deleted && current.pending && !acknowledge ? current.hasAccountCredentials : hasAccountCredentials,
+        secret: secret ?? current.secret,
+        pending: acknowledge ? undefined : current.pending,
+        accountUpdate: acknowledge ? undefined : current.accountUpdate,
+      };
     }
     return { ...remote, secret };
   });
@@ -227,8 +250,10 @@ export function syncKeychain({ pendingOnly = false } = {}) {
           continue;
         }
         const apiKey = await getKeychainSecret(entry);
-        const { secret: _secret, pending, balance: _balance, ...metadata } = entry;
-        const { presetError, ...remote } = await keychainRequest((signal) => api.putKeychainEntry(entry.id, { ...metadata, apiKey, ...pending }, signal));
+        const { secret: _secret, accountUpdate, pending, balance: _balance, ...metadata } = entry;
+        const account = accountUpdate ? JSON.parse(await openKeychainSecret(await deviceKey(), entry, accountUpdate, "account")) as KeychainAccount : accountUpdate;
+        const update = { ...metadata, apiKey, account, ...pending };
+        const { presetError, ...remote } = await keychainRequest((signal) => api.putKeychainEntry(entry.id, update, signal));
         message ??= presetError;
         await reconcile(remote, true);
       }
@@ -252,13 +277,32 @@ export function syncKeychain({ pendingOnly = false } = {}) {
 
 export async function refreshKeychainBalances() {
   const local = (await readKeychain()).filter((entry) => !entry.pending);
-  return Promise.allSettled(local.map(async (entry) => {
-    const balance = await keychainRequest((signal) => api.getKeychainBalance(entry.id, signal));
-    await changeEntry(entry.id, (current) => {
-      if (!current || current.deleted || current.revision !== balance.revision || current.balance?.checkedAt === balance.checkedAt) return;
+  return Promise.allSettled(local.map((entry) => refreshKeychainBalance(entry.id)));
+}
+
+export async function refreshKeychainBalance(id: string) {
+  const entry = await getEntry(id);
+  if (!entry || entry.deleted) return;
+  if (entry.pending) throw new Error("中转站尚未同步到 Echo 后端");
+  try {
+    const balance = await keychainRequest((signal) => api.getKeychainBalance(id, signal), 15_000);
+    await changeEntry(id, (current) => {
+      if (!current || current.deleted || current.pending || current.revision !== balance.revision || current.balance?.checkedAt === balance.checkedAt) return;
       return { ...current, balance };
     });
-  }));
+    return balance;
+  } catch (error) {
+    const reason = error instanceof ApiError && error.status === 401 ? "请先登录 Echo"
+      : error instanceof ApiError && error.status === 0 ? "连不上 Echo 后端"
+        : error instanceof Error && error.name === "AbortError" ? "查询超时" : "Echo 后端暂时无法查询余额";
+    const balance = { supported: false as const, reason, checkedAt: Date.now(), revision: entry.revision };
+    await changeEntry(id, (current) => {
+      if (!current || current.deleted || current.pending || current.revision !== entry.revision ||
+          current.balance?.checkedAt !== entry.balance?.checkedAt) return;
+      return { ...current, balance };
+    });
+    throw new Error(reason);
+  }
 }
 
 export async function createKeychainPreset(entry: KeychainEntry) {

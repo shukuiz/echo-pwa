@@ -39,8 +39,16 @@ export function entryInput(id, input) {
   const apiKey = text(input?.apiKey);
   checked(name && name.length <= 40, "请输入站点名称，最多 40 个字符");
   checked(/^[!-~]{1,4096}$/.test(apiKey), "请输入有效的 API 密钥");
+  let account = input?.account;
+  if (account !== undefined && account !== null) {
+    const accessToken = text(account.accessToken);
+    const userId = text(account.userId);
+    checked(/^[!-~]{1,4096}$/.test(accessToken) && /^[1-9]\d{0,19}$/.test(userId), "请填写有效的系统访问令牌和用户 ID");
+    account = { accessToken, userId };
+  }
   return {
     ...revisionOf(id, input), name, apiKey,
+    ...(account !== undefined && { account }),
     website: keychainUrl(input?.website),
     apiUrl: keychainUrl(input?.apiUrl, { api: true }),
     topupUrl: keychainUrl(input?.topupUrl, { optional: true }),
@@ -101,12 +109,14 @@ export function decryptSecret(secret, key, version) {
 }
 
 const identity = (entry) => `${entry.id}:${entry.revision}`;
+const accountIdentity = (entry) => `${identity(entry)}:account`;
 
 export function publicEntry(entry, preset) {
   const { id, updatedAt, revision, name, website, apiUrl, topupUrl, keyTail } = entry;
   if (entry.deleted) return { id, updatedAt, revision, deleted: true };
   return {
     id, updatedAt, revision, name, website, apiUrl, topupUrl, keyTail,
+    ...(entry.accountSecret && { hasAccountCredentials: true }),
     ...(preset ? { presetId: preset.id, presetName: preset.name } : {}),
   };
 }
@@ -147,15 +157,25 @@ export function keychainStore({ dataDir = DATA_DIR, env = process.env, log = con
 
   return {
     read, transaction,
-    async seal(entry) {
-      const { apiKey, ...metadata } = entry;
+    async seal(entry, previous) {
+      const { apiKey, account, ...metadata } = entry;
+      const master = await key();
+      let accountValue = account ? JSON.stringify(account) : undefined;
+      // 旧客户端和普通编辑省略此字段。保留同源凭据，换站时需重新录入。
+      if (account === undefined && previous?.accountSecret && new URL(previous.apiUrl).origin === new URL(entry.apiUrl).origin) {
+        accountValue = decryptSecret(previous.accountSecret, master, accountIdentity(previous));
+      }
       return {
         ...metadata, keyTail: apiKey.length > 4 ? apiKey.slice(-4) : "",
-        secret: encryptSecret(apiKey, await key(), identity(entry)),
+        secret: encryptSecret(apiKey, master, identity(entry)),
+        ...(accountValue && { accountSecret: encryptSecret(accountValue, master, accountIdentity(entry)) }),
       };
     },
     async secret(entry) {
       return decryptSecret(entry.secret, await key(), identity(entry));
+    },
+    async account(entry) {
+      if (entry.accountSecret) return JSON.parse(decryptSecret(entry.accountSecret, await key(), accountIdentity(entry)));
     },
   };
 }
