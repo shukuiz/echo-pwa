@@ -87,9 +87,9 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
   }
   assert.equal((await get("song/detail?id=71")).json().id, 71);
   assert.deepEqual((await get("lyric?id=71")).json(), { original: "[00:00]夜风", translation: "[00:00]breeze" });
-  for (const level of ["", "standard", "higher", "exhigher", "lossless"]) {
+  for (const level of ["", "standard", "higher", "exhigh", "exhigher", "lossless"]) {
     assert.equal((await get("song/url/v1?id=71" + (level ? "&level=" + level : ""))).json().url, "https://m7.music.126.net/song.mp3");
-    assert.equal(calls.at(-1).body.level, level || "exhigher");
+    assert.equal(calls.at(-1).body.level, level === "exhigher" || !level ? "exhigh" : level);
   }
   assert.equal((await get("song/url/v1?id=71&level=nope")).statusCode, 400);
   assert.deepEqual((await post("like", { id: 71, like: false })).json(), { ok: true });

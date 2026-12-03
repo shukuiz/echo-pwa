@@ -14,7 +14,9 @@ function songs(rows = []) {
 function playlists(rows = []) {
   return rows.map(row => ({ id: musicId(row.id), name: text(row.name), cover: https(row.coverImgUrl), count: number(row.trackCount), favorite: row.specialType === 5 }));
 }
-const musicLevels = ["standard", "higher", "exhigher", "lossless"];
+const musicLevels = ["standard", "higher", "exhigh", "exhigher", "lossless"];
+// 网易云的「极高」是 exhigh；旧前端存的 exhigher 不是有效音质，上游会返回 -110 无地址
+const upstreamLevel = (level) => level === "exhigher" ? "exhigh" : level;
 const clock = (ms) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
 export function createMusic({ dir = DATA_DIR, request = fetch, base = process.env.ECHO_MUSIC_API || "http://127.0.0.1:3010", timeZone = process.env.ECHO_TZ || "Asia/Shanghai" } = {}) {
@@ -124,9 +126,9 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       if (!song) throw new MusicError(404, "没有找到这首歌");
       return song;
     },
-    async url(id, level = "exhigher") {
+    async url(id, level = "exhigh") {
       if (!musicLevels.includes(level)) throw new MusicError(400, "音质无效");
-      const url = https((await upstream("/song/url/v1", { id: musicId(id), level })).data?.[0]?.url);
+      const url = https((await upstream("/song/url/v1", { id: musicId(id), level: upstreamLevel(level) })).data?.[0]?.url);
       if (!url) throw new MusicError(404, "这首歌暂时无法播放");
       return { url };
     },
