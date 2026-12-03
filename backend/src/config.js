@@ -312,22 +312,68 @@ function checkUrl(url) {
 /** 旧客户端默认设为当前，新设置页显式保存或切换。 */
 export async function createPreset({ name, url, apiKey, model, thinking, activate = true }) {
   return updateConfig((raw) => {
-    if (raw.presets.length >= MAX_PRESETS) throw new Error(`最多保存 ${MAX_PRESETS} 个连接`);
-    const preset = {
-      id: presetId(),
-      name: String(name || "").trim().slice(0, 40) || "未命名连接",
-      url: checkUrl(url),
-      apiKey: String(apiKey || "").trim(),
-      ...(model !== undefined ? { model: draftModel(model) } : {}),
-      ...(thinking !== undefined ? { thinking: normThinking(thinking) } : {}),
-    };
     if (activate) {
       setActiveModel(raw, raw.model);
+    }
+    const preset = appendPreset(raw, { name, url, apiKey, model, thinking });
+    if (activate) {
       raw.activePresetId = preset.id;
       raw.apiMode = "custom";
     }
-    raw.presets.push(preset);
     if (activate && preset.model) setActiveModel(raw, preset.model);
+    return raw;
+  });
+}
+
+function appendPreset(raw, { name, url, apiKey, model, thinking }) {
+  if (raw.presets.length >= MAX_PRESETS) throw new Error(`最多保存 ${MAX_PRESETS} 个连接`);
+  const preset = {
+    id: presetId(),
+    name: String(name || "").trim().slice(0, 40) || "未命名连接",
+    url: checkUrl(url),
+    apiKey: String(apiKey || "").trim(),
+    ...(model !== undefined ? { model: draftModel(model) } : {}),
+    ...(thinking !== undefined ? { thinking: normThinking(thinking) } : {}),
+  };
+  raw.presets.push(preset);
+  return preset;
+}
+
+/** 钥匙串关联随连接一同写盘。重复同步同一条记录时复用现有关联。 */
+export async function linkKeychainPreset(entry, sourceId) {
+  return updateConfig((raw) => {
+    if (raw.presets.some((item) => item.keychainId === entry.id)) return raw;
+    const preset = sourceId
+      ? raw.presets.find((item) => item.id === sourceId)
+      : appendPreset(raw, { name: entry.name, url: entry.apiUrl, apiKey: entry.apiKey });
+    if (!preset || (sourceId && (preset.keychainId || checkUrl(preset.url) !== entry.apiUrl || preset.apiKey !== entry.apiKey))) {
+      throw new Error("接口预设已修改，请重新导入");
+    }
+    preset.keychainId = entry.id;
+    return raw;
+  });
+}
+
+export async function syncKeychainPreset(entry) {
+  return updateConfig((raw) => {
+    const preset = raw.presets.find((item) => item.keychainId === entry.id);
+    if (preset && preset.keychainKeyRevision !== entry.revision) {
+      preset.url = checkUrl(entry.apiUrl);
+      preset.apiKey = entry.apiKey;
+      preset.keychainKeyRevision = entry.revision;
+    }
+    return raw;
+  });
+}
+
+export async function unlinkKeychainPresets(ids) {
+  return updateConfig((raw) => {
+    for (const preset of raw.presets) {
+      if (ids.has(preset.keychainId)) {
+        delete preset.keychainId;
+        delete preset.keychainKeyRevision;
+      }
+    }
     return raw;
   });
 }
@@ -423,6 +469,7 @@ export function publicConfig(raw) {
     officialKeyMasks: Object.fromEntries(OFFICIAL_PROVIDERS.map((p) => [p, maskKey(officialKeys?.[p])])),
     presets: presets.map((p) => ({
       id: p.id, name: p.name, url: p.url, hasKey: !!p.apiKey, keyMask: maskKey(p.apiKey),
+      ...(p.keychainId ? { keychainId: p.keychainId } : {}),
       model: p === up.preset ? raw.model : p.model || "",
       thinking: { ...DEFAULT_THINKING, ...(p.thinking || {}) },
     })),

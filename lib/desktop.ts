@@ -3,7 +3,7 @@ import type { ChatWidgetSettings } from "./chat-widget";
 
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock" | "music" | "chat" | "server";
 export type WidgetSize = "s" | "m" | "l";
-export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive" | "workbench" | "album" | "server";
+export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "tokens" | "proactive" | "workbench" | "album" | "keychain" | "server";
 
 export type WidgetItem = {
   id: string;

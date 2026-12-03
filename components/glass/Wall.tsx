@@ -15,6 +15,8 @@ export const WallScreen = forwardRef<HTMLDivElement, { gl: boolean; fixed?: bool
 );
 
 const PATHS: Record<string, string> = {
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/>',
+  key: '<path d="M15.8 3.5a5.7 5.7 0 0 0-5.4 7.5l-6.9 6.9v2.6h3.2l2-2V16h2.5l2.1-2.1a5.7 5.7 0 1 0 2.5-10.4z"/><circle cx="16.5" cy="8.5" r="1"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   win: '<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M12 3.5v17M4 12h16"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
