@@ -1,5 +1,7 @@
 "use client";
 
+import { useUnreadLetter } from "@/components/useUnreadLetter";
+import { letterPreview, mailApi, type Letter } from "@/lib/mail";
 import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 import { whilePageVisible } from "@/lib/page-visibility";
 
@@ -128,6 +130,37 @@ function Chat() {
   const fromWidget = params.get("widget") === "1";
   const reply = params.get("reply") === "1";
   const boundWindow = params.get("window");
+  const quotedId = params.get("letter");
+  const [quotedLetter, setQuotedLetter] = useState<Letter>();
+  const [letterHint, setLetterHint] = useState<string>();
+  const unreadLetter = useUnreadLetter();
+  const seenMail = useRef<string>();
+  useEffect(() => {
+    if (!unreadLetter || seenMail.current === unreadLetter) return;
+    seenMail.current = unreadLetter;
+    try {
+      if (sessionStorage.getItem("echo-mail-hint") === unreadLetter) return;
+      sessionStorage.setItem("echo-mail-hint", unreadLetter);
+    } catch {}
+    setLetterHint(unreadLetter);
+    const timer = window.setTimeout(() => setLetterHint(undefined), 5000);
+    return () => { window.clearTimeout(timer); setLetterHint(undefined); };
+  }, [unreadLetter]);
+  useEffect(() => {
+    setQuotedLetter(undefined);
+    if (!quotedId) return;
+    let active = true;
+    void mailApi.get(quotedId).then(letter => { if (active) setQuotedLetter(letter); })
+      .catch(err => { if (active) toast(err.message); });
+    return () => { active = false; };
+  }, [quotedId, toast]);
+
+  function dismissLetter() {
+    setQuotedLetter(undefined);
+    const next = new URLSearchParams(params.toString());
+    next.delete("letter");
+    router.replace(next.size ? `/chat?${next}` : "/chat", { scroll: false });
+  }
   useChatWidgetSeen(messages, chatWindowId ?? null, true, ready && (!ECHO_AUTH_ENABLED || !!chatWindowId)
     && (!boundWindow || chatWindowId === boundWindow));
   const followLatest = useRef(true);
@@ -245,6 +278,7 @@ function Chat() {
       ...(imgs.length ? { images: imgs } : {}),
       ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       ...(sticker ? { sticker: true } : {}),
+      ...(quotedLetter ? { letterIds: [quotedLetter.id] } : {}),
     };
     sending.current = true;
     try {
@@ -259,6 +293,7 @@ function Chat() {
     }
     messagesRef.current = [...messagesRef.current, userMsg];
     set("messages", (ms) => ms.some(m => m.id === userMsg.id) ? ms.map(m => m.id === userMsg.id ? { ...m, ...userMsg } : m) : [...ms, userMsg]);
+    if (quotedLetter) dismissLetter();
     keepChatAttachments(userMsg.id, files, toast);
     if (sticker) void rememberStickerMessage(userMsg.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
     return true;
@@ -707,6 +742,15 @@ function Chat() {
   const composer = (
     <div className="ec-composer relative z-30 shrink-0">
       <div className="relative px-3">
+        {quotedLetter && <div className="mb-2 flex items-center gap-2 rounded-xl bg-tile px-3 py-2 text-ink">
+          <Link className="flex min-w-0 flex-1 items-center gap-2" href={`/mail/${quotedLetter.id}`}>
+            <GIcon n="mail" s={17} className="shrink-0" /><span className="min-w-0">
+              <strong className="block truncate text-[13px]">{quotedLetter.subject}</strong>
+              <span className="block truncate text-[12px] opacity-70">{letterPreview(quotedLetter)}</span>
+            </span>
+          </Link>
+          <button type="button" className="p-2" onClick={dismissLetter} aria-label="移除这封信的引用"><GIcon n="close" s={14} /></button>
+        </div>}
         {suggestions.length > 0 && <div className="ep-surface ep-suggestions" aria-label="推荐表情">
           {suggestions.map((sticker) => <button key={sticker.id} type="button" aria-label={sticker.name || "发送推荐表情"}
             onPointerDown={(e) => e.preventDefault()} onClick={() => { setDismissedSuggestions(input); sendSticker(sticker); }}><StickerImage sticker={sticker} /></button>)}
@@ -827,6 +871,7 @@ function Chat() {
       footer={selectBar || composer}
       right={
         <>
+        {letterHint && <Link href={`/mail/${letterHint}`} className="ec-mail-hint" aria-label="读新信"><GIcon n="mail" s={19} /></Link>}
         <div className="ec-nav-btn chip ec-navcap">
         <button type="button" className={`ec-capbtn press ${busy ? "opacity-50" : ""}`} aria-label={`和 ${cn} 打电话`}
           onClick={() => { if (busy) { toast(`${cn} 还在回复，等这条说完再打`); return; } unlockAudio(); setCalling("out"); }}>

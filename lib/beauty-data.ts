@@ -78,6 +78,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   keychain: { n: "钥匙串", i: "key", href: "/keychain" },
   server: { n: "服务器", i: "server", href: "/server" },
   music: { n: "音乐", i: "music", href: "/music" },
+  mail: { n: "邮局", i: "mail", href: "/mail" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
   server: { n: "服务器", i: "server", d: "查看在线状态、CPU 和内存", c: ["#a7a7ab", "#555558"] },
@@ -137,6 +138,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-keychain", kind: "app", app: "keychain" },
   { id: "a-server", kind: "app", app: "server" },
   { id: "a-music", kind: "app", app: "music" },
+  { id: "a-mail", kind: "app", app: "mail" },
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;

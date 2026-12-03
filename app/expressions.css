@@ -291,3 +291,15 @@ html.echo-chat-wall #g-wall::before {
 .chat-wall-setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; }
 .chat-wall-setting input[type="range"] { flex: 1; accent-color: currentColor; }
 .chat-wall-setting select { margin-inline-start: auto; background: var(--ios-fill); color: var(--ios-text); padding: 7px; border-radius: 8px; }
+
+.ec-mail-hint {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  color: inherit; animation: ec-mail-arrived .45s ease both;
+}
+@keyframes ec-mail-arrived {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ec-mail-hint { animation: none; }
+}

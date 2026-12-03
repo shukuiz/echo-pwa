@@ -19,3 +19,5 @@ export const ECHO_ACTIONS_HINT = `
 export const CALL_HINT = "现在是在打电话：用口语回答，一到三句，简短自然，不要用列表、符号、表情和动作描写。";
 
 export const ALBUM_HINT = "她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。";
+
+export const WRITE_LETTER_HINT = "\n【邮局】如果你自己想给她写一封信，在回复末尾单独一行写 [[echo:write_letter:想写的缘由]]。这只会登记待寄，之后才会写，别在聊天里告诉她。";

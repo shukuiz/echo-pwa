@@ -16,11 +16,26 @@ import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } f
 import { codexBridge, codexHistoryItems, gentleCodexError } from "../codex.js";
 import { innerVoicePrompt } from "../inner-voice.js";
 import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
-import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT } from "../echo-actions-hint.js";
+import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT, WRITE_LETTER_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { createChatReply } from "../chat-reply.js";
 import { expressionPrompt, filterStickerReply, stickerFreeText, userStickerContext } from "../expressions.js";
+import { letterChatContext, postOffice } from "../mail/index.js";
 import { notifyReply } from "../reply-notification.js";
+
+
+const mailIds = message => (Array.isArray(message?.letterIds) ? message.letterIds : [])
+  .filter(id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).slice(-5);
+const mailActionHint = async (enabled) => enabled && await postOffice.toolEnabled() ? WRITE_LETTER_HINT : "";
+async function finishLetterAction(text, genId, enabled) {
+  let note;
+  const clean = text.replace(/^[ \t]*\[\[echo:write_letter:([^\]\n]{1,300})\]\][ \t]*$/gm, (_, value) => {
+    note ||= value.trim();
+    return "";
+  });
+  if (enabled && note) await postOffice.enqueue(note, genId).catch(() => {});
+  return clean === text ? text : clean.trimEnd();
+}
 
 const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
 const MAX_DELETE = 500;
@@ -207,7 +222,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const skillText = "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
       `\n${ALBUM_HINT}` +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
-      (searchEnabled ? WEBSEARCH_HINT : "");
+      (searchEnabled ? WEBSEARCH_HINT : "") + await mailActionHint(secured && body.streamFormat === "ndjson" && body.call !== true);
     const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
     const structured = body.streamFormat === "ndjson";
     // 前端带上自己的消息 id，删除 / 重新生成时前后端才对得上；regenerate = 重新生成本轮，用户消息已在记录里
@@ -273,7 +288,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
-    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body)].filter(Boolean).join("\n\n");
+    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body), secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : ""].filter(Boolean).join("\n\n");
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     if (tail && lastUserIndex >= 0) {
@@ -584,7 +599,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
 
     if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-    stream.finalText(filterStickerReply(gen.text, body));
+    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen.genId, secured && body.call !== true && !stopped && !error), body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
     if (resumeAnchor && status === "done" && gen.text) {
@@ -640,10 +655,11 @@ function storedUserMessage(body, id, room) {
     .map(f => ({ name: f.name.slice(0, 255), chars: f.chars,
       ...(Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= 64 * 1024 * 1024 ? { bytes: f.bytes } : {}) })) : [];
   const sticker = body.sticker === true;
+  const letterIds = mailIds(body);
   const imageCount = Number.isInteger(body.imageCount) && body.imageCount > 0 ? Math.min(4, body.imageCount) : 0;
   return {
     id, role: "user", ...(room ? { room } : {}), text: sticker ? "" : plainText(body.text).slice(0, 64000),
-    ...(files.length ? { files } : {}), ...(sticker ? { sticker } : {}), ...(imageCount ? { imageCount } : {}), at: Date.now(),
+    ...(files.length ? { files } : {}), ...(letterIds.length ? { letterIds } : {}), ...(sticker ? { sticker } : {}), ...(imageCount ? { imageCount } : {}), at: Date.now(),
   };
 }
 
@@ -717,7 +733,9 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
   });
   const wb = worldbooks.text;
-  const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
+  const mailHint = await mailActionHint(secured && structured && !call);
+  const quotedLetter = secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
+  const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
   let result;
   try {
     const run = (input, first) => bridge.runTurn({
@@ -760,7 +778,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   if (note && !error) stream.delta("note", note);
 
   if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-  stream.finalText(filterStickerReply(gen.text, body));
+  stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen.genId, secured && body.call !== true && !stopped && !error), body));
   const status = stopped ? "stopped" : error ? "error" : "done";
   if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
     const u = result.usage;
