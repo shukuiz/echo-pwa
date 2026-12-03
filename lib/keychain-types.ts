@@ -16,8 +16,9 @@ type BalanceValue = { supported: false; reason?: string } | ({
 export type KeychainBalance = BalanceValue & { checkedAt: number; revision: string };
 
 export function balanceLabel(balance: KeychainBalance | undefined) {
-  if (!balance?.supported) return "查不到";
-  return "unlimited" in balance ? "不限额" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(balance.amount);
+  if (!balance) return "待查询";
+  if (!balance.supported) return balance.reason || "站点暂时无法查询余额";
+  return "unlimited" in balance ? "不限额度" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(balance.amount);
 }
 
 export function keyTail(key: string) {

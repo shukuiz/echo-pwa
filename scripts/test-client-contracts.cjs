@@ -428,10 +428,14 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   assert.deepEqual(keysRemoved, ["echo-v1", "echo-v41"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
-  await worker.dispatch("fetch", {
-    request: { url: "https://echo.example/api/chat/history", method: "GET", mode: "navigate" },
-    respondWith() { assert.fail("私有 API 不应进入缓存"); },
-  });
+  for (const [method, pathname] of [
+    ["GET", "/api/chat/history"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
+  ]) {
+    await worker.dispatch("fetch", {
+      request: { url: "https://echo.example" + pathname, method, mode: "cors" },
+      respondWith() { assert.fail("私有 API 不应进入缓存"); },
+    });
+  }
 });
 
 test("Worker 遇到部署期间的字体 404 时，下次仍能取回字体", async () => {
@@ -1156,11 +1160,88 @@ test("WebCrypto 加解密钥匙串密钥，密文只能用于原记录版本", a
   await assert.rejects(openKeychainSecret(key, { ...version, revision: "two" }, encryptedAccount, "account"));
 });
 
-test("钥匙串列表区分零余额、不限额和查不到", () => {
+test("钥匙串列表区分零余额、不限额度和失败原因", () => {
   const { balanceLabel } = loadModule("keychain-types");
   assert.equal(balanceLabel({ supported: true, source: "account", amount: 0 }), "$0.00");
-  assert.equal(balanceLabel({ supported: true, source: "token", unlimited: true }), "不限额");
-  assert.equal(balanceLabel({ supported: false, reason: "查询超时" }), "查不到");
+  assert.equal(balanceLabel({ supported: true, source: "token", unlimited: true }), "不限额度");
+  assert.equal(balanceLabel({ supported: false, reason: "查询超时" }), "查询超时");
+  assert.equal(balanceLabel(), "待查询");
+});
+
+test("钥匙串用同源 JSON POST 取得余额并按记录版本写入本机，保留 HTTP 和上游失败原因", async () => {
+  const types = loadModule("keychain-types");
+  const entries = new Map([
+    ["relay", { id: "relay", name: "16z", revision: "one" }],
+    ["token", { id: "token", name: "空悲切", revision: "three" }],
+  ]);
+  const indexedDB = {
+    open() {
+      const request = { result: {
+        transaction(name) {
+          assert.equal(name, "entries");
+          const transaction = {};
+          function read(result) {
+            const request = { result };
+            queueMicrotask(() => { request.onsuccess(); transaction.oncomplete(); });
+            return request;
+          }
+          transaction.objectStore = () => ({
+            get: (id) => read(entries.get(id)),
+            getAll: () => read([...entries.values()]),
+            put: (entry) => entries.set(entry.id, entry),
+          });
+          return transaction;
+        },
+      } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const account = { supported: true, source: "account", amount: 0.417166, checkedAt: 12345, revision: "one" };
+  const token = { supported: true, source: "token", unlimited: true, checkedAt: 12345, revision: "three" };
+  let accountResponse = () => Response.json(account);
+  const client = loadModule("api", {
+    process: { env: { NEXT_PUBLIC_ECHO_AUTH: "1" } },
+    fetch: async (url, init) => {
+      assert.equal(init.method, "POST");
+      assert.equal(init.cache, "no-store");
+      assert.equal(init.headers.get("Content-Type"), "application/json");
+      assert.equal(init.body, "{}");
+      assert.ok(init.signal instanceof AbortSignal);
+      if (url === "/api/keychain/relay/balance") return accountResponse();
+      assert.equal(url, "/api/keychain/token/balance");
+      return Response.json(token);
+    },
+  });
+  const lib = loadTypeScript(path.join(__dirname, "../lib/keychain.ts"), {
+    indexedDB, window: { setTimeout, clearTimeout },
+  }, (specifier) => ({ "./api": client, "./keychain-types": types })[specifier]);
+
+  const results = await lib.refreshKeychainBalances();
+  assert.ok(results.every(({ status }) => status === "fulfilled"));
+  assert.deepEqual(entries.get("relay").balance, account);
+  assert.equal(types.balanceLabel(entries.get("relay").balance), "$0.42");
+  assert.equal(types.balanceLabel(entries.get("token").balance), "不限额度");
+
+  accountResponse = () => Response.json({
+    statusCode: 415, error: "Unsupported Media Type", code: "FST_ERR_CTP_INVALID_MEDIA_TYPE", message: "Unsupported Media Type: undefined",
+  }, { status: 415 });
+  await assert.rejects(lib.refreshKeychainBalance("relay"), /Unsupported Media Type: undefined · 415 · FST_ERR_CTP_INVALID_MEDIA_TYPE/);
+  assert.match(types.balanceLabel(entries.get("relay").balance), /FST_ERR_CTP_INVALID_MEDIA_TYPE/);
+
+  const unavailable = { supported: false, reason: "站点访问被拦（403）", checkedAt: 12346, revision: "one" };
+  accountResponse = () => Response.json(unavailable);
+  assert.deepEqual(await lib.refreshKeychainBalance("relay"), unavailable);
+  assert.equal(types.balanceLabel(entries.get("relay").balance), unavailable.reason);
+
+  accountResponse = () => Response.json({ ...account, revision: "two" });
+  await assert.rejects(lib.refreshKeychainBalance("relay"), /后端的中转站记录已更新/);
+  assert.equal(entries.get("relay").balance.revision, "one");
+
+  accountResponse = () => Response.json({ ...account, amount: null });
+  await assert.rejects(lib.refreshKeychainBalance("relay"), /余额数据格式无效/);
+  accountResponse = () => new Response("<html>gateway</html>");
+  await assert.rejects(lib.refreshKeychainBalance("relay"), /返回了无效的 JSON/);
 });
 
 test("钥匙串图标沿用桌面注册与迁移，尊重用户移出的图标", () => {
@@ -1450,6 +1531,28 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
     assert.equal(player.cloudMusicNow().songId, 19);
     assert.deepEqual(history.map(row => row.id), [2]);
   } finally { detach(); }
+});
+
+test("旧音乐聊天链接跳转到一起听，主聊天和其他音乐链接仍可直接打开", () => {
+  const { NextRequest } = require("next/server");
+  const { middleware } = loadTypeScript(path.join(__dirname, "../middleware.ts"), {}, require);
+  const origin = "https://echo.example";
+  for (const [source, expected] of [
+    ["/music/chat", "/music?view=together"],
+    ["/music?tab=chat", "/music?view=together"],
+    ["/music?view=chat", "/music?view=together"],
+    ["/music/chat?view=chat&tab=chat&from=mine", "/music?view=together&from=mine"],
+    ["/music?view=mine&tab=chat", "/music?view=together"],
+  ]) {
+    const response = middleware(new NextRequest(origin + source));
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("location"), origin + expected);
+  }
+  for (const source of ["/music", "/music?view=together", "/music?view=mine", "/music?view=search&tab=other", "/chat?tab=chat", "/music/room-style?view=chat"]) {
+    const response = middleware(new NextRequest(origin + source));
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(response.headers.get("x-middleware-next"), "1");
+  }
 });
 
 test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号网易云不改变本地音乐卡", () => {

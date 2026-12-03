@@ -180,7 +180,8 @@ async function requestError(res: Response) {
   }
   if (data?.error === "no_key") return new ApiError("后端还没设置 API Key，请先到设置页保存", res.status, "no_key");
   const message = typeof data?.message === "string" && data.message;
-  const err = new ApiError(message || `请求失败 (${res.status})`, res.status, typeof data?.error === "string" ? data.error : undefined);
+  const code = typeof data?.code === "string" ? data.code : typeof data?.error === "string" ? data.error : undefined;
+  const err = new ApiError(message || `请求失败 (${res.status})`, res.status, code);
   if (typeof data?.savedAt === "number") err.savedAt = data.savedAt; // 美化备份 409：云端那份的时间
   if (typeof data?.kind === "string") err.kind = data.kind;
   if (typeof data?.stage === "string") (err as ApiError & { stage?: string }).stage = data.stage;
@@ -314,7 +315,8 @@ export const api = {
   getKeychainSecret: (entry: KeychainVersion, signal: AbortSignal) =>
     jsonFetch<{ apiKey: string; revision: string }>(`/api/keychain/${encodeURIComponent(entry.id)}/secret?revision=${encodeURIComponent(entry.revision)}`, { signal, cache: "no-store" }),
   getKeychainBalance: (id: string, signal: AbortSignal) =>
-    jsonFetch<KeychainBalance>(`/api/keychain/${encodeURIComponent(id)}/balance`, { method: "POST", signal }),
+    // 代理可能把空 POST 转成分块请求。发送 JSON 正文，让 Fastify 正常解析。
+    jsonFetch<KeychainBalance>(`/api/keychain/${encodeURIComponent(id)}/balance`, { method: "POST", body: "{}", signal, cache: "no-store" }),
   makeKeychainPreset: (id: string, signal: AbortSignal) =>
     jsonFetch<KeychainEntry>(`/api/keychain/${encodeURIComponent(id)}/preset`, { method: "POST", signal }),
   importKeychainPreset: (draft: KeychainDraft & { presetId: string }, signal: AbortSignal) =>

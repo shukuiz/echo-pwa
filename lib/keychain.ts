@@ -140,6 +140,16 @@ function keychainRequest<T>(run: (signal: AbortSignal) => Promise<T>, duration =
   return run(controller.signal).finally(() => window.clearTimeout(timeout));
 }
 
+export function keychainErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError) {
+    if (error.status === 0) return "连不上 Echo 后端";
+    return [error.message, error.status, error.code].filter(Boolean).join(" · ");
+  }
+  if (error instanceof SyntaxError) return "Echo 后端返回了无效的 JSON";
+  if (error instanceof Error) return error.name === "AbortError" ? "请求 Echo 后端超时" : error.message || fallback;
+  return fallback;
+}
+
 export async function getKeychainSecret(entry: KeychainEntry) {
   const local = await getEntry(entry.id);
   if (local && compareKeychainVersions(local, entry) > 0) throw new Error("中转站已更新，请重试");
@@ -282,19 +292,23 @@ export async function refreshKeychainBalances() {
 
 export async function refreshKeychainBalance(id: string) {
   const entry = await getEntry(id);
-  if (!entry || entry.deleted) return;
+  if (!entry || entry.deleted) throw new Error("中转站不存在");
   if (entry.pending) throw new Error("中转站尚未同步到 Echo 后端");
   try {
     const balance = await keychainRequest((signal) => api.getKeychainBalance(id, signal), 15_000);
+    if (!balance || typeof balance.revision !== "string" || !Number.isFinite(balance.checkedAt) ||
+        typeof balance.supported !== "boolean" ||
+        (balance.supported && ("unlimited" in balance ? balance.unlimited !== true : !Number.isFinite(balance.amount)))) {
+      throw new Error("Echo 后端返回的余额数据格式无效");
+    }
+    if (balance.revision !== entry.revision) throw new Error("后端的中转站记录已更新，请同步后重试");
     await changeEntry(id, (current) => {
       if (!current || current.deleted || current.pending || current.revision !== balance.revision || current.balance?.checkedAt === balance.checkedAt) return;
       return { ...current, balance };
     });
     return balance;
   } catch (error) {
-    const reason = error instanceof ApiError && error.status === 401 ? "请先登录 Echo"
-      : error instanceof ApiError && error.status === 0 ? "连不上 Echo 后端"
-        : error instanceof Error && error.name === "AbortError" ? "查询超时" : "Echo 后端暂时无法查询余额";
+    const reason = keychainErrorMessage(error, "Echo 后端暂时无法查询余额");
     const balance = { supported: false as const, reason, checkedAt: Date.now(), revision: entry.revision };
     await changeEntry(id, (current) => {
       if (!current || current.deleted || current.pending || current.revision !== entry.revision ||
