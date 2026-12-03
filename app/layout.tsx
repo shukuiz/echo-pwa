@@ -6,6 +6,7 @@ import "./desktop.css";
 import "./chat-widget.css";
 import "./native.css";
 import "./cloud-music.css";
+import "./music-design.css";
 import "./server.css";
 import "./expressions.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";

@@ -4,18 +4,22 @@ import { musicPost } from "./music-api";
 type Report = Omit<ListenRecord, "day">;
 const pendingKey = "echo-cloud-history-pending-v1";
 const retention = 60 * 86400000;
-let session: { song: Song; startedAt: number; elapsedMs: number; since?: number } | undefined;
+let session: { song: Song; startedAt: number; elapsedMs: number; reported: number; since?: number; roomId: string; segments: { at: number; seconds: number }[]; segmentAt?: number } | undefined;
 let pending: Report[] = [];
 let sending = false;
 
-export function listeningStarted(song: Song) {
-  if (!session) session = { song, startedAt: Date.now(), elapsedMs: 0 };
+export function listeningStarted(song: Song, roomId = "") {
+  if (!session) session = { song, startedAt: Date.now(), elapsedMs: 0, reported: 0, roomId, segments: [] };
   session.since ??= performance.now();
+  session.segmentAt ??= Date.now();
 }
 
 export function listeningPaused() {
   if (!session || session.since === undefined) return;
-  session.elapsedMs += Math.max(0, performance.now() - session.since);
+  const elapsed = Math.max(0, performance.now() - session.since);
+  session.elapsedMs += elapsed;
+  if (session.segmentAt !== undefined && elapsed > 0) session.segments.push({ at: session.segmentAt, seconds: elapsed / 1000 });
+  session.segmentAt = undefined;
   session.since = undefined;
 }
 
@@ -54,15 +58,27 @@ export function restoreListening() {
   void flushListening();
 }
 
-export function finishListening() {
+function queueReport(repeated: boolean, checkpoint = false) {
   if (!session) return;
+  const { song, startedAt, elapsedMs, roomId, segments, since, segmentAt, reported } = session;
+  const openSeconds = since === undefined ? 0 : Math.max(0, performance.now() - since) / 1000;
+  const listenedSec = Math.floor(elapsedMs / 1000 + openSeconds);
+  if (listenedSec < 15 || (checkpoint ? listenedSec - reported < 60 : listenedSec === reported && !repeated)) return;
+  session.reported = listenedSec;
+  const periods = [...segments, ...(openSeconds > 0 && segmentAt !== undefined ? [{ at: segmentAt, seconds: openSeconds }] : [])].slice(-512);
+  const row: Report = { id: song.id, name: song.name, artist: song.artists, cover: song.cover, startedAt, listenedSec,
+    ...(roomId ? { roomId } : {}), repeated, segments: periods };
+  const existing = pending.findIndex((item, index) => (!sending || index > 0) && item.id === row.id && item.startedAt === row.startedAt);
+  if (existing < 0) pending.push(row);
+  else pending[existing] = row;
+  savePending();
+  void flushListening();
+}
+
+export function listeningCheckpoint() { queueReport(false, true); }
+
+export function finishListening(repeated = false) {
   listeningPaused();
-  const { song, startedAt, elapsedMs } = session;
+  queueReport(repeated);
   session = undefined;
-  const listenedSec = Math.floor(elapsedMs / 1000);
-  if (listenedSec >= 15) {
-    pending.push({ id: song.id, name: song.name, artist: song.artists, cover: song.cover, startedAt, listenedSec });
-    savePending();
-    void flushListening();
-  }
 }

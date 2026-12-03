@@ -9,10 +9,14 @@ export type Card =
   | { type: "diff"; file: string; lines: { t: "+" | "-" | " "; s: string }[] }
   | { type: "translate"; source: string; target: string };
 
+export type ChatFile = { name: string; chars: number; text: string; bytes?: number };
+export type ProactiveThinking = { tags: string[]; summary: string };
+
 export type Msg = {
   id: string;
   room?: "music";
   proactive?: boolean;
+  proactiveThinking?: ProactiveThinking;
   role: Role;
   text: string;
   status?: ReplyStatus;
@@ -35,8 +39,8 @@ export type Msg = {
   images?: string[];
   sticker?: boolean;
   expression?: string;
-  /** 用户发的文件：只留名字、字数和抽出来的文字，同样不落盘 */
-  files?: { name: string; chars: number; text: string }[];
+  /** 原文件在本机 IndexedDB，聊天历史仅保存附件信息。 */
+  files?: ChatFile[];
   think?: { text: string; tags: { kind: "memory" | "tool" | "hand"; label: string }[] };
   /** 语音条：这条回复带一条可反复播放的语音；音频在内存缓存（不落盘），刷新后需重新生成 */
   voice?: { dur: number; pending?: boolean; part?: number };

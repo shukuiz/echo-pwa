@@ -26,7 +26,8 @@ export function saveRoomShelf(shelf: RoomShelf) {
 export function RoomSurface({ children, className, theme }: { children: ReactNode; className?: string; theme?: RoomTheme }) {
   const shelf = useRoomShelf();
   const current = theme || activePreset(shelf);
-  const css = useMemo(() => Object.values(roomStyles(current)).join("\n"), [current]);
+  const desktopColors = !theme && shelf.active === "default";
+  const css = useMemo(() => Object.values(roomStyles(current, desktopColors)).join("\n"), [current, desktopColors]);
   return <div className={className} style={{ contain: "paint", isolation: "isolate" }}>
     <style>{css}</style><div data-echo-room="">{children}</div>
   </div>;

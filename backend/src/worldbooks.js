@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { paths, readJSON, safeJoin, DATA_DIR } from "./storage.js";
 import { estTokens } from "./usage.js";
 
+export const MUSIC_MEMORY_CATEGORY = "音乐记忆";
 export const DEFAULT_WORLDBOOK_TOKEN_LIMIT = 100_000;
 export const isWorldbookTokenLimit = (value) => Number.isSafeInteger(value) && value >= 0;
 const INTRO = "【世界书 · 设定资料，照着这里的设定说话，不用提到它】\n";
@@ -72,7 +73,7 @@ export function parseBook(meta, content) {
     const format = String(data.format || "JSON").slice(0, 24);
     const entries = data.entries.filter((e) => e && typeof e.content === "string" && e.content.trim()).map((e) => ({
       title: String(e.title || "").slice(0, 80),
-      keys: Array.isArray(e.keys) ? e.keys.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim()).slice(0, 30) : [],
+      keys: Array.isArray(e.keys) ? e.keys.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim()).slice(0, meta.category === MUSIC_MEMORY_CATEGORY ? undefined : 30) : [],
       content: e.content,
       constant: e.constant === true,
       enabled: e.enabled !== false,
@@ -93,14 +94,14 @@ export function parseBook(meta, content) {
   return { title: meta.name || "世界书", format: "TXT", entries, sectioned: true };
 }
 
-export async function loadBooks() {
+export async function loadBooks(selected, music = false) {
   const index = await readJSON(paths.filesIndex(DATA_DIR), []);
-  const metas = (Array.isArray(index) ? index : []).filter((f) => f?.kind === "worldbook");
+  const metas = (Array.isArray(index) ? index : []).filter(f => f?.kind === "worldbook" && (!selected || selected.has(f.id) || (music && f.category === MUSIC_MEMORY_CATEGORY)));
   const out = [];
   for (const meta of metas) {
     try {
       const content = await fs.readFile(safeJoin(paths.files(DATA_DIR), meta.stored), "utf8");
-      out.push({ id: meta.id, at: meta.at, via: meta.via, ...parseBook(meta, content) });
+      out.push({ id: meta.id, at: meta.at, via: meta.via, ...(meta.category ? { category: meta.category } : {}), ...parseBook(meta, content) });
     } catch {}
   }
   return out;
@@ -111,7 +112,7 @@ export function activeBookIds(window) {
 }
 
 /** 按勾选顺序装入完整条目。普通 API 可把常驻条目留在系统提示的缓存前缀里。 */
-export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false } = {}) {
+export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false, inMusicRoom = false, musicQuery = "" } = {}) {
   const byId = new Map(books.map((book) => [book.id, book]));
   const hay = String(recent || "").toLowerCase();
   const groups = [[], []];
@@ -121,14 +122,16 @@ export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_T
   for (const id of new Set(ids)) {
     const book = byId.get(id);
     if (!book) continue;
+    const musicMemory = book.category === MUSIC_MEMORY_CATEGORY;
+    const query = musicMemory ? musicQuery.toLowerCase() : hay;
     const header = `《${book.title}》\n`;
     const lines = [[], []];
     const wanted = [0, 0];
     let sent = 0;
     for (const entry of book.entries) {
       if (!entry.enabled) continue;
-      const always = entry.constant || !entry.keys.length;
-      if (!always && !entry.keys.some((key) => hay.includes(key.toLowerCase()))) continue;
+      const always = musicMemory ? inMusicRoom : entry.constant || !entry.keys.length;
+      if (!always && !entry.keys.some(key => query.includes(key.toLowerCase()))) continue;
       const group = split && !always ? 1 : 0;
       const line = `· ${entry.title ? entry.title + "：" : ""}${entry.content.trim()}`;
       const cost = estimate((wanted[group] ? "\n" : header) + line);
@@ -158,5 +161,8 @@ export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_T
 
 export async function worldbookContext(window, recent, options) {
   const ids = activeBookIds(window);
-  return packWorldbooks(ids.length ? await loadBooks() : [], ids, recent, options);
+  const music = options?.musicMemory === true;
+  const books = ids.length || music ? await loadBooks(new Set(ids), music) : [];
+  const musicIds = music ? books.filter(book => book.category === MUSIC_MEMORY_CATEGORY).map(book => book.id) : [];
+  return packWorldbooks(books, [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)], recent, options);
 }

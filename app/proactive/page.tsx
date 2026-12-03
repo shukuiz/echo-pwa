@@ -1,8 +1,10 @@
 "use client";
 
 import { receiptTime } from "@/lib/proactive-read";
+import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 
+import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
 import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
@@ -403,25 +405,36 @@ export default function ProactivePage() {
           {!status && <p className="text-sm text-mute">{loadError ? "状态暂不可用" : "正在读取…"}</p>}
         </Panel>
 
-        <Panel title="最近记录">
+        <section>
+          <h2 className="mb-2 px-1 text-[15px] font-semibold text-mute">最近记录</h2>
           {status?.log.length ? (
-            <ul className="divide-y divide-line">
+            <ul className="proactive-log">
               {status.log.map((entry, index) => (
-                <li key={`${entry.at}-${entry.kind}-${index}`}>
-                  <button className="w-full py-3 text-left" onClick={() => setSelected(entry)}>
-                    <span className="flex items-baseline justify-between gap-3">
-                      <span className="font-medium">{outcomes[entry.kind]}</span>
-                      <span className="text-xs text-mute">{localTime(entry.at)}</span>
-                    </span>
-                    {entry.reason && <span className="mt-1 block break-words text-sm text-mute">{entry.reason}</span>}
-                  </button>
+                <li key={`${entry.at}-${entry.kind}-${index}`} className={entry.kind === "sent" && entry.message ? "sent" : ""}>
+                  {entry.kind === "sent" && entry.message ? <>
+                    <ProactiveReadMarker source="log" at={receiptTime(entry.at)} />
+                    <div className="proactive-card-heading">
+                      {settings.avatarEcho && <Image unoptimized width={34} height={34} src={settings.avatarEcho} alt="" />}
+                      <b>{charName}</b><time>{localTime(entry.at)}</time>
+                    </div>
+                    <p className="proactive-card-message">{entry.message}</p>
+                    <ProactiveThinking thinking={entry.proactiveThinking} />
+                    <button type="button" className="proactive-log-details" onClick={() => setSelected(entry)}>记录详情</button>
+                  </> :
+                    <button className="w-full py-2 text-left" onClick={() => setSelected(entry)}>
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span className="font-medium">{outcomes[entry.kind]}</span>
+                        <span className="text-xs text-mute">{localTime(entry.at)}</span>
+                      </span>
+                      {entry.reason && <span className="mt-1 block break-words text-sm text-mute">{entry.reason}</span>}
+                    </button>}
                 </li>
               ))}
             </ul>
           ) : (
             <p className="text-sm text-mute">{status ? "还没有记录" : loadError ? "记录暂不可用" : "正在读取…"}</p>
           )}
-        </Panel>
+        </section>
       </div>
 
       <Sheet open={!!selected} onClose={() => setSelected(null)} title={selected ? outcomes[selected.kind] : undefined}>
@@ -430,10 +443,10 @@ export default function ProactivePage() {
             <div className="max-h-[55dvh] space-y-3 overflow-y-auto">
               <p className="text-sm text-mute">{localTime(selected.at)}{selected.forced ? " · 手动试跑" : ""}</p>
               {selected.reason && <p className="break-words text-sm">{selected.reason}</p>}
-              <div>
+              {!selected.proactiveThinking && selected.thought && <div>
                 <h3 className="text-sm font-semibold">心里话</h3>
-                <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.thought || "没有留下心里话"}</p>
-              </div>
+                <p className="whitespace-pre-wrap break-words text-sm text-mute">{selected.thought}</p>
+              </div>}
               {selected.draft && selected.draft !== selected.message && (
                 <div>
                   <h3 className="text-sm font-semibold">草稿</h3>
@@ -445,6 +458,7 @@ export default function ProactivePage() {
                   <ProactiveReadMarker source="log" at={receiptTime(selected.at)} />
                   <h3 className="text-sm font-semibold">发出的消息</h3>
                   <p className="whitespace-pre-wrap break-words text-sm">{selected.message}</p>
+                  <ProactiveThinking thinking={selected.proactiveThinking} />
                 </div>
               )}
               {selected.writer && <p className="text-xs text-mute">{writerLabels[selected.writer]}</p>}

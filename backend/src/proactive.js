@@ -3,6 +3,7 @@ import { DATA_DIR, paths, readJSON, writeJSON, uid } from "./storage.js";
 import { readChat, mutateChat } from "./chat-store.js";
 import { getConfig, getRawConfig, configForModelPreset, authHeaders } from "./config.js";
 import { codexBridge } from "./codex.js";
+import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
 
@@ -336,15 +337,16 @@ async function callChatCompletions(cfg, messages) {
   }
 }
 
-async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend }) {
+async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend, listeningNote }) {
   const { date, weekday, time } = localTime(now);
   const instruction = [
     `这不是她发来的消息，是你自己醒来的一刻。现在是 ${date} ${weekday} ${time}。`,
     `她上次说话是 ${ago(lastUserAt, now)}。你上次主动找她是 ${ago(lastSentAt, now)}。今天已经主动找过 ${sentToday} 次。`,
     mustSend ? "已经很久没聊了，这次一定要发一条。" : "",
+    listeningNote ? `她打开了收听反常提醒，可参考这一条小记：${listeningNote}。时间是过去的，不要假定她现在还在听。只有用它发起话题时，usedListening 才写 true。` : "",
     "先想一想此刻你真实的念头，再决定要不要找她。不打扰也是一种体贴，没什么想说就别发。",
     "想发就像平时聊天一样自然地写一条草稿，可以很短。不要说「我醒来了」「系统」「主动消息」这类词，不要写任何 [[echo:…]] 暗号。",
-    '只输出 JSON，send 用布尔值，message 是想发的话（草稿），决定不发时用空字符串。格式为 {"thought":"此刻的心里话","send":true,"message":"想发的话（草稿）"}。',
+    '只输出 JSON。summary 写一两句给用户看的触发缘由与写信意图，最多 140 字。决定不发时 message 留空。格式为 {"thought":"此刻的心里话","summary":"给用户看的简短缘由","usedListening":false,"send":true,"message":"想发的话（草稿）"}。',
   ].filter(Boolean).join("\n");
 
   const prompt = [
@@ -440,6 +442,23 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
   }
 }
 
+export function describeProactiveTrigger({ summary, usedListening, listeningNote, lastUserAt, now, mustSend, manual }) {
+  const tags = [];
+  if (usedListening === true && listeningNote) tags.push("收听反常");
+  if (lastUserAt && now >= lastUserAt) {
+    const minutes = Math.floor((now - lastUserAt) / MINUTE);
+    if (minutes >= 60) tags.push(`距上次聊天 ${Math.floor(minutes / 60)} 小时`);
+    else if (minutes >= 1) tags.push(`距上次聊天 ${minutes} 分钟`);
+  }
+  const { time } = localTime(now);
+  if (time < "05:00" || time >= "23:00") tags.push("深夜");
+  if (manual) tags.push("手动触发");
+  if (mustSend) tags.push("很久没聊天");
+  if (!tags.length) tags.push("定时醒来");
+  const detail = cleanFinalText(summary).slice(0, 180);
+  return { tags, summary: detail || (usedListening === true && listeningNote ? "想从最近这条收听小记聊起。" : mustSend ? "隔了一段时间没聊天，想来打个招呼。" : "想问候一下，给你留句话。") };
+}
+
 async function runWake(manual) {
   clearWakeTimer();
   const settings = await getProactiveSettings();
@@ -487,8 +506,9 @@ async function runWake(manual) {
           : "聊天用的是 Codex，请在主动消息里给『决定用的模型』选一个 API 预设");
       }
 
+      const listeningNote = await music.anomalies.latest().catch(() => "");
       const result = await askModel(deciderCfg, {
-        messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend,
+        messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend, listeningNote,
       });
       entry.thought = result.thought;
       entry.draft = result.message;
@@ -500,6 +520,7 @@ async function runWake(manual) {
         });
         if (!finalText) throw new Error("模型没有给出可发送的内容");
 
+        const proactiveThinking = describeProactiveTrigger({ ...result, listeningNote, lastUserAt, now, mustSend, manual });
         const at = await mutateChat((chat) => {
           const at = Date.now();
           chat.messages.push({
@@ -508,6 +529,7 @@ async function runWake(manual) {
             text: finalText,
             via: writerUsed === "codex" ? "codex" : "proactive",
             proactive: true,
+            proactiveThinking,
             at,
             status: "done",
             ...(model ? { model } : {}),
@@ -523,6 +545,7 @@ async function runWake(manual) {
         entry.reason = mustSend ? "保底发送" : (reason || "已发送");
         if (mustSend && reason) entry.reason += `，${reason}`;
         entry.message = finalText;
+        entry.proactiveThinking = proactiveThinking;
         entry.writer = writerUsed;
 
         if (!isAppVisible()) {

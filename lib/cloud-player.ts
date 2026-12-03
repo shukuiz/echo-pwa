@@ -4,26 +4,32 @@ import { useSyncExternalStore } from "react";
 import { colors, levels, lineAt, parseLyrics, type Level, type PlayerCommand, type Repeat, type Song } from "./cloud-music";
 import { musicGet, musicPost } from "./music-api";
 
-import { finishListening, flushListening, listeningPaused, listeningStarted, restoreListening } from "./cloud-listening";
+import { finishListening, flushListening, listeningCheckpoint, listeningPaused, listeningStarted, restoreListening } from "./cloud-listening";
 
 const storage = "echo-cloud-music-v1";
 const initial = {
   queue: [] as Song[], index: -1, queuedNext: 0, positionMs: 0, durationMs: 0, playing: false, fm: false,
   mode: "列表循环" as Repeat, color: colors.黑白灰, level: "exhigher" as Level,
-  aware: true, allowControl: true, widgetLyrics: true, lyrics: [] as ReturnType<typeof parseLyrics>, error: "", received: [] as string[],
+  aware: true, allowControl: true, widgetLyrics: true, roomId: "", instrumental: false, lyrics: [] as ReturnType<typeof parseLyrics>, error: "", received: [] as string[],
 };
 let state = initial;
 let audio: HTMLAudioElement | null = null, releaseLocal: (() => void) | undefined;
-let generation = 0, ownsAudio = false, resumeAt = 0;
+let generation = 0, lyricRequest = 0, ownsAudio = false, resumeAt = 0;
 let sourceState: "idle" | "resolving" | "assigned" | "failed" = "idle";
 let lastSave = 0, lastReport = 0, unlocked = false;
 const listeners = new Set<() => void>();
 function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 export function useCloudPlayer() { return useSyncExternalStore(subscribe, () => state, () => initial); }
+export function useCloudPlaybackLyrics() {
+  const playing = useSyncExternalStore(subscribe, () => state.playing, () => initial.playing);
+  const lines = useSyncExternalStore(subscribe, () => state.lyrics, () => initial.lyrics);
+  const instrumental = useSyncExternalStore(subscribe, () => state.instrumental, () => initial.instrumental);
+  return { playing, lines, instrumental };
+}
 function patch(update: Partial<typeof initial>, persist = false) {
   state = { ...state, ...update };
   if (persist) {
-    const { playing, lyrics, error, ...saved } = state;
+    const { playing, lyrics, instrumental, error, ...saved } = state;
     try { localStorage.setItem(storage, JSON.stringify(saved)); } catch {}
     savePosition();
   }
@@ -45,8 +51,15 @@ function restore() {
       durationMs: queue[index]?.durationMs || 0, fm: data.fm === true, received: Array.isArray(data.received) ? data.received : [],
       mode: ["列表循环", "单曲循环", "随机播放"].includes(data.mode) ? data.mode : initial.mode,
       level: Object.keys(levels).includes(data.level) ? data.level : initial.level, aware: data.aware !== false, allowControl: data.allowControl !== false,
+      roomId: typeof data.roomId === "string" ? data.roomId : "",
       color: Object.values(colors).includes(data.color) ? data.color : initial.color, widgetLyrics: data.widgetLyrics !== false });
   } catch {}
+}
+/** Read the shared media clock without notifying React subscribers. */
+export function cloudClock() {
+  return ownsAudio && sourceState === "assigned" && audio?.readyState && !resumeAt
+    ? { ms: audio.currentTime * 1000, duration: state.durationMs }
+    : { ms: state.positionMs, duration: state.durationMs };
 }
 export function cloudMusicNow() {
   const song = current();
@@ -54,7 +67,7 @@ export function cloudMusicNow() {
   const line = lineAt(state.lyrics, state.positionMs);
   const first = Math.min(state.index, Math.max(0, state.queue.length - 5));
   return { songId: song.id, name: song.name, artists: song.artists, album: song.album, cover: song.cover,
-    positionMs: state.positionMs, durationMs: state.durationMs, playing: state.playing,
+    positionMs: state.positionMs, durationMs: state.durationMs, playing: state.playing, ...(state.roomId ? { roomId: state.roomId } : {}),
     currentLyric: state.lyrics[line]?.text || "", nextLyric: state.lyrics[line + 1]?.text || "",
     queue: state.queue.slice(first, first + 5).map(({ id, name, artists }) => ({ id, name, artists })), updatedAt: Date.now() };
 }
@@ -62,7 +75,9 @@ function report() {
   const now = cloudMusicNow();
   if (!now) return;
   lastReport = now.updatedAt;
-  void musicPost("now", now).catch(() => {});
+  void musicPost<{ roomId?: string }>("now", now).then(response => {
+    if (now.roomId && state.roomId === now.roomId && response?.roomId === "") setCloudRoom("");
+  }).catch(() => {});
 }
 export function releaseCloudAudio() {
   generation++;
@@ -106,7 +121,10 @@ function sync() {
   const changed = state.playing !== playing;
   patch({ positionMs, durationMs, playing, ...(playing ? { error: "" } : {}) });
   if (changed || Date.now() - lastSave >= 4000) savePosition();
-  if (changed || (playing && Date.now() - lastReport >= 15000)) report();
+  if (changed || (playing && Date.now() - lastReport >= 15000)) {
+    report();
+    if (playing) listeningCheckpoint();
+  }
   if (navigator.mediaSession) {
     navigator.mediaSession.playbackState = playing ? "playing" : "paused";
     try { if (durationMs) navigator.mediaSession.setPositionState({ duration: durationMs / 1000, position: Math.min(positionMs, durationMs) / 1000 }); } catch {}
@@ -128,7 +146,7 @@ async function start(index: number, ms: number, continueListening = false) {
   if (!song || !element) return;
   if (continueListening) listeningPaused();
   else finishListening();
-  const ticket = ++generation;
+  const ticket = ++generation, lyricTicket = ++lyricRequest;
   if (!ownsAudio) releaseLocal?.();
   ownsAudio = true;
   sourceState = "resolving";
@@ -138,11 +156,11 @@ async function start(index: number, ms: number, continueListening = false) {
   element.loop = false;
   primeCloudAudio();
   resumeAt = ms;
-  patch({ index, playing: false, durationMs: song.durationMs, positionMs: ms, lyrics: [], error: "" }, true);
+  patch({ index, playing: false, durationMs: song.durationMs, positionMs: ms, lyrics: [], instrumental: false, error: "" }, true);
   report();
-  void musicGet<{ original: string; translation: string }>("lyric", { id: song.id }).then(({ original, translation }) => {
-    if (!ownsAudio || current()?.id !== song.id) return;
-    patch({ lyrics: parseLyrics(original, translation) });
+  void musicGet<{ original: string; translation: string; wordTimed?: string; instrumental?: boolean }>("lyric", { id: song.id, timeline: 1 }).then(({ original, translation, wordTimed, instrumental }) => {
+    if (lyricTicket !== lyricRequest || !ownsAudio || current()?.id !== song.id) return;
+    patch({ lyrics: instrumental ? [] : parseLyrics(original, translation, wordTimed), instrumental: instrumental === true });
     if (state.playing) report();
   }).catch(() => {});
   try {
@@ -252,7 +270,15 @@ export function seekCloud(ms: number) {
 export function configureCloud(update: Partial<Pick<typeof initial, "color" | "level" | "aware" | "allowControl" | "mode" | "widgetLyrics">>) {
   if (Object.entries(update).some(([key, value]) => state[key as keyof typeof update] !== value)) patch(update, true);
 }
-export function resetCloud() { releaseCloudAudio(); patch({ queue: [], index: -1, queuedNext: 0, durationMs: 0, positionMs: 0, lyrics: [], fm: false, error: "" }, true); }
+export function setCloudRoom(roomId: string) {
+  if (roomId === state.roomId) return;
+  finishListening();
+  patch({ roomId }, true);
+  const song = current();
+  if (song && state.playing) listeningStarted(song, roomId);
+  if (song && roomId) report();
+}
+export function resetCloud() { releaseCloudAudio(); patch({ queue: [], index: -1, queuedNext: 0, durationMs: 0, positionMs: 0, lyrics: [], instrumental: false, roomId: "", fm: false, error: "" }, true); }
 export function bindCloudAudio(element: HTMLAudioElement, stopLocal: () => void) {
   audio = element;
   releaseLocal = stopLocal;
@@ -261,11 +287,20 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: () => void)
   restoreListening();
   if (typeof window !== "undefined") {
     window.addEventListener("online", flushListening);
-    window.addEventListener("pagehide", finishListening);
+    window.addEventListener("pagehide", pageHidden);
     window.addEventListener("pageshow", pageShown);
   }
+  function pageHidden() { finishListening(); }
+  function syncRoom() {
+    const room = state.roomId;
+    if (room) void musicGet<{ id: string }>("room").then(({ id }) => {
+      if (state.roomId === room && id !== room) setCloudRoom("");
+    }).catch(() => {});
+  }
+  syncRoom();
   function pageShown() {
-    if (ownsAudio && sourceState === "assigned" && !element.paused && !element.ended && element.readyState >= 3 && current()) listeningStarted(current());
+    syncRoom();
+    if (ownsAudio && sourceState === "assigned" && !element.paused && !element.ended && element.readyState >= 3 && current()) listeningStarted(current(), state.roomId);
     void flushListening();
   }
   function metadata() {
@@ -279,7 +314,7 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: () => void)
   }
   function ended() {
     if (!ownsAudio || sourceState !== "assigned" || !element.ended) return;
-    finishListening();
+    finishListening(state.mode === "单曲循环" && state.queuedNext === 0);
     void stepCloud(1, true);
   }
   function failed() {
@@ -294,14 +329,14 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: () => void)
   function stopHeartbeat() { clearInterval(heartbeat); heartbeat = undefined; }
   function playbackChanged() {
     stopHeartbeat();
-    if (ownsAudio && sourceState === "assigned" && !element.paused && current()) listeningStarted(current());
+    if (ownsAudio && sourceState === "assigned" && !element.paused && current()) listeningStarted(current(), state.roomId);
     else listeningPaused();
     sync();
     if (ownsAudio && sourceState === "assigned" && !element.paused) heartbeat = setInterval(sync, 15000);
   }
   const events: Record<string, () => void> = { playing: playbackChanged, pause: playbackChanged, timeupdate: sync, waiting: listeningPaused,
     seeking: listeningPaused, seeked: () => {
-      if (ownsAudio && sourceState === "assigned" && !element.paused && element.readyState >= 3 && current()) listeningStarted(current());
+      if (ownsAudio && sourceState === "assigned" && !element.paused && element.readyState >= 3 && current()) listeningStarted(current(), state.roomId);
       sync();
     }, loadedmetadata: metadata, ended, error: failed };
   for (const [event, fn] of Object.entries(events)) element.addEventListener(event, fn);
@@ -309,7 +344,7 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: () => void)
     releaseCloudAudio();
     if (typeof window !== "undefined") {
       window.removeEventListener("online", flushListening);
-      window.removeEventListener("pagehide", finishListening);
+      window.removeEventListener("pagehide", pageHidden);
       window.removeEventListener("pageshow", pageShown);
     }
     stopHeartbeat();

@@ -1,4 +1,5 @@
 import { music, MusicError } from "../music.js";
+import { playbackSnapshot } from "../music-data.js";
 import { mutateChat } from "../chat-store.js";
 import { randomUUID } from "node:crypto";
 
@@ -23,6 +24,12 @@ export default async function musicRoute(app, { secured, service = music }) {
   post("settings", q => service.settings(q));
   post("history", q => service.history.record(q));
   get("history", q => service.history.list(q));
+  get("room", () => service.room.status());
+  post("room/join", q => service.joinRoom(q.now));
+  post("room/end", q => {
+    if (typeof q.id !== "string" || !/^[a-f\d-]{36}$/i.test(q.id)) throw new MusicError(400, "一起听房间编号无效");
+    return service.room.end(q.id, q.now?.songId ? playbackSnapshot(q.now) : undefined);
+  });
   get("room/playlists", () => service.roomPlaylists());
   get("user/playlist", () => service.playlists());
   get("playlist/track/all", q => service.tracks(q.id));
@@ -32,7 +39,7 @@ export default async function musicRoute(app, { secured, service = music }) {
   get("cloudsearch", q => service.search(q.keywords));
   get("song/detail", q => service.detail(q.id));
   get("song/url/v1", q => service.url(q.id, q.level));
-  get("lyric", q => service.lyric(q.id));
+  get("lyric", q => service.lyric(q.id, q.timeline === "1"));
   post("like", async q => {
     if (typeof q.like !== "boolean") throw new MusicError(400, "喜欢状态无效");
     await service.like(q.id, q.like);

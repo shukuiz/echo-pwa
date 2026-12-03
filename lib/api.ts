@@ -43,6 +43,7 @@ export type ProactiveStatus = {
     forced: boolean;
     writer: "codex" | "chat" | "decider" | "fallback" | null;
     draft: string | null;
+    proactiveThinking?: NonNullable<Msg["proactiveThinking"]>;
   }[];
 };
 
@@ -98,11 +99,12 @@ export type GenSnapshot = {
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "room" | "proactive" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
     card?: Card | null;
+    files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
     usage?: Usage | null;
     call?: {
@@ -138,7 +140,7 @@ export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; c
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
 export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };
-export type Worldbook = { id: string; at: number; via?: string; title: string; author?: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true };
+export type Worldbook = { id: string; at: number; via?: string; title: string; author?: string; format: string; entries: WorldbookEntry[]; tokens: number; sectioned?: true; category?: string };
 export type SpeedResult = { ok: boolean; message?: string; firstMs?: number; totalMs?: number; cps?: number; sample?: string };
 
 export type ReplyTimeouts = { firstToken: number; codexFirstToken: number; stall: number; total: number };
@@ -218,6 +220,7 @@ export interface ChatMsgInput {
   text: string;
   sticker?: StickerRef;
   usedSticker?: boolean;
+  attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];
 }

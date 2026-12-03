@@ -1,5 +1,5 @@
 /* Music uses a light native surface independently of desktop and chat themes. */
-.cm-app { --music-ac:#1c1c1e; --ios-bg:#f2f2f7; --ios-text:#1c1c1e; --ios-card:white; --ios-secondary:#6e6e73; --ios-icon-bg:#e5e5ea; --ios-icon-fg:var(--music-ac); --ios-action:var(--music-ac); --ios-switch-on:var(--music-ac); --ios-thumb:white; color:#1c1c1e; background:#f2f2f7; min-height:100dvh; font-family:var(--ios-font); font-variant-numeric:tabular-nums; }
+.cm-app { --music-ac:#1c1c1e; --ios-bg:#f2f2f7; --ios-text:#1c1c1e; --ios-card:white; --ios-secondary:#6e6e73; --ios-icon-bg:#e5e5ea; --ios-icon-fg:var(--music-ac); --ios-action:var(--music-ac); --ios-switch-on:#34c759; --ios-thumb:white; color:#1c1c1e; background:#f2f2f7; min-height:100dvh; font-family:var(--ios-font); font-variant-numeric:tabular-nums; }
 .cm-app .ios-page,.cm-player { color-scheme:light; }
 .cm-page .ios-main { padding-bottom:calc(172px + env(safe-area-inset-bottom)); }
 .cm-app :is(.ios-back,.ios-nav-actions,.cm-room-nav a,.cm-room-nav button) { color:var(--music-ac); }
@@ -35,7 +35,7 @@
 .cm-mini { margin:0 12px 9px; height:60px; border-radius:16px; box-shadow:0 4px 16px #0001; background:white; }
 .cm-mini a { flex:1; min-width:0; display:flex; align-items:center; gap:12px; }
 .cm-mini a span { overflow:hidden; }
-.cm-mini b,.cm-song-card strong,.cm-widget strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.cm-mini b,.cm-song-card strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .cm-mini .cm-play { background:transparent; color:var(--music-ac); }
 .cm-account .cm-art { width:52px; height:52px; border-radius:50%; }
 .cm-swatches { display:flex; justify-content:space-around; padding:14px 5px; }
@@ -81,13 +81,6 @@
 .cm-song-card > span:not(.cm-art) { flex:1; min-width:0; }
 .cm-song-card strong { display:block; font-size:15px; }
 .cm-song-card i { flex:none; width:30px; height:30px; }
-.cm-widget { display:flex; align-items:center; width:100%; height:100%; padding:14px; gap:14px; font-family:var(--ios-font); }
-.cm-widget > .cm-art { height:min(100%,120px); aspect-ratio:1; min-width:0; border-radius:14px; }
-.cm-widget > div { flex:1; min-width:0; display:grid; gap:2px; }
-.cm-widget small,.cm-widget span { font-size:12px; }
-.cm-widget strong { font-size:17px; }
-.cm-widget footer { display:flex; align-items:center; justify-content:space-between; margin-top:5px; }
-.cm-widget footer button { min-height:36px; }
 .cm-full-lyrics { display:flex; flex-direction:column; height:100dvh; }
 .cm-full-lyrics header { flex:none; text-align:center; }
 .cm-full-lyrics header > span { width:44px; }

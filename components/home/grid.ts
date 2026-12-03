@@ -113,7 +113,6 @@ export class HomeGrid {
   // ---------- 排布 ----------
   dims(it: DesktopTile): [number, number] {
     if (it.kind !== "w") return [1, 1];
-    if (it.type === "music") return [4, it.size === "s" ? 1 : 2];
     if (it.type === "glassclock") {
       const { W, pad, rp, cg, rpp } = this.G;
       return [4, glassClockRows(W - pad * 2, rp, cg, rpp, it.glassClock ?? DEFAULT_GLASS_CLOCK)];
@@ -485,7 +484,7 @@ export class HomeGrid {
       this.items.forEach((it, i) => { const q = G.pos[it.id]; if (it.id !== d.id && q && q.k < L) best = i; });
       to = best + (best >= from ? 0 : 1);
     }
-    const pinPage = moving.kind === "w" && (moving.type === "glassclock" || moving.type === "music" || moving.type === "chat")
+    const pinPage = moving.kind === "w" && (moving.type === "glassclock" || moving.type === "music" || moving.type === "cloudmusic" || moving.type === "chat")
       && (moving.page ?? 0) !== p && p <= 100;
     if (to < 0 || (to === from && !pinPage)) return null;
     const items = this.items.slice();

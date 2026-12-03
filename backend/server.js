@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { installAuth } from "./src/auth.js";
 import { ensureDataTree, DATA_DIR } from "./src/storage.js";
+import { startMusicMemory } from "./src/music.js";
 import musicRoute from "./src/routes/music.js";
 import chatRoute from "./src/routes/chat.js";
 import memoryRoute from "./src/routes/memory.js";
@@ -77,6 +78,7 @@ try {
   // 仅输出非敏感启动信息
   console.log(`echo backend listening on ${HOST}:${PORT}`);
   for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { codexBridge().stop(); process.exit(0); });
+  if (secured) startMusicMemory();
   startProactive().catch(() => console.warn("主动消息调度启动失败"));
 } catch (err) {
   console.error("failed to start:", err.message);
