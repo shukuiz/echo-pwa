@@ -7,6 +7,7 @@ import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beaut
 import { GIcon } from "@/components/glass/Wall";
 import { whilePageVisible } from "@/lib/page-visibility";
 import type { ChatWindow } from "@/lib/api";
+import type { RGB } from "@/lib/color";
 import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, DEFAULT_CHAT_WIDGET_APPEARANCE, type ChatWidgetAppearance, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
 import { DesktopGlyph } from "./DesktopIcons";
@@ -164,8 +165,9 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
   </>;
 }
 
-export function WidgetSheet({ w, globalA, tintColor, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
+export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
   w: WidgetItem | null; globalA: number; tintColor: string; onClose: () => void;
+  wallpaper?: RGB;
   chatWindows: readonly ChatWindow[]; activeChatWindow: string | null;
   onChange: (patch: Partial<WidgetItem>) => void;
   onPick: (what: "photos" | "gif" | "bgimg") => void;
@@ -192,7 +194,7 @@ export function WidgetSheet({ w, globalA, tintColor, chatWindows, activeChatWind
         <div className="sec">
           <h4>玻璃外观</h4>
           <div className="chat-widget-live-preview">
-            <ChatWidgetPreview style={chat.style} appearance={chat.appearance} tintColor={tintColor} />
+            <ChatWidgetPreview style={chat.style} appearance={chat.appearance} tintColor={tintColor} wallpaper={wallpaper} />
           </div>
           <label className="chat-widget-binding">染色
             <select className="fld" value={appearance.mode} onChange={event => {

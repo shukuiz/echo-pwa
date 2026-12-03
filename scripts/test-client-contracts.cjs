@@ -2021,7 +2021,7 @@ test("网易云封面只缓存可验证的图片，并限制为 120 张", async 
     async fetch() { hits++; return new Response(null, { status, headers: { "content-type": "image/jpeg" } }); },
     caches: {
       async open(key) {
-        assert.equal(key, "echo-v53-music-covers");
+        assert.equal(key, "echo-v54-music-covers");
         return {
           match: async req => entries.get(req.url),
           put: async (req, res) => entries.set(req.url, res),
@@ -2054,9 +2054,8 @@ test("网易云封面只缓存可验证的图片，并限制为 120 张", async 
   assert.ok(!entries.has("https://p1.music.126.net/0?param=96y96"));
 });
 
-test("聊天壁纸和组件染色随美化 JSON 往返，旧样式无改动", () => {
+test("聊天壁纸和组件染色随美化 JSON 往返", () => {
   const { defaultBeauty, migrateBeauty, newWidget } = loadModule("beauty-data");
-  const { chatWidgetAppearance } = loadModule("chat-widget");
   const beauty = defaultBeauty();
   assert.equal(beauty.chatWallpaper.mode, "desktop");
   const appearance = { mode: "custom", color: "#1a2233", strength: 70, opacity: 55 };
@@ -2066,6 +2065,42 @@ test("聊天壁纸和组件染色随美化 JSON 往返，旧样式无改动", ()
   const restored = migrateBeauty(JSON.parse(JSON.stringify(beauty)));
   assert.deepEqual(restored.chatWallpaper, beauty.chatWallpaper);
   assert.deepEqual(restored.items.at(-1).chat.appearance, appearance);
-  assert.equal(chatWidgetAppearance(undefined, "#ffffff"), undefined);
-  assert.equal(chatWidgetAppearance(appearance, "#ffffff")["--chat-widget-alpha"], .55);
+});
+
+test("聊天卡片和胶囊线性变透，无染色时没有白底，旧卡片保留原样式", () => {
+  const { chatWidgetAppearance, cleanChatWidget, DEFAULT_CHAT_WIDGET_APPEARANCE } = loadModule("chat-widget");
+  const appearance = { ...DEFAULT_CHAT_WIDGET_APPEARANCE, mode: "custom", color: "#1a2233", strength: 100 };
+  const styleAt = (opacity) => chatWidgetAppearance({ ...appearance, opacity });
+  const alpha = (color) => Number(color.match(/,([\d.]+)\)$/)[1]);
+  for (const key of ["--chat-widget-background", "--chat-widget-bubble", "--chat-widget-mine"]) {
+    assert.equal(alpha(styleAt(0)[key]), 0);
+    assert.equal(alpha(styleAt(50)[key]), alpha(styleAt(100)[key]) / 2);
+  }
+  assert.equal(alpha(styleAt(100)["--chat-widget-background"]), 1);
+  const neutral = chatWidgetAppearance({ ...appearance, strength: 0 })["--chat-widget-background"];
+  assert.equal(neutral, "rgba(128,128,128,0.08)");
+  assert.equal(chatWidgetAppearance({ ...appearance, mode: "none" })["--chat-widget-background"], neutral);
+  const legacy = cleanChatWidget({ style: "b", showMessages: true });
+  assert.equal(chatWidgetAppearance(legacy.appearance, "#ffffff", [255, 255, 255]), undefined);
+});
+
+test("聊天卡片和胶囊文字按壁纸与底色叠加后的对比度选色", () => {
+  const { chatWidgetAppearance, DEFAULT_CHAT_WIDGET_APPEARANCE } = loadModule("chat-widget");
+  const { contrastRatio } = loadModule("tint-adapt");
+  const { mix, rgb2hex } = loadModule("color");
+  const over = (backdrop, rgba) => {
+    const [r, g, b, alpha] = rgba.slice(5, -1).split(",").map(Number);
+    return mix(backdrop, [r, g, b], alpha);
+  };
+  for (const wallpaper of [[32, 32, 32], [118, 118, 118], [230, 230, 230]]) {
+    for (const opacity of [0, 25, 50, 75, 100]) {
+      const look = chatWidgetAppearance({ ...DEFAULT_CHAT_WIDGET_APPEARANCE, strength: 70, opacity }, "#716398", wallpaper);
+      const surface = over(wallpaper, look["--chat-widget-background"]);
+      assert.ok(contrastRatio(look["--chat-widget-ink"], rgb2hex(surface)) >= 4.5);
+      for (const capsule of ["bubble", "mine"]) {
+        const background = over(surface, look[`--chat-widget-${capsule}`]);
+        assert.ok(contrastRatio(look[`--chat-widget-${capsule}-ink`], rgb2hex(background)) >= 4.5);
+      }
+    }
+  }
 });

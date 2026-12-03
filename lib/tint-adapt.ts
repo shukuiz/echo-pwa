@@ -53,6 +53,14 @@ function darkText(surface: string) {
   return contrastRatio("#000000", surface) >= contrastRatio("#ffffff", surface);
 }
 
+export function textOnTintSurface(surface: string) {
+  const dark = darkText(surface);
+  const ink = readable([dark ? .19 : .98, 0, 0], surface, dark);
+  const shadow = contrastRatio(ink, surface) >= 4.5 ? "none"
+    : dark ? "0 0 2px rgba(255,255,255,.45)" : "0 1px 2px rgba(0,0,0,.45)";
+  return { ink, shadow };
+}
+
 export function adaptTint(input: string, mode: "auto" | "light" | "dark" | "black" = "auto", strength = 100) {
   const [l, chroma, h] = oklch(input);
   const c = Math.min(.105, chroma) * clamp(strength / 100, 0, 1);

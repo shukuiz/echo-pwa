@@ -10,9 +10,10 @@ import { readMusic } from "@/lib/music-api";
 import type { MusicAccount } from "@/lib/cloud-music";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
-import { hex2rgb } from "@/lib/color";
+import { hex2rgb, type RGB } from "@/lib/color";
 import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, tilePage, placeTile, type AppItem, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
 import { GIcon, WallScreen } from "@/components/glass/Wall";
+import { engine } from "@/components/glass/engine";
 import { beginWidgetReply } from "@/components/chat/reply-focus";
 import { BgImage, WidgetBody, isMedia } from "./widgets";
 import { useClockDate } from "@/components/useClockDate";
@@ -29,8 +30,10 @@ import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
-function Item({ it, editing, tintColor, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
+const LIGHT_WALLPAPER: RGB = [237, 237, 237];
+function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
   it: DesktopTile; editing: boolean; tintColor: string; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+  wallpaper?: RGB;
   conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
   onTap: (id: string, reply?: boolean, keyboard?: boolean) => void; onMenu: (id: string) => void;
@@ -72,7 +75,9 @@ function Item({ it, editing, tintColor, wA, liquid, clockGL, icons, badge, conve
   const a = rim ? 1 : (w.op ?? wA) / 100;
   const refract = liquid && !solid && !rim;
   const col = hex2rgb(w.color || "#ffe3ea");
-  const appearance = w.type === "chat" ? chatWidgetAppearance(w.chat?.appearance, tintColor) : undefined;
+  const appearance = w.type === "chat" ? chatWidgetAppearance(w.chat?.appearance, tintColor, wallpaper) : undefined;
+  // WebGL still refracts the wallpaper. The CSS background supplies the adjustable tint.
+  const glassTintAlpha = appearance ? 0 : a;
   const style = { ...appearance, "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
   const body = w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
         onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
@@ -90,7 +95,7 @@ function Item({ it, editing, tintColor, wA, liquid, clockGL, icons, badge, conve
           data-rim={rim ? "" : undefined}
           data-solid={solid ? "" : undefined}
           data-sbg={solid ? w.color || "#ffe3ea" : undefined}
-          data-wa={a.toFixed(3)}
+          data-wa={glassTintAlpha.toFixed(3)}
           style={style}
         >
           {im ? (
@@ -117,6 +122,8 @@ export default function HomeScreen() {
   const [imports, setImports] = useState<File[] | null>(null);
   const [unread, setUnread] = useState(0);
   const [newMedia, setNewMedia] = useState<string>();
+  const [wallpaper, setWallpaper] = useState<RGB>();
+  const hasChatAppearance = b.items.some(item => item.kind === "w" && item.type === "chat" && item.chat?.appearance);
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
   const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
   const chatRef = useRef(chat); chatRef.current = chat;
@@ -133,6 +140,23 @@ export default function HomeScreen() {
   const pickCb = useRef<((fs: File[]) => void) | null>(null);
   const bRef = useRef(b); bRef.current = b;
 
+  useEffect(() => {
+    if (!hasChatAppearance) return;
+    const html = document.documentElement;
+    let average: RGB | undefined;
+    const updateFallback = () => {
+      if (!average) setWallpaper(html.matches(".desk-light, .desk-chat-bright") ? LIGHT_WALLPAPER : undefined);
+    };
+    const stop = engine.watchWallpaper(() => {
+      average = engine.sampler.sat ? engine.sampler.avg : undefined;
+      if (average) setWallpaper(average);
+      else updateFallback();
+    });
+    updateFallback();
+    const observer = new MutationObserver(updateFallback);
+    observer.observe(html, { attributes: true, attributeFilter: ["class"] });
+    return () => { stop(); observer.disconnect(); };
+  }, [hasChatAppearance]);
 
   useEffect(() => {
     if (!ready || !storeReady) return;
@@ -368,7 +392,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} tintColor={tint.color} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
+            <Item key={it.id} it={it} editing={editing} tintColor={tint.color} wallpaper={wallpaper} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
               conversation={it.kind === "w" && it.type === "chat" ? chat.conversation(it.chat?.windowId ?? null) : undefined}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
@@ -406,6 +430,7 @@ export default function HomeScreen() {
         w={sheetW}
         globalA={b.wA}
         tintColor={tint.color}
+        wallpaper={wallpaper}
         chatWindows={chat.windows}
         activeChatWindow={chat.activeId}
         onClose={() => setWid(null)}
