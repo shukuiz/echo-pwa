@@ -7,10 +7,11 @@ export type ChangeNote = { version: string; date: string; title: string; items: 
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "修复钥匙串余额查询",
+    version: APP_VERSION, date: "2026-12-03", title: "修复钥匙串余额，音乐底栏精简",
     items: [
       { t: "余额查询", d: "打开钥匙串或保存中转站后，可以通过 Echo 后端查询余额。列表和详情会显示具体失败原因，无限额的 API 令牌会显示「不限额度」。" },
       { t: "账户余额", d: "在中转站详情点「编辑」，填写系统访问令牌和用户 ID，即可查询支持此功能的站点账户余额。需要登录并连接 Echo 后端，已运行 0.21.0 对应后端的用户无需更新后端。" },
+      { t: "音乐底栏", d: "去掉和一起听重复的「聊天」，底栏只留音乐、一起听、我的。旧的聊天入口会自动跳到一起听。" },
     ],
   },
   {
