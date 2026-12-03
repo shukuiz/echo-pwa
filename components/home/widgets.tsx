@@ -8,6 +8,7 @@ import { fmtTime } from "@/lib/parseTime";
 import { useBlobUrl, useBlobUrls } from "@/lib/idb";
 import { useClockDate as useNow } from "@/components/useClockDate";
 import { watchPageVisibility, whilePageVisible } from "@/lib/page-visibility";
+import { Calendar } from "@/components/ui/calendar";
 import { GIcon } from "@/components/glass/Wall";
 
 const WK = "日一二三四五六";
@@ -88,43 +89,18 @@ function Clock({ w }: { w: WidgetItem }) {
 }
 
 // ---------- 日历 ----------
-function Calendar({ w }: { w: WidgetItem }) {
-  const n = useNow(60_000), y = n.getFullYear(), m = n.getMonth(), td = n.getDate();
-  const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
-  const sz = w.size, cell = sz === "s" ? 16 : sz === "m" ? 19 : 40, fs = sz === "s" ? 9.5 : sz === "m" ? 12 : 16, wfs = sz === "l" ? 15 : fs;
-  const grid = (
-    <div className={`cal ${sz === "s" ? "desk-calendar" : ""}`}>
-      {[...WK].map((c) => <span key={c} className="wk" style={{ height: cell - 2, fontSize: wfs }}>{c}</span>)}
-      {Array.from({ length: first }, (_, i) => <span key={"e" + i} />)}
-      {Array.from({ length: days }, (_, i) => {
-        const d = i + 1, wd = (first + d - 1) % 7;
-        return (
-          <span key={d} style={{ height: cell, fontSize: fs }}>
-            <span className={d === td ? "td" : wd % 6 === 0 ? "wkend" : "dd"} style={{ width: cell - 1, height: cell - 1 }}>{d}</span>
-          </span>
-        );
-      })}
-    </div>
-  );
-  if (sz === "m") return (
-    <div className="wpad" style={{ flexDirection: "row", gap: 12, padding: "12px 14px" }}>
-      <div style={{ width: 96, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-        <div className="rose" style={{ fontSize: 14, fontWeight: 700 }}>周{WK[n.getDay()]}</div>
-        <div style={{ fontSize: 52, fontWeight: 700, lineHeight: 1.05 }}>{td}</div>
-        <div className="mute" style={{ fontSize: 13 }}>{y}年{m + 1}月</div>
-      </div>
-      <div style={{ flex: 1, alignSelf: "center" }}>{grid}</div>
-    </div>
-  );
-  if (sz === "l") return (
-    <div className="wpad" style={{ padding: 18 }}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 10 }}>
-        <b style={{ fontSize: 22 }}>{m + 1}月</b><span className="mute" style={{ fontSize: 14 }}>{y} · 今天周{WK[n.getDay()]}</span>
-      </div>
-      {grid}
-    </div>
-  );
-  return <div className="wpad" style={{ padding: "13px 12px" }}><div className="rose" style={{ fontSize: 13, fontWeight: 700, marginBottom: 5 }}>{m + 1}月 · 周{WK[n.getDay()]}</div>{grid}</div>;
+function CalendarWidget({ w, editing }: { w: WidgetItem; editing: boolean }) {
+  const today = useNow(60_000);
+  const [selected, setSelected] = useState<Date>();
+  const displayed = selected ?? today;
+  return <div className={`wpad echo-calendar-widget echo-calendar-${w.size}`}>
+    {w.size === "m" && <div className="echo-calendar-day">
+      <span>星期{WK[displayed.getDay()]}</span>
+      <b>{displayed.getDate()}</b>
+      <small>{displayed.getMonth() + 1}月</small>
+    </div>}
+    <Calendar mode="single" today={today} selected={selected} onSelect={setSelected} disabled={editing} />
+  </div>;
 }
 
 // ---------- 倒数日 ----------
@@ -303,7 +279,7 @@ export const isMedia = (w: WidgetItem) => (w.type === "photo" && ((w.photos || [
 export function WidgetBody({ w, editing, onText }: { w: WidgetItem; editing: boolean; onText: (t: string) => void }) {
   switch (w.type) {
     case "clock": return <Clock w={w} />;
-    case "calendar": return <Calendar w={w} />;
+    case "calendar": return <CalendarWidget w={w} editing={editing} />;
     case "countdown": return <Countdown w={w} />;
     case "echo": return <Echo w={w} />;
     case "remind": return <Remind w={w} />;

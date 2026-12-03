@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
+import { generations } from "../src/generations.js";
 import { createChatReply } from "../src/chat-reply.js";
 
+let sequence = 0;
 function harness(options = {}) {
   const raw = new EventEmitter();
   const headers = { "access-control-allow-origin": "https://echo.example" };
@@ -10,7 +12,12 @@ function harness(options = {}) {
   const deltas = [];
   let hijacks = 0;
   let stopCalls = 0;
-  const gen = { genId: "gen_test", push: (type, text) => deltas.push([type, text]) };
+  let now = 10_000;
+  const gen = generations().start({ genId: `gen_test_${++sequence}`, now: () => now });
+  // The harness advances time directly, so no watchdog is needed.
+  clearInterval(gen.timer);
+  gen.listeners.add((type, payload) => { if (type !== "step") deltas.push([type, payload]); });
+  const tick = ms => { now += ms; };
   const reply = {
     raw,
     header(key, value) { headers[key] = value; },
@@ -22,21 +29,30 @@ function harness(options = {}) {
   raw.end = () => frames.push("end");
   raw.destroy = (error) => frames.push(error.message);
   const writer = createChatReply(reply, gen, { onLegacyClose: () => stopCalls++, ...options });
-  return { writer, raw, frames, deltas, gen, hijacks: () => hijacks, stopCalls: () => stopCalls };
+  return { writer, raw, frames, deltas, gen, tick, hijacks: () => hijacks, stopCalls: () => stopCalls };
 }
 
 test("NDJSON writes headers once and keeps event payloads and order", () => {
-  const { writer, frames, deltas, hijacks } = harness({ structured: true });
+  const { writer, frames, deltas, hijacks, gen, tick } = harness({ structured: true });
   assert.equal(writer.canSendJsonError(), true);
   writer.delta("reasoning", "想");
+  tick(1490);
   writer.delta("content", "说");
   writer.usage({ in: 24 });
   writer.finish({ message: "断了", kind: "network", actions: ["retry"] });
   assert.equal(writer.canSendJsonError(), false);
   assert.equal(hijacks(), 1);
-  assert.deepEqual(frames, [
+  const steps = frames.filter(frame => typeof frame === "string" && frame.includes('"type":"step"')).map(frame => JSON.parse(frame));
+  assert.deepEqual(steps.map(step => [step.kind, step.status, step.durationMs]), [
+    ["thinking", "running", undefined], ["thinking", "done", 1490],
+  ]);
+  assert.equal(steps[0].id, steps[1].id);
+  assert.equal(gen.snapshot().steps[0].detail.text, "想");
+  assert.equal(JSON.parse(frames[1]).type, "step");
+  assert.equal(JSON.parse(frames[3]).status, "done");
+  assert.deepEqual(frames.filter(frame => typeof frame !== "string" || !frame.includes('"type":"step"')), [
     { status: 200, headers: {
-      "access-control-allow-origin": "https://echo.example", "X-Echo-Gen-Id": "gen_test",
+      "access-control-allow-origin": "https://echo.example", "X-Echo-Gen-Id": gen.genId, "X-Echo-Chat-Steps": "1",
       "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform",
       Connection: "keep-alive", "X-Accel-Buffering": "no",
     } },

@@ -1,0 +1,60 @@
+/* Tailwind 3 port of the shadcn chat component patterns. */
+.echo-shimmer { color: inherit; }
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .echo-shimmer {
+      background: linear-gradient(105deg, currentColor 32%, #8b8b90 49%, currentColor 66%) 100% 0 / 240% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: echo-text-shimmer 2s linear infinite;
+    }
+  }
+}
+@keyframes echo-text-shimmer { to { background-position: -70% 0; } }
+.echo-marker { color: var(--ec-mute, var(--g-mute, inherit)); }
+.echo-message-scroller { display: flex; flex: 1; flex-direction: column; min-height: 0; position: relative; }
+.echo-message-viewport { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior-y: contain; }
+.echo-message-viewport:focus:not(:focus-visible) { outline: none; }
+.echo-message-jump {
+  position: absolute; z-index: 15; bottom: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 36px;
+  padding: 0 12px; border: 1px solid #80808055; border-radius: 20px;
+  color: #202023; background: #f8f8f9; box-shadow: 0 3px 14px #0002; font-size: 12px;
+}
+html.dark .echo-message-jump { color: #f7f7f8; background: #29292c; }
+.echo-chat-trace { margin: 0 0 6px 40px; text-align: left; font-size: 13px; }
+.echo-trace { margin: 0; padding: 0; list-style: none; color: var(--ec-mute, var(--g-mute, inherit)); }
+.echo-trace-step { position: relative; }
+.echo-trace-step:not(:last-child)::after {
+  content: ""; position: absolute; top: 27px; bottom: -6px; left: 6px;
+  border-left: 1px solid currentColor; opacity: .28; pointer-events: none;
+}
+.echo-trace-trigger {
+  display: flex; min-width: 0; width: 100%; align-items: center; gap: 8px;
+  min-height: 34px; padding-right: 6px; text-align: left;
+}
+.echo-trace-step[data-status="error"] .echo-trace-trigger { color: #be262d; }
+html.dark .echo-trace-step[data-status="error"] .echo-trace-trigger { color: #ff777c; }
+.echo-trace-detail { margin: 0 4px 6px 22px; padding: 3px 3px 6px; line-height: 1.55; overflow-wrap: anywhere; }
+.echo-trace-card, .echo-code-block { border: 1px solid #80808050; border-radius: 9px; padding: 6px 8px; }
+.echo-trace-replay { display: flex; align-items: center; gap: 4px; margin-left: auto; min-height: 28px; font-size: 12px; }
+
+.echo-calendar-widget { justify-content: center; padding: 8px 11px; }
+.echo-calendar-m { flex-direction: row; align-items: center; gap: 14px; padding-inline: 16px; }
+.echo-calendar { min-width: 0; flex: 1; font-variant-numeric: tabular-nums; }
+.echo-calendar-caption { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; font-size: 12px; }
+.echo-calendar-caption button { display: grid; place-items: center; width: 24px; height: 21px; }
+.echo-calendar table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: center; }
+.echo-calendar th { font-size: 10px; line-height: 15px; opacity: .76; }
+.echo-calendar td { padding: 0; }
+.echo-calendar td button { width: min(100%, 22px); height: 17px; border-radius: 50%; font-size: 10px; line-height: 1; }
+.echo-calendar td button[aria-current="date"] { box-shadow: inset 0 0 0 1px currentColor; font-weight: 700; }
+.echo-calendar td button[data-between] { background: #8885; border-radius: 3px; }
+.echo-calendar td button[data-selected] { color: #fff; background: #111; text-shadow: none; }
+html.dark .echo-calendar td button[data-selected] { color: #111; background: #fff; }
+.echo-calendar-day { flex: 0 1 88px; display: grid; justify-items: start; line-height: 1.14; }
+.echo-calendar-day b { font-size: 46px; }
+.echo-calendar-day small, .echo-calendar-day span { font-size: 12px; }
+.echo-calendar-l .echo-calendar td button { height: 28px; width: 28px; font-size: 14px; }
+.echo-calendar-l .echo-calendar th { font-size: 12px; line-height: 22px; }

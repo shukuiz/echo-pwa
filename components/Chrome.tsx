@@ -128,7 +128,7 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
           {right}
         </div>
       </div>
-      <main className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-3${page ? " ec-list" : ""}`}>{children}</main>
+      <main className={page === "chat" ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-3"}>{children}</main>
       {footer}
       <HomeIndicator inline />
     </WallScreen>

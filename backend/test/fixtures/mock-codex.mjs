@@ -59,8 +59,15 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (text.includes("cmd")) send({ id: 9001, method: "item/commandExecution/requestApproval", params: { threadId, turnId, itemId: "c1" } });
       note("item/started", { ...base, item: { type: "agentMessage", id: "m1", phase: "commentary" } });
       note("item/agentMessage/delta", { ...base, itemId: "m1", delta: "我去翻翻记忆" });
+      note("item/started", { ...base, item: { type: "reasoning", id: "r1", summary: [] } });
       note("item/reasoning/summaryTextDelta", { ...base, itemId: "r1", summaryIndex: 0, delta: "Thinking about it" });
-      note("item/started", { ...base, item: { type: "mcpToolCall", id: "t1", server: "serein", tool: "recall_memory" } });
+      note("item/completed", { ...base, item: { type: "reasoning", id: "r1", summary: ["Thinking about it"] } });
+      const recall = { type: "mcpToolCall", id: "t1", server: "serein", tool: "recall_memory", arguments: { query: "旧事" } };
+      note("item/started", { ...base, item: recall });
+      const recallResult = text.includes("recall-error")
+        ? { status: "failed", error: { message: "记忆服务不可用" } }
+        : { status: "completed", result: { structuredContent: { memories: [{ title: "第一次聊天", text: "你好" }] } } };
+      note("item/completed", { ...base, item: { ...recall, ...recallResult } });
       note("item/started", { ...base, item: { type: "agentMessage", id: "m2", phase: "final_answer" } });
       note("item/agentMessage/delta", { ...base, itemId: "m2", delta: `回复${turns}：` });
       note("item/agentMessage/delta", { ...base, itemId: "m2", delta: text });

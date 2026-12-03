@@ -228,7 +228,7 @@ export function createPostOffice({
         const occurrence = `action/${actionId}`;
         if (!settings.allowSelf || !hasMail(settings) || state.occurrences[occurrence] ||
             state.pending.some(row => row.action)) return;
-        addJob(state, { note: note.trim().slice(0, 300), occurrence, action: true }, clock() + (1 + random() * 5) * HOUR);
+        return addJob(state, { note: note.trim().slice(0, 300), occurrence, action: true }, clock() + (1 + random() * 5) * HOUR);
       });
     },
     async toolEnabled() { const settings = settingsOf(await store.read()); return settings.allowSelf && hasMail(settings); },

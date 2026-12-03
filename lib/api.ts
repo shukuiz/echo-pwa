@@ -1,3 +1,4 @@
+import type { ChatStep } from "./chat-steps";
 import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
 import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
@@ -93,14 +94,14 @@ export type GenSnapshot = {
   room?: Msg["room"];
   card?: Extract<Card, { type: "song" | "player_command" }>;
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
-  status: ReplyStatus; text: string; reasoning: string; note: string;
+  status: ReplyStatus; text: string; reasoning: string; note: string; steps?: ChatStep[];
   innerVoice?: string;
   errorKind?: ReplyErrorKind; errorMessage?: string; actions?: ReplyAction[];
   startedAt: number; firstAt: number; lastAt: number; finishedAt: number;
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
@@ -264,6 +265,8 @@ async function chatStream(
     onPlayerCommand?: (card: Extract<Card, { type: "player_command" }>) => void;
     room?: Msg["room"]; musicNow?: object | null;
     onNote?: (text: string) => void;
+    onStep?: (step: ChatStep) => void;
+    onStepSupport?: () => void;
     onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
     onUsage?: (usage: Usage) => void;
@@ -282,7 +285,7 @@ async function chatStream(
     res = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -290,6 +293,7 @@ async function chatStream(
     throw Object.assign(new ApiError("连不上 echo 后端", 0, "offline"), { kind: "network" as const, actions: ["retry"] as ReplyAction[] });
   }
   if (!res.ok) throw await requestError(res);
+  if (res.headers.get("X-Echo-Chat-Steps") === "1") opts.onStepSupport?.();
   const reader = res.body?.getReader();
   if (!reader) throw new Error("无响应流");
   const dec = new TextDecoder();
@@ -303,6 +307,7 @@ async function chatStream(
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
+    if (event.type === "step") opts.onStep?.(event);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "song" && event.card?.type === "song") opts.onSong?.(event.card);
     if (event.type === "player_command" && event.card?.type === "player_command") opts.onPlayerCommand?.(event.card);
@@ -391,6 +396,11 @@ export const api = {
   chatStream,
   /** 进行中 / 刚结束的回复（回到聊天页时接上） */
   chatActive: (signal?: AbortSignal) => jsonFetch<{ generations: GenSnapshot[] }>("/api/chat/active", { cache: "no-store", signal }),
+  saveChatActionStep: (genId: string, step: ChatStep) => jsonFetch<{ ok: true }>("/api/chat/action-step", {
+    method: "POST",
+    body: JSON.stringify({ genId, id: step.id, kind: step.kind, status: step.status, startedAt: step.startedAt,
+      endedAt: step.endedAt, name: step.title_args?.name, error: step.detail?.error }),
+  }),
   chatGeneration: (genId: string) => jsonFetch<GenSnapshot>(`/api/chat/generations/${encodeURIComponent(genId)}`, { cache: "no-store" }),
   /** 「停止」：真正让后端取消这次生成 */
   chatStop: (genId: string) => jsonFetch<{ ok: true; stopped: boolean }>("/api/chat/stop", { method: "POST", body: JSON.stringify({ genId }) }),

@@ -1,5 +1,8 @@
 "use client";
 
+import { ChatTrace } from "@/components/chat/ChatTrace";
+import { ThinkLine } from "@/components/chat/MessageBubble";
+import { hasTaskTrace } from "@/lib/chat-steps";
 import { messageSide } from "@/lib/chat-send";
 import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 
@@ -101,8 +104,12 @@ function WindowView({ id }: { id: string }) {
 
 function ArchivedMessage({ m }: { m: HistoryMessage }) {
   const expression = useMessageExpression(m);
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && !m.imageCount && !m.files?.length && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
+  const { settings } = useStore();
+  const trace = m.role === "echo" && (hasTaskTrace(m.steps) ? <ChatTrace steps={m.steps!} streaming={false} translate={settings.thinkTranslate !== false} />
+    : m.reasoning?.trim() && <ThinkLine think={{ text: m.reasoning, tags: [] }} translate={settings.thinkTranslate !== false} />);
+  if (!trace && !expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && !m.imageCount && !m.files?.length && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
   return <div className={`wmsg ${messageSide(m.role) === "me" ? "me" : ""}`}>
+    {trace}
     {m.proactive && m.at != null && <ProactiveReadMarker source="chat" at={m.at} />}
     {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
     {m.card?.type === "song" && <SongCard song={m.card} />}

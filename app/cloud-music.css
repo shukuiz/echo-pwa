@@ -108,7 +108,7 @@
 .cm-room-player b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:14px; }
 .cm-room-player small { color:inherit; opacity:.75; font-size:12px; }
 .cm-room-player button { width:40px; height:40px; display:grid; place-items:center; }
-.cm-room-log { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:25px 14px 18px; }
+.cm-room-log { padding:25px 14px 18px; }
 .cm-room-line { display:flex; align-items:flex-start; gap:8px; margin-bottom:16px; }
 .cm-room-line.mine { flex-direction:row-reverse; }
 .cm-room-line .room-avatar { width:29px; height:29px; font-size:13px; }

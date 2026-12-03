@@ -10,6 +10,7 @@ import { api, ApiError, type GenSnapshot } from "./api";
 import { cloudMusicNow, receivePlayerCommand } from "./cloud-player";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 
+import { mergeStep, type ChatStep } from "./chat-steps";
 import { fileKey, loadFileText } from "./chat-files";
 import { pendingUserMessages } from "./chat-send";
 import { expressionContext, forgetStickerMessage, recognizeOnSend, stickerSnapshot } from "./stickers";
@@ -72,7 +73,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
       text: s.status === "streaming" ? streamDisplay(s.text) : expression.text,
       expression: expression.name || undefined,
       ...(card ? { card } : {}),
-      reasoning: s.reasoning || undefined,
+      reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
       innerVoice: s.innerVoice,
       note: s.note || undefined,
       model: s.model || undefined,
@@ -111,7 +112,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
-  onActions?: (actions: EchoAction[], ctx: { text: string; echoId: string }) => void;
+  onAction?: (action: EchoAction, ctx: { text: string; echoId: string }) => Promise<boolean> | boolean;
 }) {
   setMsgs = opts.set;
   if (live) return;
@@ -125,7 +126,7 @@ export async function startGeneration(opts: {
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -170,6 +171,7 @@ export async function startGeneration(opts: {
       ...(i === lastUser && !opts.replyOnly && m.images?.length ? { images: m.images } : {}),
     };
   });
+  let stepSupport = false;
   try {
     if (pending.length) {
       for (const message of pending) {
@@ -194,6 +196,8 @@ export async function startGeneration(opts: {
     await api.chatStream(input, {
       room, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
+      onStepSupport: () => { stepSupport = true; },
+      onStep: step => patchIf(echoId, genId, m => ({ steps: mergeStep(m.steps, step) })),
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),
       onFinalText: (text) => {
@@ -218,12 +222,15 @@ export async function startGeneration(opts: {
     const parsed = parseEchoActions(streamText);
     const expression = parseStickerMarkers(parsed.text);
     const name = expressions.stickerRate !== "off" && expressions.stickers.find((s) => stickerKey(s.name) === stickerKey(expression.name));
-    if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: expression.text, echoId });
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
       return { ...m, text: expression.text, expression: name ? name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
     }));
     setLive(null);
+    const onAction = opts.onAction;
+    if (onAction) parsed.actions.forEach((action, index) => {
+      void runClientAction(action, index, { text: expression.text, echoId }, genId, stepSupport, onAction);
+    });
   } catch (e) {
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return;
@@ -237,6 +244,29 @@ export async function startGeneration(opts: {
   } finally {
     if (ac === controller) ac = null;
   }
+}
+
+async function runClientAction(action: EchoAction, index: number, context: { text: string; echoId: string },
+  genId: string, stepSupport: boolean, run: NonNullable<Parameters<typeof startGeneration>[0]["onAction"]>) {
+  const name = action.kind === "memory" ? action.title : action.kind === "file" ? action.name : undefined;
+  const step: ChatStep = { type: "step", id: `client-${index}`, kind: action.kind === "memory" ? "remember" : action.kind,
+    status: "running", title_args: { name }, startedAt: Date.now() };
+  const publish = (event: ChatStep) => {
+    if (stepSupport) patchIf(context.echoId, genId, m => ({ steps: mergeStep(m.steps, event) }));
+  };
+  publish(step);
+  let status: "done" | "error" = "done";
+  let detail: ChatStep["detail"];
+  try {
+    if (!await run(action, context)) throw new Error("当前设置或通话状态不允许这项操作");
+  } catch (error) {
+    status = "error";
+    detail = { error: (error as Error).message || "操作没能完成" };
+  }
+  const endedAt = Date.now();
+  const result: ChatStep = { ...step, status, detail, endedAt, durationMs: endedAt - step.startedAt };
+  publish(result);
+  if (stepSupport) void api.saveChatActionStep(genId, result).catch(() => {});
 }
 
 /** 停止：先请后端停（会保留已写的字），连不上后端时才直接断开 */
@@ -263,11 +293,11 @@ export async function resumeGenerations(set: SetMessages) {
     set((ms) => {
       known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
       if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
+        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, steps: s.steps, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {
