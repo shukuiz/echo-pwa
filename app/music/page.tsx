@@ -91,8 +91,8 @@ function MusicPage() {
   </div>;
   const tabbar = <div className="cm-bottom">
     {current && <div className="cm-mini"><Link href={href("player")}><Art src={current.cover} /><span><b>{current.name}</b><small>{p.error || (p.aware ? "echo 也在听" : current.artists)}</small></span></Link><PlayButton playing={p.playing} /></div>}
-    <nav aria-label="音乐导航">{[["home","音乐","music"],["together","一起听","together"],["chat","聊天","chat"],["mine","我的","person"]].map(([v, label, icon]) =>
-      <Link href={v === "chat" ? "/chat" : href(v)} key={v} aria-current={view === v ? "page" : undefined}><NavIcon icon={icon} />{label}</Link>)}</nav>
+    <nav aria-label="音乐导航">{[["home","音乐","music"],["together","一起听","together"],["mine","我的","person"]].map(([v, label, icon]) =>
+      <Link href={href(v)} key={v} aria-current={view === v ? "page" : undefined}><NavIcon icon={icon} />{label}</Link>)}</nav>
   </div>;
   return <div className="cm-app" style={style}><NativePage className="cm-page" title={title} back={!active || home || accountPage ? "/" : back}
     backLabel={!active || home || accountPage ? "桌面" : parent === "mine" ? "我的" : parent === "charts" ? "排行榜" : "音乐"}

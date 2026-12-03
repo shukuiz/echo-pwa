@@ -1452,6 +1452,28 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
   } finally { detach(); }
 });
 
+test("旧音乐聊天链接跳转到一起听，主聊天和其他音乐链接仍可直接打开", () => {
+  const { NextRequest } = require("next/server");
+  const { middleware } = loadTypeScript(path.join(__dirname, "../middleware.ts"), {}, require);
+  const origin = "https://echo.example";
+  for (const [source, expected] of [
+    ["/music/chat", "/music?view=together"],
+    ["/music?tab=chat", "/music?view=together"],
+    ["/music?view=chat", "/music?view=together"],
+    ["/music/chat?view=chat&tab=chat&from=mine", "/music?view=together&from=mine"],
+    ["/music?view=mine&tab=chat", "/music?view=together"],
+  ]) {
+    const response = middleware(new NextRequest(origin + source));
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("location"), origin + expected);
+  }
+  for (const source of ["/music", "/music?view=together", "/music?view=mine", "/music?view=search&tab=other", "/chat?tab=chat", "/music/room-style?view=chat"]) {
+    const response = middleware(new NextRequest(origin + source));
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(response.headers.get("x-middleware-next"), "1");
+  }
+});
+
 test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号网易云不改变本地音乐卡", () => {
   const card = { type: "song", id: 7, name: "夜航", artists: "乐队", cover: "", album: "", durationMs: 90000 };
   assert.deepEqual(loadModule("chat-history").hydrateHistoryMessage({ role: "echo", text: "", card }).card, card);
