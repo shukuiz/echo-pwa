@@ -10,7 +10,10 @@ import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
-import MessageBubble, { Avatar } from "@/components/chat/MessageBubble";
+import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
+import { Marker } from "@/components/ui/marker";
+import { Spinner } from "@/components/ui/spinner";
+import MessageBubble from "@/components/chat/MessageBubble";
 import ChatCss from "@/components/chat/ChatCss";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
@@ -123,7 +126,6 @@ function Chat() {
   useEffect(() => { api.getWindows().then((l) => setWinTitle(l.windows.find((w) => w.id === l.activeId)?.title || "")).catch(() => {}); }, []);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const messagesRef = useRef<Msg[]>(messages);
-  const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const liveRef = useRef(live);
   liveRef.current = live;
@@ -163,11 +165,10 @@ function Chat() {
   }
   useChatWidgetSeen(messages, chatWindowId ?? null, true, ready && (!ECHO_AUTH_ENABLED || !!chatWindowId)
     && (!boundWindow || chatWindowId === boundWindow));
-  const followLatest = useRef(true);
   const presetDone = useRef(false);
   const liveMsg = streamingId ? messages.find((m) => m.id === streamingId) : undefined;
   // 还没出第一个字时显示「正在想」
-  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning ? (live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
+  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning && !liveMsg.steps?.length ? (live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
   const sending = useRef(false);
   const busy = !!live || !!work;
   const workOpen = !!work && !work.collapsed;
@@ -186,28 +187,6 @@ function Chat() {
   useLayoutEffect(() => {
     if (reply) focusWidgetReply(inputRef.current);
   }, [reply]);
-
-  useEffect(() => {
-    const scroller = bottomRef.current?.closest("main");
-    if (scroller && followLatest.current) scroller.scrollTop = scroller.scrollHeight;
-  }, [messages, working, confirm, work?.lines.length, workOpen]);
-
-  useEffect(() => {
-    const scroller = bottomRef.current?.closest("main");
-    if (!scroller) return;
-    const onScroll = () => {
-      followLatest.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
-    };
-    const observer = new ResizeObserver(() => {
-      if (followLatest.current) scroller.scrollTop = scroller.scrollHeight;
-    });
-    observer.observe(scroller);
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", onScroll);
-    };
-  }, []);
 
   useEffect(() => {
     if (!work) return;
@@ -265,14 +244,13 @@ function Chat() {
     void startGeneration({
       set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
-      onActions: (acts, ctx) => runEchoActions(acts, ctx),
+      onAction: (action, ctx) => runEchoAction(action, ctx),
     });
   }
 
   async function sendText(raw: string, imgs: string[] = [], files: PendingFile[] = [], sticker?: Sticker) {
     const text = raw.trim();
     if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return false;
-    followLatest.current = true;
     const userMsg: Msg = {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
       ...(imgs.length ? { images: imgs } : {}),
@@ -304,8 +282,7 @@ function Chat() {
     if (busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return;
     if (sendAction === "reply") {
       if (!pendingUserMessages(messagesRef.current).length) return;
-      followLatest.current = true;
-      doChat(messagesRef.current, undefined, false, true);
+        doChat(messagesRef.current, undefined, false, true);
       setSkillId(null);
       return;
     }
@@ -488,43 +465,48 @@ function Chat() {
   /** 合成一条语音并挂到消息上，变成可反复播放的语音条（音频只在内存，不落盘） */
   async function voiceToBar(id: string, text: string, part = 0) {
     const t = (text || "").trim();
-    if (!t || settings.mute) return;
+    if (!t || settings.mute) return false;
     set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur: 0, pending: true, part } } : m)));
     try {
       const blob = await api.speak(stripTr(t).slice(0, 900));
       const dur = await blobDuration(blob);
       cacheVoice(id, blob, part);
       set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur, pending: false, part } } : m)));
+      return true;
     } catch (e) {
       set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: undefined } : m)));
-      toast((e as Error).message || "语音没生成出来");
+      const message = (e as Error).message || "语音没生成出来";
+      toast(message);
+      return message;
     }
   }
 
-  /** echo 的小动作：语音 / 截图 / 记记忆 / 发文件。失败静默，不打扰正文 */
-  function runEchoActions(actions: EchoAction[], ctx: { text: string; echoId: string }) {
-    const { text, echoId } = ctx;
-    for (const a of actions) {
-      if (a.kind === "voice") {
-        if (settings.mute || settings.proactiveVoice === false) continue;
-        const parts = bubbleParts(text);
-        const found = a.text ? parts.findIndex((p) => stripTr(p).includes(stripTr(a.text!))) : -1;
-        const part = found >= 0 ? found : parts.length - 1;
-        void voiceToBar(echoId, parts[part] || text, part);
-      } else if (a.kind === "shot") {
-        // count = 这条回复连同之前一共几条；没写就截最近一段（之前 10 条 + 这条）
-        const before = a.count ? a.count - 1 : 10;
-        const rows = (before > 0 ? messages.filter((m) => m.id !== echoId).slice(-before) : []).map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || "" }));
-        try {
-          const img = renderChatShot([...rows, { role: "echo", text }], { split: bubbleParts, name: cn });
-          albumSave({ who: a.who, dataUrl: img, title: "聊天截图", source: "chat-shot" })
-            .then(() => toast(a.who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`))
-            .catch(() => {});
-        } catch {}
-      } else if (a.kind === "call") {
-        if (!calling) setRinging(true);
-      } else recordAction(a, echoId);
+  /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
+  async function runEchoAction(a: EchoAction, { text, echoId }: { text: string; echoId: string }) {
+    if (a.kind === "voice") {
+      if (settings.mute || settings.proactiveVoice === false) return false;
+      const parts = bubbleParts(text);
+      const found = a.text ? parts.findIndex(part => stripTr(part).includes(stripTr(a.text!))) : -1;
+      const part = found >= 0 ? found : parts.length - 1;
+      const result = await voiceToBar(echoId, parts[part] || text, part);
+      if (typeof result === "string") throw new Error(result);
+      return result;
     }
+    if (a.kind === "shot") {
+      const before = a.count ? a.count - 1 : 10;
+      const rows = (before > 0 ? messages.filter(m => m.id !== echoId).slice(-before) : [])
+        .map(m => ({ role: m.role === "user" ? "user" as const : "echo" as const, text: m.text || "" }));
+      const img = renderChatShot([...rows, { role: "echo", text }], { split: bubbleParts, name: cn });
+      await albumSave({ who: a.who, dataUrl: img, title: "聊天截图", source: "chat-shot" });
+      toast(a.who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`);
+      return true;
+    }
+    if (a.kind === "call") {
+      if (calling) return false;
+      setRinging(true);
+      return true;
+    }
+    return recordAction(a, echoId);
   }
 
   function saveAsFile(id: string) {
@@ -661,7 +643,6 @@ function Chat() {
       }
       set("messages", (list) => list.filter((m) => !old.includes(m.id)));
     }
-    followLatest.current = true;
     const context = ms.slice(0, u + 1);
     doChat(context, undefined, true, !!pendingUserMessages(context).length);
   }
@@ -704,7 +685,7 @@ function Chat() {
     const t = setTimeout(() => {
       const el = document.getElementById("msg-" + id);
       if (!el) { toast("这条聊天记录已经不在了"); return; }
-      followLatest.current = false;
+      el.closest("[data-message-viewport]")?.dispatchEvent(new Event("message-scroller:release"));
       el.scrollIntoView({ block: "center" });
       el.classList.add("flash");
       setTimeout(() => el.classList.remove("flash"), 1600);
@@ -831,7 +812,7 @@ function Chat() {
               disabled={transcribing || busy}
               className={`ec-btn chip press ep-composer-button touch-none ${recording ? "bg-rose text-white" : ""} disabled:opacity-50`}
             >
-              {transcribing ? <span className="text-[11px]">听…</span> : <IconMic size={18} />}
+              {transcribing ? <span className="inline-flex items-center gap-1 text-[11px]"><Spinner className="size-3" aria-hidden="true" />听…</span> : <IconMic size={18} />}
             </button>
             <span className="flex-1" />
             <button type="button" aria-label={panel === "expression" ? "切回键盘" : "打开表情"}
@@ -903,6 +884,9 @@ function Chat() {
     >
       <ChatCss />
       {wallpaperOpen && <ChatWallpaperSettings onClose={() => setWallpaperOpen(false)} /> }
+      <MessageScroller key={chatWindowId ?? "local"} autoScroll defaultScrollPosition="last-anchor"
+        scrollPreviousItemPeek={64} preserveScrollOnPrepend ready={ready} streaming={!!liveMsg && !!live}
+        label="聊天消息" viewportClassName="ec-list px-4" contentClassName="pb-3">
       <ListeningPill />
       {confirm && (
         <div className="sticky top-0 z-20 -mx-1 mb-3 animate-pop">
@@ -925,14 +909,12 @@ function Chat() {
             onClick={() => setWork((w) => w && { ...w, collapsed: false })}
             className="press flex animate-pop items-center gap-2 rounded-capsule bg-cream px-4 py-2 text-[13px] text-ink/80 shadow-soft"
           >
-            <span className={`h-1.5 w-1.5 rounded-full bg-rose ${work.confirm ? "" : "animate-blink"}`} />
-            {work.hand} {work.confirm ? "等你点头" : "干活中"} · {fmtDur(now - work.start)}
+            {work.confirm ? `${work.hand} 等你点头` : <Marker>{work.hand} 干活中</Marker>} · {fmtDur(now - work.start)}
             <IconChevron size={14} className="rotate-180" />
           </button>
         </div>
       )}
 
-      <div className="space-y-1 pt-2">
         {messages.length === 0 && (
           <p className="ec-empty pt-20 text-center" data-onwp aria-hidden />
         )}
@@ -942,7 +924,7 @@ function Chat() {
           const groupFirst = !sameGroup;
           const showGroupTime = groupFirst && !!prev && m.at - prev.at > 5 * 60 * 1000;
           return (
-          <div key={m.id} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
+          <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel?.includes(m.id) ? "picked" : ""}`}
             onClick={sel && selectable(m) ? () => toggle(m.id) : undefined}>
             {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
@@ -966,26 +948,12 @@ function Chat() {
                 </button>
               </div>
             ) : <MessageBubble voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={groupFirst} />}
-          </div>
+          </MessageScrollerItem>
           );
         })}
-        {working && (
-          <div className="flex items-center gap-2 pt-2 animate-rise">
-            <Avatar />
-            <div className="ec-bubbles">
-              <div className="g bub ec-bubble flex items-center gap-2 rounded-[22px] rounded-bl-md px-4 py-2.5 text-[15px]" data-cssg data-who="ai">
-                <span className="flex gap-1">
-                  {[0, 1, 2].map((i) => (
-                    <span key={i} className="h-1.5 w-1.5 animate-blink rounded-full bg-rose" style={{ animationDelay: `${i * 0.2}s` }} />
-                  ))}
-                </span>
-                {working}
-              </div>
-            </div>
-          </div>
-        )}
-        <div ref={bottomRef} className={workOpen ? "h-[260px]" : undefined} />
-      </div>
+        {working && <Marker className="ml-10 py-2">{working}</Marker>}
+        {workOpen && <div className="h-[260px]" aria-hidden />}
+      </MessageScroller>
 
       {/* 动手入口工作窗 */}
       {workOpen && work && (
@@ -1000,7 +968,7 @@ function Chat() {
               </button>
             </div>
             <div className="max-h-[190px] overflow-y-auto px-4 py-2.5 font-mono text-[12.5px] leading-[1.8]">
-              {work.lines.length === 0 && <p className="text-mute">› 正在连上旧电脑…</p>}
+              {work.lines.length === 0 && <Marker>正在连上旧电脑…</Marker>}
               {work.lines.map((l, i) => (
                 <p key={i} className={`animate-rise ${l.startsWith("✓") ? "text-ink" : "text-mute"}`}>
                   {l.startsWith("✓") ? <><span className="text-rose">✓</span>{l.slice(1)}</> : l}

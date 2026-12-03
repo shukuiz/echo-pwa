@@ -1,5 +1,9 @@
 "use client";
 
+import { ChatTrace } from "./ChatTrace";
+import { ThoughtText } from "./ThoughtText";
+import { hasTaskTrace } from "@/lib/chat-steps";
+import { Spinner } from "@/components/ui/spinner";
 import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import { StickerImage, useMessageExpression } from "./StickerImage";
@@ -7,7 +11,6 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
-import { api } from "@/lib/api";
 import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
 import { splitTr, stripTr } from "@/lib/echo-actions";
 import { type Card, type Msg, type ReplyAction } from "@/lib/model";
@@ -73,7 +76,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
     return () => cancelAnimationFrame(frame);
   }, [playing]);
   if (m.voice?.pending) {
-    return <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending">{Array.from({ length: 16 }, (_, i) => <i key={i} style={{ height: `${6 + (i * 7) % 15}px` }} />)}</div></div>;
+    return <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div></div>;
   }
   if (!blob) {
     return (
@@ -110,28 +113,9 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
   );
 }
 
-function ThinkLine({ think, defaultOpen = false, live = false, translate = true }: { think: NonNullable<Msg["think"]>; defaultOpen?: boolean; live?: boolean; translate?: boolean }) {
+export function ThinkLine({ think, defaultOpen = false, live = false, translate = true }: { think: NonNullable<Msg["think"]>; defaultOpen?: boolean; live?: boolean; translate?: boolean }) {
   const [expanded, setExpanded] = useState<boolean>();
   const open = expanded ?? defaultOpen;
-  const box = useRef<HTMLParagraphElement>(null);
-  // 思考翻译：展开时才请求（不展开不花钱），翻完缓存在组件里；失败就保持原文
-  const [zh, setZh] = useState("");
-  const [orig, setOrig] = useState(false);
-  const [tr, setTr] = useState<"idle" | "loading" | "done" | "none">("idle");
-  const asked = useRef("");
-  // 边想边写：展开时跟着滚到最新一行
-  useEffect(() => { if (live && open && box.current) box.current.scrollTop = box.current.scrollHeight; }, [think.text, live, open]);
-  useEffect(() => {
-    if (!translate || !open || live || tr !== "idle") return;
-    const t = (think.text || "").trim();
-    if (!t || asked.current === t) return;
-    asked.current = t;
-    setTr("loading");
-    api.translateThought(t)
-      .then((r) => { if (r?.text) { setZh(r.text); setTr("done"); } else setTr("none"); })
-      .catch(() => setTr("none"));
-  }, [open, live, translate, think.text, tr]);
-  const showingZh = tr === "done" && !!zh && !orig;
   return (
     <div className="ec-think mb-1.5 pl-10">
       <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]" data-onwp>
@@ -147,12 +131,7 @@ function ThinkLine({ think, defaultOpen = false, live = false, translate = true 
       </div>
       {open && (
         <div className="thinkbox -mt-2 max-w-full rounded-xl bg-tile/90 px-3 py-2 text-[13px] leading-[1.6] text-mute">
-          <p ref={box} className={`max-w-full whitespace-pre-wrap break-words ${live ? "max-h-40 overflow-y-auto" : ""}`}>{mdBold(showingZh ? zh : think.text)}</p>
-          {!live && (tr === "loading" || tr === "done") && (
-            <div className="mt-1 flex items-center gap-2 text-[11.5px] opacity-70" data-onwp>
-              {tr === "loading" ? <span>正在翻译…</span> : <button type="button" onClick={() => setOrig(!orig)} className="underline underline-offset-2">{orig ? "看译文" : "看原文"}</button>}
-            </div>
-          )}
+          <ThoughtText text={think.text} live={live} open={open} translate={translate} />
         </div>
       )}
     </div>
@@ -160,11 +139,6 @@ function ThinkLine({ think, defaultOpen = false, live = false, translate = true 
 }
 
 /** 长按 500ms 或右键：触发 cb；手指一动（滚动）就取消；长按触发后吞掉随后的那次点击 */
-/** 思考框里只认 **加粗**，别把星号露出来 */
-function mdBold(text: string) {
-  return String(text ?? "").split(/(\*\*[^*\n]+\*\*)/g).map((seg, i) => /^\*\*[^*\n]+\*\*$/.test(seg) ? <b key={i} className="text-ink">{seg.slice(2, -2)}</b> : seg.replace(/\*\*/g, ""));
-}
-
 function useLongPress(cb: (el: HTMLElement) => void, disabled: boolean, ms = 500) {
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -234,7 +208,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   const [zoom, setZoom] = useState<string | null>(null);
   const hasImages = !!(m.images && m.images.length);
   const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), selecting || m.status === "streaming");
-  const thoughts = !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
+  const thoughts = !mine && hasTaskTrace(m.steps) ? <ChatTrace key={m.genId ?? m.id} steps={m.steps!} reasoning={m.reasoning} streaming={m.status === "streaming"} translate={translateThink} />
+    : !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
     : !mine && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
   const paper = !mine && m.status !== "streaming" && m.innerVoice?.trim()
@@ -250,7 +225,7 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   }${multi ? " animate-rise" : ""}`;
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
-    return <p className="cm-command-note">{m.card.label}</p>;
+    return <>{thoughts}<p className="cm-command-note">{m.card.label}</p></>;
   if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
     return (thoughts || paper) && (
       <div className="pt-2">

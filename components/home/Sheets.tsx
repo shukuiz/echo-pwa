@@ -97,14 +97,14 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
             <MusicStyleChoices onChoose={(style, size) => onAdd(k, size, undefined, style)} />
           </section>;
           const t = WT[k];
-          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
+          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : k === "calendar" ? [["s", "2×2"], ["m", "4×2"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
               <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <DesktopGlyph name={t.i} size={22} weight={2} />}</div>
               <div className="tx"><b>{t.n}</b><small>{t.d}</small></div>
               <div className="szs">
                 {sizes.map(([s, l]) => (
-                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "server" ? "添加服务器小组件" : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
+                  <button key={s} aria-label={k === "glassclock" ? "添加玻璃时钟" : k === "server" ? "添加服务器小组件" : k === "calendar" ? `添加 ${l} 日历` : `添加${l}号${t.n}`} onClick={() => onAdd(k, s)}>{l}</button>
                 ))}
               </div>
             </div>
@@ -267,7 +267,7 @@ export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, act
   if (x.type === "countdown") content = <><input className="fld" value={x.title || ""} placeholder="名字，比如 生日" maxLength={40} onChange={(e) => onChange({ title: e.target.value })} /><div style={{ height: 8 }} /><input className="fld" type="date" value={x.date || ""} onChange={(e) => onChange({ date: e.target.value })} /></>;
   if (x.type === "remind") content = <p className="hint" style={{ margin: 0 }}>自动显示「记事提醒」里最近一条没做完的事。<Link href="/reminders" style={{ color: "#e0496d" }}>去记事提醒 ›</Link></p>;
   if (x.type === "echo") content = <p className="hint" style={{ margin: 0 }}>自动显示 echo 的头像和最新一条消息，点一下进聊天</p>;
-  if (x.type === "calendar") content = <p className="hint" style={{ margin: 0 }}>显示这个月，今天会圈出来</p>;
+  if (x.type === "calendar") content = <p className="hint" style={{ margin: 0 }}>周一开头，今天会圈出来。点日期可以选中。</p>;
 
   return (
     <GSheet open={open} onClose={onClose}>

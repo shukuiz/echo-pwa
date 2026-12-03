@@ -100,6 +100,14 @@ test("a chat turn sends only the new message and streams reply + thinking", asyn
   const msgs = await history();
   assert.deepEqual(msgs.map((m) => [m.id, m.role, m.text, m.status]), [["u1", "user", "你好", undefined], ["e1", "echo", "回复1：你好", "done"]]);
   assert.equal(msgs[1].via, "codex");
+  const steps = events.filter(event => event.type === "step");
+  assert.deepEqual(steps.map(step => [step.kind, step.status]), [
+    ["thinking", "running"], ["thinking", "done"], ["thinking", "running"], ["thinking", "done"],
+    ["recall", "running"], ["recall", "done"],
+  ]);
+  assert.equal(steps.at(-1).detail.items[0].title, "第一次聊天");
+  assert.equal(steps.at(-1).title_args.query, "旧事");
+  assert.deepEqual(msgs[1].steps, steps.filter(step => step.status === "done"));
 });
 
 test("later turns reuse the same thread; regenerate reverts the last turn first", async () => {

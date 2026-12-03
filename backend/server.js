@@ -41,6 +41,7 @@ await ensureDataTree(DATA_DIR);
 
 if (!secured) {
   await app.register(cors, {
+    exposedHeaders: ["X-Echo-Chat-Steps"],
     origin: true, // 兼容旧的直连前端
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   });

@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.24.0";
+export const APP_VERSION = "0.25.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "新 App「邮局」",
+    version: APP_VERSION, date: "2026-12-03", title: "思考和工具看得见了",
+    items: [
+      { t: "思考和工具看得见了", d: "聊天和一起听里，回复上方会显示正在进行的步骤。做完打勾、失败标红，点开能看详情，完成后还能重播。需要更新 Echo 后端。" },
+      { t: "聊天滚动不乱跳了", d: "聊天和一起听里，新一轮会留一截上一轮。往上翻时回复在下面继续写，点「跳到最新」就能接着看。" },
+      { t: "桌面日历小组件", d: "桌面「添加小组件」里选 2×2 或 4×2 的月历。周一开头，圈出今天，点一下就能选日期。" },
+    ],
+  },
+  {
+    version: "0.24.0", date: "2026-12-03", title: "新 App「邮局」",
     items: [
       { t: "邮局", d: "桌面上有了「邮局」。它会给你写信，寄到你的邮箱，也会在邮局留一份。更新 Echo 后端后，在邮局设置里填收件邮箱和 Resend Key 就能寄信。" },
     ],

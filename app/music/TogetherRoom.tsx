@@ -1,7 +1,7 @@
 "use client";
 
 import { messageSide } from "@/lib/chat-send";
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { NativeSheet } from "@/components/NativePage";
 import { GIcon } from "@/components/glass/Wall";
@@ -28,13 +28,23 @@ import { uid, type Msg } from "@/lib/model";
 import { useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 
+import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
+import { Marker } from "@/components/ui/marker";
+import { ThinkLine } from "@/components/chat/MessageBubble";
+import { ChatTrace } from "@/components/chat/ChatTrace";
+import { hasTaskTrace } from "@/lib/chat-steps";
+
 function RoomMessage({ m, busy, retry }: { m: Msg; busy: boolean; retry: () => void }) {
-  const { toast } = useStore();
+  const { toast, settings } = useStore();
   const mine = messageSide(m.role) === "me";
   const { text, sticker, unavailable } = useMessageExpression(m);
   const parts = mine ? [text] : splitRoomReply(inlineTr(text));
   const content = Boolean(text || sticker || unavailable || m.files?.length || m.images?.length || m.imageCount || m.card?.type === "song" || m.card?.type === "file");
   return <>
+    {!mine && (hasTaskTrace(m.steps) ? <ChatTrace key={m.genId ?? m.id} steps={m.steps!} reasoning={m.reasoning}
+      streaming={m.status === "streaming"} translate={settings.thinkTranslate !== false} />
+      : m.reasoning?.trim() && <ThinkLine think={{ text: m.reasoning, tags: [] }} live={m.status === "streaming" && !m.text}
+        defaultOpen={!settings.quietThink} translate={settings.thinkTranslate !== false} />)}
     {content && <div className={"cm-room-line" + (mine ? " mine" : "")}>
       <RoomAvatar mine={mine} />
       <div className="cm-room-parts">
@@ -50,7 +60,7 @@ function RoomMessage({ m, busy, retry }: { m: Msg; busy: boolean; retry: () => v
         {m.card?.type === "file" && <Link href={"/chat?focus=" + m.id} className="room-bubble room-echo">{m.card.name}</Link>}
       </div>
     </div>}
-    {m.status === "streaming" && !content && <p className="cm-room-status">正在想…</p>}
+    {m.status === "streaming" && !content && !m.reasoning?.trim() && !hasTaskTrace(m.steps) && <Marker className="cm-room-status">正在想…</Marker>}
     {m.status === "done" && m.card?.type === "player_command" && <p className="cm-command-note">{m.card.action === "queue_add" ? `echo 把《${m.card.song.name}》加到了队列` : m.card.label}</p>}
     {m.status === "stopped" && <p className="cm-room-status">已停止回复</p>}
     {m.status === "error" && <p className="cm-room-status" role="alert">{m.errorMessage || "这条回复没写完"} <button disabled={busy} onClick={retry}>重试</button></p>}
@@ -103,9 +113,7 @@ export default function TogetherRoom() {
   }
   useEffect(() => { void joinRoom(); }, []);
   const roomRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const follow = useRef(true);
   const history = messages.filter(m => m.room === "music");
   const liveHere = !!live && history.some(m => m.id === live.echoId);
   useEffect(() => {
@@ -130,8 +138,6 @@ export default function TogetherRoom() {
       if (viewport.scale !== 1) return;
       el.style.height = viewport.height + "px";
       el.style.top = viewport.offsetTop + "px";
-      const list = listRef.current;
-      if (list && follow.current) list.scrollTop = list.scrollHeight;
     };
     resize();
     viewport.addEventListener("resize", resize);
@@ -141,17 +147,12 @@ export default function TogetherRoom() {
       viewport.removeEventListener("scroll", resize);
     };
   }, []);
-  useEffect(() => {
-    const el = listRef.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
-
   const sending = useRef(false);
   const sendAction = composerAction(input, images.length + files.length);
   const generate = (context: Msg[], echoId?: string) => startGeneration({
     set: fn => set("messages", fn), history: context, echoId, model: model?.model ?? settings.model,
     modelConnection: model?.connection, replyOnly: !!pendingUserMessages(context, "music").length, windowId: chatWindowId, room: "music",
-    onActions: (actions, ctx) => actions.forEach(a => recordAction(a, ctx.echoId)),
+    onAction: (action, ctx) => recordAction(action, ctx.echoId),
   });
   async function send(sticker?: Sticker) {
     if (!chatWindowId || !player.roomId || busy || retrying || roomBusy || sending.current) return;
@@ -164,7 +165,6 @@ export default function TogetherRoom() {
         ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       }),
     };
-    follow.current = true;
     sending.current = true;
     try {
       await api.appendMessage(mine, chatWindowId);
@@ -208,7 +208,7 @@ export default function TogetherRoom() {
     <section className="cm-room-members" aria-label="一起听的两个人">
       <div><RoomAvatar mine /><RoomAvatar /></div>
       {roomError && <small role="alert">{roomError} </small>}
-      {player.roomId ? <small>播放已同步</small> : roomBusy ? <small>正在加入…</small> : <button type="button" onClick={() => void joinRoom()}>开始一起听</button>}
+      {player.roomId ? <small>播放已同步</small> : roomBusy ? <Marker>正在加入…</Marker> : <button type="button" onClick={() => void joinRoom()}>开始一起听</button>}
     </section>
     <RoomSurface className="cm-room-area">
       <div className="cm-room-player room-player">
@@ -220,15 +220,16 @@ export default function TogetherRoom() {
           <GIcon n={player.playing ? "music-pause" : "music-play"} s={17} /></button>
         {song && <div className="cm-room-meter" aria-hidden="true" style={{ "--room-progress": `${Math.min(100, player.durationMs ? player.positionMs / player.durationMs * 100 : 0)}%` } as CSSProperties}><i /></div>}
       </div>
-      <div className="cm-room-log" role="log" aria-label="一起听房间消息" ref={listRef}
-        onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50; }}>
+      <MessageScroller key={chatWindowId ?? "local"} autoScroll defaultScrollPosition="last-anchor"
+        scrollPreviousItemPeek={64} preserveScrollOnPrepend ready={ready} streaming={!!liveHere}
+        label="一起听房间消息" contentClassName="cm-room-log">
         {!chatWindowId && <p className="cm-room-status">正在读取当前聊天窗口… <button onClick={() => void refreshChatHistory().catch(e => toast(e.message))}>重新连接</button></p>}
         {chatWindowId && !history.length && <p className="cm-room-quiet">和 {settings.charName || "echo"} 聊聊这首歌吧</p>}
-        {history.map((m, index) => <Fragment key={m.id}>
+        {history.map((m, index) => <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user"}>
           {showRoomTime(m.at, history[index - 1]?.at) && <time className="cm-room-time" dateTime={new Date(m.at).toISOString()}>{roomTime(m.at, history[index - 1]?.at)}</time>}
           <RoomMessage m={m} busy={busy || retrying || !player.roomId} retry={() => void retry(m)} />
-        </Fragment>)}
-      </div>
+        </MessageScrollerItem>)}
+      </MessageScroller>
     </RoomSurface>
     <footer className="cm-room-composer">
       {!!(images.length || files.length) && <div className="cm-room-pending">

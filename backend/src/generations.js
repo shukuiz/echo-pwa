@@ -2,6 +2,7 @@
 // - 前端离开聊天页、切到后台、网络断一下，后端照样生成完并落盘；回来时按 genId 接上进度
 // - 只有「停止」按钮（POST /api/chat/stop）才真正取消上游
 // - 首字超时 / 中途卡住 / 总时长上限：到点自动结束，保留已生成的文字
+import { updateStep } from "./chat-steps.js";
 import { DEFAULT_TIMEOUTS } from "./timeouts.js";
 const KEEP_FINISHED_MS = 10 * 60_000;
 
@@ -12,6 +13,8 @@ class Generation {
   constructor({ genId, messageId, windowId, room, via, model, timeouts, firstTokenSeconds, abort, now = Date.now }) {
     Object.assign(this, { genId, messageId, windowId: windowId || "", room, via, model: model || "" });
     this.status = "streaming";
+    this.steps = [];
+    this.stepSequence = 0;
     this.text = ""; this.reasoning = ""; this.note = "";
     this.error = null; // { kind, message, actions }
     this.startedAt = now(); this.firstAt = 0; this.lastAt = this.startedAt; this.finishedAt = 0;
@@ -56,6 +59,23 @@ class Generation {
     else if (type === "inner_voice") this.innerVoice = chunk;
     for (const fn of this.listeners) { try { fn(type, chunk); } catch {} }
   }
+  startStep(kind, title_args = {}, id = `step-${++this.stepSequence}`) {
+    if (!this.steps.some(step => step.id === id)) {
+      const step = { type: "step", id, kind, status: "running", title_args, startedAt: this.now() };
+      updateStep(this.steps, step);
+      this.push("step", step);
+    }
+    return id;
+  }
+  endStep(id, detail = {}, titleArgs = {}) {
+    const step = this.steps.find(step => step.id === id && step.status === "running");
+    if (!step) return;
+    const endedAt = this.now();
+    const event = { ...step, status: detail.error ? "error" : "done", endedAt,
+      durationMs: Math.max(0, endedAt - step.startedAt), detail, title_args: { ...step.title_args, ...titleArgs } };
+    updateStep(this.steps, event);
+    this.push("step", event);
+  }
   stop() {
     if (this.status !== "streaming") return false;
     this.stopRequested = true;
@@ -73,6 +93,7 @@ class Generation {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
       status: this.status, text: this.text, reasoning: this.reasoning, note: this.note,
+      ...(this.steps.length ? { steps: this.steps } : {}),
       ...(this.room ? { room: this.room } : {}),
       ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),

@@ -1,3 +1,4 @@
+import type { ChatStep } from "./chat-steps";
 // 浏览器状态与传输层共同使用的领域数据。只在边界处读写持久化。
 export type Role = "user" | "echo";
 export type Card =
@@ -30,6 +31,7 @@ export type Msg = {
   model?: string;
   via?: string;
   reasoning?: string;
+  steps?: ChatStep[];
   innerVoice?: string;
   /** 后端的小提示（比如思考参数被接口拒绝后已去掉重试） */
   note?: string;

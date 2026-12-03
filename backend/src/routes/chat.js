@@ -18,6 +18,7 @@ import { innerVoicePrompt } from "../inner-voice.js";
 import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
 import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT, WRITE_LETTER_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
+import { updateStep } from "../chat-steps.js";
 import { createChatReply } from "../chat-reply.js";
 import { expressionPrompt, filterStickerReply, stickerFreeText, userStickerContext } from "../expressions.js";
 import { letterChatContext, postOffice } from "../mail/index.js";
@@ -27,13 +28,19 @@ import { notifyReply } from "../reply-notification.js";
 const mailIds = message => (Array.isArray(message?.letterIds) ? message.letterIds : [])
   .filter(id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).slice(-5);
 const mailActionHint = async (enabled) => enabled && await postOffice.toolEnabled() ? WRITE_LETTER_HINT : "";
-async function finishLetterAction(text, genId, enabled) {
+async function finishLetterAction(text, gen, enabled) {
   let note;
   const clean = text.replace(/^[ \t]*\[\[echo:write_letter:([^\]\n]{1,300})\]\][ \t]*$/gm, (_, value) => {
     note ||= value.trim();
     return "";
   });
-  if (enabled && note) await postOffice.enqueue(note, genId).catch(() => {});
+  if (enabled && note) {
+    const step = gen.startStep("write_letter", { name: note });
+    try {
+      const job = await postOffice.enqueue(note, gen.genId);
+      gen.endStep(step, job ? { text: note } : { error: "邮局没有新增待寄信件" });
+    } catch (error) { gen.endStep(step, { error: error.message || "没能登记待寄信件" }); }
+  }
   return clean === text ? text : clean.trimEnd();
 }
 
@@ -109,6 +116,31 @@ function upstreamErrorMessage(text) {
 export default async function chatRoute(app, { secured = false, musicService = music } = {}) {
   // 读取历史聊天记录（供前端初始化）
   app.get("/api/chat/history", async () => readChat());
+
+  app.post("/api/chat/action-step", { bodyLimit: 4096 }, async (req, reply) => {
+    const { genId, id, kind, status, startedAt, endedAt, name, error } = req.body || {};
+    if (!cleanGenId(genId) || typeof id !== "string" || !/^client-[0-9]{1,4}$/.test(id) ||
+        !["voice", "shot", "remember", "file", "call"].includes(kind) ||
+        !["done", "error"].includes(status) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt)) {
+      return reply.code(400).send({ error: "bad_step" });
+    }
+    const step = {
+      type: "step", id, kind, status, startedAt, endedAt,
+      durationMs: Math.max(0, endedAt - startedAt),
+      title_args: { name: plainText(name).slice(0, 240) },
+      detail: status === "error" ? { error: plainText(error).slice(0, 500) || "操作没能完成" } : {},
+    };
+    const saved = await mutateChat(chat => {
+      const message = chat.messages.find(row => row.role === "echo" && row.genId === genId);
+      if (!message) return false;
+      updateStep(message.steps ||= [], step);
+      return true;
+    });
+    if (!saved) return reply.code(404).send({ error: "no_reply" });
+    const gen = generations().get(genId);
+    if (gen) updateStep(gen.steps, step);
+    return { ok: true };
+  });
 
   app.post("/api/chat/messages", { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const body = req.body || {};
@@ -427,6 +459,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         let buffer = "";
         let held = "";
         let holding = intercept;
+        let thoughtBlock;
         let notePending = structured ? note : "";
         if (!structured && note) gen.note = note;
         const emit = ({ thought, content }) => {
@@ -451,6 +484,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
             if (end === -1) return;
             const query = start.slice(prefix.length, end).trim();
             if (query) {
+              stream.endThought();
               result.searchQuery = query;
               result.musicSearch = prefix !== SEARCH_PREFIX;
               result.aborted = true;
@@ -485,12 +519,25 @@ export default async function chatRoute(app, { secured = false, musicService = m
           const u = usageFromPayload(json);
           if (u) realUsage = u;
           gen.touch();
+          if (json.type === "response.output_item.added" && json.item?.type === "reasoning" ||
+              json.type === "content_block_start" && json.content_block?.type === "thinking") {
+            if (json.type === "content_block_start") thoughtBlock = json.index;
+            stream.startThought();
+          }
+          if ((json.type === "response.output_item.done" && json.item?.type === "reasoning") ||
+              (json.type === "content_block_stop" && thoughtBlock !== undefined && json.index === thoughtBlock)) {
+            thoughtBlock = undefined;
+            stream.endThought();
+          }
           const { thought, content } = chatDeltas(json);
           if (thought) emit({ thought });
           // 正文里的 <think>…</think>（强制 CoT、QwQ / R1 一类模型）拆到思考里；标签可能跨两段
           if (content) {
+            const wasThinking = splitter.inThink;
             const split = splitter.push(content);
+            if (splitter.inThink && !wasThinking) stream.startThought();
             if (split.thought) emit({ thought: split.thought });
+            if (wasThinking && !splitter.inThink) stream.endThought();
             emitContent(split.content);
           }
         };
@@ -558,8 +605,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
       round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
         searched = true;
-        if (structured && !round.musicSearch) stream.delta("note", `正在搜索：${round.searchQuery}…`);
-        const results = round.musicSearch ? await searchMusicPrompt(musicService, round.searchQuery) : await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
+        let results;
+        if (round.musicSearch) results = await searchMusicPrompt(musicService, round.searchQuery, gen);
+        else {
+          if (structured && body.chatSteps !== true) stream.delta("note", `正在搜索：${round.searchQuery}…`);
+          const step = gen.startStep("search", { query: round.searchQuery });
+          results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
+          gen.endStep(step, Array.isArray(results) && results.length ? { items: results } :
+            { error: results.error || "没有找到搜索结果" });
+        }
         if (!gen.stopRequested && !gen.timeout) {
           const searchText = round.musicSearch ? results : formatResults(round.searchQuery, results);
           const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
@@ -598,8 +652,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return fail(error, errorStatus);
     }
 
+    stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
     if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen.genId, secured && body.call !== true && !stopped && !error), body));
+    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
     if (resumeAnchor && status === "done" && gen.text) {
@@ -615,6 +670,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       stream.usage(gen.usage);
       logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
     }
+    stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
     if (body.call !== true) await saveEchoMessage(gen, { status, error });
     if (body.call !== true && status === "done" && gen.text) {
       notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
@@ -665,7 +721,7 @@ function storedUserMessage(body, id, room) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice) return;
+  if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice && !gen.steps.length) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
@@ -673,6 +729,7 @@ async function saveEchoMessage(gen, { status, error }) {
       gen.messageId = id;
       chat.messages.push({
         id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        ...(gen.steps.length ? { steps: gen.steps } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
@@ -747,14 +804,20 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
       handlers: {
         onContent: (t) => stream.delta("content", t),
-        onThought: (t) => { if (showThinking) stream.delta("reasoning", t); else gen.touch(); },
+        onThought: (t, itemId, legacy) => {
+          if (showThinking) stream.delta("reasoning", t, { itemId, round: first ? 1 : 2, legacy });
+          else gen.touch();
+        },
+        legacyToolNotes: body.chatSteps !== true,
+        onItem: (item, phase) => stream.observeCodexItem(item, phase, showThinking, first ? 1 : 2),
         onActivity: () => gen.touch(),
       },
     });
     result = await run(prefix + text, true);
     const query = musicHint && musicQuery(gen.text);
     if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
-      const results = await searchMusicPrompt(musicService, query);
+      stream.endThought();
+      const results = await searchMusicPrompt(musicService, query, gen);
       if (!gen.stopRequested && !gen.timeout) {
         stream.nextMusicRound();
         result = await run(paperPrompt ? prefix + text + "\n\n" + results : results, false);
@@ -774,11 +837,12 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       : classifyReplyError({ message: result.error, via: "codex" });
     if (error.kind === "other") error.message = gentleCodexError(result.error);
   }
+  stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
   const note = result.note || "";
   if (note && !error) stream.delta("note", note);
 
   if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-  stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen.genId, secured && body.call !== true && !stopped && !error), body));
+  stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
   const status = stopped ? "stopped" : error ? "error" : "done";
   if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
     const u = result.usage;
@@ -792,6 +856,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     stream.usage(gen.usage);
     logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
   }
+  stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
   if (!call) await saveEchoMessage(gen, { status, error });
   if (!call && status === "done" && gen.text) {
     notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});

@@ -228,19 +228,26 @@ export class CodexBridge extends EventEmitter {
     switch (method) {
       case "item/started": {
         const it = p.item || {};
+        t.onItem?.(it, "start");
         if (it.type === "agentMessage") t.phase.set(it.id, it.phase || null);
         else if (it.type === "mcpToolCall") t.onTool?.(`${it.server === "serein" ? "翻了翻记忆" : "用了工具"} · ${it.tool}`);
         else if (it.type === "commandExecution") t.onTool?.("想运行命令（只读模式，已跳过）");
         break;
       }
+      case "item/completed":
+        t.onItem?.(p.item || {}, "done");
+        break;
       case "item/agentMessage/delta": {
         const phase = t.phase.get(p.itemId);
         if (phase === "commentary") t.emit("thought", p.delta, p.itemId);
         else t.emit("content", p.delta, p.itemId);
         break;
       }
+      case "item/reasoning/textDelta":
+        t.emit("thought", p.delta, `${p.itemId}:content:${p.contentIndex ?? 0}`, p.itemId);
+        break;
       case "item/reasoning/summaryTextDelta":
-        t.emit("thought", p.delta, `${p.itemId}:${p.summaryIndex ?? 0}`);
+        t.emit("thought", p.delta, `${p.itemId}:${p.summaryIndex ?? 0}`, p.itemId);
         break;
       case "thread/tokenUsage/updated":
         // 这一轮的用量（last = 只算这一轮；total = 整段对话累计）
@@ -402,14 +409,19 @@ export class CodexBridge extends EventEmitter {
       const turn = {
         threadId, turnId: "", phase: new Map(), error: "",
         onActivity: handlers.onActivity,
-        onTool: (label) => { handlers.onThought?.((lastKey.thought ? "\n\n" : "") + `（${label}）`); lastKey.thought = "tool"; },
-        emit: (kind, delta, key) => {
+        onItem: handlers.onItem,
+        onTool: (label) => {
+          if (handlers.legacyToolNotes === false) return;
+          handlers.onThought?.((lastKey.thought ? "\n\n" : "") + `（${label}）`, undefined, true);
+          lastKey.thought = "tool";
+        },
+        emit: (kind, delta, key, itemId) => {
           if (!delta) return;
           // 换了一段（新的消息或新的思考摘要）就空一行
           const sep = lastKey[kind] && lastKey[kind] !== key ? "\n\n" : "";
           lastKey[kind] = key;
           if (kind === "content") handlers.onContent?.(sep + delta);
-          else handlers.onThought?.(sep + delta);
+          else handlers.onThought?.(sep + delta, itemId);
         },
         touch: () => {
           clearTimeout(idle);

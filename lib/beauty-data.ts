@@ -90,7 +90,7 @@ export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [strin
   echo: { n: "TA 的状态", i: "star", d: "头像和最新一条消息", c: ["#ffb6c8", "#ff86a6"] },
   remind: { n: "下一个提醒", i: "bell", d: "最近要做的事", c: ["#ffd59e", "#ffae55"] },
   note: { n: "便签", i: "pen", d: "随手写两句", c: ["#ffe79a", "#f7c948"] },
-  calendar: { n: "日历", i: "cal", d: "今天会圈出来", c: ["#ffa9b8", "#f2708a"] },
+  calendar: { n: "日历", i: "cal", d: "月历，点选日期", c: ["#79797e", "#444448"] },
   countdown: { n: "倒数日", i: "hour", d: "离那天还有几天", c: ["#bfe8d4", "#5fc79c"] },
   cloudmusic: { n: "网易云音乐", i: "music", d: "播放音乐、查看当前歌词", c: ["#b3b3b8", "#626266"] },
   gif: { n: "动图", i: "film", d: "GIF 或短视频循环播放", c: ["#d6c2ff", "#9a7cf0"] },

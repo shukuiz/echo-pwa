@@ -2021,7 +2021,7 @@ test("网易云封面只缓存可验证的图片，并限制为 120 张", async 
     async fetch() { hits++; return new Response(null, { status, headers: { "content-type": "image/jpeg" } }); },
     caches: {
       async open(key) {
-        assert.equal(key, "echo-v55-music-covers");
+        assert.equal(key, `${worker.cache}-music-covers`);
         return {
           match: async req => entries.get(req.url),
           put: async (req, res) => entries.set(req.url, res),
@@ -2103,4 +2103,40 @@ test("聊天卡片和胶囊文字按壁纸与底色叠加后的对比度选色",
       }
     }
   }
+});
+
+test("任务步骤用实际参数映射进行中、完成和失败标题", () => {
+  const { stepTitle, mergeStep } = loadModule("chat-steps");
+  const search = { id: "search", kind: "search", status: "running", title_args: { query: "今晚天气" } };
+  assert.equal(stepTitle(search), "正在搜索 今晚天气…");
+  assert.equal(stepTitle({ ...search, status: "done" }), "搜索了 今晚天气");
+  assert.equal(stepTitle({ ...search, status: "error" }), "没搜到 今晚天气");
+  const thought = { id: "think", kind: "thinking", status: "done", durationMs: 1590 };
+  assert.equal(stepTitle(thought), "思考了 2 秒");
+  assert.equal(stepTitle({ kind: "recall", status: "done", detail: { items: [{}, {}] } }), "想起了 2 件事");
+  assert.deepEqual(mergeStep([search, thought], { ...search, status: "error" }).map(step => step.id), ["search", "think"]);
+});
+
+test("旧后端没有步骤时保留原思考，新历史能读回步骤", () => {
+  const { hasTaskTrace } = loadModule("chat-steps");
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const legacy = hydrateHistoryMessage({ id: "legacy", role: "echo", text: "你好", reasoning: "Thinking" });
+  assert.equal(hasTaskTrace(legacy.steps), false);
+  assert.equal(legacy.reasoning, "Thinking");
+  assert.equal(hasTaskTrace([]), false);
+  const steps = [{ id: "thinking", kind: "thinking", status: "done", durationMs: 1000 }];
+  const updated = hydrateHistoryMessage({ id: "new", role: "echo", steps });
+  assert.equal(hasTaskTrace(updated.steps), true);
+  assert.deepEqual(updated.steps, steps);
+});
+
+test("来源按 URL 去重，空标题使用域名，只允许网页链接", () => {
+  const { uniqueStepLinks, stepTitle } = loadModule("chat-steps");
+  const items = [{ url: "https://echo.example" }, { url: "https://echo.example/", title: "重复" },
+    { url: "https://echo.example/2", title: "第二条" }, { url: "javascript:alert(1)", title: "跳过" }];
+  assert.deepEqual(uniqueStepLinks(items), [
+    { url: "https://echo.example/", title: "echo.example" },
+    { url: "https://echo.example/2", title: "第二条" },
+  ]);
+  assert.equal(stepTitle({ kind: "sources", status: "done", detail: { items } }), "用了 2 个来源");
 });

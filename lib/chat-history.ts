@@ -23,6 +23,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
     ...(m.sticker ? { sticker: true } : {}),
     ...(card ? { card } : {}),
+    steps: Array.isArray(m.steps) ? m.steps : undefined,
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
     innerVoice: typeof m.innerVoice === "string" ? m.innerVoice : undefined,
     note: typeof m.note === "string" ? m.note : undefined,

@@ -9,6 +9,7 @@ import "./cloud-music.css";
 import "./music-design.css";
 import "./server.css";
 import "./expressions.css";
+import "./chat-components.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";

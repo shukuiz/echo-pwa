@@ -2,6 +2,7 @@
 
 // 换窗：这一窗写好窗影、收进「历史窗口」，新的一窗从窗影和挑好的资料接上
 // 资料都来自 Serein（窗影 / Event / Scene / 收藏 / 原话），每类 1–50 条、默认 10 条，确认前可以先预览
+import { Marker } from "@/components/ui/marker";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -151,7 +152,7 @@ export default function WindowSwitchPage() {
           <input type="checkbox" checked={noShadow} onChange={(e) => setNoShadow(e.target.checked)} /><i />
         </label>
         <button type="button" className="win-btn" disabled={busy || !list} onClick={() => doSwitch()}>
-          {step === "shadow" ? "TA 正在写窗影…" : step === "switch" ? "正在换窗…" : noShadow ? "换窗" : "写窗影并换窗"}
+          {step === "shadow" ? <Marker>正在写窗影…</Marker> : step === "switch" ? <Marker>正在换窗…</Marker> : noShadow ? "换窗" : "写窗影并换窗"}
         </button>
         <p className="hint">旧窗口的聊天一条不少地收进「历史窗口」，随时可以翻看。</p>
       </section>

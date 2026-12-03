@@ -1,3 +1,4 @@
+import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from "./chat-steps.js";
 import { InnerVoiceStream } from "./inner-voice.js";
 
 // Fastify 的聊天响应。生成生命周期在 gen 内，首帧发送前仍可用正常 HTTP 错误。
@@ -27,6 +28,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
   }
 
   reply.header("X-Echo-Gen-Id", gen.genId);
+  if (structured) reply.header("X-Echo-Chat-Steps", "1");
   raw.on("close", onClose);
 
   const writeFrame = (frame) => raw.write(JSON.stringify(frame) + "\n");
@@ -46,10 +48,68 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
     if (structured && live()) writeFrame({ type, card });
   }
 
+  let thoughtId, thoughtText = "";
+  const codexThoughts = new Map();
+  const onStep = (type, event) => {
+    if (type !== "step" || !structured) return;
+    sendHeaders();
+    if (headersSent && live()) writeFrame(event);
+  };
+  gen.listeners.add(onStep);
+
+  function startThought() {
+    thoughtId ||= gen.startStep("thinking");
+  }
+
+  function endThought(error) {
+    if (!thoughtId) return;
+    gen.endStep(thoughtId, { text: thoughtText, error });
+    thoughtId = undefined;
+    thoughtText = "";
+  }
+
   return {
     canSendJsonError: () => !headersSent && live(),
     stopWatchingClose: () => raw.off("close", onClose),
-    delta(type, text) {
+    startThought, endThought,
+    observeCodexItem(item, phase, showThinking, round) {
+      const kind = codexToolKind(item);
+      if (!kind || (kind === "thinking" && !showThinking) || !item.id) return;
+      const id = `codex-${round}-${item.id}`;
+      endThought();
+      gen.startStep(kind, codexToolArgs(item), id);
+      if (phase === "done") {
+        const summary = Array.isArray(item.summary) && item.summary.length ? item.summary : item.content;
+        const result = kind === "thinking"
+          ? { text: Array.isArray(summary) && summary.length ? summary.join("\n\n") : codexThoughts.get(id) || "" }
+          : codexToolResult(item);
+        gen.endStep(id, result, codexToolArgs(item));
+        codexThoughts.delete(id);
+      }
+    },
+    finishSteps(error) {
+      endThought(error);
+      for (const step of gen.steps) {
+        if (step.status !== "running") continue;
+        gen.endStep(step.id, { text: codexThoughts.get(step.id),
+          error: error || (step.kind === "thinking" ? undefined : "工具没有返回完成状态") });
+      }
+      const items = usedSearchSources(gen.steps, gen.text);
+      if (items.length) gen.endStep(gen.startStep("sources", { count: items.length }), { items });
+    },
+    delta(type, text, { itemId, round, legacy } = {}) {
+      if (type === "reasoning" && text && !legacy) {
+        if (itemId) {
+          endThought();
+          const id = `codex-${round}-${itemId}`;
+          gen.startStep("thinking", {}, id);
+          codexThoughts.set(id, (codexThoughts.get(id) || "") + text);
+        } else {
+          startThought();
+          thoughtText += text;
+        }
+      }
+      if (type === "content") endThought();
       if (paper && type === "content") {
         gen.touch(true);
         text = paper.push(text);
