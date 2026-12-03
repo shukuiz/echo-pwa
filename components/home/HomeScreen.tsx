@@ -25,6 +25,7 @@ import type { MusicWidgetStyle } from "@/lib/music-widget";
 import { ServerWidget } from "@/components/server/ServerWidget";
 import { GlassClock } from "./GlassClock";
 import { ChatWidget } from "./ChatWidget";
+import { useUnreadLetter } from "@/components/useUnreadLetter";
 import { useChatWidgetData, type ChatWidgetConversation } from "./useChatWidgetData";
 import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
@@ -32,7 +33,7 @@ import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } 
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
 const LIGHT_WALLPAPER: RGB = [237, 237, 237];
 function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; tintColor: string; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+  it: DesktopTile; editing: boolean; tintColor: string; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string; dot?: boolean };
   wallpaper?: RGB;
   conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
@@ -55,7 +56,7 @@ function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, b
             : <AppFace app={it.app} icon={icon} />}
           <span className="desk-label">{label}</span>
         </button>
-        {badge && badge.count > 0 && <span className="desk-badge" aria-label={badge.label}>{badge.count > 99 ? "99+" : badge.count}</span>}
+        {badge && badge.count > 0 && <span className={badge.dot ? "desk-mail-badge" : "desk-badge"} aria-label={badge.label}>{badge.dot ? null : badge.count > 99 ? "99+" : badge.count}</span>}
         {del}
       </div>
     </div>;
@@ -375,7 +376,9 @@ export default function HomeScreen() {
     });
   }
   const due = reminders.filter((r) => !r.done && r.time > 0 && r.time <= now.getTime()).length;
-  const badges: Partial<Record<AppId, { count: number; label: string }>> = {
+  const unreadLetter = useUnreadLetter();
+  const badges: Partial<Record<AppId, { count: number; label: string; dot?: boolean }>> = {
+    mail: { count: unreadLetter ? 1 : 0, label: "有未读信件", dot: true },
     remind: { count: due, label: `${due} 条到期提醒` },
     proactive: { count: unread, label: `${unread} 条未读主动消息` },
   };
@@ -405,7 +408,7 @@ export default function HomeScreen() {
         {dock.map(({ id, app }) => <button type="button" className="dock-item" key={id} data-id={id}
           aria-label={icons[app]?.name || APPS[app].n} onClick={e => { if (!e.detail) tap(id); }}
           onKeyDown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); setEditing(true); showMenu(id); } }}>
-          <span className="jig"><AppFace app={app} icon={icons[app]} /></span>
+          <span className="jig"><AppFace app={app} icon={icons[app]} />{app === "mail" && unreadLetter && <span className="desk-mail-badge" aria-label="有未读信件" />}</span>
         </button>)}
       </nav>
       {menu && <>

@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.23.1";
+export const APP_VERSION = "0.24.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "修复聊天卡片透明度",
+    version: APP_VERSION, date: "2026-12-03", title: "新 App「邮局」",
+    items: [
+      { t: "邮局", d: "桌面上有了「邮局」。它会给你写信，寄到你的邮箱，也会在邮局留一份。更新 Echo 后端后，在邮局设置里填收件邮箱和 Resend Key 就能寄信。" },
+    ],
+  },
+  {
+    version: "0.23.1", date: "2026-12-03", title: "修复聊天卡片透明度",
     items: [
       { t: "聊天卡片", d: "聊天卡片透明度修好了：在桌面编辑里点聊天卡片，滑到最透就能透出壁纸，编辑预览会同步更新。这个修复无需更新后端。" },
     ],

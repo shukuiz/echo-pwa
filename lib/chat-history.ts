@@ -20,6 +20,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     text: expression?.text ?? rawText,
     ...(expression?.name ? { expression: expression.name } : {}),
     ...(m.imageCount ? { imageCount: m.imageCount } : {}),
+    ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
     ...(m.sticker ? { sticker: true } : {}),
     ...(card ? { card } : {}),
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,

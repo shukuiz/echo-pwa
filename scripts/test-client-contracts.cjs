@@ -2021,7 +2021,7 @@ test("网易云封面只缓存可验证的图片，并限制为 120 张", async 
     async fetch() { hits++; return new Response(null, { status, headers: { "content-type": "image/jpeg" } }); },
     caches: {
       async open(key) {
-        assert.equal(key, "echo-v54-music-covers");
+        assert.equal(key, "echo-v55-music-covers");
         return {
           match: async req => entries.get(req.url),
           put: async (req, res) => entries.set(req.url, res),

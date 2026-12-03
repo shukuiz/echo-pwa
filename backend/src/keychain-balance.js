@@ -109,7 +109,7 @@ export function balanceProxy(env = process.env) {
   }
 }
 
-async function proxySocket(proxy, url, target, signal) {
+export async function proxySocket(proxy, url, target, signal) {
   signal.throwIfAborted();
   const socket = connect({ host: proxy.host, port: proxy.port });
   const abort = () => socket.destroy();
@@ -120,7 +120,7 @@ async function proxySocket(proxy, url, target, signal) {
       proxy, command: "connect", existing_socket: socket, timeout: queryTimeout,
       // 本地已校验域名解析为公网地址；交给代理的是域名（socks5h），
       // 线上 mihomo 按域名分流，直接给 IP 会被重置连接。
-      destination: { host: hostname(url) || target.address, port: Number(port(url)) },
+      destination: { host: hostname(url) || target?.address, port: Number(port(url)) },
     });
     signal.throwIfAborted();
     return socket;

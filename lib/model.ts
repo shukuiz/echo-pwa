@@ -38,6 +38,7 @@ export type Msg = {
   /** 用户发的图片（base64 dataURL）：只随这一次请求走，绝不写入 localStorage */
   images?: string[];
   sticker?: boolean;
+  letterIds?: string[];
   imageCount?: number;
   expression?: string;
   /** 原文件在本机 IndexedDB，聊天历史仅保存附件信息。 */

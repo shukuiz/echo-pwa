@@ -58,7 +58,7 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function streamDisplay(text: string) {
-  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:music_[^\n]*$/gm, ""), true).text;
+  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:(?:music_|write_letter)[^\n]*$/gm, ""), true).text;
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
@@ -161,6 +161,7 @@ export async function startGeneration(opts: {
     return {
       role: m.role,
       text: textOf(m, i),
+      ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
       ...(i === lastUser && m.files?.length ? { attachmentMeta: {
         text: m.text, files: m.files.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
       } } : {}),
@@ -186,7 +187,8 @@ export async function startGeneration(opts: {
       if (liveGen()?.genId !== genId) return;
       controller.signal.throwIfAborted();
       const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
-      input.push({ role: "user", text, ...(images.length ? { images } : {}) });
+      const letterIds = pending.flatMap(m => m.letterIds ?? []).slice(-5);
+      input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(letterIds.length ? { letterIds } : {}) });
     }
     const userId = latestUser?.id;
     await api.chatStream(input, {

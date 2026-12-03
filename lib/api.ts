@@ -107,6 +107,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     card?: Card | null;
     files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
+    letterIds?: string[];
     imageCount?: number;
     usage?: Usage | null;
     call?: {
@@ -246,6 +247,7 @@ export interface ChatMsgInput {
   role: Role;
   text: string;
   sticker?: StickerRef;
+  letterIds?: string[];
   usedSticker?: boolean;
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
@@ -378,7 +380,7 @@ export const api = {
 
   appendMessage: (message: Msg, windowId?: string) => jsonFetch<{ ok: true }>("/api/chat/messages", {
     method: "POST", body: JSON.stringify({
-      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker,
+      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, letterIds: message.letterIds,
       imageCount: message.images?.length, files: message.files?.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
     }),
   }),
