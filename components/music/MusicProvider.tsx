@@ -253,12 +253,13 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }
 
   return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles }}>
-    <CloudPlayback audioRef={audioRef} stopLocal={stop} />
-    {children}
+    {/* Keep the shared media element outside and ahead of the route subtree. */}
     <audio ref={audioRef} preload="metadata" hidden
       onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={() => { if (visible.current) syncPosition(); }}
       onDurationChange={syncPosition} onRateChange={syncPosition} onSeeked={syncPosition}
       onEnded={() => { if (source.current) advance(1, true); }}
       onError={() => { if (source.current) { setError("这首歌在这台设备上无法播放"); syncPosition(); } }} />
+    <CloudPlayback audioRef={audioRef} stopLocal={stop} />
+    {children}
   </MusicContext.Provider>;
 }

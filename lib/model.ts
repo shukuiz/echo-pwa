@@ -12,6 +12,7 @@ export type Card =
 export type Msg = {
   id: string;
   room?: "music";
+  proactive?: boolean;
   role: Role;
   text: string;
   status?: ReplyStatus;

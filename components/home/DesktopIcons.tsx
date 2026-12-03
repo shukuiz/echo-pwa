@@ -12,15 +12,21 @@ export function DesktopGlyph({ name, size, weight }: { name: string; size: numbe
   return name === "server" ? <ServerIcon size={size} weight={weight} /> : <GIcon n={name} s={size} w={weight} />;
 }
 
-export function AppFace({ app, icon, preview }: { app: AppId; icon?: AppIcon; preview?: string }) {
+export function AppFace({ app, icon, preview, mini = false }: { app: AppId; icon?: AppIcon; preview?: string; mini?: boolean }) {
   const saved = useBlobUrl(icon?.image);
   const url = preview || (icon?.image ? saved : null);
   return (
-    <span className={`desk-icon ${url && icon?.followTint !== false ? "desk-image-tinted" : ""}`}>
+    <span className={`${mini ? "desk-mini-icon" : "desk-icon"} ${url && icon?.followTint !== false ? "desk-image-tinted" : ""}`}>
       {url ? <><img src={url} alt="" draggable={false} /><span className="desk-image-color" /><span className="desk-image-shade" /></>
-        : <DesktopGlyph name={APPS[app].i} size={30} weight={2.6} />}
+        : <DesktopGlyph name={APPS[app].i} size={mini ? 11 : 30} weight={2.6} />}
     </span>
   );
+}
+
+export function FolderFace({ apps, icons }: { apps: FolderTile["apps"]; icons: DesktopIcons }) {
+  return <span className="desk-icon desk-folder-face" aria-hidden><span>
+    {apps.slice(0, 9).map(({ id, app }) => <AppFace key={id} app={app} icon={icons[app]} mini />)}
+  </span></span>;
 }
 
 function IconSheet({ title, tall, onClose, children }: { title: string; tall?: boolean; onClose: () => void; children: React.ReactNode }) {

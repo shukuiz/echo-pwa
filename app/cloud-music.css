@@ -1,14 +1,15 @@
 /* Music uses a light native surface independently of desktop and chat themes. */
-.cm-app { --music-ac:#1c1c1e; --ios-bg:#f2f2f7; --ios-text:#1c1c1e; --ios-card:white; --ios-secondary:#6e6e73; --ios-icon-bg:#e5e5ea; --ios-icon-fg:#3a3a3c; --ios-switch-on:#34c759; --ios-thumb:white; color:#1c1c1e; background:#f2f2f7; min-height:100dvh; font-family:var(--ios-font); font-variant-numeric:tabular-nums; }
+.cm-app { --music-ac:#1c1c1e; --ios-bg:#f2f2f7; --ios-text:#1c1c1e; --ios-card:white; --ios-secondary:#6e6e73; --ios-icon-bg:#e5e5ea; --ios-icon-fg:var(--music-ac); --ios-action:var(--music-ac); --ios-switch-on:var(--music-ac); --ios-thumb:white; color:#1c1c1e; background:#f2f2f7; min-height:100dvh; font-family:var(--ios-font); font-variant-numeric:tabular-nums; }
 .cm-app .ios-page,.cm-player { color-scheme:light; }
 .cm-page .ios-main { padding-bottom:calc(172px + env(safe-area-inset-bottom)); }
+.cm-app :is(.ios-back,.ios-nav-actions,.cm-room-nav a,.cm-room-nav button) { color:var(--music-ac); }
 .cm-page .ios-title { margin:7px 4px 12px; }
 .cm-page .ios-nav-actions a { display:grid; place-items:center; width:44px; height:44px; }
 .cm-page .ios-segments { margin:0 4px 14px; background:#e3e3e8; }
 .cm-page .ios-segments::before,.cm-page .ios-segments button[aria-pressed=true]::before { content:none; }
 .cm-page .ios-segments button { min-height:30px; }
 .cm-page .ios-segments button[aria-pressed=true] { color:var(--music-ac); background:white; }
-.cm-art { flex:none; display:block; object-fit:cover; filter:grayscale(1); background:#e8e8ed; }
+.cm-art { flex:none; display:block; object-fit:cover; background:#e8e8ed; }
 .cm-noart { display:grid; place-items:center; color:#8e8e93; }
 .cm-app small,.cm-song-card small { display:block; font-size:13px; color:#6e6e73; }
 .cm-hero,.cm-group { margin:0 0 14px; background:white; border-radius:15px; overflow:hidden; }
@@ -40,7 +41,8 @@
 .cm-swatches { display:flex; justify-content:space-around; padding:14px 5px; }
 .cm-swatches button { display:grid; justify-items:center; gap:5px; font-size:12px; }
 .cm-swatches i { width:43px; height:43px; border:3px solid white; border-radius:50%; box-shadow:0 0 0 1px #ddd; }
-.cm-swatches [aria-pressed=true] i { box-shadow:0 0 0 2px #1c1c1e; }
+.cm-swatches [aria-pressed=true] { color:var(--music-ac); font-weight:700; }
+.cm-swatches [aria-pressed=true] i { box-shadow:0 0 0 2px var(--music-ac); }
 .cm-primary { width:100%; background:white; border-radius:14px; padding:14px; font-weight:600; }
 .cm-description,.cm-empty { color:#6e6e73; font-size:15px; }
 .cm-empty { text-align:center; padding:22px 12px; }
@@ -101,7 +103,7 @@
 .cm-room-nav a,.cm-room-nav button { min-height:44px; display:grid; place-items:center; }
 .cm-room-members { text-align:center; padding:12px 0 14px; }
 .cm-room-members > div { display:flex; gap:7px; justify-content:center; margin-bottom:8px; }
-.room-avatar { display:inline-grid; place-items:center; flex:none; width:40px; height:40px; border-radius:50%; object-fit:cover; filter:grayscale(1); }
+.room-avatar { display:inline-grid; place-items:center; flex:none; width:40px; height:40px; border-radius:50%; object-fit:cover; }
 .room-avatar-fallback { background:#dbdbe0; color:#38383c; font-size:16px; }
 .room-avatar-fallback.mine { background:#505055; color:white; }
 .cm-room-area { flex:1; min-height:0; }

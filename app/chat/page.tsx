@@ -1,5 +1,8 @@
 "use client";
 
+import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
+import { whilePageVisible } from "@/lib/page-visibility";
+
 import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -224,27 +227,23 @@ function Chat() {
   // 回到聊天页、从后台切回来：接上后端还在写的回复（离开页面不会取消生成）
   useEffect(() => {
     if (!ready) return;
-    const controller = new AbortController();
     const setMsgs = (fn: (ms: Msg[]) => Msg[]) => set("messages", fn);
-    const open = async () => {
-      if (fromWidget && !liveRef.current) {
-        const active = await refreshChatHistory(controller.signal).catch(() => undefined);
-        if (active && boundWindow && active !== boundWindow) {
-          router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
-          return;
+    return whilePageVisible(() => {
+      const controller = new AbortController();
+      const open = async () => {
+        if (liveRef.current) void refreshLive();
+        else {
+          const active = await refreshChatHistory(controller.signal).catch(() => undefined);
+          if (fromWidget && active && boundWindow && active !== boundWindow) {
+            router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
+            return;
+          }
         }
-      }
-      if (!controller.signal.aborted) void resumeGenerations(setMsgs);
-    };
-    void open();
-    const onVis = () => { if (!document.hidden) { void refreshLive(); void resumeGenerations(setMsgs); } };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pageshow", onVis);
-    return () => {
-      controller.abort();
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pageshow", onVis);
-    };
+        if (!controller.signal.aborted) void resumeGenerations(setMsgs);
+      };
+      void open();
+      return () => controller.abort();
+    });
   }, [set, ready, fromWidget, boundWindow, refreshChatHistory, router]);
 
   // 从工作台带入的预设指令：自动发送
@@ -916,6 +915,7 @@ function Chat() {
           <div key={m.id} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel?.includes(m.id) ? "picked" : ""}`}
             onClick={sel && selectable(m) ? () => toggle(m.id) : undefined}>
+            {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
             {sel && selectable(m) && (
               <span className="selbox" role="checkbox" aria-checked={sel.includes(m.id)} aria-label={sel.includes(m.id) ? "取消勾选" : "勾选这条"}>
                 <GIcon n="check" s={14} w={3} />

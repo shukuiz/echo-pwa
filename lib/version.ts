@@ -1,13 +1,24 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.21.1";
+export const APP_VERSION = "0.21.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "修复钥匙串余额，音乐底栏精简",
+    version: APP_VERSION, date: "2026-12-03", title: "桌面文件夹、音乐播放和主动消息角标修复",
+    items: [
+      { t: "文件夹", d: "桌面文件夹会显示前九个应用的小图标，自己换的图也能看到。" },
+      { t: "音乐图片", d: "歌曲、歌单和「她的音乐」里的封面，以及一起听房间的头像，都保留原色。" },
+      { t: "音乐主色", d: "在「音乐 → 我的 → 设置」换主色，按钮、开关和选中项会立即变色，重开也会记住。" },
+      { t: "连续播放", d: "从桌面或小组件进出音乐、切换标签，都会保留播放或暂停状态和当前进度。" },
+      { t: "主动消息", d: "在聊天或「主动消息 → 最近记录」读到发出的消息后，桌面角标会扣掉这一条，刷新也会记住。" },
+      { t: "聊天小组件", d: "桌面聊天小组件和添加预览换成浅色玻璃、深色文字。在线音乐和主动消息沿用现有后端。" },
+    ],
+  },
+  {
+    version: "0.21.1", date: "2026-12-03", title: "修复钥匙串余额，音乐底栏精简",
     items: [
       { t: "余额查询", d: "打开钥匙串或保存中转站后，可以通过 Echo 后端查询余额。列表和详情会显示具体失败原因，无限额的 API 令牌会显示「不限额度」。" },
       { t: "账户余额", d: "在中转站详情点「编辑」，填写系统访问令牌和用户 ID，即可查询支持此功能的站点账户余额。需要登录并连接 Echo 后端，已运行 0.21.0 对应后端的用户无需更新后端。" },

@@ -140,8 +140,11 @@ html.desk-light :is(.desk-dock,.desk-dots) { --dock-base: var(--ds-dock-light); 
 .desk-dock button { width: min(62px,22%); }
 .desk-dock .desk-icon { box-shadow: 0 4px 10px rgba(40,25,35,.18),inset 0 0 0 .7px rgba(255,255,255,.28); }
 .desk-folder-face { background: rgba(225,215,222,.28); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
-.desk-folder-face > span { display: grid; grid-template-columns: repeat(3,13px); gap: 4px; align-self: start; padding-top: 10px; }
-.desk-folder-face i { width: 13px; height: 13px; border-radius: 4px; background: rgba(255,255,255,.55); }
+.desk-folder-face > span { display: grid; grid-template-columns: repeat(3,14px); gap: 3px; align-self: start; padding-top: 7px; }
+.desk-mini-icon {
+  position: relative; isolation: isolate; display: grid; place-items: center; overflow: hidden;
+  width: 14px; height: 14px; border-radius: 4px; color: white; background: rgb(var(--ds-td));
+}
 .folder-target .desk-icon { transform: scale(1.1); outline: 7px solid rgba(255,255,255,.28); box-shadow: 0 0 0 8px rgba(255,255,255,.48); }
 @media (prefers-reduced-motion: no-preference) { .desk-app .desk-icon { transition: transform .16s ease-out; } }
 .desk-dim, .desk-menu-mask { position: absolute; inset: 0; z-index: 8; background: rgba(60,42,52,.25); backdrop-filter: blur(22px) saturate(1.2); -webkit-backdrop-filter: blur(22px) saturate(1.2); }

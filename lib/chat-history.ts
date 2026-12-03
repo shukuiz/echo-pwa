@@ -13,6 +13,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
   return {
     id,
     role: m.role,
+    ...(m.proactive === true ? { proactive: true } : {}),
     ...(m.room === "music" ? { room: m.room } : {}),
     text: expression?.text ?? rawText,
     ...(expression?.name ? { expression: expression.name } : {}),

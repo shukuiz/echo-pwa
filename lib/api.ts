@@ -98,7 +98,7 @@ export type GenSnapshot = {
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "room" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "room" | "proactive" | "at" | "genId" | "model" | "via" | "reasoning" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
@@ -331,7 +331,7 @@ export const api = {
     jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible }) }),
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
-  getProactive: () => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store" }),
+  getProactive: (signal?: AbortSignal) => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store", signal }),
   updateProactive: (settings: Partial<ProactiveSettings>) =>
     jsonFetch<ProactiveStatus>("/api/proactive/settings", { method: "PUT", body: JSON.stringify(settings) }),
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
