@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { IconBack, IconChevron } from "./Icons";
 import { useStore } from "@/lib/store";
+import { useClockDate } from "./useClockDate";
 import { WallScreen } from "./glass/Wall";
 import { NativePage, NativeSegments, NativeSheet, NativeSwitch } from "./NativePage";
 
@@ -53,7 +54,10 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
   title: string; sub?: React.ReactNode; right?: React.ReactNode; footer?: React.ReactNode; onBack: () => void; children: React.ReactNode;
 }) {
   const { settings } = useStore();
-  const [time, setTime] = useState("");
+  const now = useClockDate(60_000, settings.showStatusBar !== false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const time = mounted ? `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}` : "";
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -98,12 +102,6 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
       document.removeEventListener("focusout", onFocus);
       for (const name of ["--chat-keyboard-height", "--chat-keyboard-top", "--chat-keyboard-inset", "--composer-panel-height"]) root.removeProperty(name);
     };
-  }, []);
-  useEffect(() => {
-    const tick = () => { const d = new Date(); setTime(`${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`); };
-    tick();
-    const t = setInterval(tick, 15_000);
-    return () => clearInterval(t);
   }, []);
   return (
     <WallScreen gl={false} fixed page={page} className={`chat-shell mx-auto flex w-full max-w-[430px] flex-col${page ? " ec-page" : ""}`}>

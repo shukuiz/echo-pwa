@@ -1,6 +1,7 @@
 // 桌面网格：稠密排布、翻页（手指 1:1，rAF 写 transform，松手按速度/距离吸附）、长按编辑、拖动重排、贴边翻页
 // 和 v3 原型同一套算法；DOM 由 React 渲染，位置由这里直接写 style.transform（不经过 React，拖动时零重渲染）
 import { DEFAULT_GLASS_CLOCK, glassClockRows } from "@/lib/glassclock";
+import { watchPageVisibility } from "@/lib/page-visibility";
 import type { DesktopTile } from "@/lib/desktop";
 import { engine, Entry, Rect } from "@/components/glass/engine";
 
@@ -88,6 +89,7 @@ export class HomeGrid {
       on(fonts, "loadingdone", () => this.layout(true));
     }
     this.off.push(engine.addTicker(this.tick));
+    this.off.push(watchPageVisibility((visible) => { if (!visible) this.onCancel(); }));
     engine.setHome({ entries: this.entries, dragged: this.dragged, restRect: this.restRect, sync: this.sync });
     this.off.push(() => engine.setHome(null));
   }
@@ -164,20 +166,27 @@ export class HomeGrid {
     this.measure(); this.lastH = this.pager.clientHeight;
     const res = this.pack(this.items); G.pos = res.pos; G.occ = res.occ; G.pages = res.pages;
     this.pages.style.width = G.pages * G.W + "px";
-    for (const el of Array.from(this.pages.querySelectorAll<HTMLElement>(".it"))) {
+    const withoutTransition: HTMLElement[] = [];
+    for (const el of this.pages.querySelectorAll<HTMLElement>(".it")) {
       if (this.drag && el === this.drag.el) continue;
       const b = this.itemBox(el.dataset.id!); if (!b) continue;
       const fresh = !el.style.transform;
-      if (noAnim || fresh) el.classList.add("noanim");
+      if (noAnim || fresh) {
+        el.classList.add("noanim");
+        withoutTransition.push(el);
+      }
       el.style.width = b.w + "px"; el.style.height = b.h + "px"; el.style.transform = `translate(${b.x}px,${b.y}px)`;
-      if (noAnim || fresh) { void el.offsetWidth; el.classList.remove("noanim"); }
+    }
+    if (withoutTransition.length) {
+      void this.pages.offsetWidth;
+      for (const el of withoutTransition) el.classList.remove("noanim");
     }
     if (PG.cur > G.pages - 1) this.goPage(G.pages - 1, true);
     else if (!PG.sw && !PG.anim) PG.want = -PG.cur * G.W;
     else if (PG.anim) PG.anim.to = -PG.cur * G.W; // 吸附途中宽度变了：终点跟着变
     if (!noAnim) G.animUntil = performance.now() + 380;
     this.cacheCells(); this.drawDots();
-    engine.invalidate(); if (!noAnim) setTimeout(() => engine.invalidate(), 400); // 重排动画结束后按新位置再算一次字色
+    engine.invalidate(); // 重排动画结束后 tick 会按新位置再算一次字色
   }
   // Cache element references after layout. Read the displayed bounds when drawing.
   cacheCells() {
@@ -195,28 +204,46 @@ export class HomeGrid {
   }
 
   // ---------- 给玻璃引擎的数据 ----------
+  private visibleEntries: Entry[] = [];
+  private entryCache = new WeakMap<HTMLElement, Entry>();
+  private clipY: [number, number] = [0, 0];
+  private clipX: [number, number] = [0, 0];
+
+  private renderEntry(el: HTMLElement, box: DOMRect) {
+    let entry = this.entryCache.get(el);
+    if (!entry) {
+      entry = { el, x: 0, y: 0, w: 0, h: 0, clip: this.clipY, clipX: this.clipX };
+      this.entryCache.set(el, entry);
+    }
+    entry.x = box.left; entry.y = box.top; entry.w = box.width; entry.h = box.height;
+    return entry;
+  }
+
   entries = (): Entry[] => {
-    const out: Entry[] = [];
+    const out = this.visibleEntries;
+    out.length = 0;
     const pager = this.pager.getBoundingClientRect();
+    this.clipY[0] = pager.top; this.clipY[1] = pager.bottom;
+    this.clipX[0] = pager.left; this.clipX[1] = pager.right;
     for (const c of this.G.cells) {
       if (this.drag && c.el === this.drag.el) continue;
       const box = c.g.getBoundingClientRect();
       const width = Math.min(box.right, pager.right) - Math.max(box.left, pager.left);
       const height = Math.min(box.bottom, pager.bottom) - Math.max(box.top, pager.top);
       if (width <= 0 || height <= 0) continue;
-      out.push({ el: c.g, x: box.left, y: box.top, w: box.width, h: box.height,
-        clip: [pager.top, pager.bottom], clipX: [pager.left, pager.right], vis: width * height });
+      const entry = this.renderEntry(c.g, box);
+      entry.vis = width * height; entry.w0 = undefined;
+      out.push(entry);
     }
     return out;
   };
+  // 已经在 entries() 读过裁剪框，这里复用。
   dragged = (): Entry | null => {
     const d = this.drag; if (!d) return null;
     const c = this.G.cells.find((q) => q.el === d.el); if (!c) return null;
-    const box = c.g.getBoundingClientRect();
-    const clip = this.pager.getBoundingClientRect();
-    c.g.removeAttribute("data-cssg");
-    return { el: c.g, x: box.left, y: box.top, w: box.width, h: box.height, w0: c.g.offsetWidth,
-      clip: [clip.top, clip.bottom], clipX: [clip.left, clip.right] };
+    const entry = this.renderEntry(c.g, c.g.getBoundingClientRect());
+    entry.w0 = c.g.offsetWidth;
+    return entry;
   };
   // 元素在"它那一页摆正时"的屏幕位置：和翻页无关，所以滑动时不用重算字色
   restRect = (el: HTMLElement): Rect | null => {
@@ -227,22 +254,43 @@ export class HomeGrid {
   };
 
   // ---------- 一帧：推翻页位移、钉住拖动的小组件 ----------
+  private dragFace: HTMLElement | null = null;
+  private dragFaceUntil = 0;
+
   tick = () => {
-    const PG = this.PG; let moved = false;
-    if (PG.anim) { // 吸附：这一帧的位置由曲线算出来，同时写给 DOM 和玻璃
-      const a = PG.anim, k = Math.min(1, (performance.now() - a.t0) / SNAP_MS);
-      PG.want = a.from + (a.to - a.from) * SNAP_EASE(k);
-      if (k >= 1) { PG.want = a.to; PG.anim = null; }
+    const PG = this.PG, now = performance.now();
+    let moved = false;
+    if (PG.anim) {
+      const a = PG.anim, k = Math.min(1, (now - a.t0) / SNAP_MS);
+      PG.want = k >= 1 ? a.to : a.from + (a.to - a.from) * SNAP_EASE(k);
+      if (k >= 1) { this.setX(PG.want); PG.want = null; this.endSnap(); return true; }
       moved = true;
-      if (!PG.anim) { this.setX(PG.want); PG.want = null; this.endSnap(); return true; }
     }
-    if (PG.want !== null) { this.setX(PG.want); PG.want = null; moved = true; }
-    if (this.drag) { this.dragTick(); moved = true; }
-    if (performance.now() < this.G.animUntil) moved = true;
+    if (PG.want !== null) { moved = this.setX(PG.want) || moved; PG.want = null; }
+    const drag = this.drag?.el ?? null;
+    if (drag !== this.dragFace) {
+      this.dragFace = drag;
+      this.dragFaceUntil = drag ? now + 200 : 0; // .jig 的拾起过渡会改变实际玻璃边界
+      moved = true;
+    }
+    if (drag) moved = this.dragTick() || moved;
+    if (this.dragFaceUntil) {
+      moved = true;
+      if (now >= this.dragFaceUntil) this.dragFaceUntil = 0;
+    }
+    if (this.G.animUntil) {
+      moved = true;
+      if (now >= this.G.animUntil) { this.G.animUntil = 0; engine.invalidate(); }
+    }
     return moved;
   };
 
-  private setX(x: number) { this.pages.style.transform = `translate3d(${x}px,0,0)`; this.PG.x = x; this.PG.xNow = x; }
+  private setX(x: number) {
+    if (this.PG.xNow === x && this.pages.style.transform) return false;
+    this.pages.style.transform = `translate3d(${x}px,0,0)`;
+    this.PG.x = this.PG.xNow = x;
+    return true;
+  }
 
   goPage(n: number, instant = false) {
     const G = this.G, PG = this.PG;
@@ -346,8 +394,11 @@ export class HomeGrid {
   dragTick() {
     const d = this.drag!, G = this.G;
     d.x = d.cx - G.px - this.PG.xNow - d.offX; d.y = d.cy - G.py - d.offY;
-    const t = `translate(${d.x}px,${d.y}px)`; if (t !== d.t) { d.el.style.transform = t; d.t = t; }
+    const t = `translate(${d.x}px,${d.y}px)`;
     if (d.recheckAt && performance.now() >= d.recheckAt) this.hitTest();
+    if (t === d.t) return d.recheckAt > 0; // 还等着重判落点：继续要帧
+    d.el.style.transform = t; d.t = t;
+    return true;
   }
   moveDrag(e: PointerEvent) {
     const d = this.drag!, G = this.G;

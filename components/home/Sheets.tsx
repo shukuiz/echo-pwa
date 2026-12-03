@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
 import { GIcon } from "@/components/glass/Wall";
+import { whilePageVisible } from "@/lib/page-visibility";
 import type { ChatWindow } from "@/lib/api";
 import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
@@ -17,10 +18,20 @@ export function GSheet({ open, onClose, children }: { open: boolean; onClose: ()
   const [shown, setShown] = useState(false);
   const [mounted, setMounted] = useState(open);
   useEffect(() => {
-    if (open) { setMounted(true); const r = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true))); return () => cancelAnimationFrame(r); }
-    setShown(false);
-    const t = setTimeout(() => setMounted(false), 320);
-    return () => clearTimeout(t);
+    if (open) setMounted(true);
+    else setShown(false);
+    let finished = false;
+    return whilePageVisible(() => {
+      if (finished) return () => {};
+      if (open) {
+        let frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => { finished = true; setShown(true); });
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      const timer = setTimeout(() => { finished = true; setMounted(false); }, 320);
+      return () => clearTimeout(timer);
+    });
   }, [open]);
   if (!mounted) return null;
   return (

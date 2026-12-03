@@ -595,6 +595,7 @@ function mountHomeGrid(items) {
     clearTimeout() {},
   }, (specifier) => {
     if (specifier === "@/components/glass/engine") return { engine };
+    if (specifier === "@/lib/page-visibility") return { watchPageVisibility: () => () => {} };
     assert.equal(specifier, "@/lib/glassclock");
     return loadModule("glassclock");
   });
@@ -1048,6 +1049,82 @@ test("音频导入识别 ID3 和 MP4 标题、歌手、封面，并跳过不支�
   assert.deepEqual(musicFileType({ name: "歌", type: "audio/x-flac" }, (mime) => mime === "audio/flac"), { format: "flac", type: "audio/flac" });
   assert.equal(musicFileType({ name: "歌.aac", type: "" }, () => false), undefined);
   assert.equal(musicFileType({ name: "歌.pdf", type: "application/pdf" }, () => true), undefined);
+});
+
+const { fixture: glassFixture } = require("./glass-perf-fixture.cjs");
+
+test("静止的玻璃不再调度帧，手势输入只唤醒必要的帧", () => {
+  const f = glassFixture();
+  f.measure(40);
+  const idle = f.measure(600);
+  assert.equal(idle.frames, 0);
+  assert.equal(idle.raf, 0);
+
+  f.engine.setLook({ ...f.engine.look, motion: 1, P: { ...f.engine.look.P, wobble: 0 } });
+  f.measure(10);
+  assert.equal(f.measure(600).raf, 0);
+  const uploads = f.totals().uploads;
+  f.grid.PG.want = -55;
+  f.engine.requestFrame();
+  assert.equal(f.queue.size, 1);
+  const afterInput = f.measure(20);
+  assert.equal(afterInput.frames, 1);
+  assert.equal(f.queue.size, 0);
+  assert.equal(f.totals().uploads, uploads);
+});
+
+test("隐藏时撤销待执行的玻璃帧和计时器，恢复首帧重画", () => {
+  const f = glassFixture();
+  f.engine.setLook({ ...f.engine.look, motion: 1 });
+  f.measure(5);
+  f.browser.dispatchEvent(new Event("scroll"));
+  assert.ok(f.queue.size > 0 && f.timers.size > 0);
+  f.document.hidden = true;
+  f.document.dispatchEvent(new Event("visibilitychange"));
+  f.engine.invalidate();
+  f.browser.dispatchEvent(new Event("scroll"));
+  assert.equal(f.queue.size, 0);
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.measure(600).frames, 0);
+
+  f.document.hidden = false;
+  f.document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(f.queue.size, 1);
+  assert.equal(f.measure(1).frames, 1);
+});
+
+test("pagehide 暂停前台任务，往返缓存复用纹理，真正离页释放 WebGL 对象", () => {
+  const f = glassFixture();
+  const { whilePageVisible } = f.load("lib/page-visibility");
+  let running = 0;
+  const unwatch = whilePageVisible(() => { running++; return () => { running--; }; });
+  f.measure(30);
+  const uploads = f.totals().uploads;
+  const cached = new Event("pagehide");
+  Object.defineProperty(cached, "persisted", { value: true });
+  f.browser.dispatchEvent(cached);
+  assert.equal(running, 0);
+  assert.equal(f.queue.size, 0);
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.measure(60).frames, 0);
+  assert.equal(f.deleted.textures, 0);
+
+  f.browser.dispatchEvent(new Event("pageshow"));
+  assert.equal(running, 1);
+  assert.equal(f.measure(1).frames, 1);
+  assert.equal(f.totals().uploads, uploads);
+  f.browser.dispatchEvent(new Event("pagehide"));
+  assert.equal(running, 0);
+  assert.equal(f.deleted.textures, 4);
+  assert.equal(f.deleted.programs, 2);
+  assert.equal(f.deleted.buffers, 1);
+  unwatch();
+});
+
+test("同一张壁纸在加载中重复登记只准备一套玻璃纹理", () => {
+  const f = glassFixture(undefined, true);
+  f.measure(40);
+  assert.deepEqual(f.totals(), { imageRequests: 1, uploads: 4, canvases: 2 });
 });
 
 test("钥匙串只在关联连接的密钥实际改变时确认，并保留可编辑的地址建议", () => {

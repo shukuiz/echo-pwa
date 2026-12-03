@@ -3,6 +3,7 @@
 import { TextGlassPass, type TextLook } from "./text-pass";
 import type { TextMask } from "./text-mask";
 import { WALL_UV } from "./wall-shader";
+import { watchPageVisibility } from "@/lib/page-visibility";
 import type { Beauty } from "@/lib/beauty";
 import {
   RGB, Sampler, WP_TSH_D, WP_TSH_L, contrast, hex2rgb, inkOfBands, inkSet, inkSetCustom, isDarkInk, mix,
@@ -16,8 +17,8 @@ const TEXTURE_CAP = 2048;        // 壁纸纹理最长边：缩好以后每张�
 /** 玻璃画质：高清 = 2 倍像素、60 帧水波；均衡 = iPhone 默认，1.5 倍、约 100 万像素、只在变化时重画、水波 30 帧；省电 = CSS 毛玻璃 */
 export type GlassQuality = "hd" | "balanced" | "css";
 const TIERS = {
-  hd: { dpr: 2, budget: 1_800_000, motionMs: 16, recheckMs: 250, checkMs: 500 },
-  balanced: { dpr: 1.5, budget: 1_000_000, motionMs: 33, recheckMs: Infinity, checkMs: 2000 },
+  hd: { dpr: 2, budget: 1_800_000, motionMs: 16 },
+  balanced: { dpr: 1.5, budget: 1_000_000, motionMs: 33 },
 } as const;
 export const isIOSDevice = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent)
   || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)); // iPad 可能自称 Mac
@@ -35,7 +36,7 @@ export const GLASS_NOTE_EVENT = "echo-glass-note";
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Entry = { el: HTMLElement; x: number; y: number; w: number; h: number; clip?: [number, number] | null; clipX?: [number, number]; vis?: number; w0?: number };
 export type HomeProvider = {
-  entries: () => Entry[];             // 网格里的玻璃（位置来自缓存，滑动时不读布局）
+  entries: () => Entry[];             // 网格里的玻璃（同一批读布局，静止时复用）
   dragged?: () => Entry | null;        // 正在拖的那块（总是用 WebGL，画在最上面）
   restRect: (el: HTMLElement) => Rect | null; // 元素"在它那一页摆正时"的位置：字色只和这个有关
   sync?: () => void;                   // 引擎要重读位置时先让网格重量一次自己的原点（缓存的 px/py 可能过期）
@@ -124,12 +125,31 @@ class GlassEngine {
   tickers = new Set<() => boolean | void>();
   walls = 0; glWalls = 0;
   rectsDirty = true; needDraw = true;
-  raf = 0; adaptT = 0; lastCheck = 0;
+  raf = 0;
+  private adaptPending = false;
+  private visible = false;
+  private listeners?: AbortController;
+  private unwatch?: () => void;
+  private buffer: WebGLBuffer | null = null;
   basis: Basis = { left: 0, top: 0, w: 0, h: 0 };
   scale: [number, number] = [1, 1]; // 缓冲区像素 / CSS 像素，横竖各算各的（不再假设 100vh == innerHeight）
   lastN = 0;
   private textPass?: TextGlassPass;
   private textMasks = new Map<HTMLElement, { mask?: TextMask; look: TextLook }>();
+  private wallpaperLoad: HTMLImageElement | null = null;
+  private loadedUrl = "";
+  private wallpaperListeners = new Set<(image: HTMLImageElement) => void>();
+  private sampled?: { image: HTMLImageElement; width: number; height: number };
+  private uploaded?: HTMLImageElement;
+  private tint: RGB = [0, 0, 0];
+  private me: RGB = [0, 0, 0];
+  private textColor: RGB = [0, 0, 0];
+  private chromeEntries: Entry[] = [];
+  private gridEntries: Entry[] = [];
+  private textEntries: Entry[] = [];
+  private drawEntries: Entry[] = [];
+  private clearCss: HTMLElement[] = [];
+  private regEntries = new Map<HTMLElement, Entry>();
   private textureSize = { width: 1, height: 1 };
   debug = false;                    // ?glassdebug 或开发模式：每帧记录"画的位置 vs DOM 位置"给自动化测试
   debugSnap: { frame: number; basis: Basis & { bufW: number; bufH: number; canvas: Rect }; rows: DebugRow[] } | null = null;
@@ -148,156 +168,267 @@ class GlassEngine {
   fallbackReason: "" | "crashed" | "locked" | "lost" = "";
   private keyboard = false;        // 均衡档：键盘弹出时暂停 WebGL，先用 CSS 玻璃
   private stableTimer = 0;
+  private stableAt = 0;
+  private stableRemaining = GUARD_STABLE_MS;
+  private ownPending = false;
+  private noteTimer = 0;
+  private pendingNote?: "crashed" | "locked" | "lost";
   private lastPaint = -Infinity;
-  private moving = false;          // 这一帧有翻页 / 拖动在动
   private settleUntil = 0;         // 滚动、尺寸变化后的一小段时间里每帧都重读位置（惯性滚动、过渡动画）
-  private lastRead = 0;
   private adaptDelay = 0;
 
   init(canvas: HTMLCanvasElement, wall: HTMLDivElement) {
     if (this.canvas === canvas) return;
     this.canvas = canvas;
     this.wall = wall;
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
     const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     this.rm = !!mq?.matches;
-    mq?.addEventListener?.("change", (e) => { this.rm = e.matches; this.applyClasses(); this.invalidate(); });
-    // 上次开着 WebGL 没撑过 10 秒就没了：记一次失败；连续两次就一直用 CSS，直到她在美化页手动选画质
-    // 另一个还开着的页面（桌面多开标签）也会留着标记：先用 BroadcastChannel 问一声，有人回应就不算闪退
+    mq?.addEventListener?.("change", (e) => { this.rm = e.matches; this.applyClasses(); this.invalidate(); }, { signal });
     this.guard = readGuard();
-    this.guardReady = this.checkGuard();
-    // 正常退出（切走、关掉）不算闪退
-    window.addEventListener("pagehide", this.clearPending);
-    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.fallbackReason = "lost"; this.note("lost"); this.useCssFallback(); });
+    try { this.channel = new BroadcastChannel(GUARD_KEY); } catch {}
+    if (this.channel) this.channel.onmessage = this.onGuardMessage;
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      this.fallbackReason = "lost";
+      this.note("lost");
+      this.useCssFallback();
+    }, { signal });
     this.ro?.observe(wall);
+    this.regs.forEach((_, el) => this.ro?.observe(el));
     try { this.debug = process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("glassdebug"); } catch {}
-    this.resize();
-    window.addEventListener("resize", this.onResize);
-    window.addEventListener("orientationchange", this.onResize);
-    window.visualViewport?.addEventListener("resize", this.onViewport);
-    window.visualViewport?.addEventListener("scroll", this.onResize);
-    window.addEventListener("pageshow", this.onResize);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) this.onResize(); });
-    window.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
-    document.addEventListener("load", this.onAsset, true); // 图片/字体加载完，内容可能挪了
-    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-    fonts?.ready.then(() => this.invalidate()).catch(() => {});
-    fonts?.addEventListener?.("loadingdone", () => this.invalidate());
+    window.addEventListener("resize", this.onResize, { signal });
+    window.addEventListener("orientationchange", this.onResize, { signal });
+    window.visualViewport?.addEventListener("resize", this.onViewport, { signal });
+    window.visualViewport?.addEventListener("scroll", this.onResize, { signal });
+    window.addEventListener("scroll", this.onScroll, { capture: true, passive: true, signal });
+    document.addEventListener("load", this.onAsset, { capture: true, signal });
+    const fonts = document.fonts;
+    fonts?.ready.then(() => { if (!signal.aborted) this.invalidate(); }).catch(() => {});
+    fonts?.addEventListener?.("loadingdone", this.onFonts, { signal });
+    this.unwatch = watchPageVisibility(this.setVisible);
+    window.addEventListener("pagehide", this.onPageHide, { signal });
     this.applyClasses();
-    if (this.wpUrl && !this.imgReady) this.setWallpaper(this.wpUrl, true);
-    (window as unknown as { __echoGlass?: GlassEngine }).__echoGlass = this; // 调试/自动化测试用：读帧数、模式
+    if (this.wpUrl && this.loadedUrl !== this.wpUrl) this.setWallpaper(this.wpUrl);
+    (window as unknown as { __echoGlass?: GlassEngine }).__echoGlass = this;
   }
+
+  dispose() {
+    this.setVisible(false);
+    this.clearPending();
+    this.unwatch?.();
+    this.listeners?.abort();
+    this.channel?.close();
+    this.channel = null;
+    this.ro?.disconnect();
+    if (this.wallpaperLoad) this.wallpaperLoad.onload = this.wallpaperLoad.onerror = null;
+    this.wallpaperLoad = null;
+    this.releaseGL();
+    this.canvas = this.wall = null;
+    this.img = null;
+    this.imgReady = false;
+    this.loadedUrl = "";
+    this.sampled = undefined;
+    this.sampler = new Sampler();
+    this.drawEntries.length = this.gridEntries.length = this.chromeEntries.length = this.textEntries.length = this.clearCss.length = 0;
+    this.glTried = false;
+    this.guardChecked = false;
+    this.fallbackReason = "";
+    this.pendingNote = undefined;
+    this.debugSnap = null;
+  }
+
+  private setVisible = (visible: boolean) => {
+    this.visible = visible;
+    document.documentElement.classList.toggle("glass-page-paused", !visible);
+    if (!visible) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      clearTimeout(this.adaptDelay);
+      this.adaptDelay = 0;
+      clearTimeout(this.noteTimer);
+      this.noteTimer = 0;
+      this.stopGuardProbe();
+      if (this.stableTimer) {
+        clearTimeout(this.stableTimer);
+        this.stableTimer = 0;
+        this.stableRemaining = Math.max(0, this.stableAt - performance.now());
+      }
+      this.settleUntil = 0;
+      return;
+    }
+    this.updateKeyboard();
+    this.checkGuard();
+    this.startStableTimer();
+    if (this.pendingNote) this.note(this.pendingNote);
+    if (this.look?.theme === "glass") this.ensureGL();
+    this.invalidate();
+  };
+
+  private onPageHide = (event: PageTransitionEvent) => {
+    this.clearPending();
+    if (!event.persisted) {
+      this.releaseGL();
+      if (this.canvas) this.canvas.width = this.canvas.height = 1;
+      this.glTried = false;
+    }
+  };
 
   /** 需要时才建 WebGL（选了省电 / 被保险拦下就不建） */
   private ensureGL() {
-    if (!this.guardChecked || this.gl || this.glTried || !this.canvas || this.quality === "css" || this.guard.locked || this.fallbackReason === "crashed") return;
+    if (!this.visible || !this.glWalls || !this.guardChecked || this.gl || this.glTried || !this.canvas || this.quality === "css" || this.guard.locked || this.fallbackReason) return;
     this.glTried = true;
     const canvas = this.canvas;
-    let gl: WebGLRenderingContext | null = null;
     // 先记标记再建：真闪退时这个标记会留到下次打开
     this.guard = { ...readGuard(), ...this.guard, pending: Date.now() };
+    this.ownPending = true;
     writeGuard(this.guard);
-    clearTimeout(this.stableTimer);
-    this.stableTimer = window.setTimeout(() => { this.guard = { fails: 0 }; writeGuard(this.guard); }, GUARD_STABLE_MS);
-    try { gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false, alpha: true, powerPreference: "low-power" }); } catch {}
+    this.stableRemaining = GUARD_STABLE_MS;
+    this.startStableTimer();
+    try { this.gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false, alpha: true, powerPreference: "low-power" }); } catch {}
+    const gl = this.gl;
     if (gl) {
+      const vs = gl.createShader(gl.VERTEX_SHADER), fs = gl.createShader(gl.FRAGMENT_SHADER);
       try {
-        const sh = (type: number, src: string) => {
-          const s = gl!.createShader(type)!; gl!.shaderSource(s, src); gl!.compileShader(s);
-          if (!gl!.getShaderParameter(s, gl!.COMPILE_STATUS)) throw new Error(gl!.getShaderInfoLog(s) || "shader");
-          return s;
-        };
-        const prog = gl.createProgram()!;
-        gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+        const prog = this.prog = gl.createProgram();
+        if (!vs || !fs || !prog) throw new Error("WebGL shader allocation");
+        gl.shaderSource(vs, VS); gl.compileShader(vs);
+        gl.shaderSource(fs, FS); gl.compileShader(fs);
+        gl.attachShader(prog, vs); gl.attachShader(prog, fs);
         gl.linkProgram(prog);
         if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || "link");
         gl.useProgram(prog);
-        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        this.buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
         const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
         for (const n of ["uTex", "uRes", "uImg", "uScale", "uTime", "uRect", "uOpt", "uClip", "uPageClip", "uN", "uRefract", "uTint", "uBlur", "uEdge", "uShine", "uWobble", "uTintCol", "uMeCol"]) this.U[n] = gl.getUniformLocation(prog, n);
         this.tex = gl.createTexture();
+        if (!this.buffer || !this.tex) throw new Error("WebGL buffer or texture allocation");
         this.textPass = new TextGlassPass(gl, VS, loc);
         this.textMasks.forEach(({ mask, look }, el) => this.textPass?.update(el, mask, look));
-        this.gl = gl; this.prog = prog; this.noGL = false;
+        this.noGL = false;
       } catch (e) {
         console.warn("WebGL 着色器失败，改用 CSS 玻璃", e);
-        this.gl = null; this.noGL = true;
+        this.releaseGL();
+      } finally {
+        if (vs) gl.deleteShader(vs);
+        if (fs) gl.deleteShader(fs);
       }
     }
     if (!this.gl) this.clearPending();
-    if (this.img && this.imgReady) this.uploadTexture(this.img);
-    this.applyClasses(); this.resize(); this.invalidate();
+    this.applyClasses();
+    this.invalidate();
   }
-  private guardReady: Promise<void> | null = null;
+
   private guardChecked = false;
   private channel: BroadcastChannel | null = null;
-  private async checkGuard() {
-    try { this.channel = new BroadcastChannel(GUARD_KEY); } catch {}
-    // 别的页面问「标记是你的吗」：是自己的就回一声
-    if (this.channel) this.channel.onmessage = (e) => { if (e.data?.ping && this.guard.pending && e.data.ping === this.guard.pending) this.channel?.postMessage({ pong: this.guard.pending }); };
-    const pending = this.guard.pending;
-    if (pending) {
-      const alive = await new Promise<boolean>((resolve) => {
-        if (!this.channel) return resolve(false);
-        const t = setTimeout(() => resolve(false), 400);
-        const prev = this.channel.onmessage;
-        this.channel.onmessage = (e) => { if (e.data?.pong === pending) { clearTimeout(t); resolve(true); } prev?.call(this.channel!, e); };
-        this.channel.postMessage({ ping: pending });
-      });
+  private guardProbe = 0;
+  private onGuardMessage = (e: MessageEvent) => {
+    if (e.data?.ping && this.ownPending && e.data.ping === this.guard.pending) this.channel?.postMessage({ pong: this.guard.pending });
+    if (this.guardProbe && e.data?.pong === this.guard.pending) this.finishGuardCheck(true);
+  };
+  private stopGuardProbe() {
+    clearTimeout(this.guardProbe);
+    this.guardProbe = 0;
+  }
+  private checkGuard() {
+    if (this.guardChecked || this.guardProbe) return;
+    if (this.guard.pending && this.channel) {
+      this.guardProbe = window.setTimeout(() => this.finishGuardCheck(false), 400);
+      this.channel.postMessage({ ping: this.guard.pending });
+    } else this.finishGuardCheck(false);
+  }
+  private finishGuardCheck(alive: boolean) {
+    this.stopGuardProbe();
+    if (this.guard.pending) {
       if (!alive) {
-        this.guard = { fails: this.guard.fails + 1, locked: this.guard.locked || this.guard.fails + 1 >= 2 };
+        const fails = this.guard.fails + 1;
+        this.guard = { fails, locked: this.guard.locked || fails >= 2 };
         writeGuard(this.guard);
         this.fallbackReason = this.guard.locked ? "locked" : "crashed";
-      } else this.guard = { ...this.guard, pending: undefined }; // 是别的页面的，不动它
+      } else this.guard = { ...this.guard, pending: undefined };
     } else if (this.guard.locked) this.fallbackReason = "locked";
     this.guardChecked = true;
-    if (this.fallbackReason) this.note(this.fallbackReason as "crashed" | "locked");
+    if (this.fallbackReason === "crashed" || this.fallbackReason === "locked") this.note(this.fallbackReason);
     if (this.look?.theme === "glass") this.ensureGL();
   }
-  private clearPending = () => {
-    if (!this.guard.pending) return;
+  private startStableTimer() {
+    if (!this.ownPending || this.stableTimer || !this.visible) return;
+    this.stableAt = performance.now() + this.stableRemaining;
+    this.stableTimer = window.setTimeout(() => {
+      this.stableTimer = 0;
+      if (readGuard().pending === this.guard.pending) writeGuard({ fails: 0 });
+      this.guard = { fails: 0 };
+      this.ownPending = false;
+    }, this.stableRemaining);
+  }
+  private clearPending() {
+    clearTimeout(this.stableTimer);
+    this.stableTimer = 0;
+    if (!this.ownPending) return;
+    const pending = this.guard.pending;
+    this.ownPending = false;
     this.guard = { ...this.guard, pending: undefined };
-    writeGuard(this.guard);
-  };
+    if (readGuard().pending === pending) writeGuard(this.guard);
+  }
   private note(reason: "crashed" | "locked" | "lost") {
-    const text = reason === "locked" ? "液态玻璃连着两次让 App 退出了，先一直用省电玻璃；想再试试，去 美化 → 玻璃参数 → 玻璃画质 选一下"
-      : reason === "crashed" ? "上次液态玻璃好像让 App 退出了，这次先用省电玻璃 ( ˘ᵕ˘ )"
-        : "液态玻璃刚刚停了一下，先换成省电玻璃，下次打开再试";
-    setTimeout(() => window.dispatchEvent(new CustomEvent(GLASS_NOTE_EVENT, { detail: text })), 600);
+    this.pendingNote = reason;
+    if (!this.visible || this.noteTimer) return;
+    this.noteTimer = window.setTimeout(() => {
+      this.noteTimer = 0;
+      const current = this.pendingNote;
+      this.pendingNote = undefined;
+      const detail = current === "locked" ? "液态玻璃连着两次让 App 退出了，先一直用省电玻璃；想再试试，去 美化 → 玻璃参数 → 玻璃画质 选一下"
+        : current === "crashed" ? "上次液态玻璃好像让 App 退出了，这次先用省电玻璃 ( ˘ᵕ˘ )"
+          : "液态玻璃刚刚停了一下，先换成省电玻璃，下次打开再试";
+      window.dispatchEvent(new CustomEvent(GLASS_NOTE_EVENT, { detail }));
+    }, 600);
   }
   /** 她在美化页手动选了画质：清掉保险记录，重新试 WebGL */
   resetGuard() {
+    this.clearPending();
     this.guard = { fails: 0 }; writeGuard(this.guard);
     if (this.fallbackReason === "crashed" || this.fallbackReason === "locked") this.fallbackReason = "";
     this.glTried = false; this.ensureGL(); this.applyClasses(); this.invalidate();
   }
   /** 键盘弹出：均衡档先暂停 WebGL（输入时气泡大挪动，CSS 玻璃更稳） */
-  private onViewport = () => {
+  private updateKeyboard() {
     const vv = window.visualViewport;
     const kb = !!vv && this.quality === "balanced" && innerHeight - vv.height > 150;
     if (kb !== this.keyboard) { this.keyboard = kb; this.applyClasses(); }
-    this.onScroll();
-  };
+  }
+  private onViewport = () => { this.updateKeyboard(); this.onScroll(); };
 
   /** CSS 模式：没有 WebGL、减弱动态效果、选了省电、或均衡档键盘弹出时都不跑着色器 */
   get cssMode() { return this.noGL || this.rm || this.quality === "css" || this.keyboard; }
   get tier() { return TIERS[this.quality === "hd" ? "hd" : "balanced"]; }
 
+  private releaseGL() {
+    const { gl } = this;
+    this.textPass?.dispose();
+    gl?.useProgram(null);
+    if (this.prog) gl?.deleteProgram(this.prog);
+    if (this.buffer) gl?.deleteBuffer(this.buffer);
+    if (this.tex) gl?.deleteTexture(this.tex);
+    this.gl = this.prog = this.buffer = this.tex = null;
+    this.textPass = undefined;
+    this.uploaded = undefined;
+    this.U = {};
+    this.noGL = true;
+  }
+
   private useCssFallback() {
     this.clearPending();
-    this.gl = null;
-    this.tex = null;
-    this.prog = null;
-    this.textPass = undefined;
-    this.textMasks.forEach((_, el) => el.removeAttribute("data-clock-gl"));
-    this.noGL = true;
+    this.releaseGL();
     this.applyClasses();
-    this.resize();
+    if (this.visible) this.resize();
     this.schedAdapt();
   }
 
   private settle() { this.settleUntil = performance.now() + 180; }
   private onResize = () => this.onScroll();
+  private onFonts = () => this.invalidate();
   private onScroll = () => { this.rectsDirty = true; this.needDraw = true; this.settle(); this.schedAdapt(120); this.requestFrame(); };
   private onAsset = (e: Event) => { const t = e.target as Element | null; if (t && t.tagName === "IMG" && t.closest?.(".bty")) this.invalidate(); };
   /** 用实际画布的屏幕坐标对齐玻璃，限制缓冲区像素数。 */
@@ -316,10 +447,6 @@ class GlassEngine {
       if (cv.width !== bw) cv.width = bw;
       if (cv.height !== bh) cv.height = bh;
       this.scale = [bw / w, bh / h];
-      if (this.img && this.imgReady && (b.w !== w || b.h !== h)) {
-        this.sampler.build(this.img, w, h);
-        this.prepareTextWallpaper();
-      }
       this.rectsDirty = true; this.needDraw = true;
       return true;
     }
@@ -332,22 +459,30 @@ class GlassEngine {
   setLook(b: Beauty) {
     const prev = this.look; this.look = b;
     const q = resolveQuality(b.quality);
-    if (q !== this.quality) { this.quality = q; this.resize(); }
+    if (q !== this.quality) { this.quality = q; this.updateKeyboard(); }
     if (b.theme === "glass") this.ensureGL();
     this.applyClasses();
     const R = document.documentElement.style, tint = hex2rgb(b.tint), me = hex2rgb(b.me);
+    this.tint = tint.map((v) => v / 255) as RGB;
+    this.me = me.map((v) => v / 255) as RGB;
+    this.textColor = mix(hex2rgb(b.desktop.tint.color), [255, 255, 255], .35);
     R.setProperty("--g-tint", tint.join(",")); R.setProperty("--g-amt", (b.P.tint * 0.01).toFixed(3)); R.setProperty("--g-me", me.join(","));
     R.setProperty("--g-fallback-blur", `${Math.min(4, 1 + b.P.blur * 0.75)}px`); // 回退的毛玻璃轻一点，字更清楚
     R.setProperty("--g-icon", hex2rgb(b.icon).join(",")); R.setProperty("--g-ica", (b.iconA / 100).toFixed(2));
     R.setProperty("--g-meink", contrast([38, 48, 61], me) >= contrast([255, 255, 255], me) ? "#26303d" : "#fff");
+    this.applyRootInk();
+    if (!prev || prev.theme !== b.theme || prev.mat !== b.mat) this.rad = new WeakMap();
+    this.invalidate();
+    this.schedAdapt(60);
+  }
+  private applyRootInk() {
+    const b = this.look;
+    if (!b) return;
+    const R = document.documentElement.style, tint = hex2rgb(b.tint);
     // 根上的值只是兜底（面板、没算到的元素）；每个元素自己的字色在 adapt() 里按它身后的实际颜色算
     const eff = mix(this.sampler.avg, tint, 0.5), glassy = b.theme === "glass";
     const set = b.inkMode === "custom" ? inkSetCustom(b.inkColor, [eff], glassy) : inkSet(inkOfBands([eff], glassy), 1, glassy);
     for (const k in set) R.setProperty(k, set[k]);
-    if (!prev || prev.theme !== b.theme || prev.mat !== b.mat) this.rad = new WeakMap();
-    this.needDraw = true; this.rectsDirty = true;
-    this.schedAdapt(); this.schedAdapt(60);
-    this.kick();
   }
   applyClasses() {
     const h = document.documentElement.classList, b = this.look;
@@ -359,27 +494,60 @@ class GlassEngine {
     }
     h.toggle("nog", this.cssMode);
     h.toggle("wall-on", this.walls > 0);
-    h.toggle("wall-gl", this.glWalls > 0 && this.imgReady && !this.cssMode && b?.theme === "glass");
+    h.toggle("wall-gl", this.glWalls > 0 && !!this.uploaded && !this.cssMode && b?.theme === "glass");
   }
 
-  setWallpaper(url: string, force = false) {
-    if (url === this.wpUrl && !force && this.imgReady) return;
-    this.wpUrl = url;
-    document.documentElement.style.setProperty("--g-wpimg", `url("${url}")`);
-    if (!this.canvas) return; // init 之后再加载
-    const img = new Image();
+  setWallpaper(url: string) {
+    if (url !== this.wpUrl) {
+      this.wpUrl = url;
+      if (this.wallpaperLoad) this.wallpaperLoad.onload = this.wallpaperLoad.onerror = null;
+      this.wallpaperLoad = null;
+      document.documentElement.style.setProperty("--g-wpimg", `url("${url}")`);
+    }
+    if (!this.canvas || this.wallpaperLoad || this.loadedUrl === url) return;
+    const img = this.wallpaperLoad = new Image();
     img.decoding = "async";
     img.onload = () => {
-      if (this.wpUrl !== url) return;
-      this.img = img; this.imgReady = true;
-      this.resize();
-      this.sampler.build(img, this.basis.w || innerWidth, this.basis.h || innerHeight);
-      if (this.look) this.setLook(this.look);
-      this.uploadTexture(img);
-      this.needDraw = true; this.schedAdapt(); this.kick();
+      if (this.wallpaperLoad !== img) return;
+      this.wallpaperLoad = null;
+      this.img = img;
+      this.loadedUrl = url;
+      this.imgReady = true;
+      this.invalidate();
     };
-    img.onerror = () => console.warn("壁纸加载失败", url);
+    img.onerror = () => {
+      if (this.wallpaperLoad !== img) return;
+      this.wallpaperLoad = null;
+      console.warn("壁纸加载失败", url);
+    };
     img.src = url;
+  }
+
+  watchWallpaper(listener: (image: HTMLImageElement) => void) {
+    this.wallpaperListeners.add(listener);
+    if (this.visible && this.img && this.wpUrl === this.loadedUrl) listener(this.img);
+    return () => { this.wallpaperListeners.delete(listener); };
+  }
+
+  private prepareWallpaper() {
+    const img = this.img;
+    if (!img) return;
+    const { w, h } = this.basis;
+    const sampled = this.sampled;
+    if (sampled?.image !== img || sampled.width !== w || sampled.height !== h) {
+      this.sampler.build(img, w, h);
+      this.sampled = { image: img, width: w, height: h };
+      if (sampled?.image !== img) {
+        this.applyRootInk();
+        if (this.wpUrl === this.loadedUrl) this.wallpaperListeners.forEach((listener) => listener(img));
+      }
+    }
+    if (!this.drawable()) return;
+    if (this.uploaded !== img) {
+      this.uploadTexture(img);
+      this.applyClasses();
+    }
+    if (this.textMasks.size) this.textPass?.setWallpaper(img, w, h);
   }
 
   /** 壁纸缩到 ≤2048 后上传一次；换壁纸或重建 WebGL 时才再传 */
@@ -407,12 +575,8 @@ class GlassEngine {
     this.textureSize = { width: source instanceof HTMLImageElement ? source.naturalWidth : source.width, height: source instanceof HTMLImageElement ? source.naturalHeight : source.height };
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     if (gl.getError() !== gl.NO_ERROR) this.useCssFallback();
-    else this.prepareTextWallpaper();
+    else this.uploaded = img;
     this.uploads++;
-  }
-
-  private prepareTextWallpaper() {
-    if (this.img && this.textMasks.size) this.textPass?.setWallpaper(this.img, this.basis.w, this.basis.h);
   }
 
   // ---------- 登记 ----------
@@ -422,16 +586,15 @@ class GlassEngine {
     this.invalidate();
   }
   unregister(el: HTMLElement) {
-    this.regs.delete(el); this.ro?.unobserve(el);
+    this.regs.delete(el); this.regEntries.delete(el); this.ro?.unobserve(el);
     el.removeAttribute("data-cssg");
-    this.needDraw = true;
-    this.kick();
+    this.invalidate();
   }
   setTextMask(el: HTMLElement, mask: TextMask | undefined, look: TextLook) {
     this.textMasks.set(el, { mask, look });
     this.textPass?.update(el, mask, look);
-    if (mask) this.prepareTextWallpaper();
-    this.invalidate();
+    this.needDraw = true;
+    this.kick();
   }
   removeTextMask(el: HTMLElement) {
     this.textMasks.delete(el);
@@ -440,57 +603,86 @@ class GlassEngine {
   }
   setHome(p: HomeProvider | null) { this.home = p; this.invalidate(); }
   addTicker(f: () => boolean | void) { this.tickers.add(f); this.kick(); return () => { this.tickers.delete(f); }; }
-  enterWall(gl: boolean) { this.walls++; if (gl) this.glWalls++; this.applyClasses(); this.needDraw = true; this.kick(); this.schedAdapt(); }
-  leaveWall(gl: boolean) { this.walls = Math.max(0, this.walls - 1); if (gl) this.glWalls = Math.max(0, this.glWalls - 1); this.applyClasses(); this.kick(); }
-  invalidate() { this.rectsDirty = true; this.needDraw = true; this.settle(); this.schedAdapt(); this.kick(); }
+  enterWall(gl: boolean) {
+    this.walls++;
+    if (gl) {
+      this.glWalls++;
+      if (this.look?.theme === "glass") this.ensureGL();
+    }
+    this.applyClasses();
+    this.invalidate();
+  }
+  leaveWall(gl: boolean) { this.walls = Math.max(0, this.walls - 1); if (gl) this.glWalls = Math.max(0, this.glWalls - 1); this.applyClasses(); this.invalidate(); }
+  invalidate() { this.rectsDirty = true; this.needDraw = true; this.schedAdapt(); }
 
   // ---------- 一帧只有一个 rAF：先跑翻页/拖动，再画玻璃 ----------
   requestFrame() { this.kick(); }
-  private kick() { if (!this.raf && typeof window !== "undefined" && !document.hidden) this.raf = requestAnimationFrame(this.frame); }
+  private kick() { if (!this.raf && this.visible && !document.hidden) this.raf = requestAnimationFrame(this.frame); }
   private frame = () => {
     this.raf = 0;
-    if (document.hidden) return;
-    let moving = false;
-    this.tickers.forEach((f) => { if (f()) moving = true; });
-    if (moving) this.needDraw = true;
-    this.moving = moving;
-    const drawing = this.drawable();
+    if (!this.visible || document.hidden) return;
+    if (!this.glWalls && this.gl) {
+      this.clearPending();
+      this.releaseGL();
+      this.glTried = false;
+      this.applyClasses();
+    }
     const now = performance.now();
     const settling = now < this.settleUntil;
-    if (drawing) {
-      if (!moving && now - this.lastCheck > this.tier.checkMs) { this.lastCheck = now; if (this.resize()) this.home?.sync?.(); }
-      if (this.needDraw || settling || (this.look?.motion && now - this.lastPaint >= this.tier.motionMs)) {
-        this.needDraw = false;
-        this.lastPaint = now;
-        this.draw();
-      }
-    } else if (this.needDraw) {
-      this.needDraw = false;
+    // Size/viewport events can change the grid origin. Update it before writing any gesture transforms.
+    const invalid = this.rectsDirty || settling;
+    if (invalid) {
       this.resize();
+      this.home?.sync?.();
     }
-    if (moving || (drawing && (settling || this.look?.motion))) this.kick();
+    let moving = false;
+    this.tickers.forEach((f) => { if (f()) moving = true; });
+    if (this.needDraw || invalid) this.prepareWallpaper();
+    const drawing = this.drawable();
+    const paint = this.needDraw || invalid || moving || (this.waterMotion() && now - this.lastPaint >= this.tier.motionMs);
+    if (drawing) {
+      if (invalid) this.readRegs();
+      if (invalid || moving) this.collectEntries();
+    }
+    this.rectsDirty = false;
+    this.needDraw = false;
+    let inkChanged = false;
+    if (this.adaptPending) {
+      this.adaptPending = false;
+      inkChanged = this.adapt();
+    }
+    if (drawing && (paint || inkChanged)) {
+      this.lastPaint = now;
+      this.draw();
+    }
+    if (moving || (drawing && (settling || this.waterMotion()))) this.kick();
   };
+  private waterMotion() {
+    return !!(this.lastN && this.look?.motion && this.look.P.wobble);
+  }
   private drawable() {
     return !!(this.gl && this.imgReady && this.glWalls > 0 && this.look?.theme === "glass" && !this.cssMode);
   }
 
   private readRegs() {
-    // Read positions in the same frame as movement, including compositor scroll settling.
-    const now = performance.now();
-    const recheck = this.moving || now < this.settleUntil || now - this.lastRead > this.tier.recheckMs;
-    if (!this.rectsDirty && !recheck) return;
-    this.rectsDirty = false;
-    this.lastRead = now;
-    this.resize();
-    this.home?.sync?.();
+    const clips = new Map<HTMLElement, [number, number]>();
     this.regs.forEach((r, el) => {
       r.rect = el.getBoundingClientRect();
       const ce = el.closest<HTMLElement>("[data-gclip]");
-      if (ce) { const cr = ce.getBoundingClientRect(); r.clip = [cr.top, cr.bottom]; } else r.clip = null;
+      r.clip = null;
+      if (ce) {
+        let clip = clips.get(ce);
+        if (!clip) {
+          const cr = ce.getBoundingClientRect();
+          clip = [cr.top, cr.bottom];
+          clips.set(ce, clip);
+        }
+        r.clip = clip;
+      }
     });
   }
   private setCss(el: HTMLElement, on: boolean) {
-    if (el.hasAttribute("data-cssg") !== on) { el.toggleAttribute("data-cssg", on); this.schedAdapt(); }
+    if (el.hasAttribute("data-cssg") !== on) { el.toggleAttribute("data-cssg", on); this.adaptPending = true; }
   }
   private radOf(el: HTMLElement) {
     let r = this.rad.get(el);
@@ -498,50 +690,68 @@ class GlassEngine {
     return r;
   }
 
-  private draw() {
-    const gl = this.gl!, cv = this.canvas!, b = this.look!;
-    this.readRegs();
-    // 下面所有 x/y 都是屏幕坐标（getBoundingClientRect 那套），写进着色器前统一减掉画布原点
-    const B = this.basis, ox = B.left, oy = B.top, vw = B.w, vh = B.h, list: Entry[] = [], chrome: Entry[] = [];
-    const grid: Entry[] = [];
+  private collectEntries() {
+    const { chromeEntries: chrome, gridEntries: grid, textEntries: text, drawEntries: list, clearCss } = this;
+    chrome.length = grid.length = text.length = list.length = clearCss.length = 0;
+    const { left, top, w, h } = this.basis;
     this.regs.forEach((r, el) => {
-      const q = r.rect; if (!q || !q.width) return;
-      const top = Math.max(q.top, r.clip ? r.clip[0] : -1e9), bot = Math.min(q.bottom, r.clip ? r.clip[1] : 1e9);
-      const visible = bot > oy && top < oy + vh && q.right > ox && q.left < ox + vw && bot > top;
-      if (!visible) { if (!r.chrome) this.setCss(el, false); return; }
-      const e: Entry = { el, x: q.left, y: q.top, w: q.width, h: q.height, clip: r.clip, vis: (bot - top) * (Math.min(q.right, ox + vw) - Math.max(q.left, ox)) };
-      (r.chrome ? chrome : grid).push(e);
+      const q = r.rect;
+      if (!q?.width) return;
+      const start = Math.max(q.top, r.clip?.[0] ?? -1e9), end = Math.min(q.bottom, r.clip?.[1] ?? 1e9);
+      if (!(end > top && start < top + h && q.right > left && q.left < left + w && end > start)) {
+        if (!r.chrome) clearCss.push(el);
+        return;
+      }
+      let entry = this.regEntries.get(el);
+      if (!entry) {
+        entry = { el, x: 0, y: 0, w: 0, h: 0 };
+        this.regEntries.set(el, entry);
+      }
+      entry.x = q.left; entry.y = q.top; entry.w = q.width; entry.h = q.height; entry.clip = r.clip;
+      entry.vis = (end - start) * (Math.min(q.right, left + w) - Math.max(q.left, left));
+      (r.chrome ? chrome : grid).push(entry);
     });
-    const text: Entry[] = [];
-    for (const entry of this.home?.entries() ?? []) {
-      if (entry.el.hasAttribute("data-glass-text")) text.push(entry);
-      else grid.push(entry);
+    const home = this.home;
+    if (home) {
+      for (const entry of home.entries()) {
+        (entry.el.hasAttribute("data-glass-text") ? text : grid).push(entry);
+      }
     }
-    const dragEntry = this.home?.dragged?.() || null;
+    const dragEntry = home?.dragged?.();
     const dragged = dragEntry?.el.hasAttribute("data-glass-text") ? null : dragEntry;
     if (dragEntry && !dragged) text.push(dragEntry);
-    chrome.sort((a, z) => z.w * z.h - a.w * a.h); // 外框（Dock）先画，里面的图标后画：着色器里后面的块盖住前面的
-    const chromeN = Math.min(chrome.length, MAX - GRID_CAP); // 标题栏/Dock 最多 4 块
+    chrome.sort((a, z) => z.w * z.h - a.w * a.h); // 外框（Dock）先画，里面的图标后画
+    const chromeN = Math.min(chrome.length, MAX - GRID_CAP);
     const room = Math.max(0, Math.min(GRID_CAP, MAX - chromeN - (dragged ? 1 : 0)));
-    if (grid.length > room) grid.sort((a, z) => (z.vis || 0) - (a.vis || 0)); // 露出最多的先用 WebGL，剩下的走 CSS 玻璃
+    if (grid.length > room) grid.sort((a, z) => (z.vis || 0) - (a.vis || 0));
+    for (let i = 0; i < chromeN; i++) list.push(chrome[i]);
+    for (let i = 0; i < Math.min(grid.length, room); i++) list.push(grid[i]);
+    if (dragged) list.push(dragged);
+    // Finish style reads before changing fallback attributes.
+    for (const entry of list) this.radOf(entry.el);
+    for (const el of clearCss) this.setCss(el, false);
     grid.forEach((c, i) => this.setCss(c.el, i >= room));
     chrome.forEach((c, i) => this.setCss(c.el, i >= chromeN));
-    list.push(...chrome.slice(0, chromeN), ...grid.slice(0, room));
-    if (dragged) list.push(dragged);
+    if (dragEntry) this.setCss(dragEntry.el, false);
+  }
 
-    let n = 0;
-    const { rectF, optF, clipF } = this;
-    for (const c of list) {
-      if (n >= MAX) break;
-      const el = c.el, isMe = el.dataset.hue === "me";
-      const tint = (+(el.dataset.tint || 0)) * (isMe && b.bubMode === "glass" ? 0.3 : 1);
-      clipF.set([c.clip ? c.clip[0] - oy : -1e4, c.clip ? c.clip[1] - oy : 1e4, +(el.dataset.wa ?? 1), el.dataset.ink === "d" ? 1 : 0], n * 4);
-      rectF.set([c.x - ox, c.y - oy, c.w, c.h], n * 4);
-      const flags = Number(el.hasAttribute("data-rim")) + (c.clipX ? 2 : 0) + (el.hasAttribute("data-glass-clear") ? 4 : 0);
-      optF.set([this.radOf(el) * (c.w / (c.w0 || c.w)), tint, isMe && b.bubMode === "tint" ? 1 : 0, flags], n * 4);
-      n++;
+  private draw() {
+    const gl = this.gl!, cv = this.canvas!, b = this.look!;
+    const { left: ox, top: oy } = this.basis;
+    const { rectF, optF, clipF, drawEntries: list, textEntries: text } = this;
+    const n = list.length;
+    for (let i = 0; i < n; i++) {
+      const c = list[i], el = c.el, isMe = el.dataset.hue === "me", j = i * 4;
+      clipF[j] = c.clip ? c.clip[0] - oy : -1e4;
+      clipF[j + 1] = c.clip ? c.clip[1] - oy : 1e4;
+      clipF[j + 2] = +(el.dataset.wa ?? 1);
+      clipF[j + 3] = el.dataset.ink === "d" ? 1 : 0;
+      rectF[j] = c.x - ox; rectF[j + 1] = c.y - oy; rectF[j + 2] = c.w; rectF[j + 3] = c.h;
+      optF[j] = this.radOf(el) * (c.w / (c.w0 || c.w));
+      optF[j + 1] = (+(el.dataset.tint || 0)) * (isMe && b.bubMode === "glass" ? 0.3 : 1);
+      optF[j + 2] = isMe && b.bubMode === "tint" ? 1 : 0;
+      optF[j + 3] = Number(el.hasAttribute("data-rim")) + (c.clipX ? 2 : 0) + (el.hasAttribute("data-glass-clear") ? 4 : 0);
     }
-    const tint = hex2rgb(b.tint).map((v) => v / 255), me = hex2rgb(b.me).map((v) => v / 255);
     gl.useProgram(this.prog);
     gl.viewport(0, 0, cv.width, cv.height);
     const U = this.U;
@@ -552,14 +762,13 @@ class GlassEngine {
     gl.uniform4fv(U.uRect, rectF); gl.uniform4fv(U.uOpt, optF); gl.uniform4fv(U.uClip, clipF); gl.uniform1i(U.uN, n);
     gl.uniform1f(U.uRefract, b.P.refract); gl.uniform1f(U.uTint, b.P.tint); gl.uniform1f(U.uBlur, b.P.blur);
     gl.uniform1f(U.uEdge, b.P.edge); gl.uniform1f(U.uShine, b.P.shine); gl.uniform1f(U.uWobble, b.P.wobble);
-    gl.uniform3fv(U.uTintCol, tint); gl.uniform3fv(U.uMeCol, me);
+    gl.uniform3fv(U.uTintCol, this.tint); gl.uniform3fv(U.uMeCol, this.me);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (text.length && !b.desktop.tint.reduceTransparency) {
-      const light = mix(hex2rgb(b.desktop.tint.color), [255, 255, 255], .35);
-      this.textPass?.draw(text, ox, oy, this.scale, cv, light);
+      this.textPass?.draw(text, ox, oy, this.scale, cv, this.textColor);
     }
     this.frames++; this.lastN = n;
-    if (this.debug) this.snapshot(list.slice(0, n));
+    if (this.debug) this.snapshot(list);
   }
   /** 调试：按"画布在屏幕上的真实位置 × 缓冲区换算"反推每块玻璃画在了屏幕哪里，和同一时刻的 DOM 位置放一起 */
   private snapshot(list: Entry[]) {
@@ -579,13 +788,13 @@ class GlassEngine {
 
   // ---------- 自动字色：每个元素按"底色×不透明度 叠在它身后那块壁纸上"的亮度挑深浅 ----------
   schedAdapt(delay?: number) {
-    if (typeof window === "undefined") return;
-    if (delay) {
-      window.clearTimeout(this.adaptDelay);
-      this.adaptDelay = window.setTimeout(() => this.schedAdapt(), delay);
+    if (delay && this.visible) {
+      clearTimeout(this.adaptDelay);
+      this.adaptDelay = window.setTimeout(() => { this.adaptDelay = 0; this.schedAdapt(); }, delay);
       return;
     }
-    if (!this.adaptT) this.adaptT = requestAnimationFrame(() => { this.adaptT = 0; this.adapt(); });
+    this.adaptPending = true;
+    this.kick();
   }
   private shellOf(el: HTMLElement) {
     const b = this.look!, real = b.theme === "real", amt = b.P.tint * 0.01, op = +(el.dataset.wa ?? 1);
@@ -600,13 +809,18 @@ class GlassEngine {
   private restRect(el: HTMLElement): Rect {
     return this.home?.restRect(el) || el.getBoundingClientRect();
   }
-  adapt() {
+  private adapt() {
     const b = this.look;
-    if (!b || !this.walls || !this.sampler.sat) return;
+    if (!b || !this.walls || !this.sampler.sat) return false;
+    let inkChanged = false;
     const real = b.theme === "real", meRGB = hex2rgb(b.me), vh = this.basis.h || innerHeight;
-    for (const el of Array.from(document.querySelectorAll<ElX>(".bty .g"))) {
-      if (el.hasAttribute("data-rim")) continue;
-      const r = this.local(this.restRect(el)); if (!r.width || r.top > vh + 200 || r.top + r.height < -200) continue;
+    const shells = Array.from(document.querySelectorAll<ElX>(".bty .g"))
+      .filter((el) => !el.hasAttribute("data-rim"))
+      .map((el) => ({ el, r: this.local(this.restRect(el)) }));
+    const labels = Array.from(document.querySelectorAll<HTMLElement>(".bty [data-onwp]"),
+      (el) => ({ el, r: this.local(this.restRect(el)) }));
+    for (const { el, r } of shells) {
+      if (!r.width || r.top > vh + 200 || r.top + r.height < -200) continue;
       const parent = el.parentElement?.closest(".g") as ElX | null;
       const unders = real && parent && parent._eff ? [parent._eff] : this.sampler.bands(r);
       const sh = this.shellOf(el);
@@ -617,11 +831,11 @@ class GlassEngine {
       if (custom) { ink = isDarkInk(custom) ? "d" : "l"; vars = inkSetCustom(custom, effs, sh.glassy); }
       else { ink = inkOfBands(effs, sh.glassy); vars = inkSet(ink, sh.a, sh.glassy); }
       for (const k in vars) el.style.setProperty(k, vars[k]);
-      if (el.dataset.ink !== ink) { el.dataset.ink = ink; this.needDraw = true; this.kick(); }
+      if (el.dataset.ink !== ink) { el.dataset.ink = ink; inkChanged = true; }
     }
     // 直接压在壁纸上的字：状态栏、图标名、时间、翻页点
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>(".bty [data-onwp]"))) {
-      const r = this.local(this.restRect(el)); if (!r.width) continue;
+    for (const { el, r } of labels) {
+      if (!r.width) continue;
       const pg = el.parentElement?.closest(".g") as ElX | null;
       const unders = pg && pg._eff ? [pg._eff] : this.sampler.bands(r);
       let ink: string, tsh: string;
@@ -634,6 +848,7 @@ class GlassEngine {
       }
       el.style.setProperty("--g-wpink", ink); el.style.setProperty("--g-wptsh", tsh);
     }
+    return inkChanged;
   }
 }
 

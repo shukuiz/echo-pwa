@@ -131,10 +131,23 @@ export class TextGlassPass {
     el.removeAttribute("data-clock-gl");
   }
 
+  dispose() {
+    for (const el of this.records.keys()) this.remove(el);
+    if (this.softTexture) this.gl.deleteTexture(this.softTexture);
+    if (this.frostTexture) this.gl.deleteTexture(this.frostTexture);
+    if (this.program) this.gl.deleteProgram(this.program);
+  }
+
   private init() {
     const { gl } = this;
     const vs = gl.createShader(gl.VERTEX_SHADER), fs = gl.createShader(gl.FRAGMENT_SHADER), program = gl.createProgram();
-    if (!vs || !fs || !program) { this.failed = true; return; }
+    if (!vs || !fs || !program) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      if (program) gl.deleteProgram(program);
+      this.failed = true;
+      return;
+    }
     gl.shaderSource(vs, this.vertex); gl.compileShader(vs);
     gl.shaderSource(fs, FS); gl.compileShader(fs);
     gl.attachShader(program, vs); gl.attachShader(program, fs);

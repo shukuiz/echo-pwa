@@ -11,7 +11,9 @@ import { hex2rgb } from "@/lib/color";
 import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
 import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { beginWidgetReply } from "@/components/chat/reply-focus";
-import { BgImage, WidgetBody, isMedia, useNow } from "./widgets";
+import { BgImage, WidgetBody, isMedia } from "./widgets";
+import { useClockDate } from "@/components/useClockDate";
+import { whilePageVisible } from "@/lib/page-visibility";
 import { AddSheet, WidgetSheet } from "./Sheets";
 import { DEFAULT_GLASS_CLOCK } from "@/lib/glassclock";
 import { MusicCard } from "@/components/music/MusicCard";
@@ -121,6 +123,7 @@ export default function HomeScreen() {
   const [editIcon, setEditIcon] = useState<AppId | null>(null);
   const [imports, setImports] = useState<File[] | null>(null);
   const [sentToday, setSentToday] = useState(0);
+  const [newMedia, setNewMedia] = useState<string>();
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
   const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
   const chatRef = useRef(chat); chatRef.current = chat;
@@ -129,7 +132,7 @@ export default function HomeScreen() {
   const liquid = b.theme === "glass" && !tint.reduceTransparency;
   const clockGL = liquid && b.quality !== "css";
   const currentFolder = tiles.find((it) => it.kind === "folder" && it.id === folderId);
-  const now = useNow(60_000);
+  const now = useClockDate(60_000);
   const appOrder = orderedApps(b.items.filter((it) => it.kind === "app"));
   const pagerRef = useRef<HTMLDivElement>(null), pagesRef = useRef<HTMLDivElement>(null), dotsRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HomeGrid | null>(null);
@@ -221,13 +224,13 @@ export default function HomeScreen() {
   }, [tiles, ready, liquid, clockGL]);
   useLayoutEffect(() => { const grid = gridRef.current; grid?.setEditing(editing); grid?.layout(true); }, [editing]);
   // 字体/主题换了，字宽和圆角会变：等这一帧的样式生效、字体到位后再排（不靠定时器猜时间）
-  useEffect(() => {
+  useEffect(() => whilePageVisible(() => {
     let alive = true;
     const run = () => { if (alive) gridRef.current?.layout(true); };
     const raf = requestAnimationFrame(run);
-    (document as Document & { fonts?: FontFaceSet }).fonts?.ready.then(run).catch(() => {});
+    document.fonts?.ready.then(run).catch(() => {});
     return () => { alive = false; cancelAnimationFrame(raf); };
-  }, [b.font, b.songOrig, b.theme]);
+  }), [b.font, b.songOrig, b.theme]);
 
   function pick(accept: string, multiple: boolean, cb: (fs: File[]) => void) {
     const f = fileRef.current; if (!f) return;
@@ -283,6 +286,14 @@ export default function HomeScreen() {
     if (it.kind === "app") toast(`「${APPS[it.app].n}」挪到添加面板里啦`);
     if (wid === id) setWid(null);
   }
+  useEffect(() => {
+    if (!newMedia) return;
+    return whilePageVisible(() => {
+      const timer = setTimeout(() => { setWid(newMedia); setNewMedia(undefined); }, 350);
+      return () => clearTimeout(timer);
+    });
+  }, [newMedia]);
+
   function addWidget(type: WidgetType, size: WidgetSize, chatStyle?: ChatWidgetStyle) {
     const currentChat = chatStyle ? chat.conversation(null) : undefined;
     const w = newWidget(type, size, chatStyle && currentChat ? {
@@ -297,7 +308,7 @@ export default function HomeScreen() {
       return { items };
     });
     setAdding(false); toast(`加好了：${WT[type].n}`);
-    if (type === "photo" || type === "gif") setTimeout(() => setWid(w.id), 350);
+    if (type === "photo" || type === "gif") setNewMedia(w.id);
   }
   function addApp(a: AppId) {
     setB((p) => ({ removed: p.removed.filter((x) => x !== a), items: [...p.items, { id: "a-" + a + "-" + Date.now().toString(36), kind: "app", app: a }] }));
