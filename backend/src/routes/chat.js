@@ -1,3 +1,5 @@
+import { music } from "../music.js";
+import { finishMusicReply, musicQuery, searchMusicPrompt } from "../music-actions.js";
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders, configForChatModel } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
@@ -89,7 +91,7 @@ function upstreamErrorMessage(text) {
   }
 }
 
-export default async function chatRoute(app) {
+export default async function chatRoute(app, { secured = false, musicService = music } = {}) {
   // 读取历史聊天记录（供前端初始化）
   app.get("/api/chat/history", async () => readChat());
 
@@ -157,7 +159,8 @@ export default async function chatRoute(app) {
     const body = req.body || {};
     const cfg = body.modelConnection ? await configForChatModel(body.modelConnection, body.model).catch(() => null) : await getConfig();
     if (!cfg) return reply.code(400).send({ message: "这一个窗口使用的模型连接已不可用" });
-    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg);
+    const musicHint = secured && body.call !== true ? await musicService.context() : "";
+    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicHint, musicService);
     if (!cfg.apiKey) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
@@ -238,7 +241,7 @@ export default async function chatRoute(app) {
     const worldbooks = await worldbookContext(win, recentText, { limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0 });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
-    const tail = [wbHit, pickedSkills, albumNote, expressionPrompt(body)].filter(Boolean).join("\n\n");
+    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body)].filter(Boolean).join("\n\n");
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     if (tail && lastUserIndex >= 0) {
@@ -393,20 +396,23 @@ export default async function chatRoute(app) {
           }
           held += content;
           const start = held.trimStart();
-          if (start.startsWith(SEARCH_PREFIX)) {
-            const end = start.indexOf("]]", SEARCH_PREFIX.length);
+          const prefixes = [...(searchEnabled ? [SEARCH_PREFIX] : []), ...(musicHint ? ["[[echo:music_search:"] : [])];
+          const prefix = prefixes.find(p => start.startsWith(p));
+          if (prefix) {
+            const end = start.indexOf("]]", prefix.length);
             // 完整前缀已确认，继续等待可能跨分片的搜索词和闭合符。
             if (end === -1) return;
-            const query = start.slice(SEARCH_PREFIX.length, end).trim();
+            const query = start.slice(prefix.length, end).trim();
             if (query) {
               result.searchQuery = query;
+              result.musicSearch = prefix !== SEARCH_PREFIX;
               result.aborted = true;
               held = "";
               reader.cancel().catch(() => {});
               roundAbort.abort();
               return;
             }
-          } else if (held.length <= 18 && SEARCH_PREFIX.startsWith(start)) {
+          } else if (prefixes.some(p => p.startsWith(start))) {
             return;
           }
           holding = false;
@@ -502,13 +508,13 @@ export default async function chatRoute(app) {
     let round;
     let searched = false;
     try {
-      round = await runRound({ messages, intercept: searchEnabled });
+      round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
         searched = true;
-        if (structured) stream.delta("note", `正在搜索：${round.searchQuery}…`);
-        const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
+        if (structured && !round.musicSearch) stream.delta("note", `正在搜索：${round.searchQuery}…`);
+        const results = round.musicSearch ? await searchMusicPrompt(musicService, round.searchQuery) : await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
         if (!gen.stopRequested && !gen.timeout) {
-          const searchText = formatResults(round.searchQuery, results);
+          const searchText = round.musicSearch ? results : formatResults(round.searchQuery, results);
           const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
           usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
           round = await runRound({
@@ -545,6 +551,7 @@ export default async function chatRoute(app) {
       return fail(error, errorStatus);
     }
 
+    if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream);
     stream.finalText(filterStickerReply(gen.text, body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
@@ -595,14 +602,14 @@ async function saveUserMessage({ incoming, userId, regenerate }) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.text && !gen.reasoning && !gen.innerVoice) return;
+  if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
       const id = gen.messageId && !chat.messages.some((m) => m.id === gen.messageId) ? gen.messageId : uid();
       gen.messageId = id;
       chat.messages.push({
-        id, role: "echo", text: gen.text, ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        id, role: "echo", text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
@@ -617,7 +624,7 @@ async function saveEchoMessage(gen, { status, error }) {
  * Codex（ChatGPT 订阅）：只把这一轮的新消息交给常驻的 codex app-server，
  * Codex 自己保管对话上下文；echo 的聊天记录仍然记一份，用来显示历史。
  */
-async function codexChat(req, reply, cfg) {
+async function codexChat(req, reply, cfg, musicHint, musicService) {
   const body = req.body || {};
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -630,7 +637,7 @@ async function codexChat(req, reply, cfg) {
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const text = (userStickerContext(lastUser) ?? String(lastUser?.text ?? lastUser?.content ?? "")).slice(0, 64_000);
   const pickedSkills = selectedSkillsHint(await getEnabledSkills(), body.skillIds);
-  const skillText = [pickedSkills, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
+  const skillText = [pickedSkills, musicHint, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   if (!text.trim() && !images.length) {
     reply.code(400);
@@ -662,8 +669,8 @@ async function codexChat(req, reply, cfg) {
   const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "");
   let result;
   try {
-    result = await bridge.runTurn({
-      text: prefix + text, images, regenerate,
+    const run = (input, first) => bridge.runTurn({
+      text: input, images: first ? images : [], regenerate: first && regenerate,
       ...(paperPrompt ? {
         paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), win?.context) },
         shouldStop: () => gen.stopRequested || !!gen.timeout,
@@ -675,6 +682,15 @@ async function codexChat(req, reply, cfg) {
         onActivity: () => gen.touch(),
       },
     });
+    result = await run(prefix + text, true);
+    const query = musicHint && musicQuery(gen.text);
+    if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
+      const results = await searchMusicPrompt(musicService, query);
+      if (!gen.stopRequested && !gen.timeout) {
+        stream.nextMusicRound();
+        result = await run(paperPrompt ? prefix + text + "\n\n" + results : results, false);
+      }
+    }
   } catch (e) {
     result = { status: "failed", error: e.message, code: e.code };
   } finally {
@@ -692,6 +708,7 @@ async function codexChat(req, reply, cfg) {
   const note = result.note || "";
   if (note && !error) stream.delta("note", note);
 
+  if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream);
   stream.finalText(filterStickerReply(gen.text, body));
   const status = stopped ? "stopped" : error ? "error" : "done";
   if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice)) {

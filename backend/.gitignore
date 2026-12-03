@@ -23,3 +23,7 @@ data/memory/settings/vapid.json
 data/memory/settings/push-subs.json
 data/memory/proactive-log.json
 data/memory/proactive-state.json
+
+# 网易云登录与播放记录（包括原子写入的临时文件）
+data/music.json*
+data/music-now.json*

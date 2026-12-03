@@ -65,6 +65,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   album: { n: "相册", i: "photo", href: "/album" },
   keychain: { n: "钥匙串", i: "key", href: "/keychain" },
   server: { n: "服务器", i: "server", href: "/server" },
+  music: { n: "音乐", i: "music", href: "/music" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
   server: { n: "服务器", i: "server", d: "查看在线状态、CPU 和内存", c: ["#a7a7ab", "#555558"] },
@@ -78,6 +79,7 @@ export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [strin
   note: { n: "便签", i: "pen", d: "随手写两句", c: ["#ffe79a", "#f7c948"] },
   calendar: { n: "日历", i: "cal", d: "今天会圈出来", c: ["#ffa9b8", "#f2708a"] },
   countdown: { n: "倒数日", i: "hour", d: "离那天还有几天", c: ["#bfe8d4", "#5fc79c"] },
+  cloudmusic: { n: "网易云音乐", i: "music", d: "播放音乐、查看当前歌词", c: ["#b3b3b8", "#626266"] },
   gif: { n: "动图", i: "film", d: "GIF 或短视频循环播放", c: ["#d6c2ff", "#9a7cf0"] },
 };
 
@@ -92,6 +94,7 @@ function nextChristmas() {
 export function newWidget(type: WidgetType, size: WidgetSize, chat?: ChatWidgetSettings): WidgetItem {
   const w: WidgetItem = { id: nid(), kind: "w", type, size, bg: "glass" };
   if (type === "chat") { w.chat = cleanChatWidget(chat ?? { style: size === "s" ? "c" : "a" }); w.size = chatWidgetSize(w.chat.style); }
+  if (type === "cloudmusic") w.size = "m";
   if (type === "server") w.size = "s";
   if (type === "music") w.size = size === "s" ? "s" : "m";
   if (type === "glassclock") { w.size = "m"; w.glassClock = { ...DEFAULT_GLASS_CLOCK }; }
@@ -118,6 +121,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-proactive", kind: "app", app: "proactive" },
   { id: "a-keychain", kind: "app", app: "keychain" },
   { id: "a-server", kind: "app", app: "server" },
+  { id: "a-music", kind: "app", app: "music" },
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -163,8 +167,9 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
     w.size = chatWidgetSize(w.chat.style);
     w.bg = "glass";
   }
+  if (w.type === "cloudmusic") { w.size = "m"; w.bg = "glass"; }
   if (w.type === "server") { w.size = "s"; w.bg = "glass"; }
-  if ((w.type === "glassclock" || w.type === "music" || w.type === "chat" || w.type === "server") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
+  if ((w.type === "glassclock" || w.type === "music" || w.type === "chat" || w.type === "server" || w.type === "cloudmusic") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
   if (r.style) w.style = oneOf(r.style, ["analog", "flip", "digital"] as const, "analog");
   if (isHex(r.color)) w.color = r.color;
   if (typeof r.img === "string") w.img = r.img;

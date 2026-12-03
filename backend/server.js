@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { installAuth } from "./src/auth.js";
 import { ensureDataTree, DATA_DIR } from "./src/storage.js";
+import musicRoute from "./src/routes/music.js";
 import chatRoute from "./src/routes/chat.js";
 import memoryRoute from "./src/routes/memory.js";
 import filesRoute from "./src/routes/files.js";
@@ -45,7 +46,8 @@ if (!secured) {
 // 健康检查
 app.get("/api/health", async () => ({ ok: true, ts: Date.now() }));
 
-await app.register(chatRoute);
+await app.register(musicRoute, { secured });
+await app.register(chatRoute, { secured });
 await app.register(memoryRoute);
 await app.register(filesRoute);
 await app.register(attachRoute);

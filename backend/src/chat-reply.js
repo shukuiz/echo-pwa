@@ -3,7 +3,7 @@ import { InnerVoiceStream } from "./inner-voice.js";
 // Fastify 的聊天响应。生成生命周期在 gen 内，首帧发送前仍可用正常 HTTP 错误。
 export function createChatReply(reply, gen, { structured, detached, onLegacyClose, legacyEmptyWrites = false, innerVoice = false }) {
   const raw = reply.raw;
-  const paper = innerVoice ? new InnerVoiceStream() : null;
+  let paper = innerVoice ? new InnerVoiceStream() : null;
   let headersSent = false;
   const live = () => !raw.destroyed && !raw.writableEnded;
 
@@ -51,6 +51,10 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       }
       delta(type, text);
     },
+    nextMusicRound() {
+      paper = innerVoice ? new InnerVoiceStream() : null;
+      this.finalText("");
+    },
     finishInnerVoice() {
       if (!paper) return;
       const { reply: text, voice, suffix } = paper.finish();
@@ -66,6 +70,11 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (gen.text === text) return;
       gen.text = text;
       if (structured && headersSent && live()) writeFrame({ type: "final_text", text });
+    },
+    song(card) {
+      gen.card = card;
+      sendHeaders();
+      if (structured && live()) writeFrame({ type: "song", card });
     },
     usage(usage) {
       if (!structured) return;

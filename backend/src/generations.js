@@ -73,6 +73,7 @@ class Generation {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
       status: this.status, text: this.text, reasoning: this.reasoning, note: this.note,
+      ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),
       ...(this.error ? { errorKind: this.error.kind, errorMessage: this.error.message, actions: this.error.actions } : {}),
       startedAt: this.startedAt, firstAt: this.firstAt, lastAt: this.lastAt, finishedAt: this.finishedAt,

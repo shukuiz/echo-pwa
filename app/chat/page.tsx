@@ -1,5 +1,6 @@
 "use client";
 
+import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -884,6 +885,7 @@ function Chat() {
       }
     >
       <ChatCss />
+      <ListeningPill />
       {confirm && (
         <div className="sticky top-0 z-20 -mx-1 mb-3 animate-pop">
           <div className="block-white flex items-center gap-3 rounded-[26px] p-3 pl-4">
