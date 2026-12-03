@@ -6,6 +6,11 @@ import { desktopName, type AppIcon, type DesktopIcons, type FolderTile } from "@
 import { squareIcon, storeIcon } from "@/lib/desktop-images";
 import { delBlobs, useBlobUrl } from "@/lib/idb";
 import { GIcon } from "@/components/glass/Wall";
+import { ServerIcon } from "@/components/server/ServerVisuals";
+
+export function DesktopGlyph({ name, size, weight }: { name: string; size: number; weight: number }) {
+  return name === "server" ? <ServerIcon size={size} weight={weight} /> : <GIcon n={name} s={size} w={weight} />;
+}
 
 export function AppFace({ app, icon, preview }: { app: AppId; icon?: AppIcon; preview?: string }) {
   const saved = useBlobUrl(icon?.image);
@@ -13,7 +18,7 @@ export function AppFace({ app, icon, preview }: { app: AppId; icon?: AppIcon; pr
   return (
     <span className={`desk-icon ${url && icon?.followTint !== false ? "desk-image-tinted" : ""}`}>
       {url ? <><img src={url} alt="" draggable={false} /><span className="desk-image-color" /><span className="desk-image-shade" /></>
-        : <GIcon n={APPS[app].i} s={30} w={2.6} />}
+        : <DesktopGlyph name={APPS[app].i} size={30} weight={2.6} />}
     </span>
   );
 }
