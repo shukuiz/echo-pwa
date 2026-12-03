@@ -4,6 +4,7 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { SongCard } from "@/components/music/CloudControls";
 import { NativePage } from "@/components/NativePage";
 import { StickerImage, useMessageExpression } from "@/components/chat/StickerImage";
 import InnerVoiceNote from "@/components/chat/InnerVoiceNote";
@@ -87,7 +88,7 @@ function WindowView({ id }: { id: string }) {
         </section>
       )}
       <div className="wlog" aria-label="这一窗的聊天（只读）">
-        {data?.messages.filter((m) => m.text || m.sticker || (m.role === "echo" && m.innerVoice?.trim())).map((m) => <ArchivedMessage key={m.id} m={m} />)}
+        {data?.messages.filter((m) => m.card?.type === "song" || m.text || m.sticker || (m.role === "echo" && m.innerVoice?.trim())).map((m) => <ArchivedMessage key={m.id} m={m} />)}
         {data && !data.messages.length && <p className="hint" style={{ textAlign: "center" }}>这一窗没有聊天记录</p>}
       </div>
       <p className="hint" style={{ textAlign: "center", paddingBottom: 12 }}>历史窗口只能看，不能改；想接着聊，回到当前窗口就好</p>
@@ -97,9 +98,10 @@ function WindowView({ id }: { id: string }) {
 
 function ArchivedMessage({ m }: { m: HistoryMessage }) {
   const expression = useMessageExpression(m);
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim()) return null;
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && m.card?.type !== "song") return null;
   return <div className={`wmsg ${m.role === "user" ? "me" : ""}`}>
     {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
+    {m.card?.type === "song" && <SongCard song={m.card} />}
     {expression.text && <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{expression.text}</div>}
     {expression.sticker && <div className="ep-message-sticker"><StickerImage sticker={expression.sticker} /></div>}
     {expression.unavailable && <p className="ep-message-sticker-missing">表情包不在这台设备上</p>}

@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.19.1";
+export const APP_VERSION = "0.20.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-03", title: "桌面多了服务器和钥匙串",
+    version: APP_VERSION, date: "2026-12-03", title: "音乐 App：网易云扫码、播放器、echo 一起听歌、聊天歌卡、桌面小组件",
+    items: [
+      { t: "音乐", d: "从桌面打开音乐，扫码连接网易云，听喜欢的歌、每日推荐和私人 FM。在播放页看歌词、切音质，也能分享给 echo。" },
+      { t: "一起听歌", d: "聊天里能收到 echo 点的歌，歌卡会加入队列。在音乐设置里可以关闭听歌感知；底部「一起听」独立页二期开放。" },
+      { t: "桌面", d: "添加中号「网易云音乐」小组件，就能在桌面切歌和看歌词。" },
+      { t: "需要接通后端", d: "扫码、曲库、听歌感知和点歌需要登录新版 Echo 后端，并连接本机网易云 API。" },
+    ],
+  },
+  {
+    version: "0.19.1", date: "2026-12-03", title: "桌面多了服务器和钥匙串",
     items: [
       { t: "服务器", d: "桌面新增服务器 App 和 2×2 玻璃小组件，只读查看 VPS 是否在线、CPU、内存、磁盘、服务和日志，日志里的密钥会自动打码。切到后台会停止刷新。" },
       { t: "钥匙串", d: "桌面新增钥匙串 App，记下中转站的网址、接口地址、密钥和充值链接，进列表自动查余额，点「去充值」直接跳转。密钥确认后显示 30 秒，也可以一键建成接口预设。" },

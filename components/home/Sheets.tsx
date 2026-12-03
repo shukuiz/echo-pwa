@@ -77,7 +77,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
             <ChatStyleChoices onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
           </section>;
           const t = WT[k];
-          const sizes: [WidgetSize, string][] = k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
+          const sizes: [WidgetSize, string][] = k === "cloudmusic" ? [["m", "中号"]] : k === "glassclock" ? [["m", "添加"]] : k === "server" ? [["s", "添加"]] : k === "music" ? [["s", "迷你"], ["m", "标准"]] : [["s", "小"], ["m", "中"], ["l", "大"]];
           return (
             <div key={k} className="addr" style={{ "--c1": t.c[0], "--c2": t.c[1] } as React.CSSProperties}>
               <div className="ai">{k === "glassclock" ? <span className="glass-clock-thumb" aria-hidden="true">1<i />46</span> : <DesktopGlyph name={t.i} size={22} weight={2} />}</div>
@@ -194,7 +194,7 @@ export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>
     </GSheet>
   );
-  if (x.type === "server") return (
+  if (x.type === "server" || x.type === "cloudmusic") return (
     <GSheet open={open} onClose={onClose}>
       <div className="sh-h"><b><DesktopGlyph name={T.i} size={20} weight={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
       <button className="gbtn red" onClick={onDelete}><GIcon n="trash" s={18} w={2} />删除这个小组件</button>

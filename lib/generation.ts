@@ -40,7 +40,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
   const expression = parseStickerMarkers(parsed?.text ?? s.text, s.status === "streaming");
   patchIf(echoId, s.genId, (m) => {
     // 接续时只恢复展示数据，动作仍由流式结束路径处理。
-    const card = !m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined;
+    const card = s.card ?? (!m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined);
     return {
       text: expression.text,
       expression: expression.name || undefined,
@@ -92,7 +92,7 @@ export async function startGeneration(opts: {
   const model = opts.model || "";
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(m.card?.type === "song" ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -104,12 +104,13 @@ export async function startGeneration(opts: {
   const library = stickerSnapshot();
   const expressions = expressionContext(library);
   let streamText = "";
-  const usable = opts.history.filter((m) => m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
+  const usable = opts.history.filter((m) => m.card?.type === "song" || m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
   const recent = usable.slice(Math.max(0, Math.floor((usable.length - 20) / 10) * 10));
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }
   const textOf = (m: Msg, i: number) => {
+    if (m.card?.type === "song") return [m.text, `【分享歌曲：《${m.card.name}》 - ${m.card.artists}，ID ${m.card.id}】`].filter(Boolean).join("\n");
     if (m.sticker) return "【她发了一张表情包】";
     if (m.expression) return [m.text, "【echo 发了一张表情包】"].filter(Boolean).join("\n");
     if (!m.files?.length) return m.text;
@@ -139,6 +140,7 @@ export async function startGeneration(opts: {
         streamLen = text.length;
         patchIf(echoId, genId, () => ({ text: parseStickerMarkers(text, true).text }));
       },
+      onSong: card => patchIf(echoId, genId, () => ({ card })),
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
       onInnerVoice: (text, content) => {
         if (content !== undefined) { streamText = content; streamLen = content.length; }
@@ -199,7 +201,7 @@ export async function resumeGenerations(set: SetMessages) {
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, text: s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {

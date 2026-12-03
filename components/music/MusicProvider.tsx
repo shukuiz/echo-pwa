@@ -1,6 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { bindCloudAudio, releaseCloudAudio, receiveSong } from "@/lib/cloud-player";
+import { useStore } from "@/lib/store";
 import { watchPageVisibility } from "@/lib/page-visibility";
 import { downscale } from "@/lib/idb";
 import { adjacentMusicTrack, EMPTY_MUSIC, musicText, type MusicLibrary, type MusicTrack } from "@/lib/music-data";
@@ -28,6 +30,19 @@ export function useMusic() {
   const player = useContext(MusicContext);
   if (!player) throw new Error("缺少音乐播放器");
   return player;
+}
+
+function CloudPlayback({ audioRef, stopLocal }: { audioRef: RefObject<HTMLAudioElement>; stopLocal: () => void }) {
+  useEffect(() => {
+    if (audioRef.current) return bindCloudAudio(audioRef.current, stopLocal);
+  }, [audioRef, stopLocal]);
+  const { messages } = useStore();
+  useEffect(() => {
+    for (const msg of messages) {
+      if (msg.role === "echo" && msg.status === "done" && msg.card?.type === "song") receiveSong(msg.genId || msg.id, msg.card);
+    }
+  }, [messages]);
+  return null;
 }
 
 export function MusicProvider({ children }: { children: ReactNode }) {
@@ -119,11 +134,13 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const play = useCallback((track: MusicTrack) => {
     const audio = audioRef.current;
     if (!audio) return;
+    releaseCloudAudio();
     setError("");
     const previous = source.current;
     if (previous?.id !== track.id) {
       const url = URL.createObjectURL(track.audio);
       source.current = { id: track.id, url };
+      audio.loop = libraryRef.current.mode === "repeat";
       audio.src = url;
       if (previous) URL.revokeObjectURL(previous.url);
       setActiveId(track.id);
@@ -172,7 +189,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (audio) audio.loop = library.mode === "repeat";
+    if (audio && source.current) audio.loop = library.mode === "repeat";
   }, [library.mode]);
 
   const id = current?.id, title = current?.title, artist = current?.artist, cover = current?.cover;
@@ -236,11 +253,12 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }
 
   return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles }}>
+    <CloudPlayback audioRef={audioRef} stopLocal={stop} />
     {children}
     <audio ref={audioRef} preload="metadata" hidden
       onPlay={syncPosition} onPause={syncPosition} onTimeUpdate={() => { if (visible.current) syncPosition(); }}
       onDurationChange={syncPosition} onRateChange={syncPosition} onSeeked={syncPosition}
-      onEnded={() => advance(1, true)}
+      onEnded={() => { if (source.current) advance(1, true); }}
       onError={() => { if (source.current) { setError("这首歌在这台设备上无法播放"); syncPosition(); } }} />
   </MusicContext.Provider>;
 }

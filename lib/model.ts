@@ -1,6 +1,7 @@
 // 浏览器状态与传输层共同使用的领域数据。只在边界处读写持久化。
 export type Role = "user" | "echo";
 export type Card =
+  | ({ type: "song" } & import("./cloud-music").Song)
   | { type: "images"; items: { title: string; from: string; to: string }[] }
   | { type: "music"; tracks: { title: string; artist: string; dur: string }[] }
   | { type: "file"; fileId: string; name: string; kind: FileKind; preview: string; content?: string }
