@@ -26,8 +26,8 @@ export function SwitchRow({ label, value, onChange }: { label: string; value: bo
 }
 
 function snapshot(b: Beauty, id: string, name: string): IconPreset {
-  const { tint, icons, folders } = b.desktop;
-  return { id, name, tint, icons, folders, items: b.items, removed: b.removed };
+  const { tint, icons, folders, dock, pageCount } = b.desktop;
+  return { id, name, tint, icons, folders, dock, pageCount, items: b.items, removed: b.removed };
 }
 
 function PresetDots({ color }: { color: string }) {
@@ -58,7 +58,7 @@ export default function DesktopSettings({ onBack, save }: { onBack: () => void; 
     setB((p) => ({
       items: preset.items, removed: preset.removed,
       ...(preset.wallpaper ? { wp: "user" as const, wallpaperKey: preset.wallpaper } : {}),
-      desktop: { ...p.desktop, activePreset: preset.id, folders: preset.folders, icons: preset.icons, tint: preset.tint,
+      desktop: { ...p.desktop, activePreset: preset.id, folders: preset.folders, dock: preset.dock, pageCount: preset.pageCount, icons: preset.icons, tint: preset.tint,
         presets: saveNew ? [...p.desktop.presets, preset] : p.desktop.presets },
     }));
   }

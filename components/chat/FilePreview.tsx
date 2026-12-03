@@ -8,7 +8,8 @@ import { GIcon } from "@/components/glass/Wall";
 import { collectDownload, fileCardKind, fileExtension as extOf, fileSize, fileNameParts } from "@/lib/file-card";
 import { playBlob, seekVoice, stopPlaying, voicePlaybackState } from "@/lib/wav";
 import { markdownToDocx } from "@/lib/docx";
-import { getBlob, putBlob } from "@/lib/idb";
+import { fileBlobKey, loadFileText } from "@/lib/chat-files";
+import { getBlob } from "@/lib/idb";
 import { charNameOf, useStore } from "@/lib/store";
 import { MiniMarkdown } from "@/lib/mini-md";
 
@@ -45,27 +46,6 @@ export function buildFile(name: string, text: string): File {
   const mime = Object.prototype.hasOwnProperty.call(TEXT_MIME, ext) ? TEXT_MIME[ext] : undefined;
   return new File([text], mime ? name : `${name}.txt`, { type: mime ?? "text/plain" });
 }
-
-/** 发附件时把抽出来的文字存一份在本机，刷新后还能点开看 */
-export async function keepFileText(key: string, text: string) {
-  if (!text) return;
-  try {
-    await putBlob(key, new Blob([text], { type: "text/plain;charset=utf-8" }));
-  } catch {}
-}
-
-async function loadFileText(key: string): Promise<string> {
-  try {
-    const blob = await getBlob(key);
-    return blob ? await blob.text() : "";
-  } catch {
-    return "";
-  }
-}
-
-export const fileKey = (msgId: string, i: number) => `file:${msgId}:${i}`;
-
-export const fileBlobKey = (key: string) => key + ":original";
 
 async function originalFile(key?: string) {
   return key ? getBlob(fileBlobKey(key)) : null;

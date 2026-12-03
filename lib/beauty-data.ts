@@ -2,11 +2,21 @@ import { musicWidgetLayout, type MusicWidgetStyle } from "./music-widget";
 import { cleanGlassClock, DEFAULT_GLASS_CLOCK } from "./glassclock";
 import { chatWidgetSize, cleanChatWidget, type ChatWidgetSettings } from "./chat-widget";
 import { readInnerVoiceStyle, type InnerVoiceStyle } from "./inner-voice-style";
-import { cleanDesktop, defaultDesktop, type Desktop, type AppId, type AppItem, type HomeItem, type WidgetItem, type WidgetSize, type WidgetType } from "./desktop";
+import { cleanDesktop, defaultDesktop, desktopPage, type Desktop, type AppId, type AppItem, type HomeItem, type WidgetItem, type WidgetSize, type WidgetType } from "./desktop";
 
 export type ThemeKind = "glass" | "real";
 export type GlassParams = { refract: number; tint: number; blur: number; edge: number; shine: number; wobble: number };
 export type { AppId, AppItem, HomeItem, WidgetItem, WidgetSize, WidgetType } from "./desktop";
+
+export type ChatWallpaper = {
+  mode: "desktop" | "image" | "color";
+  imageKey?: string;
+  color: string;
+  dim: number;
+  blur: number;
+};
+
+export const DEFAULT_CHAT_WALLPAPER: ChatWallpaper = { mode: "desktop", color: "#808080", dim: 0, blur: 0 };
 
 export type Beauty = {
   v: 1;
@@ -28,6 +38,7 @@ export type Beauty = {
   quality: "auto" | "hd" | "balanced" | "css";
   wp: "default" | "user";
   wallpaperKey?: string | null;
+  chatWallpaper: ChatWallpaper;
   inkMode: "auto" | "custom";
   inkColor: string;
   meInkMode: "follow" | "custom";
@@ -136,6 +147,7 @@ export const defaultBeauty = (): Beauty => ({
   v: 1, theme: "glass", accent: DEFAULT_ACCENT, mat: "frost", tint: "#f3f6fa", me: "#ffb6c8", bubMode: "glass", font: "sys", songOrig: false,
   preset: "mist", icon: "#f7f8fb", iconA: 88, wA: 100, P: { ...PRESETS.mist }, motion: reducedMotion() ? 0 : 1, quality: "auto", wp: "default",
   inkMode: "auto", inkColor: "#ffffff", meInkMode: "follow", meInkColor: "#3a2630",
+  chatWallpaper: { ...DEFAULT_CHAT_WALLPAPER },
   items: seedItems(), removed: [], desktop: {
     ...defaultDesktop(), referenceWall: true,
     folders: [{ id: "f-desk", name: "小抽屉", members: ["a-favorites", "a-tokens", "a-files", "a-album"] }],
@@ -159,7 +171,8 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
   if (r.kind === "app") {
     if (!APPIDS.includes(r.app as AppId)) return null;
     seen.add(id);
-    return { id, kind: "app", app: r.app as AppId };
+    const page = desktopPage(r.page);
+    return { id, kind: "app", app: r.app as AppId, ...(page === undefined ? {} : { page }) };
   }
   if (r.kind !== "w" || !WTYPES.includes(r.type as WidgetType)) return null;
   seen.add(id);
@@ -177,7 +190,8 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
     w.bg = "glass";
   }
   if (w.type === "server") { w.size = "s"; w.bg = "glass"; }
-  if ((w.type === "glassclock" || w.type === "music" || w.type === "chat" || w.type === "server" || w.type === "cloudmusic") && typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 && r.page <= 100) w.page = r.page;
+  const page = desktopPage(r.page);
+  if (page !== undefined) w.page = page;
   if (r.style) w.style = oneOf(r.style, ["analog", "flip", "digital"] as const, "analog");
   if (isHex(r.color)) w.color = r.color;
   if (typeof r.img === "string") w.img = r.img;
@@ -192,6 +206,17 @@ function cleanItem(raw: unknown, seen: Set<string>): HomeItem | null {
   w.op = typeof r.op === "number" ? num(r.op, 0, 100, 100) : null;
   if (w.bg === "image" && !w.img) w.bg = "glass";
   return w;
+}
+
+function cleanChatWallpaper(raw: unknown): ChatWallpaper {
+  const r = raw && typeof raw === "object" ? raw as Partial<ChatWallpaper> : {};
+  return {
+    mode: oneOf(r.mode, ["desktop", "image", "color"], "desktop"),
+    ...(typeof r.imageKey === "string" && /^wp:[a-z\d-]{1,64}$/i.test(r.imageKey) ? { imageKey: r.imageKey } : {}),
+    color: isHex(r.color) ? r.color : DEFAULT_CHAT_WALLPAPER.color,
+    dim: num(r.dim, 0, 80, 0),
+    blur: num(r.blur, 0, 30, 0),
+  };
 }
 
 export function cleanHomeItems(raw: unknown[]): HomeItem[] {
@@ -230,6 +255,7 @@ export function migrateBeauty(raw: unknown): Beauty {
     inkColor: isHex(r.inkColor) ? r.inkColor : d.inkColor,
     meInkMode: oneOf(r.meInkMode, ["follow", "custom"] as const, "follow"),
     meInkColor: isHex(r.meInkColor) ? r.meInkColor : d.meInkColor,
+    chatWallpaper: cleanChatWallpaper(r.chatWallpaper),
     items: d.items,
     removed: Array.isArray(r.removed) ? (r.removed.filter((a) => APPIDS.includes(a as AppId)) as AppId[]) : [],
     desktop: d.desktop,
@@ -241,14 +267,15 @@ export function migrateBeauty(raw: unknown): Beauty {
     const items = cleanHomeItems(r.items);
     if (items.length || !r.items.length) b.items = items;
   }
+  b.desktop = cleanDesktop(r.desktop, b.items, APPIDS, cleanHomeItems);
   // 新版本加了新应用：既不在桌面也没被移走的，补到最后
   const onHome = new Set(b.items.filter((i): i is AppItem => i.kind === "app").map((i) => i.app));
   b.removed = b.removed.filter((a, i, arr) => !onHome.has(a) && arr.indexOf(a) === i);
-  for (const a of APPIDS) if (!DOCK_ONLY.has(a) && !onHome.has(a) && !b.removed.includes(a)) b.items.push({ id: "a-" + a + "-" + nid(), kind: "app", app: a });
+  const dockApps = new Set(b.desktop.dock.map(item => item.app));
+  for (const a of APPIDS) if (!DOCK_ONLY.has(a) && !dockApps.has(a) && !onHome.has(a) && !b.removed.includes(a)) b.items.push({ id: "a-" + a + "-" + nid(), kind: "app", app: a });
   if (r.wallpaperKey === null || (typeof r.wallpaperKey === "string" && /^wp:[a-z\d-]{1,64}$/i.test(r.wallpaperKey))) {
     b.wallpaperKey = r.wallpaperKey;
   }
-  b.desktop = cleanDesktop(r.desktop, b.items, APPIDS, cleanHomeItems);
   if (!r.desktop && r.theme === "real") {
     if (isHex(r.icon) && r.icon.toLowerCase() !== d.icon.toLowerCase()) b.desktop.tint.color = r.icon.toUpperCase();
     if (typeof r.iconA === "number" && r.iconA !== d.iconA) {

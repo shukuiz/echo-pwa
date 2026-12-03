@@ -8,7 +8,8 @@ import { GIcon } from "@/components/glass/Wall";
 import { Art, PlayButton } from "@/components/music/CloudControls";
 import { colors, songTime, type ListenRecord, type MusicAccount, type Song, type SongList } from "@/lib/cloud-music";
 import { configureCloud, playList, primeCloudAudio, resetCloud, useCloudPlayer } from "@/lib/cloud-player";
-import { musicGet, musicPost } from "@/lib/music-api";
+import { peekRead } from "@/lib/read-cache";
+import { musicGet, musicPath, musicPost, readMusic } from "@/lib/music-api";
 import { useStore } from "@/lib/store";
 import Connect from "./Connect";
 import { LyricSettings } from "@/components/music/LyricSettings";
@@ -19,18 +20,23 @@ import MusicPerspective from "./MusicPerspective";
 
 const href = (view: string) => "/music?view=" + view;
 const listHref = (list: SongList, from = "home") => href("list") + "&from=" + from + "&id=" + list.id + "&title=" + encodeURIComponent(list.name);
-function useResource<T>(route: string, query: string, revision: number) {
+function useResource<T>(route: string, query: string, revision: number, accountId?: number) {
   const [result, setResult] = useState<{ key: string; data?: T; error?: string }>();
-  const key = [route, query].join("|");
+  const params = Object.fromEntries(new URLSearchParams(query));
+  const path = musicPath(route, params);
+  const key = path + "|" + (accountId ?? "");
+  const cached = route && route !== "personal_fm" ? peekRead<T>(path) : undefined;
   useEffect(() => {
     if (!route) return;
     const ac = new AbortController();
-    musicGet<T>(route, Object.fromEntries(new URLSearchParams(query)), ac.signal)
+    const request = route === "personal_fm" ? musicGet<T>(route, {}, ac.signal)
+      : readMusic<T>(route, Object.fromEntries(new URLSearchParams(query)));
+    request
       .then(data => { if (!ac.signal.aborted) setResult({ key, data }); })
-      .catch(e => { if (!ac.signal.aborted) setResult({ key, error: e.message }); });
+      .catch(e => { if (!ac.signal.aborted) setResult({ key, data: e.status === 409 ? undefined : peekRead<T>(path), error: e.message }); });
     return () => ac.abort();
-  }, [key, route, query, revision]);
-  return result?.key === key ? result : undefined;
+  }, [key, path, route, query, revision]);
+  return result?.key === key ? result : cached === undefined ? undefined : { key, data: cached };
 }
 function Entry({ label, icon, go }: { label: string; icon: string; go: () => void }) {
   return <button className="cm-row" onClick={go}><NativeIcon name={icon} /><span>{label}</span><NativeChevron /></button>;
@@ -45,14 +51,14 @@ function MusicPage() {
   const user = status?.data, active = !!user?.loggedIn;
   const perspective = active && view === "perspective";
   const [historyLimit, setHistoryLimit] = useState(60);
-  const sharedLists = useResource<SongList[]>(perspective && user.allowPlaylists ? "room/playlists" : "", "", revision);
-  const listening = useResource<ListenRecord[]>(perspective ? "history" : "", "limit=" + historyLimit, revision);
-  const lists = useResource<SongList[]>(active && ["home", "mine"].includes(view) ? "user/playlist" : "", "", revision);
-  const charts = useResource<SongList[]>(active && view === "charts" ? "toplist" : "", "", revision);
+  const sharedLists = useResource<SongList[]>(perspective && user.allowPlaylists ? "room/playlists" : "", "", revision, user?.accountId);
+  const listening = useResource<ListenRecord[]>(perspective ? "history" : "", "limit=" + historyLimit, revision, user?.accountId);
+  const lists = useResource<SongList[]>(active && ["home", "mine"].includes(view) ? "user/playlist" : "", "", revision, user?.accountId);
+  const charts = useResource<SongList[]>(active && view === "charts" ? "toplist" : "", "", revision, user?.accountId);
   const [query, setQuery] = useState(""), [search, setSearch] = useState("");
   useEffect(() => { const t = setTimeout(() => setSearch(query.trim()), 320); return () => clearTimeout(t); }, [query]);
   const source = view === "list" ? "playlist/track/all" : view === "daily" ? "recommend/songs" : view === "fm" ? "personal_fm" : view === "search" && search ? "cloudsearch" : "";
-  const tracks = useResource<Song[]>(active ? source : "", view === "list" ? "id=" + id : view === "search" ? "keywords=" + encodeURIComponent(search) : "", revision);
+  const tracks = useResource<Song[]>(active ? source : "", view === "list" ? "id=" + id : view === "search" ? "keywords=" + encodeURIComponent(search) : "", revision, user?.accountId);
   const p = useCloudPlayer(), current = p.queue[p.index];
   const { toast } = useStore();
   const [busy, setBusy] = useState(false);
@@ -106,11 +112,11 @@ function MusicPage() {
     {(home || accountPage) && <NativeSegments label="音乐分段" value={view} options={[{ value: "home", label: "发现" }, { value: "mine", label: "我的" }]} onChange={go} />}
     {home && <>
       <section className="cm-hero"><div><Link href={favorite ? listHref(favorite) : href("mine")}><h2>我喜欢的音乐</h2><small>{favorite ? favorite.count + " 首" : "收藏的歌曲"}{user?.vip ? " · 黑胶 VIP" : ""}</small></Link>
-      <PlayButton playing={false} run={favoritePlay} disabled={!favorite || busy} /></div><Art src={favorite?.cover} /></section>
+      <PlayButton playing={false} run={favoritePlay} disabled={!favorite || busy} /></div><Art src={favorite?.cover} size={300} eager /></section>
       <div className="cm-group"><Entry icon="cal" label="每日推荐" go={() => go("daily")} /><Entry icon="music" label="私人 FM" go={() => go("fm")} /><Entry icon="chart" label="排行榜" go={() => go("charts")} /></div></>}
     {accountPage && <><div className="cm-account cm-group"><Art src={user.avatar} /><div><b>{user.nickname}</b><small>{user.vip ? "黑胶 VIP" : "网易云音乐"}</small></div></div><div className="cm-group"><Entry label="她的音乐" icon="music" go={() => go("perspective&from=mine")} /><Entry label="设置" icon="gear" go={() => go("settings")} /></div></>}
     {(home || accountPage) && <><h2 className="cm-heading">{home ? "我的歌单" : "全部歌单"}</h2><div className="cm-grid">{lists?.data?.filter(l => !home || l.id !== favorite?.id).map(l =>
-      <Link key={l.id} href={listHref(l, view)}><Art src={l.cover} /><b>{l.name}</b><small>{l.count} 首</small></Link>)}</div>{lists?.data?.length === 0 && <p className="cm-empty">还没有歌单</p>}</>}
+      <Link key={l.id} href={listHref(l, view)}><Art src={l.cover} size={300} /><b>{l.name}</b><small>{l.count} 首</small></Link>)}</div>{lists?.data?.length === 0 && <p className="cm-empty">还没有歌单</p>}</>}
     {active && view === "charts" && <div className="cm-group">{charts?.data?.map(l => <Link key={l.id} className="cm-row" href={listHref(l, view)}><Art src={l.cover} /><span>{l.name}</span><NativeChevron /></Link>)}</div>}
     {active && view === "search" && <NativeSearch value={query} onChange={setQuery} label="搜索歌曲" placeholder="歌名、歌手或专辑" />}
     {active && source && (!tracks ? <p className="cm-empty">正在取歌…</p> : tracks.data && <div className="cm-group">

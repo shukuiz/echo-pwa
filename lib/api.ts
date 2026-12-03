@@ -1,3 +1,4 @@
+import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
 import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
 import type { ExpressionContext, Recognition, StickerRef } from "./sticker-contract";
@@ -106,6 +107,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     card?: Card | null;
     files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
+    imageCount?: number;
     usage?: Usage | null;
     call?: {
       turns?: NonNullable<Msg["call"]>["turns"] | null;
@@ -172,7 +174,32 @@ export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): 
     throw new ApiError("连不上 echo 后端", 0, "offline");
   }
   if (!res.ok) throw await requestError(res);
-  return res.json();
+  const data = await res.json();
+  if (opts.method && opts.method !== "GET") {
+    for (const [pattern, prefixes] of [
+      [/^\/api\/favorites(?:\/|$)/, ["/api/favorites"]],
+      [/^\/api\/(?:memory|reminders)(?:\/|$)/, ["/api/memory"]],
+      [/^\/api\/files(?:\/|$)/, ["/api/files", "/api/worldbooks"]],
+      [/^\/api\/(?:worldbooks|windows|settings)(?:\/|$)/, ["/api/worldbooks"]],
+      [/^\/api\/album(?:\/|$)/, ["/api/album/list"]],
+      [/^\/api\/skills(?:\/|$)/, ["/api/skills"]],
+      [/^\/api\/proactive(?:\/|$)/, ["/api/proactive"]],
+    ] as const) {
+      if (pattern.test(path.split("?")[0])) prefixes.forEach(invalidateReads);
+    }
+  }
+  return data;
+}
+
+export function readJson<T>(path: string) {
+  return refreshRead(path, async () => {
+    const started = performance.now();
+    try { return await jsonFetch<T>(path, { cache: "no-store" }); }
+    finally {
+      if (process.env.NODE_ENV === "development" && typeof window !== "undefined")
+        console.debug(`[echo 首屏] ${path.split("?")[0]} ${Math.round(performance.now() - started)}ms`);
+    }
+  });
 }
 
 async function requestError(res: Response) {
@@ -245,7 +272,7 @@ async function chatStream(
     /** 这次生成的请求 ID：断开连接后端也不取消，回来按它接上；只更新带这个 ID 的消息 */
     genId?: string; skillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
-    call?: boolean;
+    call?: boolean; replyOnly?: boolean; windowId?: string;
   }
 ): Promise<void> {
   let res: Response;
@@ -253,7 +280,7 @@ async function chatStream(
     res = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -301,11 +328,21 @@ async function chatStream(
   }
 }
 
+export type FavoritePage = { favorites: Favorite[]; nextCursor: string | null; total: number };
+export function favoritePagePath(query = "", cursor = "") {
+  return "/api/favorites?" + new URLSearchParams({ limit: "24", ...(query ? { q: query } : {}), ...(cursor ? { cursor } : {}) });
+}
+
 export const api = {
   getSession: () => jsonFetch<{ authenticated: boolean }>("/api/auth/session", { cache: "no-store" }),
-  login: (password: string) => jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
+  login: async (password: string) => {
+    const result = await jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+    resetSessionReads();
+    return result;
+  },
   logout: async () => {
     const result = await jsonFetch("/api/auth/logout", { method: "POST" });
+    resetSessionReads();
     try { sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
     return result;
   },
@@ -339,6 +376,12 @@ export const api = {
     jsonFetch<ProactiveStatus>("/api/proactive/settings", { method: "PUT", body: JSON.stringify(settings) }),
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
+  appendMessage: (message: Msg, windowId?: string) => jsonFetch<{ ok: true }>("/api/chat/messages", {
+    method: "POST", body: JSON.stringify({
+      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker,
+      imageCount: message.images?.length, files: message.files?.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
+    }),
+  }),
   // 聊天历史
   getHistory: (signal?: AbortSignal) => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history", { cache: "no-store", signal }),
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
@@ -370,11 +413,12 @@ export const api = {
     jsonFetch<{ faces: string[] }>(`/api/stickers/kaomoji?q=${encodeURIComponent(q)}`, { signal, cache: "no-store" }),
 
   // 技能库
-  getSkills: () => jsonFetch<{ skills: EchoSkill[] }>("/api/skills", { cache: "no-store" }),
+  getSkills: () => readJson<{ skills: EchoSkill[] }>("/api/skills"),
   saveSkill: (payload: Partial<EchoSkill>) => jsonFetch<{ skills: EchoSkill[] }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (id: string) => jsonFetch(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // 收藏本
+  getFavoritePage: (query = "", cursor = "") => readJson<FavoritePage>(favoritePagePath(query, cursor)),
   getFavorites: () => jsonFetch<{ favorites: Favorite[] }>("/api/favorites", { cache: "no-store" }),
   addFavorite: (f: { messages: FavoriteMsg[]; title?: string; note?: string; source?: string }) =>
     jsonFetch<Favorite>("/api/favorites", { method: "POST", body: JSON.stringify(f) }),
@@ -432,7 +476,7 @@ export const api = {
   saveSummary: (id:string,text:string,version:number) => jsonFetch(`/api/memory/${encodeURIComponent(id)}/summary`,{method:"PUT",body:JSON.stringify({text,version})}),
   getProject: () => jsonFetch<{repo:string; branch:string; version:string; text:string; writable:boolean}>("/api/project/instructions", {cache:"no-store"}),
   saveProject: (text:string,version:string) => jsonFetch<{version:string;commit:string}>("/api/project/instructions", {method:"PUT",body:JSON.stringify({text,version})}),
-  getMemory: () => jsonFetch<{ shared?: boolean; memory: MemoryItem[]; reminders: Reminder[] }>("/api/memory"),
+  getMemory: () => readJson<{ shared?: boolean; memory: MemoryItem[]; reminders: Reminder[] }>("/api/memory"),
   addMemory: (m: { tab?: string; title?: string; text: string; pinned?: boolean } & MemoryExtra) =>
     jsonFetch("/api/memory", { method: "POST", body: JSON.stringify(m) }),
   updateMemory: (id: string, patch: Record<string, unknown>, keepalive = false) =>
@@ -450,7 +494,7 @@ export const api = {
   deleteReminder: (id: string) => jsonFetch(`/api/reminders/${id}`, { method: "DELETE", keepalive: true }),
 
   // 文件
-  listFiles: () => jsonFetch<{ files: Omit<FileItem, "content">[] }>("/api/files", { cache: "no-store" }),
+  listFiles: () => readJson<{ files: Omit<FileItem, "content">[] }>("/api/files"),
   getFile: (id: string) => jsonFetch<FileItem>(`/api/files/${encodeURIComponent(id)}`, { cache: "no-store" }),
   addFile: (f: { kind: string; name: string; content: string; via?: string }) =>
     jsonFetch("/api/files", { method: "POST", body: JSON.stringify(f) }),
@@ -469,7 +513,7 @@ export const api = {
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
 
   // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
-  getWorldbooks: () => jsonFetch<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number; injection?: WorldbookInjection[] }>("/api/worldbooks", { cache: "no-store" }),
+  getWorldbooks: () => readJson<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number; injection?: WorldbookInjection[] }>("/api/worldbooks"),
   setActiveWorldbooks: (ids: string[]) => jsonFetch<{ ok: true; active: string[] }>("/api/worldbooks/active", { method: "PUT", body: JSON.stringify({ ids }) }),
 
   // 模型预设
@@ -479,7 +523,7 @@ export const api = {
 };
 
 export type AlbumItem = { id:string; who:'mine'|'echo'; title?:string; at:number; size:number; source:string };
-export const albumList = (who:'mine'|'echo'|'all'='all') => jsonFetch<{items:AlbumItem[]}>(`/api/album/list?who=${who}`);
+export const albumList = (who:'mine'|'echo'|'all'='all') => readJson<{items:AlbumItem[]}>(`/api/album/list?who=${who}`);
 export const albumSave = (v:{who:'mine'|'echo';dataUrl:string;title?:string;source?:string}) => jsonFetch<AlbumItem>('/api/album/save',{method:'POST',body:JSON.stringify(v)});
 export const albumDelete = (id:string) => jsonFetch(`/api/album/${encodeURIComponent(id)}`,{method:'DELETE'});
 export const albumFileUrl = (id:string) => `${API_BASE}/api/album/file/${encodeURIComponent(id)}`;

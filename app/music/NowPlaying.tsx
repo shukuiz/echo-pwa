@@ -56,7 +56,7 @@ export default function NowPlaying({ close }: { close: () => void }) {
     {p.roomId && song && <span className="cm-pill"><GIcon n="headphones" s={15} />echo 也在听</span>}
     <button onClick={share} disabled={saving || !song} aria-label="分享给 echo" title="分享给 echo"><GIcon n="jump" /></button></header>
     {!song ? <p className="cm-empty">还没有选择歌曲</p> : <>
-    <Art src={song.cover} className="cm-album" />
+    <Art src={song.cover} className="cm-album" size={300} eager />
     <section className="cm-player-body"><div className="cm-title"><div><h1>{song.name}</h1><small>{[song.artists, song.album].filter(Boolean).join(" · ")}</small></div>
       <button disabled={saving} aria-label="喜欢这首歌" aria-pressed={liked.includes(song.id)} onClick={like}><GIcon n="heart" s={29} /></button></div>
       <button className="cm-lyrics" onClick={() => setSheet("lyrics")} aria-label="展开完整歌词">

@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
-import { api } from "@/lib/api";
+import { api, albumList, ECHO_AUTH_ENABLED } from "@/lib/api";
 import { isProactiveReceipt, unreadProactive } from "@/lib/proactive-read";
-import { DEFAULT_CHAT_WIDGET, seenChatMessage, type ChatWidgetStyle } from "@/lib/chat-widget";
+import { chatWidgetAppearance, DEFAULT_CHAT_WIDGET, seenChatMessage, type ChatWidgetStyle } from "@/lib/chat-widget";
+import { readMusic } from "@/lib/music-api";
+import type { MusicAccount } from "@/lib/cloud-music";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
 import { hex2rgb } from "@/lib/color";
-import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
+import { cleanFolders, desktopTiles, expandTiles, groupTiles, ungroupTile, tilePage, placeTile, type AppItem, type AppIcon, type DesktopIcons, type DesktopTile } from "@/lib/desktop";
 import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { beginWidgetReply } from "@/components/chat/reply-focus";
 import { BgImage, WidgetBody, isMedia } from "./widgets";
@@ -27,24 +29,8 @@ import { HomeGrid } from "./grid";
 import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
-const DOCK: AppId[] = ["chat", "workbench", "memory", "album"];
-
-function Dock({ icons, onEdit }: { icons: DesktopIcons; onEdit: (app: AppId) => void }) {
-  const router = useRouter();
-  const start = useRef(0);
-  return <nav className="desk-dock" aria-label="常用应用">
-    {DOCK.map((app) => <button key={app} aria-label={icons[app]?.name || APPS[app].n} onPointerDown={() => { start.current = Date.now(); }}
-      onPointerCancel={() => { start.current = 0; }} onContextMenu={(e) => { e.preventDefault(); onEdit(app); }}
-      onClick={(e) => {
-        if (e.detail && start.current && Date.now() - start.current >= 500) onEdit(app);
-        else router.push(APPS[app].href);
-        start.current = 0;
-      }}><AppFace app={app} icon={icons[app]} /></button>)}
-  </nav>;
-}
-
-function Item({ it, editing, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
+function Item({ it, editing, tintColor, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
+  it: DesktopTile; editing: boolean; tintColor: string; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string };
   conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
   onTap: (id: string, reply?: boolean, keyboard?: boolean) => void; onMenu: (id: string) => void;
@@ -86,7 +72,8 @@ function Item({ it, editing, wA, liquid, clockGL, icons, badge, conversation, on
   const a = rim ? 1 : (w.op ?? wA) / 100;
   const refract = liquid && !solid && !rim;
   const col = hex2rgb(w.color || "#ffe3ea");
-  const style = { "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
+  const appearance = w.type === "chat" ? chatWidgetAppearance(w.chat?.appearance, tintColor) : undefined;
+  const style = { ...appearance, "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
   const body = w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
         onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
     : w.type === "server" ? <ServerWidget editing={editing} onOpen={() => onTap(w.id)} />
@@ -98,6 +85,7 @@ function Item({ it, editing, wA, liquid, clockGL, icons, badge, conversation, on
         <div
           className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""} ${w.type === "chat" ? "desk-chat-widget" : ""}`}
           data-glass={refract ? "" : undefined}
+          data-chat-widget-appearance={appearance ? "" : undefined}
           data-glass-clear={w.type === "chat" ? "" : undefined}
           data-rim={rim ? "" : undefined}
           data-solid={solid ? "" : undefined}
@@ -118,7 +106,7 @@ function Item({ it, editing, wA, liquid, clockGL, icons, badge, conversation, on
 
 export default function HomeScreen() {
   const { b, setB, ready } = useBeauty();
-  const { toast, reminders } = useStore();
+  const { toast, reminders, ready: storeReady } = useStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -133,18 +121,33 @@ export default function HomeScreen() {
   const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
   const chatRef = useRef(chat); chatRef.current = chat;
   const tilesRef = useRef(tiles); tilesRef.current = tiles;
-  const { tint, icons } = b.desktop;
+  const { tint, icons, dock, pageCount } = b.desktop;
   const liquid = b.theme === "glass" && !tint.reduceTransparency;
   const clockGL = liquid && b.quality !== "css";
   const currentFolder = tiles.find((it) => it.kind === "folder" && it.id === folderId);
   const now = useClockDate(60_000);
   const appOrder = orderedApps(b.items.filter((it) => it.kind === "app"));
-  const pagerRef = useRef<HTMLDivElement>(null), pagesRef = useRef<HTMLDivElement>(null), dotsRef = useRef<HTMLDivElement>(null);
+  const pagerRef = useRef<HTMLDivElement>(null), pagesRef = useRef<HTMLDivElement>(null), dotsRef = useRef<HTMLDivElement>(null), dockRef = useRef<HTMLElement>(null);
   const gridRef = useRef<HomeGrid | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pickCb = useRef<((fs: File[]) => void) | null>(null);
   const bRef = useRef(b); bRef.current = b;
 
+
+  useEffect(() => {
+    if (!ready || !storeReady) return;
+    let active = true;
+    const preload = () => {
+      if (document.hidden || !navigator.onLine) return;
+      void Promise.allSettled([api.getFavoritePage(), albumList("mine"), api.listFiles(), api.getWorldbooks(), api.getSkills()]);
+      if (ECHO_AUTH_ENABLED) void readMusic<MusicAccount>("login/status")
+        .then(account => active && account.loggedIn ? readMusic("user/playlist") : undefined).catch(() => {});
+    };
+    const cancel = typeof window.requestIdleCallback === "function"
+      ? (() => { const timer = window.requestIdleCallback(preload, { timeout: 2000 }); return () => window.cancelIdleCallback(timer); })()
+      : (() => { const timer = window.setTimeout(preload, 500); return () => window.clearTimeout(timer); })();
+    return () => { active = false; cancel(); };
+  }, [ready, storeReady]);
 
   useEffect(() => {
     if (!ready) return;
@@ -169,7 +172,7 @@ export default function HomeScreen() {
   }, [setB]);
 
   const tap = useCallback((id: string, reply = false, keyboard = false) => {
-    const it = tilesRef.current.find((i) => i.id === id); if (!it) return;
+    const it = tilesRef.current.find((i) => i.id === id) ?? bRef.current.desktop.dock.find(i => i.id === id); if (!it) return;
     if (it.kind === "folder") { setFolderId(id); return; }
     const g = gridRef.current;
     if (g?.editing) { if (it.kind === "w") setWid(id); else setMenu(it.app); return; }
@@ -203,28 +206,30 @@ export default function HomeScreen() {
   }, [router]);
 
   const showMenu = useCallback((id: string) => {
-    const tile = tilesRef.current.find((it) => it.id === id);
+    const tile = tilesRef.current.find((it) => it.id === id) ?? bRef.current.desktop.dock.find(it => it.id === id);
     if (tile?.kind === "app") setMenu(tile.app);
     if (tile?.kind === "w" && (tile.type === "glassclock" || tile.type === "music" || tile.type === "chat" || tile.type === "server" || tile.type === "cloudmusic")) setWid(id);
   }, []);
-  const commit = useCallback((layout: DesktopTile[]) => {
+  const commit = useCallback((layout: DesktopTile[], dock?: AppItem[], pageCount?: number) => {
     const items = expandTiles(layout);
     const folders = layout.flatMap((tile) => tile.kind === "folder" ? [tile.folder] : []);
-    setB((prev) => ({ items, desktop: { ...prev.desktop, folders } }));
+    setB((prev) => ({ items, desktop: { ...prev.desktop, folders, dock: dock ?? prev.desktop.dock, pageCount: pageCount ?? prev.desktop.pageCount } }));
   }, [setB]);
 
   // 网格引擎：只建一次
   useLayoutEffect(() => {
-    if (!pagerRef.current || !pagesRef.current || !dotsRef.current) return;
-    const g = new HomeGrid(pagerRef.current, pagesRef.current, dotsRef.current, {
+    if (!pagerRef.current || !pagesRef.current || !dotsRef.current || !dockRef.current) return;
+    const g = new HomeGrid(pagerRef.current, pagesRef.current, dotsRef.current, dockRef.current, {
       tap: (id) => tapRef.current(id),
       beginEditing: () => { setEditing(true); (document.activeElement as HTMLElement | null)?.blur(); },
       longPress: showMenu,
-      group: (items, source, target) => commit(groupTiles(items, source, target, nid())),
+      group: (items, source, target) => commit(groupTiles(items, source, target, nid()), g.dockItems, g.pageCount),
       emptyTap: () => setEditing(false),
       commit,
     });
     g.items = tilesRef.current;
+    g.dockItems = bRef.current.desktop.dock;
+    g.pageCount = bRef.current.desktop.pageCount;
     gridRef.current = g;
     g.attach();
     g.layout(true);
@@ -237,9 +242,11 @@ export default function HomeScreen() {
   useLayoutEffect(() => {
     const g = gridRef.current; if (!g || g.drag) return;
     g.items = tiles;
+    g.dockItems = dock;
+    g.pageCount = pageCount;
     g.layout(first.current || !ready);
     first.current = false;
-  }, [tiles, ready, liquid, clockGL]);
+  }, [tiles, dock, pageCount, ready, liquid, clockGL]);
   useLayoutEffect(() => { const grid = gridRef.current; grid?.setEditing(editing); grid?.layout(true); }, [editing]);
   // 字体/主题换了，字宽和圆角会变：等这一帧的样式生效、字体到位后再排（不靠定时器猜时间）
   useEffect(() => whilePageVisible(() => {
@@ -292,7 +299,7 @@ export default function HomeScreen() {
   function removeItem(id: string) {
     const it = tilesRef.current.find((x) => x.id === id); if (!it) return;
     if (it.kind === "folder") {
-      setB((p) => ({ desktop: { ...p.desktop, folders: p.desktop.folders.filter((folder) => folder.id !== id) } }));
+      commit(tilesRef.current.flatMap(tile => tile.id === id ? it.apps.map(app => placeTile(app, tilePage(it))) : [tile]));
       return;
     }
     setB((p) => {
@@ -319,7 +326,7 @@ export default function HomeScreen() {
       lastSeen: seenChatMessage(currentChat.messages, currentChat.windowId),
     } : undefined, musicStyle);
     const g = gridRef.current, cur = g?.PG.cur ?? 0;
-    if ((type === "glassclock" || type === "music" || type === "chat" || type === "server" || type === "cloudmusic") && cur > 0 && cur <= 100) w.page = cur;
+    if (cur > 0 && cur <= 100) w.page = cur;
     setB((p) => {
       const firstOnPage = p.items.findIndex((i) => g?.G.pos[i.id]?.p === cur);
       const items = p.items.slice(); items.splice(Math.max(0, firstOnPage), 0, w);
@@ -329,7 +336,7 @@ export default function HomeScreen() {
     if (type === "photo" || type === "gif") setNewMedia(w.id);
   }
   function addApp(a: AppId) {
-    setB((p) => ({ removed: p.removed.filter((x) => x !== a), items: [...p.items, { id: "a-" + a + "-" + Date.now().toString(36), kind: "app", app: a }] }));
+    setB((p) => ({ removed: p.removed.filter((x) => x !== a), items: [...p.items, { id: "a-" + a + "-" + Date.now().toString(36), kind: "app", app: a, page: gridRef.current?.PG.cur }] }));
   }
 
   const sheetW = (wid && (b.items.find((i) => i.id === wid && i.kind === "w") as WidgetItem | undefined)) || null;
@@ -361,7 +368,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
+            <Item key={it.id} it={it} editing={editing} tintColor={tint.color} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
               conversation={it.kind === "w" && it.type === "chat" ? chat.conversation(it.chat?.windowId ?? null) : undefined}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
@@ -369,8 +376,14 @@ export default function HomeScreen() {
         </div>
       </div>
       <div className="desk-drag-tip">拖到另一个图标上停一下 → 合成文件夹</div>
-      <div className="hdots desk-dots" ref={dotsRef} aria-hidden />
-      <Dock icons={icons} onEdit={(app) => { setEditing(true); setMenu(app); }} />
+      <div className="hdots desk-dots" ref={dotsRef} aria-label="桌面页面" hidden />
+      <nav className="desk-dock" ref={dockRef} aria-label="常用应用">
+        {dock.map(({ id, app }) => <button type="button" className="dock-item" key={id} data-id={id}
+          aria-label={icons[app]?.name || APPS[app].n} onClick={e => { if (!e.detail) tap(id); }}
+          onKeyDown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); setEditing(true); showMenu(id); } }}>
+          <span className="jig"><AppFace app={app} icon={icons[app]} /></span>
+        </button>)}
+      </nav>
       {menu && <>
         <button className="desk-menu-mask" aria-label="关闭图标菜单" onClick={() => setMenu(null)} />
         <div className="desk-icon-menu" role="dialog" aria-label={icons[menu]?.name || APPS[menu].n}>
@@ -392,6 +405,7 @@ export default function HomeScreen() {
       <WidgetSheet
         w={sheetW}
         globalA={b.wA}
+        tintColor={tint.color}
         chatWindows={chat.windows}
         activeChatWindow={chat.activeId}
         onClose={() => setWid(null)}

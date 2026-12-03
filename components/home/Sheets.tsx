@@ -7,7 +7,7 @@ import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beaut
 import { GIcon } from "@/components/glass/Wall";
 import { whilePageVisible } from "@/lib/page-visibility";
 import type { ChatWindow } from "@/lib/api";
-import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, type ChatWidgetStyle } from "@/lib/chat-widget";
+import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, DEFAULT_CHAT_WIDGET_APPEARANCE, type ChatWidgetAppearance, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
 import { DesktopGlyph } from "./DesktopIcons";
 import { ChatWidgetPreview } from "./ChatWidget";
@@ -164,8 +164,8 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
   </>;
 }
 
-export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
-  w: WidgetItem | null; globalA: number; onClose: () => void;
+export function WidgetSheet({ w, globalA, tintColor, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
+  w: WidgetItem | null; globalA: number; tintColor: string; onClose: () => void;
   chatWindows: readonly ChatWindow[]; activeChatWindow: string | null;
   onChange: (patch: Partial<WidgetItem>) => void;
   onPick: (what: "photos" | "gif" | "bgimg") => void;
@@ -180,12 +180,40 @@ export function WidgetSheet({ w, globalA, chatWindows, activeChatWindow, onClose
   const T = WT[x.type], media = x.type === "photo" || x.type === "gif";
   if (x.type === "chat") {
     const chat = x.chat ?? DEFAULT_CHAT_WIDGET;
+    const appearance = chat.appearance ?? DEFAULT_CHAT_WIDGET_APPEARANCE;
+    const updateAppearance = (patch: Partial<ChatWidgetAppearance>) => onChange({ chat: { ...chat, appearance: { ...appearance, ...patch } } });
     return (
       <GSheet open={open} onClose={onClose}>
         <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
         <div className="sec">
           <h4>样式</h4>
           <ChatStyleChoices value={chat.style} onChoose={(style) => onChange({ size: chatWidgetSize(style), chat: { ...chat, style } })} />
+        </div>
+        <div className="sec">
+          <h4>玻璃外观</h4>
+          <div className="chat-widget-live-preview">
+            <ChatWidgetPreview style={chat.style} appearance={chat.appearance} tintColor={tintColor} />
+          </div>
+          <label className="chat-widget-binding">染色
+            <select className="fld" value={appearance.mode} onChange={event => {
+              const mode = event.target.value as ChatWidgetAppearance["mode"];
+              updateAppearance({ mode, ...(!chat.appearance && mode === "custom" ? { strength: 70 } : {}) });
+            }}>
+              <option value="desktop">跟随桌面</option>
+              <option value="custom">自定义颜色</option>
+              <option value="none">不染色</option>
+            </select>
+          </label>
+          {appearance.mode === "custom" && <label className="brow">颜色 <input type="color" value={appearance.color}
+            onChange={event => updateAppearance({ color: event.target.value })} /></label>}
+          <label className="brow clock-slider"><span>染色强度</span>
+            <input type="range" min="0" max="100" value={appearance.strength} disabled={appearance.mode === "none"}
+              onChange={event => updateAppearance({ strength: +event.target.value })} /><output>{appearance.strength}%</output>
+          </label>
+          <label className="brow clock-slider"><span>透明度</span>
+            <input type="range" min="0" max="100" value={100 - appearance.opacity}
+              onChange={event => updateAppearance({ opacity: 100 - +event.target.value })} /><output>{100 - appearance.opacity}%</output>
+          </label>
         </div>
         <div className="sec">
           <label className="chat-widget-binding">绑定会话

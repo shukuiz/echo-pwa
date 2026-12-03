@@ -17,7 +17,10 @@ export default function GlassRoot() {
   const ref = useRef<HTMLCanvasElement>(null);
   const wall = useRef<HTMLDivElement>(null);
   const { b, ready } = useBeauty();
-  const desktop = usePathname() === "/";
+  const path = usePathname();
+  const desktop = path === "/";
+  const chat = path === "/chat";
+  const { mode, dim, blur, color, imageKey } = b.chatWallpaper;
   const { tint, referenceWall } = b.desktop;
   const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
   const userWallpaperKey = b.wallpaperKey === null ? undefined : b.wallpaperKey ?? "wp:user";
@@ -72,12 +75,35 @@ export default function GlassRoot() {
     return () => { unwatch(); html.classList.remove("desk-light", "desk-chat-bright"); };
   }, [desktop]);
   useEffect(() => {
+    if (!chat) return;
+    const html = document.documentElement;
+    html.classList.toggle("echo-chat-wall", mode !== "desktop" || dim > 0 || blur > 0);
+    html.style.setProperty("--echo-chat-wall-dim", String(dim / 100));
+    html.style.setProperty("--echo-chat-wall-blur", blur + "px");
+    return () => html.classList.remove("echo-chat-wall");
+  }, [chat, mode, dim, blur]);
+  useEffect(() => {
     if (!ready) return;
-    if (b.wp !== "user" || !userWallpaperKey) { engine.setWallpaper(fallback); return; }
+    if (chat && mode === "color") {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 2;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 2, 2);
+        engine.setWallpaper(canvas.toDataURL());
+        return;
+      }
+    }
+    const key = chat && mode === "image" && imageKey ? imageKey : b.wp === "user" ? userWallpaperKey : undefined;
+    if (!key) { engine.setWallpaper(fallback); return; }
     let current = true;
-    blobUrl(userWallpaperKey).then((url) => { if (current) engine.setWallpaper(url || fallback); });
+    blobUrl(key).then(async url => {
+      const next = url || (key !== userWallpaperKey && b.wp === "user" && userWallpaperKey ? await blobUrl(userWallpaperKey) : null);
+      if (current) engine.setWallpaper(next || fallback);
+    });
     return () => { current = false; };
-  }, [b.wp, userWallpaperKey, ready, fallback]);
+  }, [b.wp, userWallpaperKey, ready, fallback, chat, mode, color, imageKey]);
   useEffect(() => { if (ready) engine.setLook(b); }, [b, ready]);
   // 霞鹜新致宋只在选中时才下载
   useEffect(() => {

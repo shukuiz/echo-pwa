@@ -1,5 +1,6 @@
 import type { Msg } from "./model";
 import type { HistoryMessage } from "./api";
+import { adaptTint, contrastRatio } from "./tint-adapt";
 import { parseEchoActions } from "./echo-actions";
 
 export const CHAT_WIDGET_STYLES = [
@@ -13,10 +14,24 @@ export type ChatWidgetStyle = (typeof CHAT_WIDGET_STYLES)[number]["id"];
 export type ChatWidgetMessage = Pick<Msg, "id" | "role" | "text" | "at" | "status">;
 type SeenMessage = { id: string; at: number; windowId: string | null };
 
+export type ChatWidgetAppearance = { mode: "desktop" | "custom" | "none"; color: string; strength: number; opacity: number };
+export const DEFAULT_CHAT_WIDGET_APPEARANCE: ChatWidgetAppearance = { mode: "desktop", color: "#A8899A", strength: 0, opacity: 100 };
+
+export function chatWidgetAppearance(appearance?: ChatWidgetAppearance, desktopColor?: string) {
+  if (!appearance) return undefined;
+  const { mode, color, strength, opacity } = appearance;
+  const tinted = adaptTint(mode === "desktop" ? desktopColor ?? color : color, "light", mode === "none" ? 0 : strength);
+  const alpha = opacity / 100;
+  // Keep readable ink even at zero tint/opacity. The clear material blurs the wallpaper underneath.
+  const text = contrastRatio(tinted.text, tinted.surface) >= 4.5 ? tinted.text : "#171717";
+  return { "--chat-widget-color": tinted.surface, "--chat-widget-alpha": alpha, "--chat-widget-ink": text };
+}
+
 export type ChatWidgetSettings = {
   style: ChatWidgetStyle;
   windowId: string | null;
   showMessages: boolean;
+  appearance?: ChatWidgetAppearance;
   lastSeen?: SeenMessage;
 };
 
@@ -34,6 +49,17 @@ export function cleanChatWidget(raw: unknown): ChatWidgetSettings {
   const style = CHAT_WIDGET_STYLES.find(({ id }) => id === value.style)?.id ?? DEFAULT_CHAT_WIDGET.style;
   const windowId = validWindow(value.windowId) ? value.windowId : null;
   const settings: ChatWidgetSettings = { style, windowId, showMessages: value.showMessages !== false };
+  const look = value.appearance;
+  if (look && typeof look === "object") {
+    const fallback = DEFAULT_CHAT_WIDGET_APPEARANCE;
+    const amount = (n: number, fallback: number) => Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
+    settings.appearance = {
+      mode: look.mode === "custom" || look.mode === "none" ? look.mode : "desktop",
+      color: typeof look.color === "string" && /^#[a-f0-9]{6}$/i.test(look.color) ? look.color : fallback.color,
+      strength: amount(look.strength, fallback.strength),
+      opacity: amount(look.opacity, fallback.opacity),
+    };
+  }
   const seen = value.lastSeen;
   if (seen && typeof seen.id === "string" && seen.id.length > 0 && seen.id.length <= 128
     && Number.isFinite(seen.at) && seen.at >= 0 && (seen.windowId === null || validWindow(seen.windowId))

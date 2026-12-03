@@ -95,6 +95,29 @@ export default async function chatRoute(app, { secured = false, musicService = m
   // 读取历史聊天记录（供前端初始化）
   app.get("/api/chat/history", async () => readChat());
 
+  app.post("/api/chat/messages", { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const body = req.body || {};
+    const id = clientId(body.id);
+    const room = body.room === "music" ? "music" : undefined;
+    if (room && !secured) return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
+    const message = storedUserMessage(body, id, room);
+    if (!id || (!message.text.trim() && !message.sticker && !message.files?.length && !message.imageCount))
+      return reply.code(400).send({ message: "消息为空或格式不正确" });
+    try {
+      await mutateChat(chat => {
+        if (isSwitching() || (body.windowId && body.windowId !== chat.windowId)) {
+          throw Object.assign(new Error("聊天窗口已变化，请刷新后再发"), { statusCode: 409 });
+        }
+        if (chat.messages.some(row => row.id === id)) return false;
+        chat.messages.push(message);
+      });
+      return { ok: true };
+    } catch (error) {
+      if (error.statusCode === 409) return reply.code(409).send({ message: error.message });
+      throw error;
+    }
+  });
+
   // 通话结束：聊天里只留一条「通话 3:12」，点开能看这次的文字记录
   app.post("/api/chat/call-log", { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const b = req.body || {};
@@ -157,6 +180,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return { error: "switching", message: "正在换窗，稍等一下再发", kind: "busy", actions: ["retry"] };
     }
     const body = req.body || {};
+    if (body.replyOnly && body.windowId && (await readChat()).windowId !== body.windowId)
+      return reply.code(409).send({ message: "聊天窗口已变化，请刷新后再回复" });
     const cfg = body.modelConnection ? await configForChatModel(body.modelConnection, body.model).catch(() => null) : await getConfig();
     if (!cfg) return reply.code(400).send({ message: "这一个窗口使用的模型连接已不可用" });
     if (body.room === "music" && !secured) return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
@@ -266,7 +291,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const messages = [{ role: "system", content: system }, ...history];
 
     // 落盘：保存这次的用户消息到聊天记录
-    if (body.call !== true) await saveUserMessage({ incoming, userId, regenerate, room });
+    if (body.call !== true && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
 
     const upstreamAbort = new AbortController();
     let gen;
@@ -599,18 +624,27 @@ async function saveUserMessage({ incoming, userId, regenerate, room }) {
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   if (!lastUser || incoming[incoming.length - 1]?.role !== "user" || regenerate) return;
   try {
-    const sticker = userStickerContext(lastUser) !== null;
-    const data = lastUser.attachmentMeta;
-    const files = Array.isArray(data?.files) ? data.files.slice(0, 3)
-      .filter(f => typeof f?.name === "string" && f.name.trim() && Number.isSafeInteger(f.chars) && f.chars >= 0)
-      .map(f => ({ name: f.name.slice(0, 255), chars: f.chars,
-        ...(Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= 64 * 1024 * 1024 ? { bytes: f.bytes } : {}) })) : [];
-    const text = sticker ? "" : files.length && typeof data.text === "string" ? data.text.slice(0, 64000) : lastUser.text;
-    await mutateChat((chat) => {
-      if (userId && chat.messages.some((m) => m.id === userId)) return false;
-      chat.messages.push({ id: userId || uid(), role: "user", ...(room ? { room } : {}), text, ...(files.length ? { files } : {}), ...(sticker ? { sticker: true } : {}), at: Date.now() });
+    await mutateChat(chat => {
+      if (userId && chat.messages.some(m => m.id === userId)) return false;
+      chat.messages.push(storedUserMessage({
+        ...lastUser, ...lastUser.attachmentMeta, sticker: userStickerContext(lastUser) !== null,
+        imageCount: Array.isArray(lastUser.images) ? lastUser.images.length : 0,
+      }, userId || uid(), room));
     });
   } catch {}
+}
+
+function storedUserMessage(body, id, room) {
+  const files = Array.isArray(body.files) ? body.files.slice(0, 3)
+    .filter(f => typeof f?.name === "string" && f.name.trim() && Number.isSafeInteger(f.chars) && f.chars >= 0)
+    .map(f => ({ name: f.name.slice(0, 255), chars: f.chars,
+      ...(Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= 64 * 1024 * 1024 ? { bytes: f.bytes } : {}) })) : [];
+  const sticker = body.sticker === true;
+  const imageCount = Number.isInteger(body.imageCount) && body.imageCount > 0 ? Math.min(4, body.imageCount) : 0;
+  return {
+    id, role: "user", ...(room ? { room } : {}), text: sticker ? "" : plainText(body.text).slice(0, 64000),
+    ...(files.length ? { files } : {}), ...(sticker ? { sticker } : {}), ...(imageCount ? { imageCount } : {}), at: Date.now(),
+  };
 }
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
@@ -667,7 +701,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const paperPrompt = innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
-  if (!call) await saveUserMessage({ incoming, userId, regenerate, room });
+  if (!call && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
 
   const win = await activeWindow().catch(() => null);
   const gen = generations().start({

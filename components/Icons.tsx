@@ -123,3 +123,10 @@ export const IconTool = ({ className, size }: P) => (
 export const IconImage = ({ className, size }: P) => (
   <svg {...base(size)} className={className}><rect x="4" y="5" width="16" height="14" rx="3" /><path d="M4.5 16l4.5-4.5 4 4 2.5-2.5 4 4" /><circle cx="15.5" cy="9.5" r="1.3" /></svg>
 );
+
+export function IconReply({ size = 18 }: { size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden>
+    <path d="M4 5h16v11H9l-5 4z" />
+    <path strokeLinecap="round" d="M8 10.5h.1m3.9 0h.1m3.9 0h.1" />
+  </svg>;
+}

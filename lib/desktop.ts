@@ -27,7 +27,7 @@ export type WidgetItem = {
   musicStyle?: MusicWidgetStyle;
   page?: number;
 };
-export type AppItem = { id: string; kind: "app"; app: AppId };
+export type AppItem = { id: string; kind: "app"; app: AppId; page?: number };
 export type HomeItem = WidgetItem | AppItem;
 
 export const DESKTOP_COLORS = [
@@ -50,10 +50,27 @@ export type DesktopTint = {
 
 export type AppIcon = { name?: string; image?: string; followTint?: boolean };
 export type DesktopIcons = Partial<Record<AppId, AppIcon>>;
-export type DesktopFolder = { id: string; name: string; members: string[] };
+export type DesktopFolder = { id: string; name: string; members: string[]; page?: number };
 export type FolderTile = { kind: "folder"; id: string; folder: DesktopFolder; apps: AppItem[] };
 export type DesktopTile = HomeItem | FolderTile;
-export type DesktopDesign = { tint: DesktopTint; icons: DesktopIcons; folders: DesktopFolder[] };
+export const DOCK_CAPACITY = 4;
+export const MAX_HOME_PAGES = 101;
+export const defaultDock = (): AppItem[] => (["chat", "workbench", "memory", "album"] as const)
+  .map(app => ({ id: `dock-${app}`, kind: "app", app }));
+
+export function desktopPage(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < MAX_HOME_PAGES ? value : undefined;
+}
+
+export function tilePage(tile: DesktopTile) {
+  return (tile.kind === "folder" ? tile.folder.page : tile.page) ?? 0;
+}
+
+export function placeTile<T extends DesktopTile>(tile: T, page: number): T {
+  return tile.kind === "folder" ? { ...tile, folder: { ...tile.folder, page } } : { ...tile, page };
+}
+
+export type DesktopDesign = { dock: AppItem[]; pageCount: number; tint: DesktopTint; icons: DesktopIcons; folders: DesktopFolder[] };
 export type IconPreset = DesktopDesign & { id: string; name: string; items: HomeItem[]; removed: AppId[]; wallpaper?: string };
 export type Desktop = DesktopDesign & { presets: IconPreset[]; activePreset?: string; referenceWall?: boolean };
 
@@ -62,7 +79,7 @@ export const defaultTint = (): DesktopTint => ({
   wallpaperBlur: true, wallpaperBlurPx: 7, wallpaperTint: true, reduceTransparency: false,
 });
 
-export const defaultDesktop = (): Desktop => ({ tint: defaultTint(), icons: {}, folders: [], presets: [] });
+export const defaultDesktop = (): Desktop => ({ dock: defaultDock(), pageCount: 1, tint: defaultTint(), icons: {}, folders: [], presets: [] });
 
 function record(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
@@ -122,10 +139,31 @@ export function cleanFolders(raw: unknown, items: readonly HomeItem[]): DesktopF
     if (members.length < 2) continue;
     itemIds.add(r.id);
     members.forEach((id) => claimed.add(id));
-    out.push({ id: r.id, name: desktopName(r.name, "文件夹"), members });
+    const page = desktopPage(r.page);
+    out.push({ id: r.id, name: desktopName(r.name, "文件夹"), members, ...(page === undefined ? {} : { page }) });
   }
   return out;
 }
+
+function cleanDock(raw: unknown, items: HomeItem[], appIds: readonly AppId[]): AppItem[] {
+  const used = new Set(items.map(item => item.id));
+  if (!Array.isArray(raw)) return defaultDock().map(app => {
+    let id = app.id;
+    while (used.has(id)) id += "-";
+    return { ...app, id };
+  });
+  const dock: AppItem[] = [];
+  for (const value of raw.slice(0, DOCK_CAPACITY)) {
+    const r = record(value);
+    if (!validId(r.id) || used.has(r.id) || !appIds.includes(r.app as AppId)) continue;
+    used.add(r.id);
+    dock.push({ kind: "app", id: r.id, app: r.app as AppId });
+  }
+  return dock;
+}
+
+const cleanPageCount = (value: unknown) => typeof value === "number" && Number.isInteger(value)
+  ? Math.max(1, Math.min(MAX_HOME_PAGES, value)) : 1;
 
 type CleanItems = (raw: unknown[]) => HomeItem[];
 
@@ -136,7 +174,7 @@ function cleanPreset(raw: unknown, appIds: readonly AppId[], cleanItems: CleanIt
   const wallpaper = typeof r.wallpaper === "string" && (portable
     ? r.wallpaper.length <= 4_000_000 && inlineImage.test(r.wallpaper) : wallpaperKey.test(r.wallpaper)) ? r.wallpaper : undefined;
   return {
-    id: r.id, name: desktopName(r.name), items, tint: cleanTint(r.tint), folders: cleanFolders(r.folders, items),
+    id: r.id, name: desktopName(r.name), items, dock: cleanDock(r.dock, items, appIds), pageCount: cleanPageCount(r.pageCount), tint: cleanTint(r.tint), folders: cleanFolders(r.folders, items),
     icons: cleanIcons(r.icons, appIds, portable),
     ...(wallpaper ? { wallpaper } : {}),
     removed: Array.isArray(r.removed) ? appIds.filter((id) => (r.removed as unknown[]).includes(id)) : [],
@@ -151,6 +189,7 @@ export function cleanDesktop(raw: unknown, items: HomeItem[], appIds: readonly A
     if (preset && !presets.some(({ id }) => id === preset.id)) presets.push(preset);
   }
   return {
+    dock: cleanDock(r.dock, items, appIds), pageCount: cleanPageCount(r.pageCount),
     tint: cleanTint(r.tint), icons: cleanIcons(r.icons, appIds), folders: cleanFolders(r.folders, items), presets,
     activePreset: presets.find(({ id }) => id === r.activePreset)?.id,
     ...(r.referenceWall === true ? { referenceWall: true } : {}),
@@ -219,7 +258,7 @@ export function ungroupTile(tiles: readonly DesktopTile[], folderId: string, app
     if (!app) return [tile];
     const apps = tile.apps.filter((item) => item.id !== appId);
     return apps.length < 2
-      ? [...apps, app]
-      : [{ ...tile, apps, folder: { ...tile.folder, members: apps.map((it) => it.id) } }, app];
+      ? [...apps, app].map(item => placeTile(item, tilePage(tile)))
+      : [{ ...tile, apps, folder: { ...tile.folder, members: apps.map((it) => it.id) } }, placeTile(app, tilePage(tile))];
   });
 }

@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NativeEmpty, NativePage, NativeSearch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
 import { useStore } from "@/lib/store";
-import { type Favorite, type FavSource, listFavorites, removeFavorite } from "@/lib/favorites";
+import { type Favorite, type FavSource, favoriteSnapshot, listFavorites, removeFavorite } from "@/lib/favorites";
 
 const fmt = (t: number) => {
   const d = new Date(t), now = new Date();
@@ -19,25 +19,51 @@ export default function FavoritesPage() {
   const { toast } = useStore();
   const router = useRouter();
   const undo = useUndo();
-  const [list, setList] = useState<Favorite[] | null>(null);
+  const [list, setList] = useState<Favorite[] | null>(() => favoriteSnapshot()?.favorites ?? null);
   const [source, setSource] = useState<FavSource>("cloud");
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
+  const [cursor, setCursor] = useState<string | null>(() => favoriteSnapshot()?.nextCursor ?? null);
+  const [total, setTotal] = useState(() => favoriteSnapshot()?.total ?? 0);
+  const [more, setMore] = useState(false);
+  const [query, setQuery] = useState("");
+  const currentQuery = useRef(query);
+  currentQuery.current = query;
   const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
+    const timer = setTimeout(() => setQuery(q.trim().slice(0, 120)), 220);
+    return () => clearTimeout(timer);
+  }, [q]);
+  useEffect(() => {
+    const snapshot = favoriteSnapshot(query);
+    setList(snapshot?.favorites ?? null);
+    setCursor(snapshot?.nextCursor ?? null);
+    setTotal(snapshot?.total ?? 0);
+    setError("");
     let alive = true;
-    listFavorites()
-      .then(({ list, source }) => { if (alive) { setList(list); setSource(source); } })
-      .catch((e) => { if (alive) { setList([]); setError((e as Error).message || "收藏本没读出来"); } });
+    listFavorites(query)
+      .then(page => {
+        if (!alive) return;
+        setList(page.favorites); setCursor(page.nextCursor); setTotal(page.total); setSource(page.source);
+      })
+      .catch(e => { if (alive) setError((e as Error).message || "收藏本没读出来"); });
     return () => { alive = false; };
-  }, []);
+  }, [query]);
 
-  const shown = useMemo(() => {
-    const k = q.trim().toLowerCase();
-    return (list || []).filter((f) => !k || f.title.toLowerCase().includes(k) || f.note.toLowerCase().includes(k)
-      || f.messages.some((m) => m.text.toLowerCase().includes(k)));
-  }, [list, q]);
+  async function loadMore() {
+    if (!cursor || more) return;
+    setMore(true);
+    try {
+      const page = await listFavorites(query, cursor);
+      if (currentQuery.current !== query) return;
+      setList(items => items && [...items, ...page.favorites.filter(f => !items.some(item => item.id === f.id))]);
+      setCursor(page.nextCursor);
+      setTotal(page.total);
+    } catch (e) { setError((e as Error).message); }
+    finally { setMore(false); }
+  }
+  const shown = list ?? [];
 
   async function copy(f: Favorite) {
     const text = f.messages.length === 1 ? f.messages[0].text : f.messages.map((m) => `${m.role === "user" ? "我" : "echo"}：${m.text}`).join("\n");
@@ -46,18 +72,22 @@ export default function FavoritesPage() {
 
   function remove(f: Favorite) {
     setList((items) => (items || []).filter((item) => item.id !== f.id));
+    setTotal(count => Math.max(0, count - 1));
     undo.enqueue({
       label: "已从收藏本移除",
       commit: () => removeFavorite(f.id, source),
-      restore: () => setList((items) => [f, ...(items || []).filter((item) => item.id !== f.id)].sort((a, b) => b.createdAt - a.createdAt)),
+      restore: () => {
+        setList(items => [f, ...(items || []).filter(item => item.id !== f.id)].sort((a, b) => b.createdAt - a.createdAt));
+        setTotal(count => count + 1);
+      },
       onError: (e) => toast((e as Error).message || "删除失败"),
     });
   }
 
-  return <NativePage title="收藏本" sub={list && `${list.length} 条${source === "local" ? " · 本机" : ""}`} footer={undo.notice}>
+  return <NativePage title="收藏本" sub={list && `${total} 条${source === "local" ? " · 本机" : ""}`} footer={undo.notice}>
     <NativeSearch value={q} onChange={setQ} placeholder="搜收藏的聊天" label="搜索收藏" />
     {error && <p className="ios-caption mt-4" role="alert">{error}</p>}
-    {list === null && <p className="ios-caption mt-4" role="status">正在翻收藏本…</p>}
+    {list === null && !error && <p className="ios-caption mt-4" role="status">正在翻收藏本…</p>}
     {list && !shown.length && !error && <NativeEmpty icon="heart" title={q ? "没有找到收藏" : "还没有收藏"}>
       {!q && <>在聊天里长按一条消息，点「收藏」<br />多选后也能一起收藏</>}
     </NativeEmpty>}
@@ -82,5 +112,8 @@ export default function FavoritesPage() {
         </article>;
       })}
     </div>
+    {cursor && <button type="button" className="ios-text-button" disabled={more || query !== q.trim().slice(0, 120)} onClick={() => void loadMore()}>
+      {more ? "正在读取…" : "加载更多"}
+    </button>}
   </NativePage>;
 }

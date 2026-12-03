@@ -1,12 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+import { musicCoverUrl } from "@/lib/music-cover";
 import { GIcon } from "@/components/glass/Wall";
 import { songTime, type Song } from "@/lib/cloud-music";
 import { playCard, stepCloud, toggleCloud, useCloudPlayer } from "@/lib/cloud-player";
 
-export function Art({ src, className = "" }: { src?: string; className?: string }) {
-  return src ? <img className={"cm-art " + className} src={src} alt="" referrerPolicy="no-referrer" /> :
+export function Art({ src, className = "", size = 96, eager = false }: { src?: string; className?: string; size?: number; eager?: boolean }) {
+  const [corsFailed, setCorsFailed] = useState("");
+  const url = src ? musicCoverUrl(src, size) : "";
+  const cors = url !== src && corsFailed !== url;
+  // eslint-disable-next-line @next/next/no-img-element -- 保持网易云原地址和 CORS 缓存模式
+  return src ? <img key={cors ? url + "#cors" : url} className={"cm-art " + className} src={url} alt="" referrerPolicy="no-referrer"
+    crossOrigin={cors ? "anonymous" : undefined} decoding="async" loading={eager ? "eager" : "lazy"}
+    onError={cors ? () => setCorsFailed(url) : undefined} /> :
     <span className={"cm-art cm-noart " + className}><GIcon n="music" /></span>;
 }
 export function PlayButton({ playing, run = toggleCloud, disabled = false }: { playing: boolean; run?: () => void; disabled?: boolean }) {

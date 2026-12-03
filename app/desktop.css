@@ -358,3 +358,15 @@ html.glass-page-paused .chat-widget-typing { animation-play-state:paused; }
 .music-edit-cover label, .music-edit-buttons button { background: #f0e9ed; border-radius: 12px; padding: 10px 12px; font-size: 14px; font-weight: 650; }
 .music-edit-buttons .music-delete { color: #a7274d; margin-right: auto; }
 .music-edit-buttons button[type="submit"] { background: #26303d; color: white; }
+
+.desk-home .desk-dots { pointer-events: auto; max-width: calc(100% - 24px); overflow-x: auto; }
+.desk-home .desk-dots[hidden] { display: none; }
+.desk-dots button { display: grid; place-items: center; flex: none; min-width: 18px; min-height: 28px; color: var(--ink, #fff); font-size: 12px; }
+.desk-dots button[data-page="add"] { padding-inline: 5px; }
+.desk-dock { touch-action: none; }
+.desk-dock .jig { display: block; }
+.desk-dock .dock-drop { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 20px; }
+.desk-home .drag-source { visibility: hidden; }
+.desk-home .desk-drag-ghost { position: fixed; top: 0; left: 0; z-index: 45; pointer-events: none; transition: none; }
+.desk-drag-ghost .del { display: none; }
+.desk-drag-ghost .jig { animation: none; }

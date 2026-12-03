@@ -25,7 +25,7 @@ async function request(url, options) {
     "/logout": {}, "/user/playlist": { playlist: [list] }, "/toplist": { list: [list] },
     "/playlist/track/all": { songs: [song] }, "/recommend/songs": { data: { dailySongs: [song] } },
     "/personal_fm": { data: [song] }, "/cloudsearch": { result: { songs: [song] } }, "/song/detail": { songs: [song] },
-    "/song/url/v1": { data: [{ url: "http://m7.music.126.net/song.mp3" }] },
+    "/song/url/v1": { data: [{ url: "http://m7.music.126.net/song.mp3", expi: 180 }] },
     "/lyric/new": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" }, yrc: { lyric: "[0,1000](0,500,0)夜(500,500,0)风" } },
     "/lyric": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" } }, "/like": {}, "/likelist": { ids: [71] },
   };
@@ -82,7 +82,7 @@ test("扫码状态、600 凭据文件、响应及响应头脱敏", async () => {
   const file = path.join(directory, "music.json");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(file)).cookie, secret);
-  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false, allowControl: true, noticeAnomalies: true, timeZone: "Asia/Shanghai" });
+  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, accountId: 88, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false, allowControl: true, noticeAnomalies: true, timeZone: "Asia/Shanghai" });
 });
 test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适配器", async () => {
   for (const route of ["user/playlist?uid=999", "toplist"]) assert.equal((await get(route)).json()[0].id, list.id);
@@ -96,7 +96,9 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
   assert.deepEqual((await get("lyric?id=71")).json(), { original: "[00:00]夜风", translation: "[00:00]breeze" });
   assert.equal((await get("lyric?id=71&timeline=1")).json().wordTimed, "[0,1000](0,500,0)夜(500,500,0)风");
   for (const level of ["", "standard", "higher", "exhigh", "exhigher", "lossless"]) {
-    assert.equal((await get("song/url/v1?id=71" + (level ? "&level=" + level : ""))).json().url, "https://m7.music.126.net/song.mp3");
+    const audio = (await get("song/url/v1?id=71" + (level ? "&level=" + level : ""))).json();
+    assert.equal(audio.url, "https://m7.music.126.net/song.mp3");
+    assert.equal(audio.expiresIn, 180);
     assert.equal(calls.at(-1).body.level, level === "exhigher" || !level ? "exhigh" : level);
   }
   assert.equal((await get("song/url/v1?id=71&level=nope")).statusCode, 400);

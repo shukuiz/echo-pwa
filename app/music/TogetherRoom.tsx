@@ -1,5 +1,6 @@
 "use client";
 
+import { messageSide } from "@/lib/chat-send";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { NativeSheet } from "@/components/NativePage";
@@ -8,8 +9,15 @@ import { Art, SongCard } from "@/components/music/CloudControls";
 import { RoomAvatar } from "@/components/music/RoomAvatar";
 import { RoomHeader } from "@/components/music/RoomHeader";
 import { RoomSurface } from "@/components/music/room-style/RoomSurface";
+import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
+import { fileKey } from "@/lib/chat-files";
+import { FileChip } from "@/components/chat/FilePreview";
+import ExpressionPanel from "@/components/chat/ExpressionPanel";
+import { rememberStickerMessage, type Sticker } from "@/lib/stickers";
 import { StickerImage, useMessageExpression } from "@/components/chat/StickerImage";
 import { useChatRecords } from "@/components/chat/useChatRecords";
+import { IconReply, IconSend } from "@/components/Icons";
+import { composerAction, pendingUserMessages } from "@/lib/chat-send";
 import { api } from "@/lib/api";
 import { cloudMusicNow, primeCloudAudio, setCloudRoom, toggleCloud, useCloudPlayer } from "@/lib/cloud-player";
 import { musicPost } from "@/lib/music-api";
@@ -21,16 +29,23 @@ import { useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 
 function RoomMessage({ m, busy, retry }: { m: Msg; busy: boolean; retry: () => void }) {
-  const mine = m.role === "user";
-  const { text, sticker } = useMessageExpression(m);
+  const { toast } = useStore();
+  const mine = messageSide(m.role) === "me";
+  const { text, sticker, unavailable } = useMessageExpression(m);
   const parts = mine ? [text] : splitRoomReply(inlineTr(text));
-  const content = Boolean(text || sticker || m.card?.type === "song" || m.card?.type === "file");
+  const content = Boolean(text || sticker || unavailable || m.files?.length || m.images?.length || m.imageCount || m.card?.type === "song" || m.card?.type === "file");
   return <>
     {content && <div className={"cm-room-line" + (mine ? " mine" : "")}>
       <RoomAvatar mine={mine} />
       <div className="cm-room-parts">
         {text && parts.map((part, i) => <p key={i} className={"room-bubble " + (mine ? "room-mine" : "room-echo")}>{part}</p>)}
         {sticker && <StickerImage sticker={sticker} className="cm-room-sticker" />}
+        {/* eslint-disable-next-line @next/next/no-img-element -- 本机压缩图片是 data URL */}
+        {m.images?.map((src, i) => <img key={i} src={src} className="cm-room-attachment" loading="lazy" decoding="async" alt="聊天图片" />)}
+        {!m.images?.length && !!m.imageCount && <p className="room-bubble room-mine">此处没有可预览的原图</p>}
+        {m.files?.map((file, i) => <FileChip key={i} mine={mine} name={file.name} text={file.text}
+          bytes={file.bytes} chars={file.chars} cacheKey={fileKey(m.id, i)} toast={toast} />)}
+        {unavailable && <p className={`room-bubble ${mine ? "room-mine" : "room-echo"}`}>表情包不在这台设备上</p>}
         {m.card?.type === "song" && <SongCard song={m.card} />}
         {m.card?.type === "file" && <Link href={"/chat?focus=" + m.id} className="room-bubble room-echo">{m.card.name}</Link>}
       </div>
@@ -56,7 +71,9 @@ export default function TogetherRoom() {
   const player = useCloudPlayer(), song = player.queue[player.index];
   const live = useLiveGen(), busy = !!live;
   const [input, setInput] = useState("");
-  const [sheet, setSheet] = useState<"more" | "add" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "add" | "expression" | null>(null);
+  const [images, setImages] = useState<string[]>([]);
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [retrying, setRetrying] = useState(false);
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomError, setRoomError] = useState("");
@@ -129,19 +146,51 @@ export default function TogetherRoom() {
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  const sending = useRef(false);
+  const sendAction = composerAction(input, images.length + files.length);
   const generate = (context: Msg[], echoId?: string) => startGeneration({
     set: fn => set("messages", fn), history: context, echoId, model: model?.model ?? settings.model,
-    modelConnection: model?.connection, onActions: (actions, ctx) => actions.forEach(a => recordAction(a, ctx.echoId)),
+    modelConnection: model?.connection, replyOnly: !!pendingUserMessages(context, "music").length, windowId: chatWindowId, room: "music",
+    onActions: (actions, ctx) => actions.forEach(a => recordAction(a, ctx.echoId)),
   });
-  function send() {
-    const text = input.trim();
-    if (!text || !chatWindowId || !player.roomId || busy || retrying || roomBusy) return;
+  async function send(sticker?: Sticker) {
+    if (!chatWindowId || !player.roomId || busy || retrying || roomBusy || sending.current) return;
     primeCloudAudio();
-    const mine: Msg = { id: uid(), role: "user", text, at: Date.now(), room: "music", status: "done" };
+    if (!sticker && sendAction === "reply") { await generate(messages); return; }
+    const mine: Msg = {
+      id: uid(), role: "user", text: sticker ? "" : input.trim(), at: Date.now(), room: "music", status: "done",
+      ...(sticker ? { sticker: true } : {
+        ...(images.length ? { images } : {}),
+        ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
+      }),
+    };
     follow.current = true;
-    set("messages", ms => [...ms, mine]);
-    setInput("");
-    void generate([...messages, mine]);
+    sending.current = true;
+    try {
+      await api.appendMessage(mine, chatWindowId);
+      if (sticker) {
+        await rememberStickerMessage(mine.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
+      } else {
+        keepChatAttachments(mine.id, files, toast);
+        setInput(current => current === input ? "" : current);
+        setImages(current => current.filter(value => !images.includes(value)));
+        setFiles(current => current.filter(value => !files.includes(value)));
+      }
+      set("messages", ms => ms.some(m => m.id === mine.id) ? ms.map(m => m.id === mine.id ? { ...m, ...mine } : m) : [...ms, mine]);
+    } catch (e) { toast((e as Error).message); }
+    finally { sending.current = false; }
+  }
+  async function pickImages(picked: File[]) {
+    const content = await Promise.all(picked.slice(0, 4 - images.length).map(file => compressImage(file).catch(() => null)));
+    setImages(current => [...current, ...content.filter((url): url is string => !!url)].slice(0, 4));
+  }
+  async function pickFiles(picked: File[]) {
+    for (const file of picked.slice(0, 3 - files.length)) {
+      try {
+        const prepared = await prepareChatFile(file, toast);
+        setFiles(current => [...current, prepared].slice(0, 3));
+      } catch (e) { toast((e as Error).message); }
+    }
   }
   async function retry(m: Msg) {
     const i = messages.findIndex(row => row.id === m.id);
@@ -181,22 +230,36 @@ export default function TogetherRoom() {
         </Fragment>)}
       </div>
     </RoomSurface>
-    <footer className="cm-room-composer"><form onSubmit={e => { e.preventDefault(); send(); }}>
-      <button type="button" aria-label="添加音乐" onClick={() => setSheet("add")}><GIcon n="plus" s={19} /></button>
+    <footer className="cm-room-composer">
+      {!!(images.length || files.length) && <div className="cm-room-pending">
+        {/* eslint-disable-next-line @next/next/no-img-element -- 本机压缩图片是 data URL */}
+        {images.map((src, i) => <button key={i} type="button" aria-label={`移除图片 ${i + 1}`} onClick={() => setImages(current => current.filter((_, at) => at !== i))}><img src={src} decoding="async" alt="" /><GIcon n="close" s={14} /></button>)}
+        {files.map((file, i) => <button key={i} type="button" aria-label={`移除 ${file.name}`} onClick={() => setFiles(current => current.filter((_, at) => at !== i))}>{file.name}<GIcon n="close" s={14} /></button>)}
+      </div>}
+      <form onSubmit={e => { e.preventDefault(); send(); }}>
+      <button type="button" aria-label="添加内容" onClick={() => setSheet("add")}><GIcon n="plus" s={19} /></button>
       <input ref={inputRef} aria-label="发条消息" placeholder={busy && !liveHere ? "主聊天正在回复…" : "发条消息"} value={input}
         onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault(); }} enterKeyHint="send" />
       {liveHere ? <button type="button" aria-label="停止回复" onClick={() => void stopGeneration()}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg></button> :
-        <button type="submit" aria-label="发送" disabled={!input.trim() || !chatWindowId || !player.roomId || roomBusy || busy || retrying}>
-          <svg aria-hidden width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="m3 4 18 8-18 8 3.5-8zM6.5 12H20"/></svg></button>}
+        <button type="submit" aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} disabled={(sendAction === "reply" && !pendingUserMessages(messages, "music").length) || !chatWindowId || !player.roomId || roomBusy || busy || retrying}>
+          {sendAction === "send" ? <IconSend size={19} /> : <IconReply size={19} />}</button>}
     </form></footer>
-    {sheet && <NativeSheet title={sheet === "more" ? "房间选项" : "添加音乐"} onClose={() => setSheet(null)}>
+    {sheet && <NativeSheet title={sheet === "more" ? "房间选项" : sheet === "expression" ? "表情" : "添加内容"} onClose={() => setSheet(null)}>
       {sheet === "more" ? <>
         <Link className="cm-row" href="/music?view=perspective"><GIcon n="music-list" s={20} /><span>她的音乐</span><GIcon n="right" s={14} /></Link>
         <Link className="cm-row" href="/music/room-style"><GIcon n="palette" s={20} /><span>聊天室样式</span><GIcon n="right" s={14} /></Link>
         {player.roomId && <button type="button" className="cm-row" disabled={roomBusy || liveHere} onClick={() => void endRoom()}>
           <GIcon n="close" s={20} /><span>{roomBusy ? "正在结束…" : "结束一起听"}</span>
         </button>}
-      </> : <>
+      </> : sheet === "expression" ? <section className="ep-surface"><ExpressionPanel
+        send={sticker => { if (sticker.blob) void send(sticker); }}
+        insert={face => { setInput(value => value + face); setSheet(null); }}
+        toast={toast} /></section> : <>
+        <button type="button" className="cm-row" onClick={() => setSheet("expression")}><GIcon n="heart" s={20} /><span>表情</span></button>
+        <label className="cm-row"><GIcon n="image" s={20} /><span>图片</span><input type="file" aria-label="选图片" accept="image/*" multiple
+          disabled={images.length >= 4} onChange={e => { void pickImages(Array.from(e.target.files || [])); setSheet(null); }} /></label>
+        <label className="cm-row"><GIcon n="folder" s={20} /><span>文件</span><input type="file" aria-label="选文件" multiple
+          disabled={files.length >= 3} onChange={e => { void pickFiles(Array.from(e.target.files || [])); setSheet(null); }} /></label>
         <Link className="cm-row" href="/music?view=search"><GIcon n="search" s={20} /><span>搜索歌曲</span><GIcon n="right" s={14} /></Link>
         {song && <button className="cm-row" onClick={() => { setInput(v => v + "《" + song.name + "》"); setSheet(null); inputRef.current?.focus(); }}>
           <GIcon n="music" s={20} /><span>在消息里提到《{song.name}》</span></button>}

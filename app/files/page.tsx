@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { NativeChevron, NativeEmpty, NativeIcon, NativePage, NativeSegments, NativeSheet } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
+import { peekRead } from "@/lib/read-cache";
 import { api } from "@/lib/api";
 import { useStore, CharName } from "@/lib/store";
 
@@ -26,7 +27,7 @@ function Files() {
   const undo = useUndo();
   const params = useSearchParams();
   const [tab, setTab] = useState<Tab>("all");
-  const [remote, setRemote] = useState<FileRow[]>([]);
+  const [remote, setRemote] = useState<FileRow[]>(() => peekRead<{ files: FileRow[] }>("/api/files")?.files ?? []);
   const [open, setOpen] = useState<FileRow | null>(null);
   const [content, setContent] = useState<string>();
   const [error, setError] = useState("");

@@ -1,5 +1,6 @@
 // echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v52"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v53"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const COVERS = CACHE + "-music-covers";
 const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
 
 self.addEventListener("install", (e) => {
@@ -7,7 +8,7 @@ self.addEventListener("install", (e) => {
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== COVERS).map((k) => caches.delete(k)))).then(() => self.clients.claim())
   );
 });
 
@@ -20,9 +21,32 @@ async function fetchAndCache(event) {
   return response;
 }
 
+let coverWrites = Promise.resolve();
+async function musicCover(event) {
+  const cache = await caches.open(COVERS).catch(() => null);
+  const hit = cache && await cache.match(event.request).catch(() => null);
+  if (hit) return hit;
+  const response = await fetch(event.request);
+  if (cache && response.ok && response.headers.get("content-type")?.startsWith("image/")) {
+    const copy = response.clone();
+    coverWrites = coverWrites.then(async () => {
+      await cache.put(event.request, copy);
+      const keys = await cache.keys();
+      await Promise.all(keys.slice(0, Math.max(0, keys.length - 120)).map(key => cache.delete(key)));
+    }).catch(() => {});
+    event.waitUntil(coverWrites);
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
+  if (req.method === "GET" && req.destination === "image" && req.mode === "cors" && url.protocol === "https:"
+    && /^(?:[a-z0-9-]+\.)+music\.126\.net$/i.test(url.hostname) && /^\d+y\d+$/.test(url.searchParams.get("param") || "")) {
+    e.respondWith(musicCover(e));
+    return;
+  }
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
     e.respondWith(

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ApiError, api, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, ECHO_AUTH_VERIFIED_KEY } from "@/lib/api";
+import { resetReads } from "@/lib/read-cache";
 import { waitForPrivateWorker } from "./PWARegister";
 
 const SESSION_LIFETIME = 30 * 24 * 60 * 60 * 1000;
@@ -32,6 +33,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     await waitForPrivateWorker();
     const session = await api.getSession();
     if (typeof session.authenticated !== "boolean") throw new Error("无法验证 Echo 的登录状态");
+    if (!session.authenticated) resetReads();
     rememberVerifiedSession(session.authenticated);
     setOffline(false);
     setAuthenticated(session.authenticated);
@@ -41,6 +43,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ECHO_AUTH_ENABLED) return;
     const expire = () => {
+      resetReads();
       rememberVerifiedSession(false);
       setOffline(false);
       setAuthenticated(false);
