@@ -1,6 +1,12 @@
 export type Song = { id: number; name: string; artists: string; album: string; cover: string; durationMs: number };
 export type SongList = { id: number; name: string; cover: string; count: number; favorite: boolean };
-export type MusicAccount = { loggedIn: boolean; nickname: string; avatar: string; vip: boolean; aware: boolean; allowPlaylists: boolean };
+export type MusicAccount = { loggedIn: boolean; nickname: string; avatar: string; vip: boolean; aware: boolean; allowPlaylists: boolean; allowControl: boolean; timeZone?: string };
+export type PlayerCommand = { type: "player_command"; label: string } & (
+  | { action: "queue_add"; song: Song; position?: "next" | "end" }
+  | { action: "play_now"; song: Song }
+  | { action: "skip" | "pause" | "resume" }
+);
+export type ListenRecord = { id: number; name: string; artist: string; cover: string; startedAt: number; listenedSec: number; day: string };
 export const colors = { 黑白灰: "#1c1c1e", 雾玫瑰: "#8a5a6b", 夜蓝: "#4a6380", 苔绿: "#6b7a5a", 奶咖: "#8a7360" };
 export const levels = { standard: "标准", higher: "较高", exhigher: "极高", lossless: "无损" };
 export type Level = keyof typeof levels;

@@ -1364,15 +1364,18 @@ test("网易云逐句歌词支持多时间戳、翻译、前奏以及拖回上�
 
 test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次恢复", async () => {
   const song = id => ({ id, name: "歌" + id, artists: "乐队", album: "晚安", cover: "", durationMs: 200000 });
-  const posts = [], urls = [], handlers = {}, storage = new Map();
+  const posts = [], history = [], urls = [], handlers = {}, storage = new Map();
+  let elapsed = 0;
   let resolveOld;
   const globals = {
     navigator: { mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
-    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   };
   const player = loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
     if (name === "react") return { useSyncExternalStore: (_, read) => read() };
     if (name === "./cloud-music") return loadModule("cloud-music");
+    if (name === "./cloud-listening") return loadTypeScript(path.join(__dirname, "../lib/cloud-listening.ts"),
+      { ...globals, performance: { now: () => elapsed } }, () => ({ musicPost: async (_route, row) => { history.push(row); } }));
     assert.equal(name, "./music-api");
     return {
       musicPost: async (route, body) => { assert.equal(route, "now"); posts.push(body); },
@@ -1403,19 +1406,23 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
     resolveOld(); await tick();
     assert.match(audio.src, /\/2\//);
     assert.equal(player.useCloudPlayer().playing, true);
+    elapsed += 8500;
     handlers.seekto({ seekTime: 65 });
     handlers.pause();
     assert.equal(posts.at(-1).playing, false);
     assert.equal(posts.at(-1).currentLyric, "夜色");
     player.receiveSong("echo-gen", song(3)); player.receiveSong("echo-gen", song(3));
     assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [1, 2, 3]);
+    elapsed += 60000;
     audio.dispatchEvent(new Event("error")); await tick();
     assert.equal(urls.filter(p => p.id === 2).length, 2);
     assert.equal(audio.currentTime, 65);
+    elapsed += 7500;
     audio.dispatchEvent(new Event("error")); await tick();
     assert.equal(urls.filter(p => p.id === 2).length, 2);
     assert.match(player.useCloudPlayer().error, /重试/);
     player.playList([song(8)], 0, true); await tick();
+    assert.deepEqual(history.map(({ id, listenedSec }) => [id, listenedSec]), [[2, 16]]);
     audio.dispatchEvent(new Event("ended")); await tick();
     assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [8, 99]);
     player.configureCloud({ color: "#8a5a6b", level: "lossless", mode: "单曲循环" }); await tick();
@@ -1424,6 +1431,24 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
     const restored = player.useCloudPlayer();
     assert.deepEqual([restored.index, restored.positionMs, restored.playing, restored.color, restored.level], [1, 52000, false, "#8a5a6b", "lossless"]);
     assert.ok(!storage.get("echo-cloud-music-v1").includes("cdn.example"));
+    player.receivePlayerCommand("c1", { action: "queue_add", position: "next", song: song(12) });
+    player.receivePlayerCommand("c1", { action: "queue_add", position: "next", song: song(12) });
+    player.receivePlayerCommand("c2", { action: "queue_add", position: "end", song: song(13) });
+    assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [8, 99, 12, 13]);
+    player.receivePlayerCommand("c3", { action: "skip" }); await tick();
+    assert.equal(player.cloudMusicNow().songId, 12);
+    player.receivePlayerCommand("c4", { action: "pause" });
+    assert.equal(player.useCloudPlayer().playing, false);
+    player.receivePlayerCommand("c5", { action: "resume" }); await tick();
+    assert.equal(player.useCloudPlayer().playing, true);
+    player.configureCloud({ allowControl: false });
+    player.receivePlayerCommand("c6", { action: "play_now", song: song(18) });
+    assert.equal(player.cloudMusicNow().songId, 12);
+    player.configureCloud({ allowControl: true });
+    player.receivePlayerCommand("c6", { action: "play_now", song: song(18) });
+    player.receivePlayerCommand("c7", { action: "play_now", song: song(19) }); await tick();
+    assert.equal(player.cloudMusicNow().songId, 19);
+    assert.deepEqual(history.map(row => row.id), [2]);
   } finally { detach(); }
 });
 
@@ -1437,4 +1462,75 @@ test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号�
   assert.equal(migrateBeauty(old).items.filter(it => it.app === "music").length, 1);
   assert.equal(newWidget("cloudmusic", "s").size, "m");
   assert.equal(newWidget("music", "s").size, "s");
+});
+
+test("一起听 CSS 逐项限定在房间，保留相对图片、数据图片和媒体规则", () => {
+  const { scopedCss } = loadModule("scoped-css");
+  const safe = scopedCss(`
+    @import "external.css";
+    @font-face {font-family: other;src:url(other.woff2)}
+    :root, .room-echo, [data-echo-room]>.room-player { color: #222 }
+    [data-echo-room] ~ .outside, :scope + .outside, & .nest {display:none}
+    @media (min-width:300px) { .room-player{background:url(../assets/album.png)} }
+    .one { background:url('data:image/png;base64,AAAA'); position:relative }
+    .two { position:fixed; background-image:url(https://example.org/img); cursor:url(//example.org/c),pointer }
+    .three { background-image:image-set("https://example.org/img" 1x); position:var(--position) }
+    .four { background-image:u\\72l("https://example.org/img"); position:f\\69xed }
+  `, "room");
+  assert.match(safe, /\[data-echo-room\],\[data-echo-room\] \.room-echo,\[data-echo-room\]>\.room-player\{color:#222;/);
+  assert.match(safe, /@media[^}]+\[data-echo-room\] \.room-player\{background:url\(\.\.\/assets\/album\.png\)/);
+  assert.match(safe, /data:image\/png;base64,AAAA/);
+  assert.match(safe, /position:relative/);
+  assert.doesNotMatch(safe, /outside|nest|fixed|example|import|font-face|--position|\.two|\.three|\.four/);
+  assert.equal(scopedCss(safe, "room"), safe);
+  assert.equal(scopedCss("div { invalid", "room"), "");
+});
+
+test("一起听取色器往返 HEX、色相与透明度，包括透明黑色", () => {
+  const { hexToPicker, pickerHex, readHex, withOpacity } = loadModule("room-color");
+  assert.deepEqual(readHex("#abc8"), { hex: "#AABBCC", opacity: 53 });
+  assert.equal(readHex("url(red)"), null);
+  assert.equal(withOpacity("#AA3300", 50), "#AA330080");
+  for (const hex of ["#00000000", "#FFFFFF", "#FF0000", "#00FF0080", "#0000FF", "#D19DBB"]) {
+    assert.equal(pickerHex(hexToPicker(hex)), hex);
+  }
+  assert.equal(pickerHex({ h: 180, s: 1, v: 1, opacity: 100 }), "#00FFFF");
+});
+
+test("一起听预设只保存在本机，增改删和内置保护经过同一个读取边界", () => {
+  const { builtins, initialShelf, activePreset, addPreset, renamePreset, replacePreset, deletePreset, readShelf } = loadModule("room-style");
+  const original = JSON.stringify(builtins);
+  const added = addPreset(initialShelf, { ...builtins[0], name: " 我的 " }, "mine");
+  assert.equal(activePreset(added).name, "我的");
+  const renamed = renamePreset(added, "mine", "雨天");
+  const updated = replacePreset(renamed, "mine", { ...activePreset(renamed), css: ".room-echo {padding:1em}" });
+  assert.deepEqual(readShelf(JSON.stringify(updated)), updated);
+  assert.deepEqual(deletePreset(updated, "mine"), initialShelf);
+  for (const op of [() => renamePreset(added, "night", "删除"), () => deletePreset(added, "default"),
+    () => replacePreset(added, "default", builtins[1]), () => addPreset(added, builtins[1], "mine")]) assert.throws(op);
+  assert.throws(() => addPreset(added, { ...builtins[0], colors: { ...builtins[0].colors, mine: "red;}" } }, "invalid"));
+  const recovered = readShelf(JSON.stringify({ active: "missing", presets: [null, ...builtins, ...updated.presets] }));
+  assert.deepEqual(recovered, { active: "default", presets: updated.presets });
+  assert.equal(JSON.stringify(builtins), original);
+});
+
+test("一起听 ZIP 包含完整目录和实际样式，ZIP 和 JSON 都能还原同一份预设", async () => {
+  const { builtins } = loadModule("room-style");
+  const { themeZip, themeJson, importTheme } = loadModule("room-style-archive");
+  const { zipEntries, zipStore } = loadModule("zip");
+  const preset = { ...builtins[1], name: "我的夜谈", css: ".room-mine { border-radius: 21px; }" };
+  const { id, ...theme } = preset;
+  const file = themeZip(theme);
+  const entries = await zipEntries(file, () => true);
+  assert.deepEqual(entries.map(e => e.name), ["", "theme.json", "css/", "css/base.css", "css/room.css", "css/bubbles.css",
+    "css/player.css", "css/custom.css", "assets/", "assets/images/", "assets/fonts/"].map(path => "echo-room-theme/" + path));
+  assert.match(await entries[3].blob.text(), /--room-background: #252528/);
+  assert.match(await entries[7].blob.text(), /\[data-echo-room\] \.room-mine\{border-radius:21px;\}/);
+  assert.deepEqual(await importTheme(file), theme);
+  const json = new File([themeJson(theme)], "theme.json");
+  assert.deepEqual(await importTheme(json), theme);
+  const modified = new File([zipStore([{ name: "theme.json", text: await json.text() },
+    { name: "css/custom.css", text: ".room-player { color: gray; }" }])], "changed.zip");
+  assert.equal((await importTheme(modified)).css, ".room-player { color: gray; }");
+  await assert.rejects(importTheme(new File(["{}"], "theme.json")), /无法识别/);
 });

@@ -7,6 +7,7 @@
 import { uid, type Msg } from "./model";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
+import { cloudMusicNow, receivePlayerCommand } from "./cloud-player";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 
 import { expressionContext, forgetStickerMessage, stickerSnapshot } from "./stickers";
@@ -30,19 +31,43 @@ export function useLiveGen() {
 const liveGen = () => live;
 const newGenId = () => "g" + uid() + uid();
 
+// 只有本页签发起且尚未消费的生成可以控制播放器。刷新能接续，重读历史不执行。
+const pendingKey = "echo-music-pending-generation";
+let pendingGeneration = "";
+function markPending(genId: string) {
+  pendingGeneration = genId;
+  try {
+    if (genId) sessionStorage.setItem(pendingKey, genId);
+    else sessionStorage.removeItem(pendingKey);
+  } catch {}
+}
+function finishPlayerTurn(genId: string, status: Msg["status"], card?: Msg["card"]) {
+  if (status === "streaming") return;
+  let pending = pendingGeneration;
+  try { pending ||= sessionStorage.getItem(pendingKey) || ""; } catch {}
+  if (pending !== genId) return;
+  markPending("");
+  if (status === "done" && card?.type === "player_command") receivePlayerCommand(genId, card);
+}
+
 /** 只改「这条消息 + 这次生成」 */
 function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
   setMsgs?.((ms) => ms.map((m) => (m.id === echoId && m.genId === genId ? { ...m, ...fn(m) } : m)));
 }
 
+function streamDisplay(text: string) {
+  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:music_[^\n]*$/gm, ""), true).text;
+}
+
 function applySnapshot(echoId: string, s: GenSnapshot) {
+  finishPlayerTurn(s.genId, s.status, s.card);
   const parsed = s.status === "streaming" ? undefined : parseEchoActions(s.text);
   const expression = parseStickerMarkers(parsed?.text ?? s.text, s.status === "streaming");
   patchIf(echoId, s.genId, (m) => {
     // 接续时只恢复展示数据，动作仍由流式结束路径处理。
     const card = s.card ?? (!m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined);
     return {
-      text: expression.text,
+      text: s.status === "streaming" ? streamDisplay(s.text) : expression.text,
       expression: expression.name || undefined,
       ...(card ? { card } : {}),
       reasoning: s.reasoning || undefined,
@@ -64,6 +89,7 @@ function poll(echoId: string, genId: string, misses = 0) {
     if (live?.genId !== genId) return;
     try {
       const s = await api.chatGeneration(genId);
+      if (live?.genId !== genId) return;
       applySnapshot(echoId, s);
       if (s.status === "streaming") return poll(echoId, genId);
       setLive(null);
@@ -90,11 +116,14 @@ export async function startGeneration(opts: {
   const genId = newGenId();
   const echoId = opts.echoId ?? uid();
   const model = opts.model || "";
+  const latestUser = [...opts.history].reverse().find(m => m.role === "user");
+  const room = latestUser?.room;
+  markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(m.card?.type === "song" ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
-    opts.set((ms) => [...ms, { id: echoId, role: "echo", text: "", status: "streaming", genId, model, at: Date.now() }]);
+    opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
   setLive({ genId, echoId, model, polling: false, startedAt: Date.now() });
   const controller = new AbortController();
@@ -104,12 +133,14 @@ export async function startGeneration(opts: {
   const library = stickerSnapshot();
   const expressions = expressionContext(library);
   let streamText = "";
-  const usable = opts.history.filter((m) => m.card?.type === "song" || m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
+  let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
+  const usable = opts.history.filter((m) => m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || (m.images && m.images.length));
   const recent = usable.slice(Math.max(0, Math.floor((usable.length - 20) / 10) * 10));
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }
   const textOf = (m: Msg, i: number) => {
+    if (m.card?.type === "player_command") return [m.text, m.card.label].filter(Boolean).join("\n");
     if (m.card?.type === "song") return [m.text, `【分享歌曲：《${m.card.name}》 - ${m.card.artists}，ID ${m.card.id}】`].filter(Boolean).join("\n");
     if (m.sticker) return "【她发了一张表情包】";
     if (m.expression) return [m.text, "【echo 发了一张表情包】"].filter(Boolean).join("\n");
@@ -129,35 +160,38 @@ export async function startGeneration(opts: {
       ...(m.images && m.images.length ? { images: m.images } : {}),
     };
   });
-  const userId = [...opts.history].reverse().find((m) => m.role === "user")?.id;
+  const userId = latestUser?.id;
   try {
     await api.chatStream(input, {
+      room, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),
       onReasoningTranslated: (t) => patchIf(echoId, genId, () => ({ reasoning: t })),
       onFinalText: (text) => {
         streamText = text;
         streamLen = text.length;
-        patchIf(echoId, genId, () => ({ text: parseStickerMarkers(text, true).text }));
+        patchIf(echoId, genId, () => ({ text: streamDisplay(text) }));
       },
       onSong: card => patchIf(echoId, genId, () => ({ card })),
+      onPlayerCommand: card => { command = card; patchIf(echoId, genId, () => ({ card })); },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
       onInnerVoice: (text, content) => {
         if (content !== undefined) { streamText = content; streamLen = content.length; }
-        patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: parseStickerMarkers(content, true).text } : {}) }));
+        patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: streamDisplay(content) } : {}) }));
       },
       onUsage: (u) => patchIf(echoId, genId, () => ({ usage: u })),
-      onDelta: (d) => { streamText += d; streamLen = streamText.length; patchIf(echoId, genId, () => ({ text: parseStickerMarkers(streamText, true).text })); },
+      onDelta: (d) => { streamText += d; streamLen = streamText.length; patchIf(echoId, genId, () => ({ text: streamDisplay(streamText) })); },
     });
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return; // 已经改成轮询接手了
+    finishPlayerTurn(genId, "done", command);
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
+    const parsed = parseEchoActions(streamText);
+    const expression = parseStickerMarkers(parsed.text);
+    const name = expressions.stickerRate !== "off" && expressions.stickers.find((s) => stickerKey(s.name) === stickerKey(expression.name));
+    if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: expression.text, echoId });
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
-      const parsed = parseEchoActions(streamText);
-      const expression = parseStickerMarkers(parsed.text);
-      const name = expressions.stickerRate !== "off" && expressions.stickers.find((s) => stickerKey(s.name) === stickerKey(expression.name));
-      if (parsed.actions.length) opts.onActions?.(parsed.actions, { text: expression.text, echoId });
       return { ...m, text: expression.text, expression: name ? name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
     }));
     setLive(null);
@@ -168,6 +202,7 @@ export async function startGeneration(opts: {
     if (err?.name === "AbortError") { patchIf(echoId, genId, () => ({ status: "stopped" })); return setLive(null); }
     // 连接断了：后端多半还在写，改成按 genId 接上
     if (err instanceof ApiError && err.status === 0) return poll(echoId, genId);
+    finishPlayerTurn(genId, "error");
     patchIf(echoId, genId, () => ({ status: "error", errorMessage: err.message, errorKind: err.kind, actions: err.actions }));
     setLive(null);
   } finally {
@@ -179,6 +214,7 @@ export async function startGeneration(opts: {
 export async function stopGeneration() {
   const g = live;
   if (!g) return;
+  finishPlayerTurn(g.genId, "stopped");
   patchIf(g.echoId, g.genId, () => ({ status: "stopped" }));
   setLive(null);
   if (pollTimer) clearTimeout(pollTimer);
@@ -193,15 +229,16 @@ export async function resumeGenerations(set: SetMessages) {
   let list: GenSnapshot[];
   try { list = (await api.chatActive()).generations; } catch { return; }
   for (const s of list) {
+    finishPlayerTurn(s.genId, s.status, s.card);
     let known = false;
     set((ms) => {
       known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
       if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, role: "echo", text: parseStickerMarkers(s.text, true).text, reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
+        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {
@@ -218,6 +255,7 @@ export async function refreshLive() {
   if (!g) return;
   try {
     const s = await api.chatGeneration(g.genId);
+    if (live?.genId !== g.genId) return;
     if (s.status !== "streaming") { applySnapshot(g.echoId, s); setLive(null); ac?.abort(); return; }
     if (!g.polling && s.text.length > streamLen) {
       applySnapshot(g.echoId, s); setLive({ ...g, polling: true }); ac?.abort(); poll(g.echoId, g.genId); }

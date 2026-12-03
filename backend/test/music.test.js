@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -38,7 +38,7 @@ before(async () => {
   const { createMusic } = await import("../src/music.js");
   const { default: route } = await import("../src/routes/music.js");
   const { default: chatRoute } = await import("../src/routes/chat.js");
-  service = createMusic({ dir: directory, request });
+  service = createMusic({ dir: directory, request, timeZone: "Asia/Shanghai" });
   app = Fastify();
   const secured = installAuth(app, { ECHO_AUTH_ORIGIN: origin, ECHO_AUTH_PASSWORD: password, ECHO_DATA_DIR: directory });
   await app.register(route, { secured, service });
@@ -57,7 +57,7 @@ test("音乐需要启用 Echo 登录，且登录会话和来源有效", async ()
   const result = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin }, payload: { password } });
   cookie = result.headers["set-cookie"].split(";")[0];
   const status = (await get("login/status")).json();
-  assert.deepEqual(status, { loggedIn: false, nickname: "", avatar: "", vip: false, aware: true, allowPlaylists: false });
+  assert.deepEqual(status, { loggedIn: false, nickname: "", avatar: "", vip: false, aware: true, allowPlaylists: false, allowControl: true, timeZone: "Asia/Shanghai" });
   assert.equal((await app.inject({ method: "POST", url: "/api/music/logout", headers: { cookie } })).statusCode, 403);
   const direct = Fastify();
   await direct.register((await import("../src/routes/music.js")).default, { secured: false, service });
@@ -75,7 +75,7 @@ test("扫码状态、600 凭据文件、响应及响应头脱敏", async () => {
   const file = path.join(directory, "music.json");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(file)).cookie, secret);
-  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false });
+  assert.deepEqual((await get("login/status")).json(), { loggedIn: true, nickname: "她", avatar: "https://p1.music.126.net/a", vip: true, aware: true, allowPlaylists: false, allowControl: true, timeZone: "Asia/Shanghai" });
 });
 test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适配器", async () => {
   for (const route of ["user/playlist?uid=999", "toplist"]) assert.equal((await get(route)).json()[0].id, list.id);
@@ -142,6 +142,128 @@ test("API 和 Codex 搜歌后发卡，流式、接续和历史保留同一张卡
     assert.equal(generations().get(genId).snapshot().card.id, 71);
   }
 });
+test("收听历史按起听时刻归日，过滤短试听，保留六十天且重报不重复", async t => {
+  const now = Date.parse("2026-06-01T16:01:00Z"); // 上海 6 月 2 日 00:01
+  t.mock.method(Date, "now", () => now);
+  const day = 86400000, file = path.join(directory, "music-history.json");
+  const sample = { id: 71, name: "夜航", artist: "乐队", cover: song.al.picUrl, startedAt: now - 30000, listenedSec: 20 };
+  assert.equal((await app.inject("/api/music/history")).statusCode, 401);
+  assert.equal((await app.inject({ method: "POST", url: "/api/music/history", headers: { cookie }, payload: sample })).statusCode, 403);
+  assert.equal((await post("history", { ...sample, listenedSec: 14.9 })).statusCode, 200);
+  assert.deepEqual((await get("history")).json(), []);
+  const stale = { ...sample, startedAt: now - 61 * day };
+  await writeFile(file, JSON.stringify([stale]), { mode: 0o600 });
+  const previous = { ...sample, id: 72, name: "月色", startedAt: now - 90000, listenedSec: 40 };
+  const cutoff = { ...sample, id: 73, startedAt: now - 60 * day, listenedSec: 15 };
+  await Promise.all([sample, previous, cutoff, stale, sample].map(row => post("history", row)));
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(file)).map(row => row.id), [71, 72, 73]);
+  await post("history", { ...sample, listenedSec: 25 });
+  await post("history", sample);
+  const today = (await get("history?day=2026-06-02")).json();
+  assert.deepEqual(today, [{ ...sample, listenedSec: 25, day: "2026-06-02", cover: song.al.picUrl.replace("http:", "https:") }]);
+  assert.deepEqual((await get("history?limit=2")).json().map(row => row.id), [71, 72]);
+  assert.deepEqual((await get("history?day=2026-06-01")).json().map(row => row.id), [72]);
+  for (const q of ["?limit=0", "?limit=a", "?day=2026-02-30"]) assert.equal((await get("history" + q)).statusCode, 400);
+  assert.equal((await post("history", { ...sample, startedAt: "bad" })).statusCode, 400);
+  t.mock.method(Date, "now", () => now + 61 * day);
+  assert.deepEqual((await get("history")).json(), []);
+  assert.deepEqual(JSON.parse(await readFile(file)), []);
+});
+
+test("两个聊天入口按时区注入昨晚和今天的摘要，歌单和听歌感知独立授权", async t => {
+  const now = Date.parse("2026-10-02T06:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const row = { id: 1, name: "昨晚听的歌", artist: "测试", cover: "", startedAt: now - 18 * 3600000, listenedSec: 77 };
+  await post("history", row);
+  await post("history", { ...row, id: 2, name: "昨日白天不进摘要", startedAt: now - 27 * 3600000 });
+  for (let i = 0; i < 9; i++) {
+    await post("history", { ...row, id: i + 3, name: "白天的歌" + i, startedAt: now - 60000 * (10 - i), listenedSec: 60 });
+  }
+  const snapshot = {
+    songId: 90, name: "正在听的歌", artists: "测试", currentLyric: "正在唱的词", durationMs: 180000, positionMs: 69000,
+    playing: true, updatedAt: now, queue: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, name: "队列" + i, artists: "歌手" })),
+  };
+  await post("settings", { aware: true, allowPlaylists: false });
+  assert.equal((await get("room/playlists")).statusCode, 403);
+  const prompt = (await service.turnContext("music", snapshot)).hint;
+  assert.match(prompt, /昨晚：共听 1 分 17 秒/);
+  assert.match(prompt, /今天：共听 9 分 0 秒/);
+  assert.equal((prompt.match(/《白天的歌/g) || []).length, 8);
+  assert.doesNotMatch(prompt, /昨日白天不进摘要|队列5|我喜欢的音乐/);
+  assert.match(prompt, /队列4/);
+  assert.match(prompt, /正在听的歌.*1:09\/3:00.*正在唱的词/);
+  assert.match(await service.context(), /今天：共听 9 分 0 秒/);
+  await post("settings", { aware: false, allowPlaylists: true });
+  assert.equal((await get("room/playlists")).json()[0].name, "我喜欢的音乐");
+  const privatePrompt = (await service.turnContext("music", snapshot)).hint;
+  assert.match(privatePrompt, /我喜欢的音乐/);
+  assert.doesNotMatch(privatePrompt, /白天的歌|收听记录摘要|正在听的歌|正在唱的词|队列4/);
+  assert.doesNotMatch(await service.context(), /收听记录摘要/);
+  await post("settings", { aware: true, allowPlaylists: false });
+});
+
+test("播放器工具在 API 和 Codex 共用回复帧、恢复快照和当前窗记录，关闭后拒绝执行", async t => {
+  const sent = [];
+  let control;
+  t.mock.method(global, "fetch", async (url, opts) => {
+    assert.equal(url, "https://fixture.invalid/v1/chat/completions");
+    sent.push(JSON.parse(opts.body).messages.map(m => m.content).join("\n"));
+    return Response.json({ choices: [{ message: { content: control } }] });
+  });
+  const { setCodexBridgeForTests } = await import("../src/codex.js");
+  setCodexBridgeForTests({ busy: false, async runTurn(input) {
+    sent.push(input.text);
+    input.handlers.onContent(control);
+    return { status: "completed" };
+  } });
+  const commands = [
+    ["queue_add:71|next", "queue_add", "next"], ["skip", "skip"], ["pause", "pause"],
+    ["resume", "resume"], ["play_now:71", "play_now"], ["queue_add:71|end", "queue_add", "end"],
+  ];
+  async function turn(suffix, modelConnection, room) {
+    const genId = "room-command-" + suffix;
+    const result = await app.inject({ method: "POST", url: "/api/chat", headers: { cookie, origin }, payload: {
+      genId, ids: { user: "room-u-" + suffix, echo: "room-e-" + suffix }, room, modelConnection, model: "mock", streamFormat: "ndjson",
+      musicNow: { songId: 71, name: "实时听", currentLyric: "此刻歌词", positionMs: 71000, durationMs: 184000, playing: true, updatedAt: Date.now() },
+      messages: [{ role: "user", text: "选一首" }],
+    } });
+    assert.equal(result.statusCode, 200, result.body);
+    const frames = result.body.trim().split("\n").map(JSON.parse);
+    const snapshot = (await app.inject({ url: "/api/chat/generations/" + genId, headers: { cookie } })).json();
+    const { messages } = (await app.inject({ url: "/api/chat/history", headers: { cookie } })).json();
+    const [user, echo] = messages.slice(-2);
+    assert.equal(user.room, room);
+    assert.equal(echo.room, room);
+    assert.equal(snapshot.room, room);
+    assert.equal(snapshot.messageId, echo.id);
+    assert.deepEqual(snapshot.card, echo.card);
+    assert.doesNotMatch(echo.text, /\[\[echo/);
+    return { frames, echo };
+  }
+  for (const [i, [syntax, action, position]] of commands.entries()) {
+    const room = i % 2 === 0 ? "music" : undefined;
+    control = `[[echo:music_${syntax}]]`;
+    const { frames, echo } = await turn(i, i % 2 === 0 ? "codex" : "custom:mock", room);
+    assert.match(sent.at(-1), /music_queue_add/);
+    assert.match(sent.at(-1), /收听记录摘要/);
+    if (room) assert.match(sent.at(-1), /实时听.*1:11\/3:04.*此刻歌词/);
+    else assert.doesNotMatch(sent.at(-1), /一起听房间|此刻歌词/);
+    assert.deepEqual(frames.find(f => f.type === "player_command").card, echo.card);
+    assert.equal(echo.card.action, action);
+    assert.equal(echo.card.position, position);
+    if (syntax.includes(":71")) assert.equal(echo.card.song.id, 71);
+    assert.ok(echo.card.label.startsWith("echo "));
+  }
+  await post("settings", { allowControl: false, allowPlaylists: false });
+  assert.equal((await get("login/status")).json().allowControl, false);
+  const { frames, echo } = await turn("off", "custom:mock", "music");
+  assert.doesNotMatch(sent.at(-1), /music_(?:queue_add|skip|pause|resume|play_now)/);
+  assert.match(sent.at(-1), /music_send/);
+  assert.equal(frames.some(f => f.type === "player_command"), false);
+  assert.equal(echo.card, undefined);
+});
+
 test("退出后清除凭据和播放记录", async () => {
   assert.equal((await post("logout")).statusCode, 200);
   assert.equal((await get("login/status")).json().loggedIn, false);

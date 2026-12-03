@@ -17,6 +17,7 @@ import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, 
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
+import { useChatRecords } from "@/components/chat/useChatRecords";
 import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { renderChatShot } from "@/lib/shot";
@@ -96,6 +97,7 @@ export default function ChatPage() {
 function Chat() {
   const { messages, set, toast, settings, ready, chatWindowId, refreshChatHistory } = useStore();
   const cn = charNameOf(settings);
+  const recordAction = useChatRecords();
   const params = useSearchParams();
   const router = useRouter();
   const [input, setInput] = useState("");
@@ -510,22 +512,9 @@ function Chat() {
             .then(() => toast(a.who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`))
             .catch(() => {});
         } catch {}
-      } else if (a.kind === "memory") {
-        createMemory({ kind: a.memKind, title: a.title, text: a.text })
-          .then(({ item }) => {
-            set("memory", (ms) => (ms.some((m) => m.id === item.id) ? ms : [...ms, item]));
-            toast(`记到记忆本了：${a.title}`);
-          })
-          .catch(() => toast("这条没记上，等下再试"));
       } else if (a.kind === "call") {
         if (!calling) setRinging(true);
-      } else if (a.kind === "file") {
-        const id = uid();
-        set("files", (fs) => [...fs, { id, kind: "preset" as const, name: a.name, content: a.content, at: Date.now(), via: "echo" }]);
-        // 聊天里也放一张文件卡片，点开就能看
-        set("messages", (ms) => ms.map<Msg>((m) => (m.id === echoId && !m.card ? { ...m, card: { type: "file", fileId: id, name: a.name, kind: "preset", preview: a.content.slice(0, 200), content: a.content } } : m)));
-        toast(`${cn} 发了个文件：${a.name}`);
-      }
+      } else recordAction(a, echoId);
     }
   }
 

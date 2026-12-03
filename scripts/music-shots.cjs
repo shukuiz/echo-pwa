@@ -6,7 +6,9 @@ const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 
-const output = process.argv[2] || "/tmp/music-shots";
+// node scripts/music-shots.cjs --room [/tmp/room-shots]
+const roomShots = process.argv.includes("--room");
+const output = process.argv.slice(2).find(arg => arg !== "--room") || (roomShots ? "/tmp/room-shots" : "/tmp/music-shots");
 const origin = process.env.ECHO_URL || "http://127.0.0.1:3190";
 const root = path.resolve(__dirname, "..");
 const fixtureHost = "https://music-fixture.invalid";
@@ -43,11 +45,23 @@ async function capture() {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, serviceWorkers: "block" });
     const history = [{ id: "shared", role: "user", text: "睡前听这个", at: Date.now(), status: "done", card: { type: "song", ...songs[0] } },
       { id: "sent", role: "echo", text: "下一首换我挑。", at: Date.now(), status: "done", card: { type: "song", ...songs[1] } }];
+    const at = Date.now();
+    if (roomShots) history.push(
+      { id: "room-me", room: "music", role: "user", text: "我把这首加到歌单里了。", at: at - 60000, status: "done" },
+      { id: "room-echo", room: "music", role: "echo", text: "那我们就从这首开始。", at: at - 59000, status: "done" },
+      { id: "room-song", room: "music", role: "echo", text: "", card: { type: "song", ...songs[0] }, at, status: "done" },
+    );
     const json = {
       "/api/auth/session": { authenticated: true }, "/api/chat/history": { windowId: "sample", messages: history },
       "/api/chat/active": { generations: [] }, "/api/windows": { activeId: "sample", windows: [] },
       "/api/skills": { skills: [] }, "/api/memory": { memory: [], reminders: [] },
-      "/api/music/login/status": { loggedIn: true, nickname: "她", vip: true, aware: true, allowPlaylists: false },
+      "/api/music/login/status": { loggedIn: true, nickname: "她", vip: true, aware: true, allowPlaylists: roomShots, allowControl: true, timeZone: "Asia/Shanghai" },
+      "/api/music/room/playlists": playlists.slice(1),
+      "/api/music/history": songs.map((song, i) => {
+        const startedAt = at - (i ? 86400000 : 60000);
+        const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(startedAt);
+        return { id: song.id, name: song.name, artist: song.artists, cover: song.cover, listenedSec: 198 - i * 42, startedAt, day };
+      }),
       "/api/music/user/playlist": playlists, "/api/music/playlist/track/all": songs, "/api/music/likelist": [71],
       "/api/music/song/url/v1": { url: fixtureHost + "/song.wav" }, "/api/music/now": { ok: true },
       "/api/music/lyric": { original: "[00:00]灯影落在褪色的琴键上\n[01:00]月光落在我的窗边\n[01:20]房间里只剩纸页轻响", translation: "" },
@@ -65,7 +79,8 @@ async function capture() {
         route.fulfill({ json: json[target.pathname], headers: { "Access-Control-Allow-Origin": "*" } }) : route.fulfill({ status: 404, json: {} });
       return target.origin === url.origin ? route.continue() : route.abort();
     });
-    await context.addInitScript(() => localStorage.setItem("echo-seen-version", "0.20.0"));
+    const version = (await fs.readFile(path.join(root, "lib/version.ts"), "utf8")).match(/APP_VERSION = "([^"]+)"/)[1];
+    await context.addInitScript(value => localStorage.setItem("echo-seen-version", value), version);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -82,6 +97,25 @@ async function capture() {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await page.getByText("月光落在我的窗边", { exact: true }).waitFor();
+    if (roomShots) {
+      await page.getByRole("button", { name: "收起播放器" }).click();
+      await page.getByRole("link", { name: "一起听", exact: true }).click();
+      await page.getByText("那我们就从这首开始。", { exact: true }).waitFor();
+      assert.equal(await page.getByText("睡前听这个", { exact: true }).count(), 0);
+      await page.screenshot({ path: path.join(output, "01-together.png") });
+      for (const [file, route, text] of [
+        ["02-perspective", "/music?view=perspective", "玫瑰收藏"],
+        ["03-room-style", "/music/room-style", "我的预设"],
+        ["04-color", "/music/room-style?view=color", "应用颜色"],
+        ["05-export", "/music/room-style?view=export", "导出 ZIP"],
+      ]) {
+        await page.goto(origin + route);
+        await page.getByText(text, { exact: true }).first().waitFor();
+        await page.screenshot({ path: path.join(output, file + ".png") });
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.screenshot({ path: path.join(output, "02-player.png") });
     await page.getByRole("button", { name: "收起播放器" }).click();
     await page.getByText("玫瑰收藏", { exact: true }).waitFor();

@@ -40,6 +40,12 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
     else if (legacyEmptyWrites) raw.write("");
   }
 
+  function cardFrame(type, card) {
+    gen.card = card;
+    sendHeaders();
+    if (structured && live()) writeFrame({ type, card });
+  }
+
   return {
     canSendJsonError: () => !headersSent && live(),
     stopWatchingClose: () => raw.off("close", onClose),
@@ -71,11 +77,8 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       gen.text = text;
       if (structured && headersSent && live()) writeFrame({ type: "final_text", text });
     },
-    song(card) {
-      gen.card = card;
-      sendHeaders();
-      if (structured && live()) writeFrame({ type: "song", card });
-    },
+    song: card => cardFrame("song", card),
+    playerCommand: card => cardFrame("player_command", card),
     usage(usage) {
       if (!structured) return;
       sendHeaders();
