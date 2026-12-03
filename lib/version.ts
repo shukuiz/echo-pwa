@@ -1,6 +1,6 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.19.2";
+export const APP_VERSION = "0.20.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
@@ -10,6 +10,15 @@ export const CHANGELOG: ChangeNote[] = [
     version: APP_VERSION, date: "2026-12-03", title: "钥匙串余额查询修复",
     items: [
       { t: "钥匙串余额", d: "钥匙串余额：走代理查询，支持 New API 账户余额，查不到会写原因。打开中转站详情可以查看原因和重试，在编辑页填写系统访问令牌和用户 ID 可以查账户余额。这些功能需要登录并连接新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.20.0", date: "2026-12-03", title: "音乐 App：网易云扫码、播放器、echo 一起听歌、聊天歌卡、桌面小组件",
+    items: [
+      { t: "音乐", d: "从桌面打开音乐，扫码连接网易云，听喜欢的歌、每日推荐和私人 FM。在播放页看歌词、切音质，也能分享给 echo。" },
+      { t: "一起听歌", d: "聊天里能收到 echo 点的歌，歌卡会加入队列。在音乐设置里可以关闭听歌感知；底部「一起听」独立页二期开放。" },
+      { t: "桌面", d: "添加中号「网易云音乐」小组件，就能在桌面切歌和看歌词。" },
+      { t: "需要接通后端", d: "扫码、曲库、听歌感知和点歌需要登录新版 Echo 后端，并连接本机网易云 API。" },
     ],
   },
   {

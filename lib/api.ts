@@ -88,6 +88,7 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
 export type GenSnapshot = {
+  card?: Extract<Card, { type: "song" }>;
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: ReplyStatus; text: string; reasoning: string; note: string;
   innerVoice?: string;
@@ -155,7 +156,7 @@ export class ApiError extends Error {
   }
 }
 
-async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers = new Headers(opts.headers);
   if (opts.body != null && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -225,6 +226,7 @@ async function chatStream(
   opts: {
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onFinalText?: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
+    onSong?: (card: Extract<Card, { type: "song" }>) => void;
     onNote?: (text: string) => void;
     onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
@@ -266,6 +268,7 @@ async function chatStream(
     if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "note") opts.onNote?.(event.text);
+    if (event.type === "song" && event.card?.type === "song") opts.onSong?.(event.card);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
     if (event.type === "error") throw Object.assign(new ApiError(event.text || "回复中途出错了", 502, "reply_error"), { kind: event.kind, actions: event.actions });
   };

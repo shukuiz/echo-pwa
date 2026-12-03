@@ -1353,3 +1353,88 @@ test("ZIP 图片包支持存储与 Deflate 文件，跳过非图片条目", asyn
   assert.deepEqual(images.map((item) => item.name), ["开心", "难过"]);
   assert.deepEqual(await Promise.all(images.map((item) => item.blob.text())), ["image-one", "image-two"]);
 });
+
+test("网易云逐句歌词支持多时间戳、翻译、前奏以及拖回上一句", () => {
+  const { parseLyrics, lineAt, songTime } = loadModule("cloud-music");
+  const lines = parseLyrics("[ar:乐队]\n[02:03.2][00:02.32]海面\n[00:09.15]月光", "[00:09.150]moonlight");
+  assert.deepEqual(lines.map(l => [l.ms, l.translation]), [[2320, ""], [9150, "moonlight"], [123200, ""]]);
+  assert.deepEqual([0, 2320, 9149, 9150, 130000, 4500].map(ms => lineAt(lines, ms)), [-1, 0, 0, 1, 2, 0]);
+  assert.equal(songTime(123200), "2:03");
+});
+
+test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次恢复", async () => {
+  const song = id => ({ id, name: "歌" + id, artists: "乐队", album: "晚安", cover: "", durationMs: 200000 });
+  const posts = [], urls = [], handlers = {}, storage = new Map();
+  let resolveOld;
+  const globals = {
+    navigator: { mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+  };
+  const player = loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
+    if (name === "react") return { useSyncExternalStore: (_, read) => read() };
+    if (name === "./cloud-music") return loadModule("cloud-music");
+    assert.equal(name, "./music-api");
+    return {
+      musicPost: async (route, body) => { assert.equal(route, "now"); posts.push(body); },
+      musicGet: async (route, params) => {
+        if (route === "personal_fm") return [song(99)];
+        if (route === "lyric") return { original: "[00:00]开始\n[00:59]夜色", translation: "" };
+        assert.equal(route, "song/url/v1");
+        urls.push(params);
+        if (params.id === 1) await new Promise(resolve => { resolveOld = resolve; });
+        return { url: "https://cdn.example/" + params.id + "/" + urls.length };
+      },
+    };
+  });
+  class AudioElement extends EventTarget {
+    currentTime = 0; duration = 200; readyState = 1; paused = true; ended = false;
+    removeAttribute() { this.src = ""; }
+    load() { this.currentTime = 0; }
+    async play() { this.paused = false; this.dispatchEvent(new Event("loadedmetadata")); this.dispatchEvent(new Event("playing")); }
+    pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
+  }
+  const audio = new AudioElement();
+  let detach = player.bindCloudAudio(audio, () => {});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    player.playList([song(1), song(2)], 0);
+    player.playList([song(1), song(2)], 1);
+    await tick();
+    resolveOld(); await tick();
+    assert.match(audio.src, /\/2\//);
+    assert.equal(player.useCloudPlayer().playing, true);
+    handlers.seekto({ seekTime: 65 });
+    handlers.pause();
+    assert.equal(posts.at(-1).playing, false);
+    assert.equal(posts.at(-1).currentLyric, "夜色");
+    player.receiveSong("echo-gen", song(3)); player.receiveSong("echo-gen", song(3));
+    assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [1, 2, 3]);
+    audio.dispatchEvent(new Event("error")); await tick();
+    assert.equal(urls.filter(p => p.id === 2).length, 2);
+    assert.equal(audio.currentTime, 65);
+    audio.dispatchEvent(new Event("error")); await tick();
+    assert.equal(urls.filter(p => p.id === 2).length, 2);
+    assert.match(player.useCloudPlayer().error, /重试/);
+    player.playList([song(8)], 0, true); await tick();
+    audio.dispatchEvent(new Event("ended")); await tick();
+    assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [8, 99]);
+    player.configureCloud({ color: "#8a5a6b", level: "lossless", mode: "单曲循环" }); await tick();
+    handlers.seekto({ seekTime: 52 }); handlers.pause();
+    detach(); detach = player.bindCloudAudio(audio, () => {});
+    const restored = player.useCloudPlayer();
+    assert.deepEqual([restored.index, restored.positionMs, restored.playing, restored.color, restored.level], [1, 52000, false, "#8a5a6b", "lossless"]);
+    assert.ok(!storage.get("echo-cloud-music-v1").includes("cdn.example"));
+  } finally { detach(); }
+});
+
+test("收到历史歌卡保留元数据，旧桌面追加音乐入口，中号网易云不改变本地音乐卡", () => {
+  const card = { type: "song", id: 7, name: "夜航", artists: "乐队", cover: "", album: "", durationMs: 90000 };
+  assert.deepEqual(loadModule("chat-history").hydrateHistoryMessage({ role: "echo", text: "", card }).card, card);
+  const { APPS, newWidget, defaultBeauty, migrateBeauty } = loadModule("beauty-data");
+  assert.equal(APPS.music.href, "/music");
+  const old = defaultBeauty();
+  old.items = old.items.filter(it => it.app !== "music");
+  assert.equal(migrateBeauty(old).items.filter(it => it.app === "music").length, 1);
+  assert.equal(newWidget("cloudmusic", "s").size, "m");
+  assert.equal(newWidget("music", "s").size, "s");
+});

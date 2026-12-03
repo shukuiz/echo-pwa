@@ -1,5 +1,6 @@
 "use client";
 
+import { SongCard } from "@/components/music/CloudControls";
 import { StickerImage, useMessageExpression } from "./StickerImage";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
@@ -346,6 +347,7 @@ function ResultCard({ card }: { card: Card }) {
   const [big, setBig] = useState<number | null>(null);
   const shell = "mt-2 animate-pop overflow-hidden rounded-[22px] bg-tile shadow-soft";
 
+  if (card.type === "song") return <SongCard song={card} />;
   if (card.type === "images")
     return (
       <div className={shell + " p-2"}>
