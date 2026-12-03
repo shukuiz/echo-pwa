@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useRouter } from "next/navigation";
 import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
 import { api } from "@/lib/api";
+import { isProactiveReceipt, unreadProactive } from "@/lib/proactive-read";
 import { DEFAULT_CHAT_WIDGET, seenChatMessage, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
@@ -24,7 +25,7 @@ import { GlassClock } from "./GlassClock";
 import { ChatWidget } from "./ChatWidget";
 import { useChatWidgetData, type ChatWidgetConversation } from "./useChatWidgetData";
 import { HomeGrid } from "./grid";
-import { AppFace, EditIcon, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
+import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } from "./DesktopIcons";
 
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
 const DOCK: AppId[] = ["chat", "workbench", "memory", "album"];
@@ -62,7 +63,7 @@ function Item({ it, editing, wA, liquid, clockGL, motion, icons, badge, conversa
       <div className="jig">
         <button className="desk-app" aria-label={label} onClick={(e) => { if (!e.detail) onTap(it.id); }}
           onKeyDown={(e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); onMenu(it.id); } }}>
-          {it.kind === "folder" ? <span className="desk-icon desk-folder-face"><span>{it.apps.slice(0, 9).map((app) => <i key={app.id} />)}</span></span>
+          {it.kind === "folder" ? <FolderFace apps={it.apps} icons={icons} />
             : <AppFace app={it.app} icon={icon} />}
           <span className="desk-label">{label}</span>
         </button>
@@ -124,7 +125,7 @@ export default function HomeScreen() {
   const [menu, setMenu] = useState<AppId | null>(null);
   const [editIcon, setEditIcon] = useState<AppId | null>(null);
   const [imports, setImports] = useState<File[] | null>(null);
-  const [sentToday, setSentToday] = useState(0);
+  const [unread, setUnread] = useState(0);
   const [newMedia, setNewMedia] = useState<string>();
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
   const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
@@ -145,9 +146,20 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!ready) return;
-    let current = true;
-    api.getProactive().then(({ sentToday }) => { if (current) setSentToday(sentToday?.count ?? 0); }).catch(() => {});
-    return () => { current = false; };
+    return whilePageVisible(() => {
+      let request: AbortController;
+      const refresh = () => {
+        request?.abort();
+        const controller = request = new AbortController();
+        api.getProactive(controller.signal).then(({ log }) => {
+          if (!controller.signal.aborted) setUnread(unreadProactive(log));
+        }).catch(() => {});
+      };
+      const onStorage = (e: StorageEvent) => { if (isProactiveReceipt(e.key) && e.newValue) refresh(); };
+      refresh();
+      window.addEventListener("storage", onStorage);
+      return () => { request.abort(); window.removeEventListener("storage", onStorage); };
+    });
   }, [ready]);
 
   const updateItem = useCallback((id: string, patch: Partial<WidgetItem>) => {
@@ -331,7 +343,7 @@ export default function HomeScreen() {
   const due = reminders.filter((r) => !r.done && r.time > 0 && r.time <= now.getTime()).length;
   const badges: Partial<Record<AppId, { count: number; label: string }>> = {
     remind: { count: due, label: `${due} 条到期提醒` },
-    proactive: { count: sentToday, label: `今天已发出 ${sentToday} 条主动消息` },
+    proactive: { count: unread, label: `${unread} 条未读主动消息` },
   };
 
   return (

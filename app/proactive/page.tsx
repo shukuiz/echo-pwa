@@ -1,5 +1,8 @@
 "use client";
 
+import { receiptTime } from "@/lib/proactive-read";
+import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
+
 import { useEffect, useState, type ReactNode } from "react";
 import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
 import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
@@ -439,6 +442,7 @@ export default function ProactivePage() {
               )}
               {selected.message && (
                 <div>
+                  <ProactiveReadMarker source="log" at={receiptTime(selected.at)} />
                   <h3 className="text-sm font-semibold">发出的消息</h3>
                   <p className="whitespace-pre-wrap break-words text-sm">{selected.message}</p>
                 </div>

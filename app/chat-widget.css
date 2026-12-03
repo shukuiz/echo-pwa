@@ -1,7 +1,14 @@
 .desk-widget.desk-chat-widget {
   container-type: size;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+}
+
+/* The desktop frame owns the material. A light base keeps dark wallpaper legible. */
+.desk-home .desk-widget.desk-chat-widget,
+html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
+  background: linear-gradient(150deg, rgba(255,255,255,.90), rgba(238,238,240,.82));
+}
+.desk-home:is(.desk-real-solid,.desk-reduce) .desk-widget.desk-chat-widget {
+  background: #f0f0f1;
 }
 
 .chat-widget {
@@ -10,18 +17,9 @@
   width: 100%;
   height: 100%;
   padding: 0 16px;
-  color: #fff;
+  color: #202022;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  text-shadow: 0 1px 2px rgba(0,0,0,.52), 0 0 6px rgba(0,0,0,.3);
-}
-
-.desk-chat-widget > .chat-widget {
-  background: linear-gradient(160deg, rgba(3,3,6,.66), rgba(8,8,13,.72));
-}
-
-html.desk-chat-bright .desk-chat-widget > .chat-widget {
-  background-image: linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,.35)),
-    linear-gradient(160deg, rgba(3,3,6,.66), rgba(8,8,13,.72));
+  text-shadow: none;
 }
 
 .chat-widget-main {
@@ -35,7 +33,7 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
 }
 
 .chat-widget button { font-family: inherit; color: inherit; text-shadow: inherit; }
-.chat-widget button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; border-radius: 10px; }
+.chat-widget button:focus-visible { outline: 2px solid #363638; outline-offset: -2px; border-radius: 10px; }
 
 .chat-widget-head, .chat-widget-small-title {
   display: flex;
@@ -52,8 +50,8 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
   height: 26px;
   overflow: hidden;
   border-radius: 50%;
-  background: #d7d4d1;
-  color: #282628;
+  background: #d6d6d8;
+  color: #28282a;
   font-size: 10px;
   font-weight: 650;
   text-shadow: none;
@@ -73,12 +71,10 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
 
 .chat-widget-muted {
   flex: none;
-  color: rgba(255,255,255,.55);
+  color: #4a4a4d;
   font-size: 13px;
   line-height: 1.2;
   white-space: nowrap;
-  -webkit-text-stroke: 2px #161619;
-  paint-order: stroke fill;
 }
 .chat-widget-time { margin-left: auto; font-variant-numeric: tabular-nums; }
 .chat-widget-typing { font-style: italic; }
@@ -107,17 +103,17 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
   width: 100%;
   min-height: 44px;
   margin-bottom: 4px;
-  border-top: .5px solid rgba(255,255,255,.32);
+  border-top: .5px solid rgba(30,30,32,.20);
 }
-.chat-widget-reply-text { color: rgba(255,255,255,.72); font-size: 14px; font-weight: 500; }
+.chat-widget-reply-text { color: #48484b; font-size: 14px; font-weight: 500; }
 .chat-widget-send {
   display: grid;
   place-items: center;
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #fff;
-  color: #111;
+  background: #373739;
+  color: #fff;
 }
 
 .chat-widget-bubbles {
@@ -139,11 +135,11 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
   white-space-collapse: preserve-spaces;
   padding: 5px 12px;
   border-radius: 17px;
-  background: rgba(255,255,255,.16);
+  background: #f7f7f8;
   font-size: 14px;
   line-height: 1.36;
 }
-.chat-widget-bubble.is-mine { align-self: flex-end; background: #fff; color: #111; text-shadow: none; }
+.chat-widget-bubble.is-mine { align-self: flex-end; background: #d7d7da; color: #111; text-shadow: none; }
 
 .chat-widget-small-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
 .chat-widget-c .chat-widget-avatar { width: 40px; height: 40px; font-size: 13px; }
@@ -151,8 +147,8 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
   min-width: 20px;
   padding: 2px 6px;
   border-radius: 10px;
-  background: #fff;
-  color: #111;
+  background: #373739;
+  color: #fff;
   font-size: 12px;
   font-weight: 700;
   line-height: 16px;
@@ -224,7 +220,7 @@ html.desk-chat-bright .desk-chat-widget > .chat-widget {
   overflow: hidden;
   border: 2px solid #b4b3bd;
   border-radius: 24px;
-  background: linear-gradient(145deg, #393c46, #22242c);
+  background: linear-gradient(145deg, #fafafa, #dedee0);
 }
 :is(.chat-widget-thumb-c, .chat-widget-thumb-d) .chat-widget-thumb-face { width: 166px; }
 .chat-widget-binding { display: grid; gap: 6px; font-size: 14px; }

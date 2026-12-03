@@ -80,7 +80,13 @@ async function capture() {
       return target.origin === url.origin ? route.continue() : route.abort();
     });
     const version = (await fs.readFile(path.join(root, "lib/version.ts"), "utf8")).match(/APP_VERSION = "([^"]+)"/)[1];
-    await context.addInitScript(value => localStorage.setItem("echo-seen-version", value), version);
+    await context.addInitScript(value => {
+      localStorage.setItem("echo-seen-version", value);
+      localStorage.setItem("echo-beauty-v1", JSON.stringify({ items: [
+        { id: "music-app", kind: "app", app: "music" },
+        { id: "music-widget", kind: "w", type: "cloudmusic", size: "m", page: 0 },
+      ] }));
+    }, version);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -130,10 +136,46 @@ async function capture() {
       return;
     }
     await page.screenshot({ path: path.join(output, "02-player.png") });
+    const element = await page.locator("audio").elementHandle();
+    const sourceChanges = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === "/api/music/song/url/v1") sourceChanges.push(request.url());
+    });
+    await element.evaluate(el => {
+      el.dataset.reloads = "0";
+      el.addEventListener("loadstart", () => { el.dataset.reloads = String(+el.dataset.reloads + 1); });
+    });
+    const checkPlayer = async paused => {
+      const state = await element.evaluate(el => ({
+        same: el === document.querySelector("audio"), paused: el.paused, time: el.currentTime, loads: el.dataset.reloads,
+      }));
+      assert.equal(state.same, true);
+      assert.equal(state.loads, "0");
+      assert.equal(state.paused, paused);
+      assert.ok(state.time >= 62);
+      assert.deepEqual(sourceChanges, []);
+      return state.time;
+    };
     await page.getByRole("button", { name: "收起播放器" }).click();
     await page.getByText("玫瑰收藏", { exact: true }).waitFor();
     await page.locator(".cm-mini").getByRole("button", { name: "暂停" }).waitFor();
     await page.screenshot({ path: path.join(output, "01-home.png") });
+    await nav.getByRole("link", { name: "我的" }).click();
+    await page.getByRole("button", { name: "设置" }).click();
+    await page.getByRole("button", { name: "夜蓝" }).click();
+    assert.equal(await page.locator(".ios-back").evaluate(el => getComputedStyle(el).color), "rgb(74, 99, 128)");
+    await nav.getByRole("link", { name: "音乐", exact: true }).click();
+    assert.equal(await page.locator(".cm-hero img").evaluate(el => getComputedStyle(el).filter), "none");
+    await checkPlayer(false);
+    await page.getByRole("link", { name: "桌面", exact: true }).click();
+    await page.getByRole("button", { name: "音乐", exact: true }).click();
+    await page.locator(".cm-mini").getByRole("button", { name: "暂停" }).click();
+    const pausedAt = await checkPlayer(true);
+    await page.getByRole("link", { name: "桌面", exact: true }).click();
+    await page.locator(".cm-widget strong").tap();
+    await nav.waitFor();
+    assert.equal(await checkPlayer(true), pausedAt);
+    await page.locator(".cm-mini").getByRole("button", { name: "播放" }).click();
     await page.getByRole("link", { name: "桌面", exact: true }).click();
     await page.getByRole("navigation", { name: "常用应用" }).getByRole("button", { name: "聊天", exact: true }).click();
     await page.getByRole("button", { name: "播放 海边来信" }).waitFor();

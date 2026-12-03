@@ -21,7 +21,7 @@
 .rs-pair { display:flex; gap:9px; margin-top:14px; }
 .rs-pair > * { flex:1; }
 .rs-primary,.rs-secondary,.rs-chips button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:9px; border-radius:12px; font-size:14px; font-weight:600; }
-.rs-primary { color:white; background:#252528; }
+.rs-primary { color:white; background:var(--music-ac); }
 .rs-secondary,.rs-chips button { color:#38383d; background:white; border:1px solid var(--rs-border); }
 .rs-row { gap:13px; min-height:57px; margin:0 12px; padding:8px 0; }
 .rs-row > span:not(.rs-dots) { flex:1; }
@@ -43,7 +43,7 @@
 .rs-main .rs-picker-section h2 { font-size:15px; letter-spacing:0; margin-bottom:10px; }
 .rs-chips { display:flex; gap:7px; flex-wrap:wrap; }
 .rs-chips button { min-height:34px; padding:6px 13px; font-size:13px; font-weight:400; }
-.rs-chips [aria-pressed=true] { background:#353539; color:white; border-color:#353539; }
+.rs-chips [aria-pressed=true] { background:var(--music-ac); color:white; border-color:var(--music-ac); }
 .rs-picker { display:grid; gap:17px; margin-top:18px; }
 .rs-sv { width:100%; aspect-ratio:2.2; min-height:115px; max-height:180px; border-radius:12px; position:relative; overflow:hidden; cursor:crosshair; touch-action:none; background-image:linear-gradient(to top,black,transparent),linear-gradient(to right,white,transparent); }
 .rs-sv i { width:17px; height:17px; border-radius:50%; border:2px solid white; box-shadow:0 0 0 1px #0008,0 1px 3px #0006; position:absolute; transform:translate(-50%,-50%); pointer-events:none; }

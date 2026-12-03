@@ -8,7 +8,7 @@ const ts = require("typescript");
 function loadTypeScript(file, globals, requireModule) {
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
     fileName: file,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   });
   const exports = {};
   new Function("exports", "require", ...Object.keys(globals), outputText)(exports, requireModule, ...Object.values(globals));
@@ -97,6 +97,49 @@ test("聊天小组件只累计绑定窗口中游标后的 TA 消息", () => {
   assert.equal(chatWidgetTime(now.getTime() - 60_000, now), "09:07");
   assert.equal(chatWidgetTime(+new Date(2026, 11, 1, 23, 59), now), "Yesterday");
   assert.equal(chatWidgetTime(+new Date(2026, 10, 30, 23, 59), now), "11/30");
+});
+
+test("主动消息按读过的正文或发送详情消角标，重开后只计剩余消息", () => {
+  const storage = new Map();
+  const localStorage = {
+    get length() { return storage.size; }, key: i => [...storage.keys()][i],
+    setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
+  };
+  const open = () => loadModule("proactive-read", { localStorage });
+  const receipts = open(), { unreadProactive, markProactiveRead } = receipts;
+  const sent = at => ({ at, kind: "sent", message: "同一段文字" });
+  const log = [sent(300), { at: 200, kind: "skipped", message: "" }, sent(100)];
+  assert.equal(unreadProactive(log), 2);
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const message = hydrateHistoryMessage({ id: "sent", at: 123, role: "echo", via: "codex", proactive: true });
+  assert.equal(message.proactive, true);
+  assert.equal(hydrateHistoryMessage({ id: "ordinary", role: "echo", via: "codex" }).proactive, undefined);
+  const row = {}, document = { hidden: false };
+  let notify, cleanup;
+  class Observer {
+    constructor(callback) { notify = callback; }
+    observe(target) { assert.equal(target, row); }
+    disconnect() {}
+  }
+  const { ProactiveReadMarker } = loadTypeScript(path.join(__dirname, "../components/ProactiveReadMarker.tsx"),
+    { document, IntersectionObserver: Observer }, name => {
+      if (name === "react") return { useRef: () => ({ current: { parentElement: row } }), useEffect: effect => { cleanup = effect(); } };
+      if (name === "@/lib/page-visibility") return { whilePageVisible: start => start() };
+      if (name === "@/lib/proactive-read") return receipts;
+      return require(name);
+    });
+  ProactiveReadMarker({ source: "chat", at: message.at });
+  notify([{ isIntersecting: false }]);
+  document.hidden = true;
+  notify([{ isIntersecting: true }]);
+  assert.equal(unreadProactive(log), 2);
+  document.hidden = false;
+  notify([{ isIntersecting: true }]);
+  cleanup();
+  assert.equal(unreadProactive(log), 1);
+  markProactiveRead("log", 300);
+  assert.equal(open().unreadProactive(log), 0);
+  assert.equal(open().unreadProactive([sent(500), ...log]), 1);
 });
 
 test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
@@ -572,6 +615,29 @@ test("Dock 保留雾玫瑰的灰度，随主色和玻璃染色调节饱和度", 
   assert.deepEqual(dock("#00FF00", 100), [120, 30, 24.3]);
   assert.equal(colors["--ds-wall-blur"], "7px");
   assert.equal(desktopColors({ ...tint, wallpaperBlurPx: 0 })["--ds-wall-blur"], "0px");
+});
+
+test("文件夹按顺序显示最多九个实际图标，含自定义图片和染色选项", () => {
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const { APPS, APPIDS } = loadModule("beauty-data");
+  const { FolderFace } = loadTypeScript(path.join(__dirname, "../components/home/DesktopIcons.tsx"), {}, name => {
+    if (name === "@/lib/beauty") return { APPS };
+    if (name === "@/lib/idb") return { useBlobUrl: key => key && "blob:" + key };
+    if (name === "@/components/glass/Wall") return { GIcon: ({ n }) => React.createElement("svg", { "data-glyph": n }) };
+    if (name === "@/components/server/ServerVisuals" || name === "@/lib/desktop-images") return {};
+    if (name === "@/lib/desktop") return loadModule("desktop");
+    return require(name);
+  });
+  const apps = APPIDS.map(app => ({ id: app, app }));
+  const icons = { chat: { image: "chat", followTint: false }, files: { image: "files" } };
+  const render = apps => renderToStaticMarkup(React.createElement(FolderFace, { apps, icons }));
+  const markup = render(apps);
+  assert.equal((markup.match(/desk-mini-icon/g) || []).length, 9);
+  assert.match(markup, /class="desk-mini-icon "><img src="blob:chat"/);
+  assert.match(markup, /class="desk-mini-icon desk-image-tinted"><img src="blob:files"/);
+  assert.deepEqual([...markup.matchAll(/(?:src="blob:|data-glyph=")([^"]+)/g)].map(m => m[1]),
+    apps.slice(0, 9).map(({ app }) => icons[app]?.image || APPS[app].i));
+  assert.doesNotMatch(render([]), /desk-mini-icon|<img|<svg/);
 });
 
 test("拖入文件夹保留应用身份、占用一个格子，移出后自动解散", () => {
@@ -1443,17 +1509,18 @@ test("网易云逐句歌词支持多时间戳、翻译、前奏以及拖回上�
   assert.equal(songTime(123200), "2:03");
 });
 
-test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次恢复", async () => {
+function musicFixture() {
   const song = id => ({ id, name: "歌" + id, artists: "乐队", album: "晚安", cover: "", durationMs: 200000 });
   const posts = [], history = [], urls = [], handlers = {}, storage = new Map();
   let elapsed = 0;
-  let resolveOld;
+  let resolveOld, subscribe;
   const globals = {
+    window: new EventTarget(),
     navigator: { mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   };
-  const player = loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
-    if (name === "react") return { useSyncExternalStore: (_, read) => read() };
+  const openPlayer = () => loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
+    if (name === "react") return { useSyncExternalStore: (listen, read) => { subscribe = listen; return read(); } };
     if (name === "./cloud-music") return loadModule("cloud-music");
     if (name === "./cloud-listening") return loadTypeScript(path.join(__dirname, "../lib/cloud-listening.ts"),
       { ...globals, performance: { now: () => elapsed } }, () => ({ musicPost: async (_route, row) => { history.push(row); } }));
@@ -1470,16 +1537,85 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
       },
     };
   });
+  const player = openPlayer();
   class AudioElement extends EventTarget {
     currentTime = 0; duration = 200; readyState = 1; paused = true; ended = false;
+    loads = 0; plays = 0; pauses = 0; error = null;
     removeAttribute() { this.src = ""; }
-    load() { this.currentTime = 0; }
-    async play() { this.paused = false; this.dispatchEvent(new Event("loadedmetadata")); this.dispatchEvent(new Event("playing")); }
-    pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
+    load() { this.loads++; this.error = null; this.ended = false; this.currentTime = 0; }
+    async play() { this.plays++; this.paused = false; this.dispatchEvent(new Event("loadedmetadata")); this.dispatchEvent(new Event("playing")); }
+    pause() { this.pauses++; this.paused = true; this.dispatchEvent(new Event("pause")); }
   }
   const audio = new AudioElement();
-  let detach = player.bindCloudAudio(audio, () => {});
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  const mountView = listener => { player.useCloudPlayer(); return subscribe(listener); };
+  return { openPlayer, player, audio, song, history, posts, urls, handlers, storage, tick, window: globals.window,
+    resolveOld: () => resolveOld(), elapse: ms => { elapsed += ms; }, mountView };
+}
+
+test("音乐主色立即通知界面，设置页使用本页主色，重新打开仍沿用选择", () => {
+  const { player, openPlayer, audio, mountView } = musicFixture();
+  const detach = player.bindCloudAudio(audio, () => {});
+  let screenColor;
+  const leave = mountView(() => { screenColor = player.useCloudPlayer().color; });
+  player.configureCloud({ color: "#4a6380" });
+  assert.equal(screenColor, "#4a6380");
+  leave();
+  detach();
+  const reopened = openPlayer();
+  const close = reopened.bindCloudAudio(audio, () => {});
+  assert.equal(reopened.useCloudPlayer().color, "#4a6380");
+  close();
+  const css = require("postcss").parse(fs.readFileSync(path.join(__dirname, "../app/cloud-music.css"), "utf8"));
+  const theme = css.nodes.find(rule => rule.selector === ".cm-app");
+  for (const prop of ["--ios-action", "--ios-icon-fg", "--ios-switch-on"]) {
+    assert.equal(theme.nodes.find(decl => decl.prop === prop).value, "var(--music-ac)");
+  }
+  css.walkRules(rule => {
+    if (rule.selector.includes(".cm-art") || rule.selector.includes(".room-avatar")) {
+      assert.ok(!rule.nodes.some(decl => decl.prop === "filter"), rule.selector);
+    }
+  });
+});
+
+test("音乐切页或恢复页面不重取音源，暂停和播放均保持进度", async () => {
+  const { player, audio, song, urls, window, handlers, tick, resolveOld, mountView } = musicFixture();
+  const detach = player.bindCloudAudio(audio, () => {});
+  try {
+    player.playList([song(1)]);
+    player.toggleCloud(); // Another play request while the first URL is pending.
+    assert.equal(urls.length, 1);
+    resolveOld(); await tick();
+    player.seekCloud(49000);
+    audio.currentTime = 60;
+    audio.dispatchEvent(new Event("timeupdate"));
+    const counts = () => [audio.loads, audio.pauses, audio.plays, urls.length];
+    const visit = () => {
+      const leave = mountView(() => {});
+      window.dispatchEvent(new Event("pageshow"));
+      player.configureCloud({ aware: true, allowControl: true });
+      audio.dispatchEvent(new Event("loadedmetadata"));
+      audio.dispatchEvent(new Event("error")); // queued event, no error on this source
+      leave();
+    };
+    let before = counts();
+    visit();
+    handlers.play();
+    assert.deepEqual(counts(), before);
+    assert.equal(player.useCloudPlayer().positionMs, 60000);
+    assert.equal(player.useCloudPlayer().playing, true);
+    handlers.pause();
+    before = counts();
+    visit();
+    assert.deepEqual(counts(), before);
+    assert.equal(player.useCloudPlayer().positionMs, 60000);
+    assert.equal(player.useCloudPlayer().playing, false);
+  } finally { detach(); }
+});
+
+test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次恢复", async () => {
+  const { player, audio, song, posts, history, urls, handlers, storage, tick, elapse, resolveOld } = musicFixture();
+  let detach = player.bindCloudAudio(audio, () => {});
   try {
     player.playList([song(1), song(2)], 0);
     player.playList([song(1), song(2)], 1);
@@ -1487,23 +1623,29 @@ test("网易云共享播放器的队列、过期换址、锁屏、FM 和跨次�
     resolveOld(); await tick();
     assert.match(audio.src, /\/2\//);
     assert.equal(player.useCloudPlayer().playing, true);
-    elapsed += 8500;
+    elapse(8500);
     handlers.seekto({ seekTime: 65 });
     handlers.pause();
     assert.equal(posts.at(-1).playing, false);
     assert.equal(posts.at(-1).currentLyric, "夜色");
     player.receiveSong("echo-gen", song(3)); player.receiveSong("echo-gen", song(3));
     assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [1, 2, 3]);
-    elapsed += 60000;
+    elapse(60000);
+    audio.error = { code: 2 };
     audio.dispatchEvent(new Event("error")); await tick();
+    assert.equal(urls.filter(p => p.id === 2).length, 1);
+    assert.equal(player.useCloudPlayer().playing, false);
+    handlers.play(); await tick();
     assert.equal(urls.filter(p => p.id === 2).length, 2);
     assert.equal(audio.currentTime, 65);
-    elapsed += 7500;
+    elapse(7500);
+    audio.error = { code: 2 };
     audio.dispatchEvent(new Event("error")); await tick();
     assert.equal(urls.filter(p => p.id === 2).length, 2);
     assert.match(player.useCloudPlayer().error, /重试/);
     player.playList([song(8)], 0, true); await tick();
     assert.deepEqual(history.map(({ id, listenedSec }) => [id, listenedSec]), [[2, 16]]);
+    audio.ended = true;
     audio.dispatchEvent(new Event("ended")); await tick();
     assert.deepEqual(player.useCloudPlayer().queue.map(s => s.id), [8, 99]);
     player.configureCloud({ color: "#8a5a6b", level: "lossless", mode: "单曲循环" }); await tick();

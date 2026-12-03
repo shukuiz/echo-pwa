@@ -1,5 +1,7 @@
 "use client";
 
+import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
+
 // 历史窗口：每一窗一段对话，旧的只读保存；点开可以从头翻到尾，看当时写下的窗影
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -100,6 +102,7 @@ function ArchivedMessage({ m }: { m: HistoryMessage }) {
   const expression = useMessageExpression(m);
   if (!expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
   return <div className={`wmsg ${m.role === "user" ? "me" : ""}`}>
+    {m.proactive && m.at != null && <ProactiveReadMarker source="chat" at={m.at} />}
     {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
     {m.card?.type === "song" && <SongCard song={m.card} />}
     {m.card?.type === "player_command" && <p className="cm-command-note">{m.card.label}</p>}
