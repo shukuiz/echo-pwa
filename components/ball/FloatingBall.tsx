@@ -25,7 +25,7 @@ import ModelTab from "./ModelTab";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 
 type Tab = "log" | "preset" | "book" | "model";
-const HIDE_ON = ["/login"];
+const HIDE_ON = ["/lehui", "/login"];
 
 export default function FloatingBall() {
   const b = useBall();

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { Hand } from "@/lib/model";
 import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
 import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
@@ -8,6 +9,7 @@ import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
 import ChatConnectionSettings from "./ChatConnectionSettings";
 import NativeTop from "./NativeTop";
 import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
+import LehuiImageSettings from "./LehuiImageSettings";
 import VoiceSettings from "./VoiceSettings";
 import { openUpdateNotes } from "@/components/UpdateNotes";
 import Link from "next/link";
@@ -22,6 +24,14 @@ const MCP_SERVERS = [
 
 export default function SettingsPage() {
   const { settings, set, theme, toast } = useStore();
+  const [openLehuiImages, setOpenLehuiImages] = useState(false);
+  useEffect(() => {
+    if (window.location.hash === "#lehui-images") {
+      setOpenLehuiImages(true);
+      document.getElementById("lehui-images")?.scrollIntoView();
+    }
+  }, []);
+
 
   // 本地乐观更新 + 异步写后端
   const upd = (p: Partial<typeof settings>) => {
@@ -61,6 +71,12 @@ export default function SettingsPage() {
         <SettingsDrawer title="语音">
           <VoiceSettings />
         </SettingsDrawer>
+
+        <div id="lehui-images">
+          <SettingsDrawer title="乐会 · 生图" open={openLehuiImages}>
+            <LehuiImageSettings />
+          </SettingsDrawer>
+        </div>
 
         <SettingsDrawer title="动手入口">
           <div className="divide-y divide-line">

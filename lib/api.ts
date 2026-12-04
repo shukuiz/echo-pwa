@@ -1,3 +1,4 @@
+import type { LehuiTurn } from "./lehui-types";
 import type { ChatStep } from "./chat-steps";
 import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
@@ -14,6 +15,8 @@ export const ECHO_AUTH_ENABLED = process.env.NEXT_PUBLIC_ECHO_AUTH === "1";
 export const ECHO_AUTH_VERIFIED_KEY = "echo-auth-verified";
 export const ECHO_AUTH_REQUIRED_EVENT = "echo-auth-required";
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
+
+export const apiUrl = (path: string) => API_BASE + path;
 
 export type ProactiveSettings = {
   enabled: boolean;
@@ -220,8 +223,8 @@ async function requestError(res: Response) {
   return err;
 }
 
-/** 要二进制的接口（语音合成）：失败时后端回的是 JSON，这里把 message 抠出来 */
-async function blobFetch(path: string, opts: RequestInit = {}): Promise<Blob> {
+/** 音频接口失败时仍读取后端返回的 JSON 错误。 */
+export async function blobFetch(path: string, opts: RequestInit = {}, format: "mp3" | "audio" = "mp3"): Promise<Blob> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, opts);
@@ -234,9 +237,10 @@ async function blobFetch(path: string, opts: RequestInit = {}): Promise<Blob> {
     throw new ApiError(`请求失败 (${res.status})`, res.status);
   }
   const audio = await res.blob();
-  if (!audio.size || !/^audio\/(?:mpeg|mp3)(?:;|$)/i.test(type)) {
+  if (format === "mp3" && (!audio.size || !/^audio\/(?:mpeg|mp3)(?:;|$)/i.test(type))) {
     throw new ApiError("语音接口没有返回可播放的 MP3", res.status, "voice_format");
   }
+  if (!audio.size) throw new ApiError("没有收到音频", res.status, "empty_audio");
   return audio;
 }
 // ---------- 收藏本 ----------
@@ -281,15 +285,15 @@ async function chatStream(
     /** 这次生成的请求 ID：断开连接后端也不取消，回来按它接上；只更新带这个 ID 的消息 */
     genId?: string; skillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
-    call?: boolean; replyOnly?: boolean; windowId?: string;
+    call?: boolean; replyOnly?: boolean; windowId?: string; lehui?: LehuiTurn;
   }
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/api/chat`, {
+    res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -472,7 +476,7 @@ export const api = {
   // 语音（MiniMax）：合成回 mp3，识别收 wav 二进制
   getVoice: () => jsonFetch<VoiceSettings>("/api/voice/status", { cache: "no-store" }),
   saveVoice: (voice: Record<string, unknown>) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ voice }) }),
-  speak: (text: string) => blobFetch("/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }),
+  speak: (text: string, signal?: AbortSignal) => blobFetch("/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }), signal }),
   speakTest: () => blobFetch("/api/voice/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
   transcribe: (audio: Blob) => jsonFetch<{ text: string; duration: number }>("/api/voice/asr", {
     method: "POST", headers: { "Content-Type": audio.type || "audio/wav" }, body: audio,

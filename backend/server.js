@@ -25,6 +25,7 @@ import usageRoute from "./src/routes/usage.js";
 import worldbooksRoute from "./src/routes/worldbooks.js";
 import pushRoute from "./src/routes/push.js";
 import keychainRoute from "./src/routes/keychain.js";
+import lehuiRoute from "./src/routes/lehui.js";
 import mailRoute from "./src/routes/mail.js";
 import { startMail } from "./src/mail/index.js";
 import serverRoute from "./src/routes/server.js";
@@ -73,6 +74,7 @@ await app.register(pushRoute);
 await app.register(keychainRoute, { secured });
 await app.register(serverRoute, { secured });
 await app.register(mailRoute, { secured });
+await app.register(lehuiRoute, { secured });
 
 const PORT = Number(process.env.ECHO_PORT || 8787);
 const HOST = process.env.ECHO_HOST || "0.0.0.0";

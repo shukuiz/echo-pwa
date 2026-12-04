@@ -467,12 +467,12 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   await worker.dispatch("activate");
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
-  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
+  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/lehui", "/files", "/album", "/favorites", "/worldbook", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
   assert.deepEqual(keysRemoved, ["echo-v1", "echo-v41"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
   for (const [method, pathname] of [
-    ["GET", "/api/chat/history"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
+    ["GET", "/api/chat/history"], ["GET", "/api/lehui/worlds"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
   ]) {
     await worker.dispatch("fetch", {
       request: { url: "https://echo.example" + pathname, method, mode: "cors" },
@@ -2331,4 +2331,28 @@ test("来源按 URL 去重，空标题使用域名，只允许网页链接", () 
     { url: "https://echo.example/2", title: "第二条" },
   ]);
   assert.equal(stepTitle({ kind: "sources", status: "done", detail: { items } }), "用了 2 个来源");
+});
+
+test("乐会唱片架只在轻点时放大，拖动和纵向手势都不会误触", () => {
+  const { opensRecord, swipeIntent } = loadModule("lehui-gesture");
+  assert.equal(opensRecord(swipeIntent(3, 2), 1), true);
+  assert.equal(opensRecord(swipeIntent(-7, 2), 1), false);
+  assert.equal(opensRecord(swipeIntent(1, 18), 1), false);
+  assert.equal(opensRecord("horizontal", 0), true, "键盘激活可以打开唱片");
+  const shelf = fs.readFileSync(path.join(__dirname, "../app/lehui/Shelf.tsx"), "utf8");
+  assert.match(shelf, /setPointerCapture\(event.pointerId\)/);
+  assert.match(shelf, /onPointerCancel=\{end\}/);
+  assert.match(shelf, /if \(!opensRecord\(clickIntent.current, event.detail\)\) return/);
+});
+
+test("乐会唱片吸附考虑惯性并限制在唱片架两端", () => {
+  const { snapRecord, draggedPosition } = loadModule("lehui-gesture");
+  assert.equal(draggedPosition(1, -60, 200, 4), 1.3);
+  assert.equal(draggedPosition(0, 100, 200, 4), -.12);
+  assert.equal(snapRecord(1.3, 0, 200, 4), 1);
+  assert.equal(snapRecord(1.3, -0.6, 200, 4), 2);
+  assert.equal(snapRecord(1.7, 0.6, 200, 4), 1);
+  assert.equal(snapRecord(0.1, 4, 200, 4), 0);
+  assert.equal(snapRecord(3.4, -4, 200, 4), 3);
+  assert.equal(snapRecord(.35, -4, 200, 1), 0);
 });
