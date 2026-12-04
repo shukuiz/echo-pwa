@@ -46,6 +46,9 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
     assert.deepEqual(tested.json(), { sent: 1, failed: 0, subscriptions: 1 });
   }
   assert.equal(send.mock.calls[0].arguments[2].vapidDetails.publicKey, vapid);
+  const testedPayloads = send.mock.calls.map(({ arguments: [, payload] }) => JSON.parse(payload));
+  assert.deepEqual(testedPayloads.map(payload => payload.app_badge), [1, 2, 3]);
+  assert.ok(testedPayloads.every(payload => !Object.hasOwn(payload.notification, "app_badge")));
   const unsupported = await app.inject({
     method: "POST", url: "/api/push/test", headers: { "content-type": "application/octet-stream" }, payload: "x",
   });
@@ -70,6 +73,9 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   assert.equal((await readChat()).messages.at(-1).text, "晚安");
   const [target, payload] = send.mock.calls.at(-1).arguments;
   assert.equal(target.endpoint, subscription.endpoint);
-  assert.equal(JSON.parse(payload).notification.body, "晚安");
+  const notice = JSON.parse(payload);
+  assert.equal(notice.notification.body, "晚安");
+  assert.equal(notice.app_badge, 5);
+  assert.equal(Object.hasOwn(notice.notification, "app_badge"), false);
   await app.inject({ method: "PUT", url: "/api/proactive/settings", payload: { enabled: false } });
 });

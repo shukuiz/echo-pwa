@@ -105,10 +105,14 @@ test("stop button cancels upstream and keeps what was written", async () => {
 
 test("first-token timeout ends the wait with a plain message and retry action", async () => {
   const res = await post({ messages: [{ role: "user", text: "你在吗" }], ids: { echo: "e4" }, genId: "gen-silent-4", model: "silent" });
-  assert.equal(res.status, 504);
-  const body = await res.json();
+  assert.equal(res.status, 200);
+  const before = (await app.inject("/api/chat/generations/gen-silent-4")).json();
+  assert.equal(before.status, "streaming");
+  assert.equal(before.firstAt, 0);
+  const body = JSON.parse((await res.text()).trim());
+  assert.equal(body.type, "error");
   assert.equal(body.kind, "timeout");
-  assert.match(body.message, /还没收到第一个字/);
+  assert.match(body.text, /还没收到第一个字/);
   assert.deepEqual(body.actions, ["retry", "settings"]);
 });
 
@@ -128,9 +132,11 @@ test("mid-stream stall keeps the partial text and reports why", async () => {
 
 test("errors are classified into plain Chinese with actions", async () => {
   const quota = await (await post({ messages: [{ role: "user", text: "x" }], genId: "gen-quota-6", model: "quota" })).json();
+  assert.equal(quota.type, "error");
   assert.equal(quota.kind, "quota");
   assert.ok(quota.actions.includes("settings"));
   const bad = await (await post({ messages: [{ role: "user", text: "x" }], genId: "gen-param-7", model: "badparam" })).json();
+  assert.equal(bad.type, "error");
   assert.equal(bad.kind, "param");
   const { classifyReplyError } = await import("../src/reply-errors.js");
   assert.equal(classifyReplyError({ message: "fetch failed" }).kind, "network");

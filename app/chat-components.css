@@ -24,6 +24,10 @@
 }
 html.dark .echo-message-jump { color: #f7f7f8; background: #29292c; }
 .echo-chat-trace { margin: 0 0 6px 40px; text-align: left; font-size: 13px; }
+.ec-message-thoughts { margin-inline-start: 44px; }
+.ec-message-thoughts > .echo-chat-trace { margin-inline-start: 0; }
+.ec-message-thoughts > .ec-think { padding-inline-start: 0; }
+.ec-message-thoughts > .proactive-thinking { margin: 0 0 4px; padding: 0; border: 0; }
 .echo-trace { margin: 0; padding: 0; list-style: none; color: var(--ec-mute, var(--g-mute, inherit)); }
 .echo-trace-step { position: relative; }
 .echo-trace-step:not(:last-child)::after {

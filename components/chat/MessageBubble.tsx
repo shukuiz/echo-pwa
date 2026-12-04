@@ -215,6 +215,12 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   const paper = !mine && m.status !== "streaming" && m.innerVoice?.trim()
     ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} at={m.at} /></div>
     : null;
+  const beforeBubble = (thoughts || m.proactiveThinking) && (
+    <div className="ec-message-thoughts">
+      {thoughts}
+      {m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
+    </div>
+  );
   // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡
   const parts = expression.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(expression.text) : [expression.text]) : [];
   const multi = parts.length > 1;
@@ -225,12 +231,12 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   }${multi ? " animate-rise" : ""}`;
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
-    return <>{thoughts}<p className="cm-command-note">{m.card.label}</p></>;
+    return <>{beforeBubble}<p className="cm-command-note">{m.card.label}</p></>;
   if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
-    return (thoughts || paper) && (
+    return (beforeBubble || paper) && (
       <div className="pt-2">
-        {thoughts}
         {paper}
+        {beforeBubble}
         {m.status === "stopped" && <p className="pl-10 text-[12px]" data-onwp>已停止生成</p>}
         {m.note && <p className="pl-10 text-[12px]" data-onwp>{m.note}</p>}
       </div>
@@ -239,8 +245,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   if (m.status === "error" && !expression.text && !expression.sticker && !expression.unavailable) {
     return (
       <div className="pt-2">
-        {thoughts}
         {paper}
+        {beforeBubble}
         <ErrorCard m={m} onAction={onAction} busy={busy} />
       </div>
     );
@@ -248,8 +254,8 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
   return (
     <div className="pt-2 animate-rise">
     {m.room === "music" && groupFirst && <small className={`cm-room-tag ${mine ? "text-right" : ""}`}>一起听</small>}
-    {thoughts}
     {paper}
+    {beforeBubble}
     <div className={`flex items-end gap-2 ${mine ? "justify-end" : ""}`}>
       {!mine && <Avatar hidden={!groupFirst} />}
       <div className={`max-w-[80%] ${m.card && m.status === "done" ? "w-[80%]" : ""}`}>
@@ -305,7 +311,6 @@ export default function MessageBubble({ voiceTextOpen, m, quiet, latest, selecti
             <button type="button" onClick={() => setShowTranslation(false)} className="mt-1 min-h-11 px-2 text-left text-[13px] leading-5 text-mute">{translation}</button>
           ) : <div className="mt-1 px-2 text-[13px] leading-5 text-mute">{translation}</div>
         )}
-        {m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
         {m.card && m.card.type !== "translate" && m.card.type !== "player_command" && m.status === "done" && <ResultCard card={m.card} />}
         {m.status === "stopped" && <p className="mt-1 pl-2 text-[12px]" data-onwp>已停止生成，写出的字留着</p>}
         {m.note && <p className="mt-1 pl-2 text-[12px]" data-onwp>{m.note}</p>}

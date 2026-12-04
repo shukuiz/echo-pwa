@@ -113,6 +113,14 @@ function upstreamErrorMessage(text) {
   }
 }
 
+function finishUnexpectedReply(req, stream, gen, cause) {
+  req.log.error(cause, "chat generation failed");
+  const error = classifyReplyError({ status: 500, message: "生成回复时遇到了问题，请稍后重试" });
+  stream.finishSteps(error.message);
+  gen.finish("error", error);
+  stream.finish(error);
+}
+
 export default async function chatRoute(app, { secured = false, musicService = music } = {}) {
   // 读取历史聊天记录（供前端初始化）
   app.get("/api/chat/history", async () => readChat());
@@ -351,15 +359,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
     }
-    // 旧客户端断线即停止。API 纯文本连接会用空写入冲刷思考首帧的响应头。
+    // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
-      structured, detached, innerVoice, legacyEmptyWrites: true, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, onLegacyClose: () => upstreamAbort.abort(),
     });
-    const fail = (error, status) => {
-      gen.finish("error", error);
-      reply.code(status);
-      return { error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId, detail: error.detail };
-    };
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
     const t = cfg.thinking || {};
@@ -388,7 +391,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const runRound = async ({ messages, intercept }) => {
       const roundAbort = new AbortController();
       const signal = AbortSignal.any([upstreamAbort.signal, roundAbort.signal]);
-      const result = { searchQuery: "", aborted: false, interrupted: false, streamError: "", error: null, httpStatus: 0, beforeStream: true };
+      const result = { searchQuery: "", aborted: false, interrupted: false, streamError: "", error: null, beforeStream: true };
       realUsage = null;
       let upstream;
       let note = "";
@@ -427,7 +430,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
         } catch (e) {
           if (!signal.aborted) {
             result.error = classifyReplyError({ status: 0, message: "连不上模型接口：" + e.message });
-            result.httpStatus = 502;
           }
           return result;
         }
@@ -447,7 +449,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
             error.kind = "param";
           } else error.message = `${error.message}（接口返回 ${upstream.status}${reason ? "：" + reason : ""}）`;
           result.error = error;
-          result.httpStatus = upstream.ok ? 502 : upstream.status || 502;
           return result;
         }
 
@@ -599,12 +600,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
       }
     };
 
-    let round;
-    let searched = false;
     try {
-      round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
+      let round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
-        searched = true;
         let results;
         if (round.musicSearch) results = await searchMusicPrompt(musicService, round.searchQuery, gen);
         else {
@@ -629,63 +627,44 @@ export default async function chatRoute(app, { secured = false, musicService = m
           });
         }
       }
-    } finally {
-      stream.stopWatchingClose();
-    }
-    stream.finishInnerVoice();
+      stream.finishInnerVoice();
 
-    const stopped = gen.stopRequested;
-    if (!searched && round.beforeStream && stopped && stream.canSendJsonError()) {
-      gen.finish("stopped");
-      reply.code(499);
-      return { error: "stopped", message: "已停止" };
-    }
+      const stopped = gen.stopRequested;
 
-    let error = null;
-    if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds });
-    else if (!stopped && round.error) error = round.error;
-    else if (!stopped && round.streamError) error = classifyReplyError({ message: round.streamError });
-    else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
+      let error = null;
+      if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds });
+      else if (!stopped && round.error) error = round.error;
+      else if (!stopped && round.streamError) error = classifyReplyError({ message: round.streamError });
+      else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
 
-    const errorStatus = gen.timeout ? 504 : round.httpStatus || 502;
-    if (error && !searched && round.beforeStream && stream.canSendJsonError()) {
-      return fail(error, errorStatus);
-    }
+      stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
+      if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
+      stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+      const status = stopped ? "stopped" : error ? "error" : "done";
+      // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
+      if (resumeAnchor && status === "done" && gen.text) {
+        await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
+      }
+      // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
+      if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
+        gen.usage = buildUsage({
+          parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
+          firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
+        });
+        gen.usage.worldbooks = worldbooks.details;
+        stream.usage(gen.usage);
+        logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
+      }
+      stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
+      if (body.call !== true) await saveEchoMessage(gen, { status, error });
+      if (body.call !== true && status === "done" && gen.text) {
+        notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
+      }
+      gen.finish(status, error);
 
-    stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
-    if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
-    const status = stopped ? "stopped" : error ? "error" : "done";
-    // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
-    if (resumeAnchor && status === "done" && gen.text) {
-      await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
-    }
-    // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
-      gen.usage = buildUsage({
-        parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
-        firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
-      });
-      gen.usage.worldbooks = worldbooks.details;
-      stream.usage(gen.usage);
-      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
-    }
-    stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (body.call !== true) await saveEchoMessage(gen, { status, error });
-    if (body.call !== true && status === "done" && gen.text) {
-      notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
-    }
-    gen.finish(status, error);
-
-    if (error && stream.canSendJsonError()) {
-      // 还没输出正文：直接返回错误，前端显示原因并可重试
-      reply.code(errorStatus);
-      reply.send({
-        error: "upstream", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId,
-        ...(round.beforeStream && error.detail !== undefined ? { detail: error.detail } : {}),
-      });
-    } else {
       stream.finish(error);
+    } catch (cause) {
+      finishUnexpectedReply(req, stream, gen, cause);
     }
   });
 }
@@ -785,87 +764,85 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     structured, detached, innerVoice: !!paperPrompt, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
-  const worldbooks = await worldbookContext(win, text, {
-    limit: cfg.worldbookTokenLimit, musicMemory: secured && !call, inMusicRoom: room === "music",
-    musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
-  });
-  const wb = worldbooks.text;
-  const mailHint = await mailActionHint(secured && structured && !call);
-  const quotedLetter = secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
-  const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
-  let result;
   try {
-    const run = (input, first) => bridge.runTurn({
-      text: input, images: first ? images : [], regenerate: first && regenerate,
-      ...(paperPrompt ? {
-        paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), win?.context) },
-        shouldStop: () => gen.stopRequested || !!gen.timeout,
-      } : {}),
-      cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
-      handlers: {
-        onContent: (t) => stream.delta("content", t),
-        onThought: (t, itemId, legacy) => {
-          if (showThinking) stream.delta("reasoning", t, { itemId, round: first ? 1 : 2, legacy });
-          else gen.touch();
+    const worldbooks = await worldbookContext(win, text, {
+      limit: cfg.worldbookTokenLimit, musicMemory: secured && !call, inMusicRoom: room === "music",
+      musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
+    });
+    const wb = worldbooks.text;
+    const mailHint = await mailActionHint(secured && structured && !call);
+    const quotedLetter = secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
+    const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
+    let result;
+    try {
+      const run = (input, first) => bridge.runTurn({
+        text: input, images: first ? images : [], regenerate: first && regenerate,
+        ...(paperPrompt ? {
+          paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), win?.context) },
+          shouldStop: () => gen.stopRequested || !!gen.timeout,
+        } : {}),
+        cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
+        handlers: {
+          onContent: (t) => stream.delta("content", t),
+          onThought: (t, itemId, legacy) => {
+            if (showThinking) stream.delta("reasoning", t, { itemId, round: first ? 1 : 2, legacy });
+            else gen.touch();
+          },
+          legacyToolNotes: body.chatSteps !== true,
+          onItem: (item, phase) => stream.observeCodexItem(item, phase, showThinking, first ? 1 : 2),
+          onActivity: () => gen.touch(),
         },
-        legacyToolNotes: body.chatSteps !== true,
-        onItem: (item, phase) => stream.observeCodexItem(item, phase, showThinking, first ? 1 : 2),
-        onActivity: () => gen.touch(),
-      },
-    });
-    result = await run(prefix + text, true);
-    const query = musicHint && musicQuery(gen.text);
-    if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
-      stream.endThought();
-      const results = await searchMusicPrompt(musicService, query, gen);
-      if (!gen.stopRequested && !gen.timeout) {
-        stream.nextMusicRound();
-        result = await run(paperPrompt ? prefix + text + "\n\n" + results : results, false);
+      });
+      result = await run(prefix + text, true);
+      const query = musicHint && musicQuery(gen.text);
+      if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
+        stream.endThought();
+        const results = await searchMusicPrompt(musicService, query, gen);
+        if (!gen.stopRequested && !gen.timeout) {
+          stream.nextMusicRound();
+          result = await run(paperPrompt ? prefix + text + "\n\n" + results : results, false);
+        }
       }
+    } catch (e) {
+      result = { status: "failed", error: e.message, code: e.code };
     }
-  } catch (e) {
-    result = { status: "failed", error: e.message, code: e.code };
-  } finally {
-    stream.stopWatchingClose();
-  }
-  stream.finishInnerVoice();
-  const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
-  let error = null;
-  if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds, via: "codex" });
-  else if (!stopped && (result.status === "failed" || (!gen.text && result.error))) {
-    error = result.code === "busy" ? classifyReplyError({ message: "codex_busy" })
-      : classifyReplyError({ message: result.error, via: "codex" });
-    if (error.kind === "other") error.message = gentleCodexError(result.error);
-  }
-  stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
-  const note = result.note || "";
-  if (note && !error) stream.delta("note", note);
+    stream.finishInnerVoice();
+    const stopped = gen.stopRequested || (result.status === "interrupted" && !gen.timeout);
+    let error = null;
+    if (!stopped && gen.timeout) error = classifyReplyError({ timeout: gen.timeout, seconds: gen.timeoutSeconds, via: "codex" });
+    else if (!stopped && (result.status === "failed" || (!gen.text && result.error))) {
+      error = result.code === "busy" ? classifyReplyError({ message: "codex_busy" })
+        : classifyReplyError({ message: result.error, via: "codex" });
+      if (error.kind === "other") error.message = gentleCodexError(result.error);
+    }
+    stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
+    const note = result.note || "";
+    if (note && !error) stream.delta("note", note);
 
-  if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-  stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
-  const status = stopped ? "stopped" : error ? "error" : "done";
-  if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
-    const u = result.usage;
-    gen.usage = buildUsage({
-      parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
-      real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
-      model: settings.model || "Codex", via: "codex",
-      firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
-    });
-    gen.usage.worldbooks = worldbooks.details;
-    stream.usage(gen.usage);
-    logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
-  }
-  stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-  if (!call) await saveEchoMessage(gen, { status, error });
-  if (!call && status === "done" && gen.text) {
-    notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
-  }
-  gen.finish(status, error);
+    if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
+    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+    const status = stopped ? "stopped" : error ? "error" : "done";
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
+      const u = result.usage;
+      gen.usage = buildUsage({
+        parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
+        real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
+        model: settings.model || "Codex", via: "codex",
+        firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
+      });
+      gen.usage.worldbooks = worldbooks.details;
+      stream.usage(gen.usage);
+      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
+    }
+    stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
+    if (!call) await saveEchoMessage(gen, { status, error });
+    if (!call && status === "done" && gen.text) {
+      notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
+    }
+    gen.finish(status, error);
 
-  if (error && stream.canSendJsonError()) {
-    reply.code(error.kind === "busy" ? 409 : gen.timeout ? 504 : 502);
-    return reply.send({ error: "codex", message: error.message, kind: error.kind, actions: error.actions, genId: gen.genId });
+    stream.finish(error);
+  } catch (cause) {
+    finishUnexpectedReply(req, stream, gen, cause);
   }
-  stream.finish(error);
 }

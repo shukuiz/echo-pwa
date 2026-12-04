@@ -283,10 +283,12 @@ html.echo-chat-wall #g-wall::before {
   content: ""; position: absolute; inset: -24px; background: inherit;
   filter: blur(var(--echo-chat-wall-blur, 0px)) brightness(calc(1 - var(--echo-chat-wall-dim, 0)));
 }
-.echo-chat-wall .chat-shell.ec-page :is(.ec-bubble, .ec-input, .ec-nav .wbar, .ec-composer .ec-btn) {
+.echo-chat-wall .chat-shell.ec-page :is(.ec-bubble, .ec-nav .wbar, .ec-composer .ec-btn) {
   --ec-ink: var(--chat-wall-ink); --g-ink: var(--chat-wall-ink); --g-mute: var(--chat-wall-mute);
   background: var(--chat-wall-surface); color: var(--chat-wall-ink); text-shadow: none;
 }
+.ec-composer .ec-input { appearance: none; border: 0; border-radius: 12px; background: transparent; }
+.ec-composer .ec-input::placeholder { color: var(--g-mute); opacity: 1; }
 .echo-chat-wall .chat-shell.ec-page .ec-bubble.me { background: color-mix(in srgb, var(--chat-wall-surface), var(--chat-wall-ink) 10%); }
 .chat-wall-setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; }
 .chat-wall-setting input[type="range"] { flex: 1; accent-color: currentColor; }

@@ -181,13 +181,25 @@ export function getVoiceBlob(id: string, part = 0): Blob | undefined {
 }
 
 export function blobDuration(blob: Blob): Promise<number> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    const done = (v: number) => { resolve(v); URL.revokeObjectURL(url); };
-    audio.onloadedmetadata = () => done(Number.isFinite(audio.duration) ? audio.duration : 0);
-    audio.onerror = () => done(0);
+    const audio = new Audio();
+    function cleanup() {
+      clearTimeout(timer);
+      audio.onloadedmetadata = audio.onerror = null;
+      URL.revokeObjectURL(url);
+    }
+    audio.onloadedmetadata = () => {
+      cleanup();
+      resolve(Number.isFinite(audio.duration) ? audio.duration : 0);
+    };
+    audio.onerror = () => {
+      cleanup();
+      reject(new Error("这段语音无法解码，请重新生成"));
+    };
     // 兜底：有些浏览器 mp3 的 metadata 迟迟不来
-    setTimeout(() => done(0), 3000);
+    const timer = setTimeout(() => { cleanup(); resolve(0); }, 3000);
+    audio.preload = "metadata";
+    audio.src = url;
   });
 }

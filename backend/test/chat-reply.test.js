@@ -25,22 +25,24 @@ function harness(options = {}) {
     hijack() { hijacks++; },
   };
   raw.writeHead = (status, headers) => frames.push({ status, headers });
+  let flushes = 0;
+  raw.flushHeaders = () => flushes++;
   raw.write = (chunk) => frames.push(chunk);
   raw.end = () => frames.push("end");
   raw.destroy = (error) => frames.push(error.message);
   const writer = createChatReply(reply, gen, { onLegacyClose: () => stopCalls++, ...options });
-  return { writer, raw, frames, deltas, gen, tick, hijacks: () => hijacks, stopCalls: () => stopCalls };
+  return { writer, raw, frames, deltas, gen, tick, hijacks: () => hijacks, flushes: () => flushes, stopCalls: () => stopCalls };
 }
 
 test("NDJSON writes headers once and keeps event payloads and order", () => {
-  const { writer, frames, deltas, hijacks, gen, tick } = harness({ structured: true });
-  assert.equal(writer.canSendJsonError(), true);
+  const { writer, frames, deltas, hijacks, flushes, gen, tick } = harness({ structured: true });
+  assert.equal(frames[0].status, 200);
+  assert.equal(flushes(), 1);
   writer.delta("reasoning", "想");
   tick(1490);
   writer.delta("content", "说");
   writer.usage({ in: 24 });
   writer.finish({ message: "断了", kind: "network", actions: ["retry"] });
-  assert.equal(writer.canSendJsonError(), false);
   assert.equal(hijacks(), 1);
   const steps = frames.filter(frame => typeof frame === "string" && frame.includes('"type":"step"')).map(frame => JSON.parse(frame));
   assert.deepEqual(steps.map(step => [step.kind, step.status, step.durationMs]), [
@@ -65,16 +67,41 @@ test("NDJSON writes headers once and keeps event payloads and order", () => {
   assert.deepEqual(deltas, [["reasoning", "想"], ["content", "说"]]);
 });
 
-test("legacy API and Codex send the same plain content with their existing flush timing", () => {
-  for (const legacyEmptyWrites of [true, false]) {
-    const { writer, frames } = harness({ legacyEmptyWrites });
-    writer.delta("reasoning", "private thought");
-    writer.delta("content", "hello");
-    writer.usage({ in: 24 });
-    writer.finish({ message: "disconnect" });
-    assert.equal(frames[0].headers["Content-Type"], "text/plain; charset=utf-8");
-    assert.deepEqual(frames.slice(1), legacyEmptyWrites ? ["", "hello", "disconnect"] : ["hello", "disconnect"]);
-  }
+test("legacy streams flush headers first and only write plain content", () => {
+  const { writer, frames, flushes } = harness();
+  assert.equal(flushes(), 1);
+  writer.delta("reasoning", "private thought");
+  writer.delta("content", "hello");
+  writer.usage({ in: 24 });
+  writer.finish({ message: "disconnect" });
+  assert.equal(frames[0].headers["Content-Type"], "text/plain; charset=utf-8");
+  assert.deepEqual(frames.slice(1), ["hello", "disconnect"]);
+});
+
+test("the 15 second heartbeat does not touch generation state and stops on finish or disconnect", t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const connected = harness({ structured: true });
+  const detached = harness({ structured: true, detached: true });
+  const legacy = harness();
+  t.mock.timers.tick(14_999);
+  assert.equal(connected.frames.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(connected.frames[1], '{"type":"ping"}\n');
+  assert.equal(detached.frames[1], '{"type":"ping"}\n');
+  assert.equal(legacy.frames.length, 1);
+  assert.equal(connected.gen.firstAt, 0);
+  assert.equal(connected.gen.lastAt, connected.gen.startedAt);
+  assert.deepEqual(connected.deltas, []);
+  connected.writer.finish({ message: "连接断了一下", kind: "network", actions: ["retry"] });
+  detached.raw.destroyed = true;
+  detached.raw.emit("close");
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(connected.frames.slice(2), [
+    '{"type":"error","text":"连接断了一下","kind":"network","actions":["retry"]}\n', "end",
+  ]);
+  assert.equal(detached.frames.length, 2);
+  assert.equal(legacy.frames.length, 1);
+  legacy.writer.finish();
 });
 
 test("detached requests keep collecting deltas and legacy closes stop only unfinished replies", () => {
@@ -83,7 +110,7 @@ test("detached requests keep collecting deltas and legacy closes stop only unfin
   detached.raw.emit("close");
   detached.writer.delta("content", "still running");
   detached.writer.finish();
-  assert.deepEqual(detached.frames, []);
+  assert.equal(detached.frames.length, 1);
   assert.equal(detached.hijacks(), 1);
   assert.deepEqual(detached.deltas, [["content", "still running"]]);
   assert.equal(detached.stopCalls(), 0);
@@ -95,6 +122,6 @@ test("detached requests keep collecting deltas and legacy closes stop only unfin
   legacy.raw.writableFinished = true;
   legacy.raw.emit("close");
   assert.equal(legacy.stopCalls(), 1);
-  legacy.writer.stopWatchingClose();
+  legacy.writer.finish();
   assert.equal(legacy.raw.listenerCount("close"), 0);
 });
