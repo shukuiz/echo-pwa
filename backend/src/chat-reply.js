@@ -1,17 +1,16 @@
 import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from "./chat-steps.js";
 import { InnerVoiceStream } from "./inner-voice.js";
 
-// Fastify 的聊天响应。生成生命周期在 gen 内，首帧发送前仍可用正常 HTTP 错误。
-export function createChatReply(reply, gen, { structured, detached, onLegacyClose, legacyEmptyWrites = false, innerVoice = false }) {
+// 生成开始时就发响应头。NDJSON 心跳只维持连接，不计入生成活动。
+export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false }) {
   const raw = reply.raw;
   let paper = innerVoice ? new InnerVoiceStream() : null;
-  let headersSent = false;
   const live = () => !raw.destroyed && !raw.writableEnded;
-
-  function sendHeaders() {
-    if (headersSent || !live()) return;
-    headersSent = true;
-    reply.hijack();
+  const writeFrame = (frame) => raw.write(JSON.stringify(frame) + "\n");
+  reply.header("X-Echo-Gen-Id", gen.genId);
+  if (structured) reply.header("X-Echo-Chat-Steps", "1");
+  reply.hijack();
+  if (live()) {
     raw.writeHead(200, {
       ...reply.getHeaders(),
       "Content-Type": structured ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
@@ -19,43 +18,40 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
+    raw.flushHeaders?.();
   }
+  const heartbeat = structured && live() ? setInterval(() => {
+    if (live()) writeFrame({ type: "ping" });
+  }, 15_000) : undefined;
+  heartbeat?.unref?.();
 
   function onClose() {
-    if (detached || raw.writableFinished) return;
+    clearInterval(heartbeat);
+    gen.listeners.delete(onStep);
+    if (detached || raw.writableFinished || gen.status !== "streaming") return;
     gen.stopRequested = true;
     onLegacyClose();
   }
 
-  reply.header("X-Echo-Gen-Id", gen.genId);
-  if (structured) reply.header("X-Echo-Chat-Steps", "1");
-  raw.on("close", onClose);
-
-  const writeFrame = (frame) => raw.write(JSON.stringify(frame) + "\n");
-
   function delta(type, text) {
     gen.push(type, text);
-    sendHeaders();
-    if (!headersSent || !live()) return;
+    if (!live()) return;
     if (structured) writeFrame({ type, text });
     else if (type === "content") raw.write(text);
-    else if (legacyEmptyWrites) raw.write("");
   }
 
   function cardFrame(type, card) {
     gen.card = card;
-    sendHeaders();
     if (structured && live()) writeFrame({ type, card });
   }
 
   let thoughtId, thoughtText = "";
   const codexThoughts = new Map();
   const onStep = (type, event) => {
-    if (type !== "step" || !structured) return;
-    sendHeaders();
-    if (headersSent && live()) writeFrame(event);
+    if (type === "step" && live()) writeFrame(event);
   };
-  gen.listeners.add(onStep);
+  if (structured && live()) gen.listeners.add(onStep);
+  raw.once("close", onClose);
 
   function startThought() {
     thoughtId ||= gen.startStep("thinking");
@@ -69,8 +65,6 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
   }
 
   return {
-    canSendJsonError: () => !headersSent && live(),
-    stopWatchingClose: () => raw.off("close", onClose),
     startThought, endThought,
     observeCodexItem(item, phase, showThinking, round) {
       const kind = codexToolKind(item);
@@ -129,32 +123,28 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       gen.text = text;
       if (voice) gen.push("inner_voice", voice);
       if (!structured || (!voice && !corrected)) return;
-      sendHeaders();
-      if (headersSent && live()) writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
+      if (live()) writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
     },
     finalText(text) {
       if (gen.text === text) return;
       gen.text = text;
-      if (structured && headersSent && live()) writeFrame({ type: "final_text", text });
+      if (structured && live()) writeFrame({ type: "final_text", text });
     },
     song: card => cardFrame("song", card),
     playerCommand: card => cardFrame("player_command", card),
     usage(usage) {
-      if (!structured) return;
-      sendHeaders();
-      if (headersSent && live()) writeFrame({ type: "usage", text: "", usage });
+      if (structured && live()) writeFrame({ type: "usage", text: "", usage });
     },
     finish(error) {
-      if (!live()) {
-        if (!headersSent) reply.hijack();
-        return;
-      }
+      clearInterval(heartbeat);
+      gen.listeners.delete(onStep);
+      raw.off("close", onClose);
+      if (!live()) return;
       if (error && !structured) {
         raw.destroy(new Error(error.message));
         return;
       }
       if (error) writeFrame({ type: "error", text: error.message, kind: error.kind, actions: error.actions });
-      else sendHeaders();
       raw.end();
     },
   };

@@ -539,6 +539,10 @@ test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () =
   assert.equal(notice.body, "写完了");
   assert.equal(notice.data.url, "/chat?from_push=1");
   assert.equal(badge, 2);
+  await worker.dispatch("push", { data: { json: () => ({
+    app_badge: 0, notification: { title: "Echo", app_badge: 3, navigate: "/chat?from_push=1" },
+  }) } });
+  assert.equal(badge, 0);
   await worker.dispatch("notificationclick", { notification: { data: notice.data, close() {} } });
   assert.deepEqual(navigation, ["https://echo.example/chat?from_push=1", "focus"]);
 });
@@ -2234,6 +2238,88 @@ test("旧后端没有步骤时保留原思考，新历史能读回步骤", () =>
   const updated = hydrateHistoryMessage({ id: "new", role: "echo", steps });
   assert.equal(hasTaskTrace(updated.steps), true);
   assert.deepEqual(updated.steps, steps);
+});
+
+test("普通回复和主动消息的思考显示在自己的气泡上方，语音失败保留可展开详情", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const from = (file, resolver) => loadTypeScript(path.join(__dirname, "..", "components", file), {}, resolver);
+  const icon = () => React.createElement("svg");
+  const resolve = name => {
+    if (name.startsWith("@/lib/")) {
+      if (name === "@/lib/store") return { useStore: () => ({ settings: {} }) };
+      if (name === "@/lib/chat-files") return {};
+      return loadModule(name.slice(6));
+    }
+    if (name === "@/components/Icons" || name === "@/components/glass/Wall") return { IconChevron: icon, IconClock: icon, GIcon: icon };
+    if (name === "@/components/ui/spinner" || name === "./spinner") return { Spinner: icon };
+    if (name === "@/components/ui/trace") return from("ui/trace.tsx", resolve);
+    if (name === "@/components/ui/code-block") return from("ui/code-block.tsx", resolve);
+    if (name === "@/components/ProactiveThinking") return from("ProactiveThinking.tsx", resolve);
+    if (name === "./ChatTrace") return from("chat/ChatTrace.tsx", resolve);
+    if (name === "./ThoughtText") return { ThoughtText: () => null };
+    if (name === "./StickerImage") return { useMessageExpression: message => ({ text: message.text }) };
+    if (name === "./InnerVoiceNote") return () => "纸条内容";
+    if (name === "./FilePreview" || name === "@/components/music/CloudControls") return {};
+    return require(name);
+  };
+  const { default: MessageBubble } = from("chat/MessageBubble.tsx", resolve);
+  const message = { role: "echo", status: "done", at: 1 };
+  const bubble = (id, text, extras) => React.createElement(MessageBubble, {
+    key: id, m: { ...message, id, text, ...extras }, groupFirst: true, quiet: true, translateShow: "off",
+  });
+  const markup = renderToStaticMarkup([
+    bubble("trace", "第一条回复", { innerVoice: "便签", steps: [
+      { id: "think", kind: "thinking", status: "done", durationMs: 1000 },
+      { id: "voice", kind: "voice", status: "error", detail: { error: "MiniMax 合成失败（MiniMax 1004）" } },
+    ] }),
+    bubble("proactive", "第二条回复", { proactive: true, proactiveThinking: { tags: ["晚安"], summary: "想说晚安" } }),
+    bubble("legacy", "第三条回复", { reasoning: "在想些什么" }),
+  ]);
+  assert.match(markup, /纸条内容.*ec-message-thoughts.*echo-chat-trace.*第一条回复.*ec-message-thoughts.*查看思考过程.*第二条回复.*ec-message-thoughts.*ec-think.*第三条回复/);
+  const failedStep = markup.match(/data-status="error".*?aria-controls="([^"]+)" aria-expanded="false".*?没能发出语音.*?<div id="([^"]+)" hidden="" class="echo-trace-detail">.*?MiniMax 合成失败（MiniMax 1004）/);
+  assert.ok(failedStep);
+  assert.equal(failedStep[1], failedStep[2]);
+});
+
+test("语音暗号单独成行时保留要念的文字，历史也能显示", () => {
+  const { parseEchoActions } = loadModule("echo-actions");
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const raw = "[[echo:voice:晚安，明天见。]]";
+  assert.deepEqual(parseEchoActions(raw), { text: "晚安，明天见。", actions: [{ kind: "voice", text: "晚安，明天见。" }] });
+  assert.equal(hydrateHistoryMessage({ id: "voice", role: "echo", text: raw }).text, "晚安，明天见。");
+});
+
+test("回复流忽略穿插的心跳，首段错误帧仍带说明和重试动作", async () => {
+  const step = { type: "step", id: "think", kind: "thinking", status: "running" };
+  const ping = { type: "ping" };
+  const failure = { type: "error", text: "连接断了一下", kind: "network", actions: ["retry"] };
+  const response = (...frames) => new Response(frames.map(frame => JSON.stringify(frame)).join("\n"), {
+    headers: { "Content-Type": "application/x-ndjson", "X-Echo-Chat-Steps": "1" },
+  });
+  let reply = response(ping, step, { type: "reasoning", text: "在想" }, ping,
+    { ...step, status: "done" }, { type: "content", text: "说完了" });
+  const { api, ApiError } = loadModule("api", { fetch: async () => reply });
+  const rendered = [];
+  const handlers = {
+    onStep: event => rendered.push(event.status),
+    onReasoning: text => rendered.push(text),
+    onDelta: text => rendered.push(text),
+  };
+  await api.chatStream([], handlers);
+  assert.deepEqual(rendered, ["running", "在想", "done", "说完了"]);
+  reply = response(ping, failure);
+  rendered.length = 0;
+  await assert.rejects(() => api.chatStream([], handlers), err => {
+    assert.ok(err instanceof ApiError);
+    assert.equal(err.status, 502);
+    assert.equal(err.code, "reply_error");
+    assert.equal(err.message, "连接断了一下");
+    assert.equal(err.kind, "network");
+    assert.deepEqual(err.actions, ["retry"]);
+    return true;
+  });
+  assert.deepEqual(rendered, []);
 });
 
 test("来源按 URL 去重，空标题使用域名，只允许网页链接", () => {

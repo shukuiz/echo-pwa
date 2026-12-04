@@ -464,11 +464,12 @@ function Chat() {
 
   /** 合成一条语音并挂到消息上，变成可反复播放的语音条（音频只在内存，不落盘） */
   async function voiceToBar(id: string, text: string, part = 0) {
-    const t = (text || "").trim();
-    if (!t || settings.mute) return false;
+    const t = stripTr(text).slice(0, 900);
+    if (settings.mute) return false;
+    if (!t) return "这条回复里没有可以念的文字";
     set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur: 0, pending: true, part } } : m)));
     try {
-      const blob = await api.speak(stripTr(t).slice(0, 900));
+      const blob = await api.speak(t);
       const dur = await blobDuration(blob);
       cacheVoice(id, blob, part);
       set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur, pending: false, part } } : m)));
@@ -484,10 +485,11 @@ function Chat() {
   /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
   async function runEchoAction(a: EchoAction, { text, echoId }: { text: string; echoId: string }) {
     if (a.kind === "voice") {
-      if (settings.mute || settings.proactiveVoice === false) return false;
+      if (settings.mute) throw new Error("聊天当前处于静音状态，无法发语音");
+      if (settings.proactiveVoice === false) throw new Error("「主动语音」已关闭，可以在设置 → 语音里打开");
       const parts = bubbleParts(text);
       const found = a.text ? parts.findIndex(part => stripTr(part).includes(stripTr(a.text!))) : -1;
-      const part = found >= 0 ? found : parts.length - 1;
+      const part = found >= 0 ? found : Math.max(0, parts.length - 1);
       const result = await voiceToBar(echoId, parts[part] || text, part);
       if (typeof result === "string") throw new Error(result);
       return result;

@@ -233,7 +233,11 @@ async function blobFetch(path: string, opts: RequestInit = {}): Promise<Blob> {
     if (type.includes("application/json")) throw await requestError(res);
     throw new ApiError(`请求失败 (${res.status})`, res.status);
   }
-  return res.blob();
+  const audio = await res.blob();
+  if (!audio.size || !/^audio\/(?:mpeg|mp3)(?:;|$)/i.test(type)) {
+    throw new ApiError("语音接口没有返回可播放的 MP3", res.status, "voice_format");
+  }
+  return audio;
 }
 // ---------- 收藏本 ----------
 export type EchoSkill = { id:string; name:string; desc:string; prompt:string; builtin:boolean; enabled:boolean; at:number };
@@ -302,6 +306,7 @@ async function chatStream(
   const dispatch = (line: string) => {
     if (!line.trim()) return;
     const event = JSON.parse(line);
+    if (event.type === "ping") return;
     if (event.type === "reasoning_translated") opts.onReasoningTranslated?.(event.text);
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);

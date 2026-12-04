@@ -1,5 +1,8 @@
 // MiniMax 语音：合成（/v1/t2a_v2）与识别（/v1/speech_to_text）
 // Key 只在后端使用；前端只拿到脱敏状态。音频不落盘，合成完直接回给浏览器。
+import { request } from "node:https";
+import { connect as connectTLS } from "node:tls";
+import { balanceProxy, proxySocket } from "./keychain-balance.js";
 
 export const DEFAULT_VOICE = {
   enabled: false,
@@ -156,6 +159,48 @@ function checkConfig(cfg, needGroup = false) {
   if (needGroup && !cfg.groupId) throw new VoiceError("还没填 GroupId（MiniMax 控制台里那一串数字）", 400, "no_group");
 }
 
+const minimaxHosts = new Set(["api.minimax.cn", "api.minimax.io", "api-uw.minimax.io"]);
+
+async function requestTts(url, headers, body, signal) {
+  const host = url.hostname;
+  const bypass = (process.env.NO_PROXY || process.env.no_proxy || "").toLowerCase().split(",").some(value => {
+    const entry = value.trim();
+    return entry === "*" || entry === host || entry === `${host}:${url.port || "443"}` ||
+      (entry.startsWith(".") && host.endsWith(entry));
+  });
+  let proxy;
+  if (url.protocol === "https:" && minimaxHosts.has(host) && !bypass) {
+    try { proxy = balanceProxy(); }
+    catch { throw new VoiceError("MiniMax 合成的后端代理需要配置为 socks5h", 502, "voice_proxy"); }
+  }
+  if (!proxy) {
+    const res = await fetch(url.href, { method: "POST", headers, body, signal });
+    return { status: res.status, text: await res.text() };
+  }
+
+  const socket = await proxySocket(proxy, url, undefined, signal);
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = request(url, {
+        method: "POST", signal,
+        headers: { ...headers, "Content-Length": Buffer.byteLength(body) },
+        createConnection: () => connectTLS({ socket, host, servername: host }),
+      }, async res => {
+        try {
+          res.setEncoding("utf8");
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          resolve({ status: res.statusCode, text: chunks.join("") });
+        } catch (error) { reject(error); }
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  } finally {
+    socket.destroy();
+  }
+}
+
 /** 文本转语音：返回 mp3 的 Buffer */
 export async function synthesize(text, cfg) {
   checkConfig(cfg, false);
@@ -163,6 +208,7 @@ export async function synthesize(text, cfg) {
     model: cfg.ttsModel,
     text: String(text || "").slice(0, 3000),
     stream: false,
+    output_format: "hex",
     voice_setting: { voice_id: cfg.voiceId, speed: cfg.speed, vol: 1, pitch: 0 },
     audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
     language_boost: cfg.language && cfg.language !== "auto" ? cfg.language : "auto",
@@ -173,28 +219,37 @@ export async function synthesize(text, cfg) {
   if (cfg.ttsPrompt) body.prompt = cfg.ttsPrompt;
   if (!body.text.trim()) throw new VoiceError("没有可以读的文字", 400, "empty_text");
 
-  let res;
+  let response;
+  const signal = AbortSignal.timeout(60_000);
   try {
     const qs = cfg.groupId ? `?GroupId=${encodeURIComponent(cfg.groupId)}` : "";
-    res = await fetch(`${cfg.baseUrl}/v1/t2a_v2${qs}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-    });
+    response = await requestTts(new URL(`${cfg.baseUrl}/v1/t2a_v2${qs}`),
+      { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" }, JSON.stringify(body), signal);
   } catch (e) {
-    throw new VoiceError(e?.name === "TimeoutError" ? "MiniMax 合成超时了，再试一次" : `连不上 MiniMax：${e.message}`, 504, "voice_network");
+    if (e instanceof VoiceError) throw e;
+    if (signal.aborted || e?.name === "TimeoutError") throw new VoiceError("MiniMax 合成超时了，再试一次", 504, "voice_timeout");
+    const code = e?.cause?.code || e?.code;
+    const reason = /^[A-Z0-9_]{2,40}$/.test(code || "") ? `（${code}）` : "";
+    throw new VoiceError(`连不上 MiniMax${reason}，请检查后端网络和代理`, 502, "voice_network");
   }
 
-  const data = await res.json().catch(() => null);
+  let data;
+  try { data = JSON.parse(response.text); } catch {}
   const code = miniStatus(data);
-  if (!res.ok || (code !== null && code !== 0)) {
-    const why = miniMessage(data) || `接口返回 ${res.status}`;
-    const status = res.status === 401 || res.status === 403 || code === 1004 ? 401 : 502;
-    throw new VoiceError(`MiniMax 合成失败：${why}`, status, status === 401 ? "voice_auth" : "voice_failed");
+  if (response.status < 200 || response.status >= 300 || (code !== null && code !== 0)) {
+    const why = miniMessage(data);
+    const label = code ? `MiniMax ${code}` : `HTTP ${response.status}`;
+    const auth = response.status === 401 || response.status === 403 || code === 1004 || code === 2049;
+    const hint = auth ? "。请检查语音设置中的站点和 API Key" : "";
+    throw new VoiceError(`MiniMax 合成失败（${label}）${why ? `：${why}` : ""}${hint}`,
+      auth ? 401 : 502, auth ? "voice_auth" : "voice_failed");
   }
+  if (!data) throw new VoiceError("MiniMax 返回的合成结果无法解析", 502, "voice_format");
   const hex = data?.data?.audio;
   if (typeof hex !== "string" || !hex) throw new VoiceError("MiniMax 没有返回音频", 502, "voice_empty");
+  if (hex.length % 2 || /[^a-f0-9]/i.test(hex) || !/^(?:494433|fff[2-9a-f]|ffe[2-9a-f])/i.test(hex)) {
+    throw new VoiceError("MiniMax 返回的音频不是有效的 MP3", 502, "voice_format");
+  }
   return Buffer.from(hex, "hex");
 }
 

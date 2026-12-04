@@ -98,10 +98,11 @@ export function parseEchoActions(raw: string): { text: string; actions: EchoActi
     i = k;
   }
 
-  return {
-    text: (actions.some((a) => a.kind === "file") ? kept.filter((l) => l.trim() !== "```") : kept).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd(),
-    actions,
-  };
+  const text = (actions.some((a) => a.kind === "file") ? kept.filter((l) => l.trim() !== "```") : kept)
+    .join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  // 只有语音暗号时，保留要念的话，供语音气泡和重开聊天后的文字回退使用。
+  const voiceText = actions.flatMap(a => a.kind === "voice" && a.text ? [a.text] : []).join("\n");
+  return { text: text || voiceText, actions };
 }
 
 // echo 自己写的译文：[[tr:中文]] 紧跟在外语句子后面。显示在气泡下面、朗读时剥掉

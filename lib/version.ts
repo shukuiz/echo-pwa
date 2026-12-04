@@ -1,13 +1,23 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.26.0";
+export const APP_VERSION = "0.26.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-04", title: "后台连播、组件实时歌词与封面跟随",
+    version: APP_VERSION, date: "2026-12-04", title: "语音、思考位置、输入栏、推送角标与回复心跳",
+    items: [
+      { t: "语音消息", d: "聊天里的语音消息修好了。点开「没能发出语音」可以看具体原因。需要更新 Echo 后端，并在设置 → 语音里接通 MiniMax。" },
+      { t: "思考过程", d: "普通回复和主动消息的思考过程都贴在对应气泡上方。" },
+      { t: "输入栏", d: "聊天输入框恢复透明，和圆角托盘融在一起，深浅壁纸下都能看清占位文字。" },
+      { t: "推送角标", d: "iPhone 主屏幕上的 Echo 图标可以随推送更新未读角标。需要更新 Echo 后端并开启通知角标。" },
+      { t: "长思考", d: "Echo 开始生成回复时就会接通并定期保活，Codex 长时间思考时更不容易断线。需要更新 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.26.0", date: "2026-12-04", title: "后台连播、组件实时歌词与封面跟随",
     items: [
       { t: "后台自动连播", d: "网易云播放器在锁屏或退到后台时会提前准备下一首，私人 FM 和一起听也能接着播。沿用已接通网易云的 Echo 后端。" },
       { t: "音乐组件实时歌词", d: "桌面六款音乐小组件随进度显示歌词。无歌词时显示歌手。长按桌面进入编辑，再点小组件可开关「显示歌词」，设置随桌面备份。" },

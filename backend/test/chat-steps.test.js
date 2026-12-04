@@ -34,6 +34,7 @@ test("API thinking, web search, sources and browser action steps survive history
     }
     assert.match(String(url), /^https:\/\/mock-model\/v1/);
     const input = JSON.parse(opts.body);
+    if (input.messages.at(-1).content === "early-disconnect") throw new TypeError("fetch failed");
     const followup = input.messages.some(message => message.content.includes("现在根据搜索结果"));
     const chunks = followup ? [{ content: failSearch ? "这次没查到。" : "天气报道说今晚晴。" }] :
       [{ reasoning_content: "I should check." }, { content: "[[echo:search:今晚天气]]" }];
@@ -82,11 +83,25 @@ test("API thinking, web search, sources and browser action steps survive history
   const snapshot = (await app.inject({ method: "GET", url: "/api/chat/generations/gen_good" })).json();
   assert.deepEqual(snapshot.steps, saved);
 
+  const firstError = async genId => {
+    const result = await app.inject({ method: "POST", url: "/api/chat", payload: {
+      streamFormat: "ndjson", chatSteps: true, genId,
+      messages: [{ role: "user", text: "early-disconnect" }],
+    } });
+    assert.equal(result.statusCode, 200);
+    assert.match(result.headers["content-type"], /application\/x-ndjson/);
+    assert.deepEqual(result.json(), {
+      type: "error", kind: "network", text: "网络或隧道断开了，模型那边没接上；稍后重试就好", actions: ["retry"],
+    });
+  };
+  await firstError("api_first_error");
+
   await t.test("Codex app-server item steps report results and failures", async t => {
     await storage.writeJSON(storage.paths.config(dir), { apiMode: "codex", codex: { model: "gpt-mock", showThinking: true } });
     const { setCodexBridgeForTests } = await import("../src/codex.js");
     setCodexBridgeForTests({
       async runTurn({ text, handlers }) {
+        if (text.includes("early-disconnect")) throw new Error("fetch failed");
         const reason = { type: "reasoning", id: "reason", summary: ["Thinking about it"] };
         handlers.onThought("我去翻翻记忆");
         handlers.onItem(reason, "start");
@@ -103,6 +118,8 @@ test("API thinking, web search, sources and browser action steps survive history
       },
     });
     t.after(() => setCodexBridgeForTests(undefined));
+
+    await firstError("codex_first_error");
 
     const completed = await chat("codex_good", "再讲讲旧事");
     assert.deepEqual(completed.map(step => [step.kind, step.status]), [

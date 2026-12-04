@@ -111,13 +111,13 @@ export async function sendPush({ title, body, url, tag, badge }) {
   const relative = target.pathname + target.search + target.hash;
   const payload = JSON.stringify({
     web_push: 8030,
+    app_badge: badge ?? keys.unread,
     notification: {
       title,
       body,
       ...(origin ? { navigate: origin + relative } : {}),
       tag,
       silent: false,
-      app_badge: badge ?? keys.unread,
     },
     echo: { url: relative },
   });
