@@ -22,6 +22,7 @@ import { updateStep } from "../chat-steps.js";
 import { createChatReply } from "../chat-reply.js";
 import { expressionPrompt, filterStickerReply, stickerFreeText, userStickerContext } from "../expressions.js";
 import { letterChatContext, postOffice } from "../mail/index.js";
+import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
 
 
@@ -121,7 +122,7 @@ function finishUnexpectedReply(req, stream, gen, cause) {
   stream.finish(error);
 }
 
-export default async function chatRoute(app, { secured = false, musicService = music } = {}) {
+export default async function chatRoute(app, { secured = false, musicService = music, lehuiService = lehui } = {}) {
   // 读取历史聊天记录（供前端初始化）
   app.get("/api/chat/history", async () => readChat());
 
@@ -229,21 +230,35 @@ export default async function chatRoute(app, { secured = false, musicService = m
   // 流式聊天。请求体：{ messages: [{role,text}], model?, ids?, genId? }
   // 新版客户端接收 NDJSON，旧版继续接收纯文本。
   // 带 genId（请求 ID）的新客户端：断开连接不取消，后端照样写完并落盘；只有 POST /api/chat/stop 才取消
-  app.post("/api/chat", async (req, reply) => {
+  app.post("/api/chat", (req, reply) => handleChat(req, reply));
+  app.post("/api/lehui/reply", { bodyLimit: 64 * 1024 }, async (req, reply) => {
+    if (!secured) return reply.code(401).send({ message: "乐会需要后端启用 Echo 登录" });
+    try {
+      return await lehuiService.turn(req.body?.lehui, scene => handleChat(req, reply, scene));
+    } catch (error) {
+      if (error instanceof LehuiError) return reply.code(error.statusCode).send({ message: error.message });
+      throw error;
+    }
+  });
+
+  async function handleChat(req, reply, scene) {
     if (isSwitching()) {
       reply.code(409);
       return { error: "switching", message: "正在换窗，稍等一下再发", kind: "busy", actions: ["retry"] };
     }
-    const body = req.body || {};
+    const body = scene ? {
+      model: req.body?.model, modelConnection: req.body?.modelConnection,
+      streamFormat: "ndjson", chatSteps: true, messages: scene.messages,
+    } : req.body || {};
     if (body.replyOnly && body.windowId && (await readChat()).windowId !== body.windowId)
       return reply.code(409).send({ message: "聊天窗口已变化，请刷新后再回复" });
     const cfg = body.modelConnection ? await configForChatModel(body.modelConnection, body.model).catch(() => null) : await getConfig();
     if (!cfg) return reply.code(400).send({ message: "这一个窗口使用的模型连接已不可用" });
     if (body.room === "music" && !secured) return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
-    const musicTurn = secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
+    const musicTurn = !scene && secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
     const musicHint = musicTurn.hint;
-    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured);
+    if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene);
     if (!cfg.apiKey) {
       reply.code(400);
       return { error: "no_key", message: "后端还没有设置 API Key，请先到设置页保存", kind: "login", actions: ["settings"] };
@@ -254,12 +269,12 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", kind: "param", actions: ["settings"] };
     }
 
-    const searchEnabled = body.call !== true && websearchEnabled();
-    const skills = await getEnabledSkills();
+    const searchEnabled = !scene && body.call !== true && websearchEnabled();
+    const skills = scene ? [] : await getEnabledSkills();
     const pickedSkills = selectedSkillsHint(skills, body.skillIds);
-    const album = await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
+    const album = scene ? { items: [] } : await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
     const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
-    const skillText = "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
+    const skillText = scene ? "\n\n" + scene.prompt : "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
       `\n${ALBUM_HINT}` +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
       (searchEnabled ? WEBSEARCH_HINT : "") + await mailActionHint(secured && body.streamFormat === "ndjson" && body.call !== true);
@@ -270,7 +285,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const userId = clientId(ids.user);
     const replyId = clientId(ids.echo);
     const genId = cleanGenId(body.genId);
-    const detached = !!genId;
+    const detached = scene?.mode === "date" || !!genId;
     const regenerate = body.regenerate === true;
     const incoming = Array.isArray(body.messages) ? body.messages : [];
     // 模型在发送这一刻就定下：生成中途换模型，这条照样用旧模型写完
@@ -294,7 +309,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const win = await activeWindow();
     const serein = isSereinGateway(cfg);
     let resumeAnchor = null;
-    if (serein && win?.resume) {
+    if (!scene && serein && win?.resume) {
       const r = win.resume;
       const lastUserText = history.at(-1)?.role === "user" ? history.at(-1).content : "";
       if (r.pending && lastUserText && !regenerate) resumeAnchor = { text: lastUserMsg?.sticker ? "发了一张表情包" : lastUserText };
@@ -309,11 +324,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
-    const innerVoice = plan.mode === "innerVoice";
+    const innerVoice = !scene && plan.mode === "innerVoice";
     const promptParts = await buildSystemPromptParts();
     let baseSystem = promptParts.text;
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
-    const carried = !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
+    const carried = !scene && !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
     baseSystem += carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
     const historyText = history.map((m) => m.content).join("\n");
@@ -323,12 +338,12 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
     const worldbooks = await worldbookContext(win, recentText, {
       limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0,
-      musicMemory: secured && body.call !== true, inMusicRoom: room === "music",
+      musicMemory: !scene && secured && body.call !== true, inMusicRoom: room === "music",
       musicQuery: plainText(lastUserMsg?.attachmentMeta?.text ?? lastUserMsg?.text ?? lastUserMsg?.content),
     });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
-    const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend ? `\n\n${plan.systemAppend}` : "");
-    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body), secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : ""].filter(Boolean).join("\n\n");
+    const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend && !(scene && plan.mode === "innerVoice") ? `\n\n${plan.systemAppend}` : "");
+    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body), !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : ""].filter(Boolean).join("\n\n");
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     if (tail && lastUserIndex >= 0) {
@@ -346,13 +361,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const messages = [{ role: "system", content: system }, ...history];
 
     // 落盘：保存这次的用户消息到聊天记录
-    if (body.call !== true && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
+    if (!scene && body.call !== true && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
 
     const upstreamAbort = new AbortController();
     let gen;
     try {
       gen = generations().start({
-        genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: win?.id, room,
+        genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: scene?.scope || win?.id, room,
         timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(),
       });
     } catch (e) {
@@ -373,7 +388,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
-    let cacheKey = "echo-" + String(win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
+    let cacheKey = "echo-" + String(scene?.scope || win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
       ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
       : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
@@ -382,7 +397,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       headers: {
         "Content-Type": "application/json",
         ...authHeaders(cfg), // Key 仅在后端使用；Anthropic 额外带 workspace-id
-        ...(serein && win?.sereinWindowId ? { "X-Serein-Window-ID": win.sereinWindowId } : {}),
+        ...(serein && (scene || win?.sereinWindowId) ? { "X-Serein-Window-ID": scene?.scope || win.sereinWindowId } : {}),
       },
       body: requestBody(messages, withThinking),
       signal,
@@ -639,7 +654,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
 
       stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
       if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-      stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+      if (scene) stream.finalText(cleanSceneReply(gen.text));
+      else stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
       const status = stopped ? "stopped" : error ? "error" : "done";
       // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
       if (resumeAnchor && status === "done" && gen.text) {
@@ -653,11 +669,12 @@ export default async function chatRoute(app, { secured = false, musicService = m
         });
         gen.usage.worldbooks = worldbooks.details;
         stream.usage(gen.usage);
-        logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
+        logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-      if (body.call !== true) await saveEchoMessage(gen, { status, error });
-      if (body.call !== true && status === "done" && gen.text) {
+      if (scene && status === "done") await scene.complete(gen.text);
+      if (!scene && body.call !== true) await saveEchoMessage(gen, { status, error });
+      if (!scene && body.call !== true && status === "done" && gen.text) {
         notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
       }
       gen.finish(status, error);
@@ -666,8 +683,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
     } catch (cause) {
       finishUnexpectedReply(req, stream, gen, cause);
     }
-  });
+  }
 }
+
+const cleanSceneReply = text => text.replace(/\[\[echo:[^\]\n]+\]\]/g, "").trim();
 
 /** 存一条用户消息（和普通接口同一套规则：重新生成 / 已存在的 id 不重复存） */
 async function saveUserMessage({ incoming, userId, regenerate, room }) {
@@ -723,20 +742,19 @@ async function saveEchoMessage(gen, { status, error }) {
  * Codex（ChatGPT 订阅）：只把这一轮的新消息交给常驻的 codex app-server，
  * Codex 自己保管对话上下文；echo 的聊天记录仍然记一份，用来显示历史。
  */
-async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured) {
+async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene) {
   const musicHint = musicTurn.hint;
-  const body = req.body || {};
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
   const userId = clientId(ids.user);
   const replyId = clientId(ids.echo);
   const genId = cleanGenId(body.genId);
-  const detached = !!genId;
+  const detached = scene?.mode === "date" || !!genId;
   const regenerate = body.regenerate === true;
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const text = (userStickerContext(lastUser) ?? String(lastUser?.text ?? lastUser?.content ?? "")).slice(0, 64_000);
-  const pickedSkills = selectedSkillsHint(await getEnabledSkills(), body.skillIds);
+  const pickedSkills = scene ? "" : selectedSkillsHint(await getEnabledSkills(), body.skillIds);
   const skillText = [pickedSkills, musicHint, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   if (!text.trim() && !images.length) {
@@ -750,14 +768,14 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   }
   const settings = cfg.codex || {};
   const showThinking = settings.showThinking !== false;
-  const paperPrompt = innerVoicePrompt(settings.thinking);
+  const paperPrompt = scene ? "" : innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
-  if (!call && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
+  if (!scene && !call && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
 
   const win = await activeWindow().catch(() => null);
   const gen = generations().start({
-    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: win?.id, room,
+    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: scene?.scope || win?.id, room,
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
   });
   const stream = createChatReply(reply, gen, {
@@ -766,19 +784,19 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
 
   try {
     const worldbooks = await worldbookContext(win, text, {
-      limit: cfg.worldbookTokenLimit, musicMemory: secured && !call, inMusicRoom: room === "music",
+      limit: cfg.worldbookTokenLimit, musicMemory: !scene && secured && !call, inMusicRoom: room === "music",
       musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
     });
     const wb = worldbooks.text;
-    const mailHint = await mailActionHint(secured && structured && !call);
-    const quotedLetter = secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
+    const mailHint = await mailActionHint(!scene && secured && structured && !call);
+    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
     const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
     let result;
     try {
       const run = (input, first) => bridge.runTurn({
         text: input, images: first ? images : [], regenerate: first && regenerate,
-        ...(paperPrompt ? {
-          paper: { prompt: paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), win?.context) },
+        ...((scene || paperPrompt) ? {
+          paper: { prompt: scene?.prompt || paperPrompt, items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), scene ? "" : win?.context) },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -820,7 +838,8 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (note && !error) stream.delta("note", note);
 
     if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-    stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+    if (scene) stream.finalText(cleanSceneReply(gen.text));
+    else stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
     const status = stopped ? "stopped" : error ? "error" : "done";
     if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
       const u = result.usage;
@@ -832,11 +851,12 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       });
       gen.usage.worldbooks = worldbooks.details;
       stream.usage(gen.usage);
-      logUsage({ ...gen.usage, windowId: win?.id, msgId: gen.messageId, call: call || undefined, preview: stickerFreeText(gen.text).slice(0, 40) });
+      logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: call || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (!call) await saveEchoMessage(gen, { status, error });
-    if (!call && status === "done" && gen.text) {
+    if (scene && status === "done") await scene.complete(gen.text);
+    if (!scene && !call) await saveEchoMessage(gen, { status, error });
+    if (!scene && !call && status === "done" && gen.text) {
       notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
     }
     gen.finish(status, error);

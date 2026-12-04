@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.26.1";
+export const APP_VERSION = "0.27.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-04", title: "语音、思考位置、输入栏、推送角标与回复心跳",
+    version: APP_VERSION, date: "2026-12-04", title: "新 App 乐会",
+    items: [
+      { t: "唱片约会", d: "从桌面打开「乐会」，左右拖动选唱片，点开听前奏。约会里可以点场景或自由输入，每张唱片都能接着上次的剧情。需要新版 Echo 后端和已接通的聊天模型。" },
+      { t: "唱片工坊", d: "在「唱片工坊」和 Echo 商量细节，粘贴网易云歌曲分享，做成一张可以试听的唱片。背景音乐沿用音乐 App 的网易云连接，人声沿用设置里的 MiniMax 语音。" },
+      { t: "世界背景", d: "在「设置 → 乐会 · 生图」填生图服务的 API Key，也可以改模型、尺寸和提示词。回唱片工坊生成背景后，可以把它用作唱片贴纸和约会场景。" },
+    ],
+  },
+  {
+    version: "0.26.1", date: "2026-12-04", title: "语音、思考位置、输入栏、推送角标与回复心跳",
     items: [
       { t: "语音消息", d: "聊天里的语音消息修好了。点开「没能发出语音」可以看具体原因。需要更新 Echo 后端，并在设置 → 语音里接通 MiniMax。" },
       { t: "思考过程", d: "普通回复和主动消息的思考过程都贴在对应气泡上方。" },
