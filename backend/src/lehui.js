@@ -4,7 +4,9 @@ import path from "node:path";
 import { DATA_DIR, readJSON, readText, writeJSONAtomic } from "./storage.js";
 import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
-import { cleanImagePrompt, imageStyles, imageSystemPrompt, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
+import { imageSpotsInstruction, imageStyles, imageSystemPrompt, parseImagePlan, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
+import { normalizeSpots, sightPrompt, spotCoordinates } from "./lehui-spots.js";
+import { recognizeImage } from "./vision.js";
 import { drawWithCodex } from "./lehui-codex-image.js";
 import { lehuiGallery } from "./lehui-gallery.js";
 import { createWorkshop } from "./lehui-workshop.js";
@@ -58,9 +60,11 @@ function worldInput(body) {
     ...(/^https:\/\//i.test(body.song.cover) ? { cover: clean(body.song.cover, 500) } : {}),
     ...(Number.isSafeInteger(body.song.durationMs) && body.song.durationMs > 0 ? { durationMs: body.song.durationMs } : {}),
   } : null;
+  const imageId = idPattern.test(body?.imageId) ? body.imageId : "";
+  const spots = imageId && normalizeSpots(body.spots);
   return {
     name: clean(body?.name, 60), intro: clean(body?.intro, 600), description: clean(body?.description, 2500),
-    song, imageId: idPattern.test(body?.imageId) ? body.imageId : "",
+    song, imageId, ...(spots ? { spots } : {}),
   };
 }
 
@@ -78,7 +82,7 @@ function imageType(buffer) {
 
 export function createLehui({
   dir = DATA_DIR, request = readLehuiResource, musicService = music,
-  writePrompt = writeImagePrompt, draw = drawWithCodex,
+  writePrompt = writeImagePrompt, draw = drawWithCodex, seeImage = recognizeImage,
 } = {}) {
   const root = path.join(dir, "lehui");
   const gallery = lehuiGallery(dir);
@@ -87,6 +91,7 @@ export function createLehui({
   const images = path.join(root, "images");
   const imagePath = id => path.join(images, id);
   const promptPath = id => imagePath(id) + ".prompt.txt";
+  const spotsPath = id => imagePath(id) + ".spots.json";
   const storyPath = id => path.join(root, "stories", id + ".json");
   let writes = Promise.resolve();
   let codexQueue = Promise.resolve();
@@ -130,6 +135,26 @@ export function createLehui({
     return { prompt: await readText(promptPath(id)) };
   }
 
+  async function locateSpots({ buffer, type }, plan, selection) {
+    let answer;
+    const signal = AbortSignal.timeout(30_000);
+    try {
+      answer = await seeImage({
+        image: `data:${type};base64,${buffer.toString("base64")}`,
+        prompt: sightPrompt(plan), selection, signal,
+      });
+      signal.throwIfAborted();
+    } catch { /* Generated images can use the writer's placement. */ answer = undefined; }
+    return spotCoordinates(answer, plan);
+  }
+
+  const readImageSpots = async id => normalizeSpots(await readJSON(spotsPath(id), null));
+
+  async function reviseSpots(id, plan, selection) {
+    const image = await readImage(id).catch(() => undefined);
+    if (image) return locateSpots(image, plan, selection);
+  }
+
   async function drawCompatible(settings, prompt) {
     const endpoint = new URL(settings.baseUrl + "/images/generations");
     const siliconFlow = ["api.siliconflow.cn", "api.siliconflow.com"].includes(endpoint.hostname);
@@ -158,23 +183,24 @@ export function createLehui({
     job.result = { status: "writing" };
     const system = imageSystemPrompt(settings.rules, world, input?.recent);
     const previous = input?.previousImageId ? (await readPrompt(input.previousImageId)).prompt : "";
-    const user = input?.previousImageId
+    const user = imageSpotsInstruction + "\n\n" + (input?.previousImageId
       ? `换一张。${reviseImage}。${previous ? "\n\n上一次的提示词：\n" + previous : ""}`
-      : "请按写词规则，只输出这张背景图的八行提示词。";
-    let prompt;
+      : "请为这张背景图写提示词并给出三个剧情点。");
+    let planned;
     const signal = AbortSignal.timeout(75_000);
     try {
       const answer = await writePrompt({
         system, user, selection: { connection: input?.modelConnection, model: input?.model }, signal,
       });
       signal.throwIfAborted();
-      prompt = cleanImagePrompt(answer, settings.rules === imageStyles[0].rules);
+      planned = parseImagePlan(answer, settings.rules === imageStyles[0].rules);
     } catch (error) {
       const timedOut = signal.aborted || error?.name === "TimeoutError";
       throw new LehuiError(502, timedOut ? "写提示词等得太久了，点一次生成重试吧。"
         : "这次没能写出提示词，检查聊天模型连接后再试一次吧。");
     }
-    if (!prompt) throw new LehuiError(502, "写出的提示词格式不完整，点一次生成再试吧。");
+    if (!planned) throw new LehuiError(502, "写出的提示词或剧情点格式不完整，点一次生成再试吧。");
+    const { prompt } = planned;
 
     job.result = { status: "drawing", channel: settings.channel };
     let buffer;
@@ -188,20 +214,24 @@ export function createLehui({
       throw new LehuiError(502, "这张背景没画出来，请再试一次。");
     }
     if (!buffer?.length || buffer.length > 10 * 1024 * 1024) throw new LehuiError(502, "生图接口没有返回可用的图片");
-    imageType(buffer);
+    const type = imageType(buffer);
+    const spots = await locateSpots({ buffer, type }, planned.spots, {
+      model: input?.model, modelConnection: input?.modelConnection,
+    });
     const imageId = randomUUID();
     const temporary = imagePath(imageId) + ".tmp";
     await fs.mkdir(images, { recursive: true });
     try {
       await fs.writeFile(promptPath(imageId), prompt, { flag: "wx", mode: 0o600 });
+      await writeJSONAtomic(spotsPath(imageId), spots, { mode: 0o600 });
       await fs.writeFile(temporary, buffer, { flag: "wx", mode: 0o600 });
       await fs.rename(temporary, imagePath(imageId));
     } catch (error) {
-      await Promise.allSettled([fs.rm(temporary, { force: true }), fs.rm(promptPath(imageId), { force: true })]);
+      await Promise.allSettled([temporary, promptPath(imageId), spotsPath(imageId)].map(file => fs.rm(file, { force: true })));
       throw error;
     }
     await gallery.track(imageId, world).catch(error => console.error("乐会相册资料未保存", error.message));
-    return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
+    return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt, spots };
   }
 
   const service = {
@@ -214,6 +244,10 @@ export function createLehui({
         const rows = await list();
         const current = rows.find(item => item.id === (id || newId));
         if (id && !current) throw new LehuiError(404, "找不到这张唱片");
+        if (world.imageId && !world.spots) {
+          const spots = (current?.imageId === world.imageId && normalizeSpots(current.spots)) || await readImageSpots(world.imageId);
+          if (spots) world.spots = spots;
+        }
         const saved = { ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}) };
         await writeJSONAtomic(worldsPath, current ? rows.map(item => item.id === current.id ? saved : item) : [...rows, saved]);
         return saved;
@@ -357,7 +391,7 @@ export function createLehui({
   const workshop = createWorkshop({
     root, ErrorType: LehuiError, getWorld, saveWorld: service.save, normalizeWorld: worldInput,
     imageJob: service.imageJob, startImage: service.startImage, resolveSong: service.song,
-    songDetail: id => musicService.detail(id),
+    songDetail: id => musicService.detail(id), reviseSpots,
   });
   return { ...service, workshop };
 }

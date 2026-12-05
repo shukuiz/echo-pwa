@@ -1,23 +1,11 @@
-import { activeUpstream, authHeaders, getRawConfig, OFFICIAL_PROVIDERS } from "../config.js";
+import { activeUpstream, getRawConfig, OFFICIAL_PROVIDERS } from "../config.js";
 import { cleanRecognition, extractOnlineKaomoji } from "../expressions.js";
 
-const visionPrompt = "仔细看这张聊天表情包。仅返回 JSON：name（2 到 6 个汉字的表情名）、tags（2 到 3 个中文情绪标签的数组）、group（建议分组名）、sight（一句话写清画面里有什么、在做什么、表达什么情绪，不超过 60 字）。";
-const cache = new Map();
+import { sendVisionRequest, visionRequest } from "../vision.js";
 
-export function visionRequest(upstream, model, image) {
-  if (upstream.kind === "openai" && /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(model) && !/-(?:chat|codex)(?:-|$)/i.test(model)) {
-    return {
-      endpoint: "/responses",
-      body: { model, input: [{ role: "user", content: [{ type: "input_text", text: visionPrompt }, { type: "input_image", image_url: image }] }] },
-      text: (data) => data.output?.flatMap((x) => x.content || []).filter((x) => x.type === "output_text").map((x) => x.text).join(""),
-    };
-  }
-  return {
-    endpoint: "/chat/completions",
-    body: { model, messages: [{ role: "user", content: [{ type: "text", text: visionPrompt }, { type: "image_url", image_url: { url: image } }] }] },
-    text: (data) => data.choices?.[0]?.message?.content,
-  };
-}
+export { visionRequest };
+
+const cache = new Map();
 
 export default async function stickersRoute(app, { secured }) {
   function requireLogin(_req, reply, done) {
@@ -39,12 +27,9 @@ export default async function stickersRoute(app, { secured }) {
     if (!upstream?.apiKey || !/^https?:\/\//.test(upstream.proxyUrl)) return reply.code(400).send({ message: "识图连接未接通" });
     const request = visionRequest(upstream, model, image);
     try {
-      const response = await fetch(upstream.proxyUrl + request.endpoint, {
-        method: "POST", redirect: "error", headers: { ...authHeaders({ ...raw, ...upstream, provider: upstream.kind }), "Content-Type": "application/json" },
-        body: JSON.stringify(request.body), signal: AbortSignal.timeout(18_000),
-      });
-      if (!response.ok) throw Error("上游拒绝了请求");
-      return cleanRecognition(request.text(await response.json()));
+      return cleanRecognition(await sendVisionRequest(
+        { ...raw, ...upstream, provider: upstream.kind }, request, AbortSignal.timeout(18_000),
+      ));
     } catch {
       return reply.code(502).send({ message: "暂时没有识别出表情" });
     }

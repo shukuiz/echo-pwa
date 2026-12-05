@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readJSON, writeJSONAtomic } from "./storage.js";
 import { stripThink } from "./thinking.js";
+import { spotPlan } from "./lehui-spots.js";
 
 const limits = { name: 60, intro: 600, description: 2500 };
 const marker = "<record-update>";
@@ -19,9 +20,9 @@ export function parseWorkshopReply(answer) {
   // Hide the control block even if the model stops mid-tag or emits malformed JSON.
   const start = raw.search(/<record\b|<r(?:e(?:c(?:o(?:r(?:d)?)?)?)?)?$/i);
   const display = start < 0 ? raw : raw.slice(0, start).trim();
-  const text = display.split(/```|\{\s*["'](?:name|intro|description|draw)["']\s*:/i, 1)[0].trim();
+  const text = display.split(/```|\{\s*["'](?:name|intro|description|draw|spots)["']\s*:/i, 1)[0].trim();
   const end = start < 0 ? -1 : raw.indexOf(closer, start + marker.length);
-  let update = {}, draw = false;
+  let update = {}, draw = false, spots;
   if (end >= 0 && raw.startsWith(marker, start)) {
     try {
       const parsed = JSON.parse(raw.slice(start + marker.length, end));
@@ -31,10 +32,11 @@ export function parseWorkshopReply(answer) {
           if (value) update[field] = value;
         }
         draw = parsed.draw === true;
+        spots = spotPlan(parsed.spots);
       }
     } catch { /* A malformed update leaves the draft as it was. */ }
   }
-  return { text, update, draw };
+  return { text, update, draw, ...(spots ? { spots } : {}) };
 }
 
 export function workshopCount({ name, song, intro, description, imageId }) {
@@ -50,7 +52,7 @@ function recentChat(draft) {
     : row.type === "song" ? [{ role: "user", text: `（分享网易云歌曲《${row.song.name}》 · ${row.song.artists}）` }] : []).slice(-12);
 }
 
-export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalizeWorld, imageJob, startImage, resolveSong, songDetail }) {
+export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalizeWorld, imageJob, startImage, resolveSong, songDetail, reviseSpots }) {
   const draftPath = key => path.join(root, "workshops", key + ".json");
   const busy = new Set();
   let writes = Promise.resolve();
@@ -63,7 +65,10 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
   async function load(key) {
     const world = key === "new" ? null : await getWorld(key);
     const current = await readJSON(draftPath(key), null);
-    if (current) return current;
+    if (current) {
+      if (world?.spots && current.world.imageId === world.imageId && !current.world.spots) current.world.spots = world.spots;
+      return current;
+    }
     return {
       id: world?.id || randomUUID(),
       world: world ? normalizeWorld(world) : { ...blank },
@@ -92,8 +97,14 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
   function setFields(draft, update) {
     const before = draft.world.description;
     Object.assign(draft.world, update);
-    if (before !== draft.world.description) draft.world.imageId = "";
+    if (before !== draft.world.description) selectImage(draft);
     return before !== draft.world.description;
+  }
+
+  function selectImage(draft, image) {
+    draft.world.imageId = image?.imageId || "";
+    if (image?.spots) draft.world.spots = image.spots;
+    else delete draft.world.spots;
   }
 
   function maybeReady(draft, before) {
@@ -149,7 +160,7 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
         if (!song?.name) throw new ErrorType(400, "这首歌暂时找不到，请再选一首。");
       }
       return serialize(async () => {
-        if (busy.has(key)) throw new ErrorType(409, "Echo 正在回复，稍等一下。");
+        if (busy.has(key)) throw new ErrorType(409, "正在回复，稍等一下。");
         const draft = await load(key);
         const before = workshopCount(draft.world);
         if (action === "song") {
@@ -169,9 +180,9 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
           const last = lastImage(draft);
           const image = last && withProgress(last);
           if (image?.id !== input.cardId || image?.status !== "done") throw new ErrorType(409, "请选这次画好的背景。");
-          draft.world.imageId = image.imageId;
+          selectImage(draft, image);
         } else if (action === "clear-image") {
-          draft.world.imageId = "";
+          selectImage(draft);
         } else {
           throw new ErrorType(400, "未知的唱片操作");
         }
@@ -195,10 +206,10 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
       const key = input.workshopId;
       let openingTurn = false;
       const scene = await serialize(async () => {
-        if (busy.has(key)) throw new ErrorType(409, "Echo 正在回复，稍等一下。");
+        if (busy.has(key)) throw new ErrorType(409, "正在回复，稍等一下。");
         const draft = await load(key);
         const text = clip(input.text, 2500);
-        if (input.opening && draft.messages.length) throw new ErrorType(409, "Echo 已经打过招呼了。");
+        if (input.opening && draft.messages.length) throw new ErrorType(409, "已经打过招呼了。");
         openingTurn = input.opening === true;
         if (!openingTurn && !text && !draft.pending) throw new ErrorType(400, "先说点什么吧。");
         const history = recentChat(draft);
@@ -215,6 +226,10 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
           ? (key === "new" ? "你先开口，用一两句招呼问她想去哪个世界，或者请她分享首歌。"
             : "她打开了这张已有唱片。你先开口，简短地问她想一起改哪里。")
           : draft.pending;
+        const lastCard = lastImage(draft);
+        const latest = lastCard && withProgress(lastCard);
+        const target = latest?.status === "done" ? latest : draft.world;
+        const spotsHelp = target.imageId ? `\n如果她明确想修改这张图的剧情点，控制块的 spots 填完整三项，每项含 name（2～6 个汉字）、beat（一句能发生的事）、position（左上、上中、右上、左中、中、右中、左下、下中或右下）。点应是图中已有的物体，分散且避开顶部留白。当前图的剧情点：${JSON.stringify(target.spots || [])}。` : "";
         return {
           mode: "workshop",
           scope: `lehui-workshop-${draft.id}`,
@@ -223,26 +238,37 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
 你在和她一起设计唱片。用简短自然的中文聊天，一到三句，分气泡用换行。只聊工坊，不进入约会，不调用工具、不提取或写入记忆。试听与发布由界面处理，别提前说都定好了。
 当前已定的内容：${JSON.stringify(draft.world)}
 只有她明确定下或确认的字段才更新。若她给你决定权，可以把你实际定下的内容写进去；你单方面提的备选项先留在对话里。世界名是 name，引言是 intro，场景描述是 description。她明确想画背景时，设置 draw 为 true；界面会替你交代画图进度。
-先输出对她说的话。然后另起一行附上控制块 ${marker}{"name":"世界名","intro":"引言","description":"场景描述","draw":true}${closer}。只填本轮确实更新的键；没有更新时写 ${marker}{}${closer}。开场只打招呼。`,
-          complete: answer => serialize(async () => {
+先输出对她说的话。然后另起一行附上控制块 ${marker}{"name":"世界名","intro":"引言","description":"场景描述","draw":true}${closer}。只填本轮确实更新的键；没有更新时写 ${marker}{}${closer}。开场只打招呼。${spotsHelp}`,
+          async complete(answer) {
             const parsed = parseWorkshopReply(answer);
             if (!parsed.text) return "";
-            const before = workshopCount(draft.world);
-            addReply(draft, ...parsed.text.split(/\n+/).map(line => line.trim()).filter(Boolean));
-            draft.pending = null;
-            if (!openingTurn) {
-              const changed = setFields(draft, parsed.update);
-              const wantsImage = parsed.draw || /^(?:(?:请|帮我|给我|再)\s*)?(?:画一张|换一张|画背景|生成背景|重画背景)(?:吧|吗)?[。！!？?]*$/.test(text || current);
-              if (draft.world.description && (changed || wantsImage)) {
-                const last = lastImage(draft);
-                const previous = !changed && ((last && (withProgress(last).imageId || last.previousImageId)) || draft.world.imageId);
-                await drawImage(key, draft, selection, previous || undefined);
+            const changedScene = parsed.update.description && parsed.update.description !== draft.world.description;
+            const wantsImage = parsed.draw || /^(?:(?:请|帮我|给我|再)\s*)?(?:画一张|换一张|画背景|生成背景|重画背景)(?:吧|吗)?[。！!？?]*$/.test(text || current);
+            const spots = !openingTurn && !changedScene && !wantsImage && parsed.spots && target.imageId
+              ? await reviseSpots(target.imageId, parsed.spots, selection) : undefined;
+            return serialize(async () => {
+              const draft = await load(key);
+              const before = workshopCount(draft.world);
+              addReply(draft, ...parsed.text.split(/\n+/).map(line => line.trim()).filter(Boolean));
+              draft.pending = null;
+              if (!openingTurn) {
+                const changed = setFields(draft, parsed.update);
+                if (spots) {
+                  const card = draft.messages.find(row => row.type === "image" && row.imageId === target.imageId);
+                  if (card) card.spots = spots;
+                  if (draft.world.imageId === target.imageId) draft.world.spots = spots;
+                }
+                if (draft.world.description && (changed || wantsImage)) {
+                  const last = lastImage(draft);
+                  const previous = !changed && ((last && (withProgress(last).imageId || last.previousImageId)) || draft.world.imageId);
+                  await drawImage(key, draft, selection, previous || undefined);
+                }
               }
-            }
-            maybeReady(draft, before);
-            await save(key, draft);
-            return parsed.text;
-          }),
+              maybeReady(draft, before);
+              await save(key, draft);
+              return parsed.text;
+            });
+          },
           fallback: () => serialize(async () => {
             if (draft.messages.length) return;
             addReply(draft, ...(key === "new" ? opening : ["我们来改这张唱片吧。你想从哪里开始？"]));
