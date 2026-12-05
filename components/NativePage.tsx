@@ -76,6 +76,7 @@ export function NativeEmpty({ icon, title, children }: { icon: string; title: st
 
 export function NativeSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDivElement>(null);
+  const swipe = useRef<number | null>(null);
   useEffect(() => {
     const previous = document.activeElement;
     dialog.current?.focus();
@@ -85,8 +86,15 @@ export function NativeSheet({ title, onClose, children }: { title: string; onClo
     <button className="ios-sheet-mask" aria-label="关闭面板" onClick={onClose} />
     <div ref={dialog} tabIndex={-1} className="ios-sheet" role="dialog" aria-modal="true" aria-label={title}
       onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
-      <div className="ios-sheet-grab" />
-      <header><h2>{title}</h2><NativeIconButton label="关闭" icon="x" onClick={onClose} /></header>
+      <div className="ios-sheet-top" onTouchStart={(e) => { swipe.current = e.touches[0]?.clientY ?? null; }}
+        onTouchEnd={(e) => {
+          const start = swipe.current; swipe.current = null;
+          const end = e.changedTouches[0]?.clientY;
+          if (start != null && end != null && end - start > 60) onClose();
+        }}>
+        <div className="ios-sheet-grab" />
+        <header><h2>{title}</h2><NativeIconButton label="关闭" icon="x" onClick={onClose} /></header>
+      </div>
       {children}
     </div>
   </div>;

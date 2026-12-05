@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.28.1";
+export const APP_VERSION = "0.28.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "小抄能翻页啦",
+    version: APP_VERSION, date: "2026-12-06", title: "面板真的能滑能关啦",
+    items: [
+      { t: "预设里的面板", d: "说明书这类长内容能往下翻，叉号一直在顶上。点叉、点旁边空白、按住顶部往下一拉都能关。" },
+    ],
+  },
+  {
+    version: "0.28.1", date: "2026-12-06", title: "小抄能翻页啦",
     items: [
       { t: "预设里的面板能滑能关", d: "说明书这类长内容可以往下翻，点叉、取消或旁边空白都能关上。" },
     ],
