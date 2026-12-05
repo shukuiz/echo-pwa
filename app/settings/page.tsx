@@ -33,6 +33,10 @@ export default function SettingsPage() {
   const { settings, set, theme, toast } = useStore();
   const [openLehuiImages, setOpenLehuiImages] = useState(false);
   useEffect(() => {
+    if (window.location.hash === "#vision") {
+      const drawer = document.querySelector<HTMLDetailsElement>("#vision details");
+      if (drawer) { drawer.open = true; drawer.scrollIntoView({ block: "center" }); }
+    }
     if (window.location.hash === "#settings-avatars") openAvatarSettings();
     if (window.location.hash === "#lehui-images") {
       setOpenLehuiImages(true);

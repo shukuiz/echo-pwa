@@ -1461,7 +1461,7 @@ test("识图结果保留用户手动修改，并回填建议分组", () => {
   const manual = { id: "a", name: "", tags: [], manualName: true, manualTags: true };
   assert.deepEqual(applyRecognition(manual, result), { ...manual, suggestedGroup: "日常", recognized: true });
   assert.deepEqual(applyRecognition({ name: "照片", tags: [], manualTags: true }, result), {
-    name: "偷偷乐", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
+    name: "照片", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
   });
 });
 
@@ -2421,4 +2421,174 @@ test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部�
   events.get("scroll")();
   assert.equal(viewport.scrollTop, 630);
   clean();
+});
+
+test("表情库 v1 迁移保留元数据，损坏的 Blob 单独标记，改名和使用时间只写 library", async () => {
+  const readable = new Blob(["picture"], { type: "image/gif" });
+  const broken = new Blob(["broken"]);
+  broken.arrayBuffer = async () => { throw Error("WebKitBlobResource"); };
+  const group = { id: "g", name: "一包表情" };
+  const tables = new Map([["library", new Map([["state", {
+    groups: [group], stickers: [
+      { id: "a", name: "好耶", tags: ["开心"], groupId: "g", blob: readable, still: broken },
+      { id: "b", name: "哭哭", groupId: "g", blob: broken },
+    ], messages: { m: "b" },
+  }]])]]);
+  const writes = [];
+  const keyOf = (key) => Array.isArray(key) ? JSON.stringify(key) : key;
+  const db = {
+    objectStoreNames: { contains: (name) => tables.has(name) },
+    createObjectStore: (name) => tables.set(name, new Map()),
+    transaction(names, mode) {
+      const stores = Array.isArray(names) ? names : [names];
+      const tx = { abort() { this.aborted = true; this.onabort?.(); } };
+      tx.objectStore = (name) => {
+        assert.ok(stores.includes(name), name);
+        const table = tables.get(name);
+        const request = (perform) => {
+          const result = {};
+          queueMicrotask(() => {
+            if (tx.aborted) return;
+            result.result = perform();
+            result.onsuccess?.();
+          });
+          return result;
+        };
+        return {
+          get: (key) => request(() => table.get(keyOf(key))),
+          getKey: (key) => request(() => table.has(keyOf(key)) ? key : undefined),
+          put: (value, key) => request(() => {
+            assert.equal(mode, "readwrite");
+            writes.push(name);
+            table.set(keyOf(key), value);
+          }),
+        };
+      };
+      setImmediate(() => { if (!tx.aborted) tx.oncomplete?.(); });
+      return tx;
+    },
+  };
+  const indexedDB = { open(name, version) {
+    assert.equal(name, "echo-stickers");
+    assert.equal(version, 2);
+    const request = { result: db };
+    queueMicrotask(() => { request.onupgradeneeded(); request.onsuccess(); });
+    return request;
+  } };
+  const { readStickerBlob, readStickerState, writeStickerState } = loadModule("sticker-storage", { indexedDB });
+  const state = await readStickerState();
+  assert.deepEqual(state.groups, [group]);
+  assert.deepEqual(state.messages, { m: "b" });
+  assert.deepEqual(state.stickers[0], {
+    id: "a", name: "好耶", tags: ["开心"], groupId: "g",
+    image: { size: 7, type: "image/gif" }, preview: undefined, error: undefined,
+  });
+  assert.equal(state.stickers[1].error, "加载失败");
+  assert.equal(await (await readStickerBlob("a")).text(), "picture");
+  assert.equal(await readStickerBlob("b"), undefined);
+  const stored = tables.get("images").get('["a","original"]');
+  assert.ok(stored.bytes instanceof ArrayBuffer);
+  assert.equal(stored.type, "image/gif");
+  writes.length = 0;
+  await writeStickerState((value) => value, (value) => ({
+    ...value, stickers: value.stickers.map((item) => ({ ...item, name: "新名字", usedAt: 1 })),
+  }));
+  assert.deepEqual(writes, ["library"]);
+  assert.equal(tables.get("images").get('["a","original"]'), stored);
+});
+
+test("图片恢复依次验证本机、原始链接、云端并在成功后停止", async () => {
+  const { recoverStickerImage } = loadModule("sticker-storage");
+  const seen = [];
+  const local = async () => { seen.push("local"); return new Blob(["bad bytes"]); };
+  const download = async () => { seen.push("url"); throw Error("offline"); };
+  const cloud = async () => { seen.push("cloud"); return new Blob(["good bytes"]); };
+  const display = async (blob) => { const bytes = await blob.text(); seen.push(bytes); return bytes === "good bytes"; };
+  assert.equal(await recoverStickerImage(local, download, cloud, display, () => true), true);
+  assert.deepEqual(seen, ["local", "bad bytes", "url", "cloud", "good bytes"]);
+  seen.length = 0;
+  assert.equal(await recoverStickerImage(local, cloud, download, display, () => true), true);
+  assert.deepEqual(seen, ["local", "bad bytes", "cloud", "good bytes"]);
+  assert.equal(await recoverStickerImage(local, download, async () => undefined, display, () => true), false);
+});
+
+test("乱码文件名可识别，日常中英文名字和手动命名保留", () => {
+  const { isUnnamedSticker, stickerMetadata } = loadModule("sticker-metadata");
+  for (const name of ["", "IMG_5247", "DSC-0867", "3245", "aImZuNGBAqe B3Pa IMG 5247", "2F0A8CF1-341B-4188-B141-FA0A4E08793B", "sWb6Gt0mf10faH"]) {
+    assert.equal(isUnnamedSticker(name), true, name);
+  }
+  for (const name of ["开心的猫", "Happy Birthday", "party-2024", "joy-1", "HappyBirthday", "HappyBirthdayParty"]) {
+    assert.equal(isUnnamedSticker(name), false, name);
+  }
+  assert.equal(stickerMetadata({ name: "IMG_5247", manualName: true }).name, "IMG_5247");
+  assert.equal(stickerMetadata({ name: "aImZuNGBAqe B3Pa IMG 5247" }).name, "");
+});
+
+test("表情导入保留 Echo 字段、清单、文件夹和 SillyTavern 精灵图元数据", async () => {
+  const { stickerMetadata } = loadModule("sticker-metadata");
+  const { filesSources, linkSources } = loadModule("sticker-import");
+  const url = "https://img.example/IMG_0025.gif";
+  const echo = stickerMetadata({ name: "笑到打滚|笑, 开心", tags: ["开心", "猫"], keywords: ["大笑"], description: "在地上打滚" });
+  assert.deepEqual([echo.name, echo.tags], ["笑到打滚", ["笑", "开心", "猫", "大笑", "在地上打滚"]]);
+  const examples = [
+    [`笑到打滚|笑,开心 ${url}`, undefined],
+    [`${url}|笑到打滚|笑,开心`, undefined],
+    [`![笑到打滚|笑,开心](${url})`, "md"],
+    [`name,url,tags\n笑到打滚,${url},"笑,开心"`, "csv"],
+    [`<img src="${url}" alt="笑到打滚" data-tags="笑,开心">`, "html"],
+    [JSON.stringify({ entries: [{ url, name: "笑到打滚", keywords: ["笑"], description: "开心" }] }), "json"],
+    [JSON.stringify({ "笑到打滚|笑,开心": url }), "json"],
+  ];
+  for (const [text, format] of examples) {
+    const [item] = linkSources(text, format);
+    assert.deepEqual([item.name, item.tags, item.url], ["笑到打滚", ["笑", "开心"], url], text);
+  }
+  const file = (filename, body) => Object.assign(new Blob([body]), { name: filename.split("/").at(-1), webkitRelativePath: filename });
+  const items = await filesSources([
+    file("pack/joy-1.png", "pic1"), file("pack/IMG_0025.gif", "pic2"),
+    file("pack/manifest.json", JSON.stringify({ sprites: [{ label: "笑到打滚", path: "IMG_0025.gif", tags: ["笑", "开心"] }] })),
+  ]);
+  assert.deepEqual(items.map(({ name, tags }) => [name, tags]), [["joy-1", []], ["笑到打滚", ["笑", "开心"]]]);
+});
+
+test("保留已有表情名称和导入标签，只识别缺失字段并标记完成", () => {
+  const { applyRecognition, needsStickerRecognition, needsStickerName } = loadModule("sticker-contract");
+  const result = { name: "偷偷乐", tags: ["开心", "害羞"], group: "日常" };
+  const named = { name: "生气的猫", tags: [] };
+  assert.equal(needsStickerRecognition(named), true);
+  assert.equal(needsStickerName(named), false);
+  assert.deepEqual(applyRecognition(named, result), { ...named, tags: result.tags, suggestedGroup: "日常", recognized: true });
+  const tagged = { name: "aImZuNGBAqe B3Pa IMG 5247", tags: ["自己导入的标签"] };
+  const recognized = applyRecognition(tagged, result);
+  assert.equal(recognized.name, "偷偷乐");
+  assert.deepEqual(recognized.tags, tagged.tags);
+  assert.equal(needsStickerRecognition(recognized), false);
+  assert.equal(needsStickerRecognition({ name: "开心", tags: ["笑"] }), false);
+});
+
+test("旧的表情识图偏好迁移到独立配置，清空后不会恢复旧设置", () => {
+  const { migrateVision, configuredVision } = loadModule("vision");
+  const legacy = { visionConnection: "custom:relay", visionModel: "  vision-1  " };
+  const migrated = migrateVision(undefined, legacy);
+  assert.deepEqual(migrated, { connection: "custom:relay", model: "vision-1" });
+  assert.equal(configuredVision(migrated), true);
+  assert.deepEqual(migrateVision({ connection: "", model: "" }, legacy), { connection: "", model: "" });
+  assert.equal(configuredVision(migrateVision(undefined, { visionConnection: "custom:relay" })), false);
+});
+
+test("识图网络错误或无效 JSON 只重试一次，取消不重试", async () => {
+  const { requestVision } = loadModule("vision");
+  const result = { name: "笑到打滚", tags: ["开心", "大笑"], group: "日常" };
+  for (const error of [new TypeError("network"), new SyntaxError("invalid JSON")]) {
+    let calls = 0;
+    assert.deepEqual(await requestVision(async () => { if (++calls === 1) throw error; return result; }), result);
+    assert.equal(calls, 2);
+  }
+  let calls = 0;
+  await assert.rejects(requestVision(async () => { calls++; return { text: "看不懂" }; }), /识图结果格式不对/);
+  assert.equal(calls, 2);
+  calls = 0;
+  const controller = new AbortController();
+  await assert.rejects(requestVision(async () => { calls++; controller.abort(); return result; }, controller.signal), { name: "AbortError" });
+  assert.equal(calls, 1);
 });

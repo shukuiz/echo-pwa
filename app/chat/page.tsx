@@ -39,12 +39,12 @@ import ExpressionPanel from "@/components/chat/ExpressionPanel";
 import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { StickerImage } from "@/components/chat/StickerImage";
-import { rememberStickerMessage, stickerLabel, useStickers, type Sticker } from "@/lib/stickers";
+import { receiveStickerMessage, stickerLabel, useStickers, type Sticker } from "@/lib/stickers";
 import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
 import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
 import { composerAction, pendingUserMessages } from "@/lib/chat-send";
 import { suggestStickers } from "@/lib/sticker-contract";
-import { availableWindowModel, useWindowModel } from "@/lib/window-model";
+import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
@@ -244,6 +244,7 @@ function Chat() {
     void startGeneration({
       set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
+      onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast }),
       onAction: (action, ctx) => runEchoAction(action, ctx),
     });
   }
@@ -273,7 +274,7 @@ function Chat() {
     set("messages", (ms) => ms.some(m => m.id === userMsg.id) ? ms.map(m => m.id === userMsg.id ? { ...m, ...userMsg } : m) : [...ms, userMsg]);
     if (quotedLetter) dismissLetter();
     keepChatAttachments(userMsg.id, files, toast);
-    if (sticker) void rememberStickerMessage(userMsg.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
+    if (sticker) void receiveStickerMessage(userMsg.id, sticker.id, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast });
     return true;
   }
 
@@ -325,9 +326,9 @@ function Chat() {
   }
 
   function sendSticker(sticker: Sticker) {
-    if (busy || confirm || !sticker.blob) return;
+    if (busy || confirm || !(sticker.image || sticker.backedUp || sticker.url)) return;
     unlockAudio();
-    sendText("", [], [], sticker);
+    void sendText("", [], [], sticker);
   }
 
   async function onPickImages(e: React.ChangeEvent<HTMLInputElement>) {
@@ -719,7 +720,7 @@ function Chat() {
     </div>
   );
   const suggestions = !panel && !busy && dismissedSuggestions !== input && library.preferences.recommendations
-    ? suggestStickers(library.stickers.filter((sticker) => sticker.blob), input) : [];
+    ? suggestStickers(library.stickers.filter((sticker) => sticker.image || sticker.backedUp || sticker.url), input) : [];
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const sendAction = composerAction(input, pendingImages.length + pendingFiles.length);
   const composer = (
@@ -948,7 +949,7 @@ function Chat() {
                   {m.call.missed && <span className="ec-callback">回拨</span>}
                 </button>
               </div>
-            ) : <MessageBubble voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={groupFirst} />}
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={groupFirst} />}
           </MessageScrollerItem>
           );
         })}

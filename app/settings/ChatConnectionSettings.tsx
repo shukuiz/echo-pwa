@@ -8,6 +8,7 @@ import { balanceLabel } from "@/lib/keychain-types";
 import { applyChatConnection } from "@/lib/settings-sync";
 import { useUndo } from "@/components/useUndo";
 import { useStore } from "@/lib/store";
+import VisionSettings from "./VisionSettings";
 import MemoryModelSettingsSection from "./MemoryModelSettings";
 import ThinkingSettingsSection, { type ThinkTarget } from "./ThinkingSettings";
 import { CODEX_NAME, CodexEditor } from "./CodexSettings";
@@ -440,6 +441,11 @@ export default function ChatConnectionSettings() {
           <InlineStatus value={settingsStatus} />
         </div>
       </SettingsDrawer>
+      <VisionSettings connections={connections.flatMap((connection) => {
+        if (connection.kind === "official") return connection.keyMask ? [{ id: `official:${connection.provider}`, name: connection.name, model: connection.model }] : [];
+        if (connection.kind === "custom") return [{ id: `custom:${connection.id}`, name: connection.name, model: connection.model }];
+        return [{ id: "codex", name: connection.name, model: connection.model || "Codex 默认模型" }];
+      })} />
       {config && (
         <ThinkingSettingsSection config={config} onSaved={(next) => setConfig(next)}
           targets={connections.filter((c) => c.kind !== "official" || !!c.keyMask || connectionIsCurrent(c, config)).map((c): ThinkTarget => ({

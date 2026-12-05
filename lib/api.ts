@@ -441,8 +441,24 @@ export const api = {
   switchWindow: (body: { selection: ResumeSelection; skipShadow?: boolean; skipContinuity?: boolean }) =>
     jsonFetch<SwitchResult>("/api/windows/switch", { method: "POST", body: JSON.stringify(body) }),
 
-  recognizeSticker: (connection: string, model: string, image: string) =>
-    jsonFetch<Recognition>("/api/stickers/recognize", { method: "POST", body: JSON.stringify({ connection, model, image }) }),
+  stickerBackupCatalog: <T>() => jsonFetch<{ entries: T[] }>("/api/stickers/backup", { cache: "no-store", signal: AbortSignal.timeout(12_000) }),
+  saveStickerBackup: (id: string, body: unknown) =>
+    jsonFetch(`/api/stickers/backup/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body), signal: AbortSignal.timeout(12_000) }),
+  deleteStickerBackup: (id: string) => jsonFetch(`/api/stickers/backup/${encodeURIComponent(id)}`, { method: "DELETE", signal: AbortSignal.timeout(12_000) }),
+  saveStickerBackupImage: (hash: string, blob: Blob) =>
+    jsonFetch(`/api/stickers/backup/image/${encodeURIComponent(hash)}`, {
+      method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(45_000),
+    }),
+  readStickerBackupImage: async (hash: string, signal?: AbortSignal) => {
+    const deadline = AbortSignal.timeout(12_000);
+    const response = await fetch(apiUrl(`/api/stickers/backup/image/${encodeURIComponent(hash)}`), {
+      cache: "no-store", signal: signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, deadline]) : signal || deadline,
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.blob();
+  },
+  recognizeVisionSticker: (connection: string, model: string, image: string, signal?: AbortSignal) =>
+    jsonFetch<Recognition>("/api/vision/sticker", { method: "POST", body: JSON.stringify({ connection, model, image }), signal }),
   searchKaomoji: (q: string, signal?: AbortSignal) =>
     jsonFetch<{ faces: string[] }>(`/api/stickers/kaomoji?q=${encodeURIComponent(q)}`, { signal, cache: "no-store" }),
 

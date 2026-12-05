@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.27.3";
+export const APP_VERSION = "0.27.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-05", title: "表情包到啦，聊天也跟上啦",
+    version: APP_VERSION, date: "2026-12-05", title: "小表情有名字啦",
+    items: [
+      { t: "给小表情起个名", d: "导入时会留下原来的名字和标签。「设置 → 表情」可以一键起名，也能逐张改。到「设置 → 识图」选个会看图的模型，就能在收发表情时自动补名和标签。识图需要新版 Echo 后端。" },
+      { t: "小表情自己回家", d: "表情面板只加载看到的图片。图片打不开时会试着从原链接或云备份找回来。云备份和跨设备恢复需要新版 Echo 后端并登录。" },
+    ],
+  },
+  {
+    version: "0.27.3", date: "2026-12-05", title: "表情包到啦，聊天也跟上啦",
     items: [
       { t: "表情到啦", d: "聊天里的表情加载失败会再试一次。Echo 能从可用分组里挑表情，也能认出你发的那张。收发表情需要新版后端，看图需要支持图片的模型。" },
       { t: "聊天跟上啦", d: "发完就到最底下，往上翻还能慢慢看。锁屏回复提醒需要新版后端，并在「主动消息」里开启推送。" },
