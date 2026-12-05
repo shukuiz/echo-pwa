@@ -8,7 +8,7 @@ import { blobDataUrl, decodeStickerImage, downloadSticker, forRecognition, sha25
 
 import { configuredVision, migrateVision, requestVision, type VisionModel } from "./vision";
 import { stickerMetadata } from "./sticker-metadata";
-import { imageInfo, readImageBytes, readStickerBlob, readStickerState, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
+import { imageInfo, readImageBytes, readStickerBlob, readStickerState, recoverStickerImage, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
 
 export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number; backedUp?: boolean };
 type ImportedSticker = Sticker & { blob?: Blob; still?: Blob };
@@ -99,12 +99,22 @@ function mediaInfo(images: NonNullable<Awaited<ReturnType<typeof incomingImages>
   return { mediaRevision: (previous?.mediaRevision || 0) + 1, image: imageInfo(images.original), preview: images.still && imageInfo(images.still), error: undefined };
 }
 
-export function saveStickerMedia(id: string, images: Omit<ImageWrite, "id">, expected?: Pick<Sticker, "id" | "url" | "hash">) {
+export function saveStickerMedia(id: string, images: Omit<ImageWrite, "id">, expected?: Pick<Sticker, "id" | "url" | "hash" | "mediaRevision">) {
   return updateLibrary((state, save) => ({ ...state, stickers: state.stickers.map((item) => {
-    if (item.id !== id || (expected && (item.url !== expected.url || item.hash !== expected.hash))) return item;
+    if (item.id !== id || (expected && (item.url !== expected.url || item.hash !== expected.hash || item.mediaRevision !== expected.mediaRevision))) return item;
     save({ id, ...images });
     return { ...item, ...mediaInfo(images, item) };
   }) }), true).then((state) => { queueStickerBackups(); return state; });
+}
+
+export function markStickerMediaError(id: string, mediaRevision?: number) {
+  const item = current.stickers.find((sticker) => sticker.id === id);
+  if (!item || item.error || item.mediaRevision !== mediaRevision) return Promise.resolve();
+  return changeStickers((state) => ({
+    ...state,
+    stickers: state.stickers.map((sticker) => sticker.id === id && sticker.mediaRevision === mediaRevision
+      ? { ...sticker, error: "加载失败" } : sticker),
+  }));
 }
 
 export function useStickers() {
@@ -133,11 +143,11 @@ export async function addStickers(name: string, items: Candidate[]) {
     if (images) incoming.push({ item, images });
   }
   const state = await updateLibrary((state, save) => {
-    const known = state.stickers.filter((s) => s.image);
+    const known = state.stickers.filter((s) => s.image && !s.error);
     const candidates = new Set(uniqueStickers(incoming.map(({ item }) => item), known));
     const stickers = incoming.flatMap(({ item, images }) => {
       if (!candidates.has(item)) return [];
-      const existing = state.stickers.find((s) => !s.image &&
+      const existing = state.stickers.find((s) => (!s.image || s.error) &&
         ((item.url && item.url === s.url) || (item.hash && item.hash === s.hash)));
       const id = existing?.id || uid();
       save({ id, ...images });
@@ -224,15 +234,28 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
           : "去「设置 → 识图」选个看图模型呀");
       }
       if (!vision || !configuredVision(vision)) return false;
+      const { signal } = options;
+      let image: string | undefined;
       const result = await requestVision(async () => {
-        const blob = await readStickerBlob(id, "still").catch(() => undefined) ||
-          await readStickerBlob(id).catch(() => undefined) ||
-          (item.url ? await downloadSticker(item.url).catch(() => undefined) : undefined) ||
-          await readStickerBackup(item).then((backup) => backup?.still || backup?.blob);
-        if (!blob) throw new Error("没有表情图片");
-        const image = await forRecognition(blob);
-        return api.recognizeSticker(vision.connection, vision.model, image, options.signal);
-      }, options.signal);
+        if (!image) {
+          const convert = async (blob: Blob) => {
+            image = await forRecognition(blob, signal);
+            return true;
+          };
+          const preview = await readStickerBlob(id, "still").catch(() => undefined);
+          if (preview) await convert(preview).catch(() => false);
+          if (!image) await recoverStickerImage(
+            () => readStickerBlob(id),
+            async () => item.url ? downloadSticker(item.url, signal) : undefined,
+            async () => { const backup = await readStickerBackup(item, signal); return backup?.still || backup?.blob; },
+            (blob) => convert(blob).catch(() => false),
+            () => !signal?.aborted,
+          );
+        }
+        signal?.throwIfAborted();
+        if (!image) throw new Error("没有可读取的表情图片");
+        return api.recognizeSticker(vision.connection, vision.model, image, signal);
+      }, signal);
       options.signal?.throwIfAborted();
       await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
       return true;
@@ -352,14 +375,14 @@ function backupCatalog() {
   return catalogRequest;
 }
 
-export async function readStickerBackup(item: Pick<Sticker, "id" | "hash">) {
+export async function readStickerBackup(item: Pick<Sticker, "id" | "hash">, signal?: AbortSignal) {
   if (!ECHO_AUTH_ENABLED) return undefined;
   const entries = await backupCatalog();
   const entry = entries.find(({ sticker }) => sticker.id === item.id) ||
     (item.hash && entries.find(({ sticker }) => sticker.hash === item.hash));
   if (!entry) return undefined;
-  const blob = await api.readStickerBackupImage(entry.original);
-  const still = entry.still ? await api.readStickerBackupImage(entry.still).catch(() => undefined) : undefined;
+  const blob = await api.readStickerBackupImage(entry.original, signal);
+  const still = entry.still ? await api.readStickerBackupImage(entry.still, signal).catch(() => undefined) : undefined;
   return { blob, still };
 }
 
@@ -381,7 +404,7 @@ async function syncStickerBackups() {
   const uploaded = new Set(entries.flatMap(({ original, still }) => still ? [original, still] : [original]));
   const remote = new Map(entries.map((entry) => [entry.sticker.id, entry]));
   let state = await readyStickerLibrary();
-  if (!state.backupInitialized) {
+  if (!state.backupInitialized && (state.stickers.length || state.deletedBackups?.length || entries.length)) {
     state = await changeStickers((latest) => {
       if (latest.backupInitialized) return latest;
       if (latest.stickers.length || latest.deletedBackups?.length) return { ...latest, backupInitialized: true };
@@ -400,7 +423,7 @@ async function syncStickerBackups() {
     await changeStickers((latest) => ({ ...latest, deletedBackups: latest.deletedBackups?.filter((key) => key !== id) }));
   }
   for (const item of state.stickers) {
-    if (!item.image) continue;
+    if (!item.image || item.error) continue;
     const group = state.groups.find(({ id }) => id === item.groupId);
     if (!group) continue;
     const sticker = backupMetadata(item);

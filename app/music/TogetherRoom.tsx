@@ -13,7 +13,7 @@ import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile }
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "@/components/chat/FilePreview";
 import ExpressionPanel from "@/components/chat/ExpressionPanel";
-import { rememberStickerMessage, type Sticker } from "@/lib/stickers";
+import { receiveStickerMessage, stickerLabel, type Sticker } from "@/lib/stickers";
 import { StickerImage, useMessageExpression } from "@/components/chat/StickerImage";
 import { useChatRecords } from "@/components/chat/useChatRecords";
 import { IconReply, IconSend } from "@/components/Icons";
@@ -26,7 +26,7 @@ import { inlineTr } from "@/lib/echo-actions";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { uid, type Msg } from "@/lib/model";
 import { useStore } from "@/lib/store";
-import { availableWindowModel, useWindowModel } from "@/lib/window-model";
+import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Marker } from "@/components/ui/marker";
@@ -149,9 +149,11 @@ export default function TogetherRoom() {
   }, []);
   const sending = useRef(false);
   const sendAction = composerAction(input, images.length + files.length);
+  const recognition = { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast };
   const generate = (context: Msg[], echoId?: string) => startGeneration({
     set: fn => set("messages", fn), history: context, echoId, model: model?.model ?? settings.model,
     modelConnection: model?.connection, replyOnly: !!pendingUserMessages(context, "music").length, windowId: chatWindowId, room: "music",
+    onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, recognition),
     onAction: (action, ctx) => recordAction(action, ctx.echoId),
   });
   async function send(sticker?: Sticker) {
@@ -160,7 +162,7 @@ export default function TogetherRoom() {
     if (!sticker && sendAction === "reply") { await generate(messages); return; }
     const mine: Msg = {
       id: uid(), role: "user", text: sticker ? "" : input.trim(), at: Date.now(), room: "music", status: "done",
-      ...(sticker ? { sticker: true } : {
+      ...(sticker ? { sticker: true, stickerLabel: { id: sticker.id, name: stickerLabel(sticker), tags: sticker.tags } } : {
         ...(images.length ? { images } : {}),
         ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       }),
@@ -169,7 +171,7 @@ export default function TogetherRoom() {
     try {
       await api.appendMessage(mine, chatWindowId);
       if (sticker) {
-        await rememberStickerMessage(mine.id, sticker.id).catch(() => toast("这张表情没有保存到本机聊天记录"));
+        void receiveStickerMessage(mine.id, sticker.id, recognition);
       } else {
         keepChatAttachments(mine.id, files, toast);
         setInput(current => current === input ? "" : current);
@@ -253,7 +255,7 @@ export default function TogetherRoom() {
           <GIcon n="close" s={20} /><span>{roomBusy ? "正在结束…" : "结束一起听"}</span>
         </button>}
       </> : sheet === "expression" ? <section className="ep-surface"><ExpressionPanel
-        send={sticker => { if (sticker.blob) void send(sticker); }}
+        send={sticker => { if (sticker.image || sticker.backedUp || sticker.url) void send(sticker); }}
         insert={face => { setInput(value => value + face); setSheet(null); }}
         toast={toast} /></section> : <>
         <button type="button" className="cm-row" onClick={() => setSheet("expression")}><GIcon n="heart" s={20} /><span>表情</span></button>

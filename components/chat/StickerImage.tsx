@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { expressionContext, readStickerBackup, receiveStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, markStickerMediaError, readStickerBackup, receiveStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
 
 import { blobDataUrl, downloadSticker, prepareStickerImage } from "@/lib/sticker-import";
 import { readImageBytes, readStickerBlob, recoverStickerImage } from "@/lib/sticker-storage";
@@ -11,20 +11,20 @@ import { useStore } from "@/lib/store";
 import { currentConnection } from "@/lib/window-model";
 import type { VisionModel } from "@/lib/vision";
 
-const MAX_GRID_URLS = 12;
-let gridUrls = 0;
+const MAX_GRID_DECODES = 12;
+let gridDecodes = 0;
 const waiting = new Set<() => void>();
 
 function takeGridSlot(start: () => void) {
   let reserved = false;
-  const enter = () => { gridUrls++; reserved = true; start(); };
-  if (gridUrls < MAX_GRID_URLS) enter();
+  const enter = () => { gridDecodes++; reserved = true; start(); };
+  if (gridDecodes < MAX_GRID_DECODES) enter();
   else waiting.add(enter);
   return () => {
     waiting.delete(enter);
     if (!reserved) return;
     reserved = false;
-    gridUrls--;
+    gridDecodes--;
     const next = waiting.values().next().value;
     if (next) { waiting.delete(next); next(); }
   };
@@ -62,7 +62,8 @@ export function StickerImage({ sticker, className, preview = false, grid = false
   useEffect(() => {
     const node = img.current;
     if (!visible || !node) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     let objectUrl = "";
     let finish: ((ok: boolean) => void) | undefined;
     let decodingTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -78,11 +79,11 @@ export function StickerImage({ sticker, className, preview = false, grid = false
     const display = async (data: Blob) => {
       // Keep a small, static thumbnail per visible grid tile. GIFs without a
       // saved first frame are decoded only while holding a grid slot.
-      const thumbnail = grid && (data.type === "image/gif" ? (await prepareStickerImage(data)).still : data);
+      const thumbnail = grid && (data.type === "image/gif" ? (await prepareStickerImage(data, signal)).still : data);
       const inline = thumbnail ? await blobDataUrl(thumbnail) : undefined;
       return new Promise<boolean>((resolve) => {
         clear();
-        if (!active) { resolve(false); return; }
+        if (signal.aborted) { resolve(false); return; }
         finish = (ok) => {
           clearTimeout(decodingTimeout);
           node.onload = node.onerror = null;
@@ -99,35 +100,37 @@ export function StickerImage({ sticker, className, preview = false, grid = false
         } catch { finish?.(false); }
       });
     };
-    const local = async () => id
-      ? await readStickerBlob(id, variant) || (variant === "still" ? await readStickerBlob(id) : undefined)
+    const local = async (retryVariant = variant) => id
+      ? await readStickerBlob(id, retryVariant) || (retryVariant === "still" ? await readStickerBlob(id) : undefined)
       : (preferStill ? still || blob : blob);
     const run = async () => {
       setFailed(false);
       const first = await local().catch(() => undefined);
-      if (!active || (first && await display(first).catch(() => false))) return;
+      if (signal.aborted || (first && await display(first).catch(() => false))) return;
       let replacement: { blob: Blob; still?: Blob } | undefined;
       const tryReplacement = async (load: () => Promise<typeof replacement>) => {
         replacement = await load();
         return preferStill ? replacement?.still || replacement?.blob : replacement?.blob;
       };
-      const recovered = await recoverStickerImage(local, () => tryReplacement(async () => {
-        if (source) return prepareStickerImage(await downloadSticker(source));
+      const recovered = await recoverStickerImage(() => local("original"), () => tryReplacement(async () => {
+        if (source) return prepareStickerImage(await downloadSticker(source, signal), signal);
       }), () => tryReplacement(async () => {
-        if (id) return readStickerBackup({ id, hash });
-      }), (data) => display(data).catch(() => false), () => active);
-      if (!active) return;
+        if (id) return readStickerBackup({ id, hash }, signal);
+      }), (data) => display(data).catch(() => false), () => !signal.aborted);
+      if (signal.aborted) return;
       setFailed(!recovered);
       if (recovered && replacement && id) {
         const { blob, still } = replacement;
         const images = { original: await readImageBytes(blob), still: still && await readImageBytes(still) };
-        if (active) await saveStickerMedia(id, images, { id, url: source, hash });
+        if (!signal.aborted) await saveStickerMedia(id, images, { id, url: source, hash, mediaRevision });
+      } else if (!recovered && id) {
+        await markStickerMediaError(id, mediaRevision);
       }
     };
-    const start = () => { void run().catch(() => { if (active && !node.hasAttribute("src")) setFailed(true); }).finally(() => release?.()); };
+    const start = () => { void run().catch(() => { if (!signal.aborted && !node.hasAttribute("src")) setFailed(true); }).finally(() => release?.()); };
     const release = grid ? takeGridSlot(start) : (start(), undefined);
     return () => {
-      active = false;
+      controller.abort();
       finish?.(false);
       clear();
       release?.();

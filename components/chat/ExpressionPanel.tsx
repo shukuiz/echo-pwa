@@ -87,7 +87,7 @@ export default function ExpressionPanel({ send, insert, toast }: { send: (sticke
     if (!sticker || !edit) return;
     if (edit === "delete") report(deleteSticker(sticker.id));
     else report(editSticker(sticker.id, (s) => {
-      if (edit === "name") return { ...s, name: draft.trim(), manualName: true };
+      if (edit === "name") return { ...s, name: draft.trim(), manualName: Boolean(draft.trim()), recognized: draft.trim() ? s.recognized : false };
       if (edit === "tags") return { ...s, tags: [...new Set(draft.split(/[,，、\s]+/).filter(Boolean))].slice(0, 12), manualTags: true };
       return { ...s, groupId: draft };
     }));

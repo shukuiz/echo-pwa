@@ -5,7 +5,7 @@ export function isUnnamedSticker(value: string) {
   const parts = name.replace(/\b(?:img|image|dsc|pxl|photo)\s*\d+\b/gi, "").trim().split(/\s+/);
   const mixedCase = (token: string) => /[a-z]/.test(token) && /[A-Z]/.test(token);
   const random = (token: string) => /^[a-z\d]{10,}$/i.test(token) &&
-    (/\d/.test(token) && /[a-z]/i.test(token) || mixedCase(token) && !/^(?:[A-Z][a-z]+){2,}$/.test(token) && /[A-Z].*[A-Z]/.test(token) && /[a-z].*[A-Z]/.test(token));
+    (/[a-z]\d+[a-z]/i.test(token) || /\d/.test(token) && mixedCase(token) || /^[a-z]{14,}$/i.test(token) && /[^aeiouy]{7}/i.test(token) || mixedCase(token) && !/^(?:[A-Z][a-z]+){2,}$/.test(token) && /[A-Z].*[A-Z]/.test(token) && /[a-z].*[A-Z]/.test(token));
   return parts.some(random) && parts.every((token) =>
     random(token) || /^\d+$/.test(token) || /^[a-z\d]{3,}$/i.test(token) && /\d/.test(token) && mixedCase(token));
 }

@@ -218,13 +218,17 @@ export function uniqueStickers<T extends { url?: string; hash?: string }>(items:
   });
 }
 
-async function resizeBlob(blob: Blob, white = false, maxSize = 512) {
+async function resizeBlob(blob: Blob, white = false, maxSize = 512, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const url = URL.createObjectURL(blob);
   const image = new Image();
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       const fail = () => reject(new Error("无法解码图片"));
+      abort = () => reject(signal?.reason);
+      signal?.addEventListener("abort", abort, { once: true });
       timeout = setTimeout(fail, 8000);
       image.onload = () => resolve();
       image.onerror = fail;
@@ -233,6 +237,7 @@ async function resizeBlob(blob: Blob, white = false, maxSize = 512) {
     return await resized(image, white, maxSize);
   } finally {
     clearTimeout(timeout);
+    if (abort) signal?.removeEventListener("abort", abort);
     image.removeAttribute("src");
     URL.revokeObjectURL(url);
   }
@@ -250,30 +255,36 @@ async function resized(image: HTMLImageElement, white = false, maxSize = 512) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("无法压缩图片")), white ? "image/jpeg" : "image/webp", 0.9));
 }
 
-export async function prepareStickerImage(blob: Blob) {
+export async function prepareStickerImage(blob: Blob, signal?: AbortSignal) {
   if (!blob.size || blob.size > MAX_IMAGE) throw new Error("图片太大或为空");
   const header = new TextDecoder().decode(await blob.slice(0, 6).arrayBuffer());
   const gif = header === "GIF87a" || header === "GIF89a";
   if (/svg|html/i.test(blob.type)) throw new Error("图片格式不支持");
   const original = gif ? blob.slice(0, blob.size, "image/gif") : blob;
-  const still = await resizeBlob(original);
+  const still = await resizeBlob(original, false, 512, signal);
   return gif ? { blob: original, still } : { blob: still };
 }
 
-export async function downloadSticker(url: string) {
+export async function downloadSticker(url: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timeout = setTimeout(abort, 9000);
   try {
     const response = await fetch(url, { signal: controller.signal, credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
     if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE) throw new Error("加载失败");
-    return await response.blob();
+    const blob = await response.blob();
+    if (blob.size > MAX_IMAGE) throw new Error("图片太大");
+    return blob;
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
-export async function prepareCandidates(sources: Source[], known: readonly { url?: string; hash?: string; image?: unknown }[]) {
-  const queue = uniqueStickers(sources, known.filter((item) => item.image));
+export async function prepareCandidates(sources: Source[], known: readonly { url?: string; hash?: string; image?: unknown; error?: string }[]) {
+  const queue = uniqueStickers(sources, known.filter((item) => item.image && !item.error));
   const result: Candidate[] = [];
   for (let i = 0; i < queue.length; i += 3) {
     result.push(...await Promise.all(queue.slice(i, i + 3).map(async (source) => {
@@ -286,7 +297,7 @@ export async function prepareCandidates(sources: Source[], known: readonly { url
       } catch { return { ...metadata, url, error: "加载失败" }; }
     })));
   }
-  return uniqueStickers(result, known.filter((item) => item.image));
+  return uniqueStickers(result, known.filter((item) => item.image && !item.error));
 }
 
 export function blobDataUrl(blob: Blob) {
@@ -298,14 +309,6 @@ export function blobDataUrl(blob: Blob) {
   });
 }
 
-export async function forRecognition(blob: Blob) {
-  return blobDataUrl(await resizeBlob(blob, true));
-}
-
-
-/** Canvas uses the default image (the first frame for GIF) for animated sources. */
-export async function stickerImageForChat(blob: Blob) {
-  const still = await resizeBlob(blob, false, 384);
-  if (still.size > 420_000) return undefined;
-  return blobDataUrl(still);
+export async function forRecognition(blob: Blob, signal?: AbortSignal) {
+  return blobDataUrl(await resizeBlob(blob, true, 512, signal));
 }

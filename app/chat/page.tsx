@@ -326,9 +326,9 @@ function Chat() {
   }
 
   function sendSticker(sticker: Sticker) {
-    if (busy || confirm) return;
+    if (busy || confirm || !(sticker.image || sticker.backedUp || sticker.url)) return;
     unlockAudio();
-    sendText("", [], [], sticker);
+    void sendText("", [], [], sticker);
   }
 
   async function onPickImages(e: React.ChangeEvent<HTMLInputElement>) {
