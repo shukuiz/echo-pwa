@@ -686,7 +686,7 @@ function Chat() {
     const id = params.get("focus");
     if (!id) return;
     const t = setTimeout(() => {
-      const el = document.getElementById("msg-" + id);
+      const el = document.getElementById("msg-" + id) || document.getElementById("msg-" + params.get("end"));
       if (!el) { toast("这条聊天记录已经不在了"); return; }
       el.closest("[data-message-viewport]")?.dispatchEvent(new Event("message-scroller:release"));
       el.scrollIntoView({ block: "center" });
@@ -695,7 +695,7 @@ function Chat() {
     }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params]);
+  }, [params, ready]);
 
   const quiet = settings.quietThink;
   const selectBar = sel && (

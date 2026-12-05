@@ -10,6 +10,7 @@ import ChatConnectionSettings from "./ChatConnectionSettings";
 import NativeTop from "./NativeTop";
 import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
 import LehuiImageSettings from "./LehuiImageSettings";
+import AlbumSettings from "./AlbumSettings";
 import VoiceSettings from "./VoiceSettings";
 import { openUpdateNotes } from "@/components/UpdateNotes";
 import Link from "next/link";
@@ -83,6 +84,8 @@ export default function SettingsPage() {
         <SettingsDrawer title="语音">
           <VoiceSettings />
         </SettingsDrawer>
+
+        {ECHO_AUTH_ENABLED && <SettingsDrawer title="相册"><AlbumSettings /></SettingsDrawer>}
 
         <div id="lehui-images">
           <SettingsDrawer title="乐会 · 生图" open={openLehuiImages}>

@@ -5,6 +5,7 @@ import "./ball.css";
 import "./desktop.css";
 import "./chat-widget.css";
 import "./native.css";
+import "./album.css";
 import "./cloud-music.css";
 import "./music-design.css";
 import "./server.css";

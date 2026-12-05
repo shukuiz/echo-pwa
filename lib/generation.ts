@@ -59,7 +59,7 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function streamDisplay(text: string) {
-  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:(?:music_|write_letter)[^\n]*$/gm, ""), true).text;
+  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:(?:music_|write_letter|ask_photo|send_photo)[^\n]*$/gm, ""), true).text;
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
@@ -72,7 +72,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
     return {
       text: s.status === "streaming" ? streamDisplay(s.text) : expression.text,
       expression: expression.name || undefined,
-      ...(card ? { card } : {}),
+      ...(card ? { card } : {}), album: s.album,
       reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
       innerVoice: s.innerVoice,
       note: s.note || undefined,
@@ -127,7 +127,7 @@ export async function startGeneration(opts: {
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -160,6 +160,7 @@ export async function startGeneration(opts: {
         streamLen = text.length;
         patchIf(echoId, genId, () => ({ text: streamDisplay(text) }));
       },
+      onAlbum: album => patchIf(echoId, genId, () => ({ album })),
       onSong: card => patchIf(echoId, genId, () => ({ card })),
       onPlayerCommand: card => { command = card; patchIf(echoId, genId, () => ({ card })); },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
@@ -254,7 +255,7 @@ export async function resumeGenerations(set: SetMessages) {
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, ...(s.card ? { card: s.card } : {}), text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, ...(s.card ? { card: s.card } : {}), album: s.album, text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {

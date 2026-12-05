@@ -38,6 +38,7 @@ export type Msg = {
   note?: string;
   at: number;
   card?: Card;
+  album?: { request?: { reason: string; target?: string }; picture?: { id: string; caption?: string } };
   /** 用户发的图片（base64 dataURL）：只随这一次请求走，绝不写入 localStorage */
   images?: string[];
   sticker?: boolean;

@@ -20,6 +20,9 @@ import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlayb
 import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "./FilePreview";
+import { albumFileUrl } from "@/lib/api";
+import PhotoViewer from "@/components/album/PhotoViewer";
+import { AlbumRequest } from "./AlbumMessage";
 import InnerVoiceNote from "./InnerVoiceNote";
 
 /** 喇叭图标（图标库里没有，内联一个） */
@@ -207,7 +210,9 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
   const mine = messageSide(m.role) === "me";
   const expression = useMessageExpression(m, stickerChatModel);
   const [zoom, setZoom] = useState<string | null>(null);
-  const hasImages = !!(m.images && m.images.length);
+  const picture = m.album?.picture;
+  const images = picture ? [albumFileUrl(picture.id), ...(m.images ?? [])] : m.images ?? [];
+  const hasImages = images.length > 0;
   const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), selecting || m.status === "streaming");
   const thoughts = !mine && hasTaskTrace(m.steps) ? <ChatTrace key={m.genId ?? m.id} steps={m.steps!} reasoning={m.reasoning} streaming={m.status === "streaming"} translate={translateThink} />
     : !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
@@ -233,7 +238,7 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
     return <>{beforeBubble}<p className="cm-command-note">{m.card.label}</p></>;
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !m.album?.request && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
     return (beforeBubble || paper) && (
       <div className="pt-2">
         {paper}
@@ -262,13 +267,15 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
       <div className={`max-w-[80%] ${m.card && m.status === "done" ? "w-[80%]" : ""}`}>
         {hasImages && (
           <div className={`mb-1.5 flex flex-wrap gap-1.5 ${mine ? "justify-end" : ""}`}>
-            {m.images!.map((src, i) => (
-              <button key={i} type="button" onClick={() => setZoom(src)} className="press overflow-hidden rounded-xl">
+            {images.map((src, i) => (
+              <button key={i} type="button" onClick={() => setZoom(src)} aria-label="查看图片" {...press} className="press overflow-hidden rounded-xl">
                 <img src={src} alt="" className="ec-image h-24 w-24 object-cover" />
               </button>
             ))}
           </div>
         )}
+        {picture?.caption && <p className="mb-1 text-[13px]" data-onwp>{picture.caption}</p>}
+        {m.album?.request && <AlbumRequest id={m.id} request={m.album.request} />}
         {!hasImages && !!m.imageCount && <p className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>此处没有可预览的原图</p>}
         {!!m.files?.length && (
           <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
@@ -320,11 +327,7 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
     </div>
     {m.card?.type === "player_command" && m.status === "done" && <p className="cm-command-note">{m.card.label}</p>}
     {m.status === "error" && <div className="mt-1.5"><ErrorCard m={m} onAction={onAction} busy={busy} /></div>}
-    {zoom && (
-      <div className="fixed inset-0 z-[80] grid place-items-center bg-black/80 p-4" onClick={() => setZoom(null)}>
-        <img src={zoom} alt="" className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain" />
-      </div>
-    )}
+    {zoom && <PhotoViewer src={zoom} label={picture?.caption || "聊天图片"} onClose={() => setZoom(null)} />}
     </div>
   );
 }
