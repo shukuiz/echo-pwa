@@ -545,6 +545,9 @@ test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () =
   assert.equal(badge, 0);
   await worker.dispatch("notificationclick", { notification: { data: notice.data, close() {} } });
   assert.deepEqual(navigation, ["https://echo.example/chat?from_push=1", "focus"]);
+  await worker.dispatch("push", { data: { json() { throw new SyntaxError("bad JSON"); } } });
+  assert.equal(notice.title, "有新消息");
+  assert.equal(notice.data.url, "/chat");
 });
 
 test("发布记录与界面公告共享当前版本的文案", () => {
