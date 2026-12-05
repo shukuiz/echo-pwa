@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
 import { echoStickerSet, recognizeOnSend, rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
 
 export function StickerImage({ sticker, className, preview = false }: { sticker: Pick<Sticker, "name" | "blob" | "still">; className?: string; preview?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [playing, setPlaying] = useState(false);
-  const [src, setSrc] = useState("");
+  const img = useRef<HTMLImageElement>(null);
+  const [failed, setFailed] = useState(false);
   const gif = sticker.blob?.type === "image/gif";
   useEffect(() => {
     if (!gif || preview || !ref.current || typeof IntersectionObserver === "undefined") return;
@@ -18,17 +19,34 @@ export function StickerImage({ sticker, className, preview = false }: { sticker:
     document.addEventListener("visibilitychange", sync);
     return () => { observer.disconnect(); document.removeEventListener("visibilitychange", sync); };
   }, [gif, preview]);
-  const image = gif && (preview || !playing) ? sticker.still : sticker.blob;
-  useEffect(() => {
-    if (!image) { setSrc(""); return; }
-    const url = URL.createObjectURL(image);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [image]);
+
+  const image = gif && (preview || !playing) ? sticker.still || sticker.blob : sticker.blob;
+  const retryImage = gif && image === sticker.blob ? sticker.still || image : image;
+  useLayoutEffect(() => {
+    const node = img.current;
+    if (!image || !node) return;
+    let attempts = 0;
+    let url = URL.createObjectURL(image);
+    const release = () => {
+      node.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+    const retry = () => {
+      release();
+      if (attempts++ === 0 && retryImage) {
+        url = URL.createObjectURL(retryImage);
+        node.src = url;
+      } else setFailed(true);
+    };
+    setFailed(false);
+    node.addEventListener("error", retry);
+    node.src = url;
+    return () => { node.removeEventListener("error", retry); release(); };
+  }, [image, retryImage]);
   return <span className={`ep-sticker-art ${className || ""}`} ref={ref}>
-    {/* Browser-local Blob URLs also preserve the animated GIF bytes. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    {src ? <img src={src} alt={sticker.name} draggable={false} decoding="async" loading={preview ? "eager" : "lazy"} /> : !sticker.blob ? <small>加载失败</small> : null}
+    {image && <img ref={img} hidden={failed} style={failed ? { display: "none" } : undefined} alt={sticker.name} draggable={false} decoding="async" />}
+    {(!image || failed) && <small>加载失败</small>}
   </span>;
 }
 

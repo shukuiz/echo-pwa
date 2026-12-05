@@ -29,7 +29,14 @@ const listeners = new Set<() => void>();
 let channel: BroadcastChannel | undefined;
 
 function publish(value: Library) {
-  current = value;
+  // IndexedDB returns fresh Blob wrappers even when only usage or tags changed.
+  const previous = new Map(current.stickers.map((item) => [item.id, item]));
+  current = { ...value, stickers: value.stickers.map((item) => {
+    const old = previous.get(item.id);
+    if (!old || !item.hash || old.hash !== item.hash) return item;
+    const reuse = (next?: Blob, prior?: Blob) => next && prior && next.size === prior.size && next.type === prior.type ? prior : next;
+    return { ...item, blob: reuse(item.blob, old.blob), still: reuse(item.still, old.still) };
+  }) };
   initialized = true;
   listeners.forEach((notify) => notify());
 }
@@ -47,7 +54,7 @@ function open() {
 export function readStickers() {
   loading ??= open().then((db) => new Promise<Library>((resolve, reject) => {
     const request = db.transaction("library").objectStore("library").get("state");
-    request.onsuccess = () => { const state = request.result || EMPTY; publish(state); resolve(state); };
+    request.onsuccess = () => { const state = request.result || EMPTY; publish(state); resolve(current); };
     request.onerror = () => reject(request.error);
   })).finally(() => { loading = undefined; });
   return loading;
@@ -64,7 +71,7 @@ export async function changeStickers(change: (state: Library) => Library) {
       try { next = change(request.result || EMPTY); store.put(next, "state"); }
       catch (error) { reject(error); tx.abort(); }
     };
-    tx.oncomplete = () => { publish(next); channel?.postMessage("changed"); resolve(next); };
+    tx.oncomplete = () => { publish(next); channel?.postMessage("changed"); resolve(current); };
     tx.onabort = () => reject(tx.error || new Error("无法保存表情"));
   });
 }
@@ -89,10 +96,18 @@ export function editSticker(id: string, change: (item: Sticker) => Sticker) {
 export function addStickers(name: string, items: Candidate[]) {
   const groupId = uid();
   return changeStickers((state) => {
-    const stickers = uniqueStickers(items, state.stickers).map((item) => ({ ...item, id: uid(), groupId, tags: [] }));
+    const failed = new Map(state.stickers.filter((s) => s.url && !s.blob).map((s) => [s.url, s]));
+    const stickers = uniqueStickers(items.filter((item) => item.blob), state.stickers.filter((s) => s.blob)).map((item) => {
+      const existing = failed.get(item.url);
+      return existing
+        ? { ...existing, ...item, name: existing.name || item.name, error: undefined }
+        : { ...item, id: uid(), groupId, tags: [] };
+    });
     if (!stickers.length) throw new Error("这些表情已经在表情包里");
-    return { ...state, groups: [...state.groups, { id: groupId, name, echo: false }], stickers: [...state.stickers, ...stickers] };
-  }).then(() => groupId);
+    const repaired = new Set(stickers.map((s) => s.id));
+    const groups = stickers.some((s) => s.groupId === groupId) ? [...state.groups, { id: groupId, name, echo: false }] : state.groups;
+    return { ...state, groups, stickers: [...state.stickers.filter((s) => !repaired.has(s.id)), ...stickers] };
+  }).then((state) => state.stickers.at(-1)?.groupId || groupId);
 }
 
 export function rememberStickerMessage(messageId: string, stickerId: string) {

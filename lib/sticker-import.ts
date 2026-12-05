@@ -122,20 +122,20 @@ async function download(url: string) {
 }
 
 export async function prepareCandidates(sources: Source[], known: readonly Candidate[]) {
-  const queue = uniqueStickers(sources, known);
+  const queue = uniqueStickers(sources, known.filter((item) => item.blob));
   const result: Candidate[] = [];
-  for (let i = 0; i < queue.length; i += 8) {
-    result.push(...await Promise.all(queue.slice(i, i + 8).map(async (source) => {
+  for (let i = 0; i < queue.length; i += 3) {
+    result.push(...await Promise.all(queue.slice(i, i + 3).map(async (source) => {
       const { name, url } = source;
       try {
-        const raw = source.blob || await download(url!);
+        const raw = source.blob || await download(url!).catch(() => download(url!));
         const image = await prepare(raw);
         const hash = await sha256(raw);
         return { name, url, ...image, hash };
       } catch { return { name, url, error: "加载失败" }; }
     })));
   }
-  return uniqueStickers(result, known);
+  return uniqueStickers(result, known.filter((item) => item.blob));
 }
 
 export function blobDataUrl(blob: Blob) {
