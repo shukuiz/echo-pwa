@@ -31,13 +31,13 @@ let channel: BroadcastChannel | undefined;
 
 function withCatalogDefaults(state: Library): Library {
   if (state.catalogConfigured) return state;
-  const legacyDefaults = state.preferences.stickerRate === "off" && !state.groups.some((group) => group.echo);
+  const legacyDefaults = !state.groups.some((group) => group.echo);
   return {
     ...state,
     catalogConfigured: true,
     ...(legacyDefaults ? {
       groups: state.groups.map((group) => ({ ...group, echo: true })),
-      preferences: { ...state.preferences, stickerRate: "sometimes" },
+      preferences: { ...state.preferences, stickerRate: state.preferences.stickerRate === "off" ? "sometimes" : state.preferences.stickerRate },
     } : {}),
   };
 }
@@ -101,7 +101,7 @@ export function useStickers() {
   return useSyncExternalStore(subscribe, () => current, () => EMPTY);
 }
 function subscribe(notify: () => void) { listeners.add(notify); return () => { listeners.delete(notify); }; }
-export const stickerSnapshot = () => current;
+export const readyStickerLibrary = () => initialized ? Promise.resolve(current) : readStickers().catch(() => current);
 
 export function editSticker(id: string, change: (item: Sticker) => Sticker) {
   return changeStickers((state) => ({ ...state, stickers: state.stickers.map((s) => s.id === id ? change(s) : s) }));

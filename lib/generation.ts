@@ -13,7 +13,7 @@ import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-a
 import { mergeStep, type ChatStep } from "./chat-steps";
 import { fileKey, loadFileText } from "./chat-files";
 import { pendingUserMessages } from "./chat-send";
-import { expressionContext, forgetStickerMessage, readStickers, recognizeOnSend, rememberStickerMessage, stickerLabel, stickerSnapshot } from "./stickers";
+import { expressionContext, forgetStickerMessage, readyStickerLibrary, recognizeOnSend, rememberStickerMessage, stickerLabel } from "./stickers";
 import { stickerImageForChat } from "./sticker-import";
 import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 
@@ -136,7 +136,7 @@ export async function startGeneration(opts: {
   ac = controller;
   streamLen = 0;
   // 按 10 条一块滚动（每次发 20~29 条）：开头 10 轮才变一次，上游缓存才命中得上
-  const library = await readStickers().catch(stickerSnapshot);
+  const library = await readyStickerLibrary();
   const expressions = expressionContext(library);
   let streamText = "";
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
@@ -248,7 +248,8 @@ export async function startGeneration(opts: {
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
     const parsed = parseEchoActions(streamText);
     const expression = parseStickerMarkers(parsed.text);
-    const name = expressions.stickerRate !== "off" && expressions.stickers.find((s) => s.id === expression.name || stickerKey(s.name) === stickerKey(expression.name));
+    const name = expressions.stickerRate === "off" ? undefined
+      : expressions.stickers.find((s) => s.id === expression.name || stickerKey(s.name) === stickerKey(expression.name));
     if (name?.id) void rememberStickerMessage(echoId, name.id).catch(() => {});
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;

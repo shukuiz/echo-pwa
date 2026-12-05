@@ -55,7 +55,7 @@ export function filterStickerReply(text, body) {
       [...catalog.values()].find((item) => key(item.name) === key(value));
     if (picked || !entry) return "";
     picked = true;
-    return `[表情:${entry.id === value ? entry.id : entry.name}]`;
+    return `[表情:${entry.id || entry.name}]`;
   }).replace(partialMarker, "");
   return filtered === text ? text : filtered.trim();
 }

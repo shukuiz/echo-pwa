@@ -82,14 +82,24 @@ export function uniqueStickers<T extends { url?: string; hash?: string }>(items:
   });
 }
 
-function loadImage(blob: Blob): Promise<HTMLImageElement> {
+async function resizeBlob(blob: Blob, white = false, maxSize = 512) {
   const url = URL.createObjectURL(blob);
   const image = new Image();
-  return new Promise((resolve, reject) => {
-    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
-    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("无法解码图片")); };
-    image.src = url;
-  });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const fail = () => reject(new Error("无法解码图片"));
+      timeout = setTimeout(fail, 8000);
+      image.onload = () => resolve();
+      image.onerror = fail;
+      image.src = url;
+    });
+    return await resized(image, white, maxSize);
+  } finally {
+    clearTimeout(timeout);
+    image.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function resized(image: HTMLImageElement, white = false, maxSize = 512) {
@@ -110,15 +120,20 @@ async function prepare(blob: Blob) {
   const gif = header === "GIF87a" || header === "GIF89a";
   if (/svg|html/i.test(blob.type)) throw new Error("图片格式不支持");
   const original = gif ? blob.slice(0, blob.size, "image/gif") : blob;
-  const image = await loadImage(original);
-  if (gif) return { blob: original, still: await resized(image) };
-  return { blob: await resized(image) };
+  const still = await resizeBlob(original);
+  return gif ? { blob: original, still } : { blob: still };
 }
 
 async function download(url: string) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(9000), credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
-  if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE) throw new Error("加载失败");
-  return response.blob();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(url, { signal: controller.signal, credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
+    if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE) throw new Error("加载失败");
+    return await response.blob();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function prepareCandidates(sources: Source[], known: readonly Candidate[]) {
@@ -148,13 +163,13 @@ export function blobDataUrl(blob: Blob) {
 }
 
 export async function forRecognition(blob: Blob) {
-  return blobDataUrl(await resized(await loadImage(blob), true));
+  return blobDataUrl(await resizeBlob(blob, true));
 }
 
 
 /** Canvas uses the default image (the first frame for GIF) for animated sources. */
 export async function stickerImageForChat(blob: Blob) {
-  const still = await resized(await loadImage(blob), false, 384);
+  const still = await resizeBlob(blob, false, 384);
   if (still.size > 420_000) return undefined;
   return blobDataUrl(still);
 }

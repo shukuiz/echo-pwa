@@ -690,6 +690,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
       if (scene && !workshop && status === "done") await scene.complete(gen.text);
       if (!scene && body.call !== true) await saveEchoMessage(gen, { status, error });
+      gen.finish(status, error);
       if (!scene && body.call !== true && status === "done" && gen.text) {
         notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
       }
@@ -777,11 +778,17 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const pickedSkills = scene ? "" : selectedSkillsHint(await getEnabledSkills(), body.skillIds);
   const skillText = [pickedSkills, musicHint, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
-  const picturesByMessage = stickerImageContext(incoming.slice(-MAX_HISTORY));
-  const picturedHistory = [...picturesByMessage.keys()].reverse().filter((message) => message !== lastUser);
-  const historyLabels = picturedHistory.map((message) => userStickerContext(message) ?? String(message.text || ""));
-  const historyHint = historyLabels.length ? `【最近发过的表情，附图按此顺序】\n${historyLabels.join("\n")}\n\n` : "";
-  const stickerImages = [...picturedHistory.flatMap((message) => picturesByMessage.get(message)), ...(picturesByMessage.get(lastUser) || [])];
+  const recent = incoming.slice(-MAX_HISTORY);
+  const picturesByMessage = stickerImageContext(recent);
+  const currentStickers = (picturesByMessage.get(lastUser) || []).slice(0, 4 - images.length);
+  const olderStickers = [...picturesByMessage.keys()].filter((message) => message !== lastUser)
+    .flatMap((message) => picturesByMessage.get(message).map((image) => ({ message, image })))
+    .slice(0, 4 - images.length - currentStickers.length).reverse();
+  const stickerImages = [...olderStickers.map(({ image }) => image), ...currentStickers];
+  const historyLabels = recent.filter((message) => message?.role === "user" && message !== lastUser)
+    .map(userStickerContext).filter(Boolean).slice(-3);
+  const historyHint = historyLabels.length ? `【最近发过的表情】\n${historyLabels.join("\n")}\n\n` : "";
+  const picturesHint = olderStickers.length ? `【前 ${olderStickers.length} 张是之前发过的表情，按附图顺序】\n${olderStickers.map(({ message }) => userStickerContext(message) ?? String(message.text || "")).join("\n")}\n\n` : historyHint;
   if (!text.trim() && !images.length) {
     reply.code(400);
     return { error: "bad_input", message: "要先说点什么呀" };
@@ -819,7 +826,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
-        text: input, images: first ? [...images, ...(withStickers ? stickerImages : [])].slice(0, 4) : [], regenerate: first && regenerate,
+        text: input, images: first ? [...(withStickers ? stickerImages : []), ...images] : [], regenerate: first && regenerate && withStickers,
         ...((scene || paperPrompt) ? {
           paper: { prompt: scene?.prompt || paperPrompt, ...(workshop ? { textOnly: true, usePersona: true } : {}), items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), scene ? "" : win?.context) },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
@@ -837,14 +844,14 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         },
       });
       try {
-        result = await run(prefix + historyHint + text, true);
+        result = await run(prefix + picturesHint + text, true);
       } catch (error) {
         if (!stickerImages.length || !unsupportedImages.test(error.message)) throw error;
         result = { status: "failed", error: error.message };
       }
       if (stickerImages.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
           unsupportedImages.test(result.error || "")) {
-        result = await run(prefix + text, true, false);
+        result = await run(prefix + historyHint + text, true, false);
       }
       const query = musicHint && musicQuery(gen.text);
       if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
@@ -891,6 +898,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
     if (scene && !workshop && status === "done") await scene.complete(gen.text);
     if (!scene && !call) await saveEchoMessage(gen, { status, error });
+    gen.finish(status, error);
     if (!scene && !call && status === "done" && gen.text) {
       notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
     }
