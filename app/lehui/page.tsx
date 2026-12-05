@@ -44,24 +44,37 @@ export default function LehuiPage() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    let focusFrame = 0;
     const resize = () => {
-      const style = shell.current?.style;
-      style?.setProperty("--lehui-height", `${viewport.height}px`);
-      style?.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
-      if (document.documentElement.clientHeight - viewport.height > 120 && viewport.scale === 1) {
-        style?.setProperty("--work-safe-bottom", "0px");
-        shell.current?.setAttribute("data-kb", "");
+      const node = shell.current;
+      if (!node) return;
+      const input = document.activeElement;
+      const keyboard = node.contains(input) && input?.matches("input:not([type=range]):not([readonly]), textarea, [contenteditable=true]")
+        && viewport.scale === 1 && document.documentElement.clientHeight - viewport.height > 120;
+      if (keyboard) {
+        node.style.setProperty("--lehui-height", `${viewport.height}px`);
+        node.style.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
       } else {
-        style?.removeProperty("--work-safe-bottom");
-        shell.current?.removeAttribute("data-kb");
+        node.style.removeProperty("--lehui-height");
+        node.style.removeProperty("--lehui-offset");
       }
+      node.toggleAttribute("data-kb", !!keyboard);
+    };
+    const focus = () => {
+      cancelAnimationFrame(focusFrame);
+      focusFrame = requestAnimationFrame(resize);
     };
     viewport.addEventListener("resize", resize);
     viewport.addEventListener("scroll", resize);
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", focus);
     resize();
     return () => {
       viewport.removeEventListener("resize", resize);
       viewport.removeEventListener("scroll", resize);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", focus);
+      cancelAnimationFrame(focusFrame);
     };
   }, []);
 
@@ -117,7 +130,7 @@ export default function LehuiPage() {
   }
 
   const showShelf = view === "shelf" || view === "zoom" || view === "flip";
-  return <main ref={shell} className="lehui" aria-label="乐会">
+  return <main ref={shell} className="lehui" data-view={view} aria-label="乐会">
     {showShelf && <Shelf worlds={worlds} selected={selected} obscured={view !== "shelf"} back={back} error={error}
       workshop={() => openWorkshop()}
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}

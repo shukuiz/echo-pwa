@@ -223,12 +223,15 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     </div>
     <div className="date-controls">
       {error && <p className="feedback" role="alert">{error}</p>}
-      <div className="player">
-        <div className="player-art"><RecordArt world={world} /></div>
-        <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
-        <Icon className="loop" name="loop" />
-        <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => setSound(!sound)}><Icon name="sliders" /></button>
-        <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
+      <div className="date-dock">
+        <div className="player">
+          <div className="player-art"><RecordArt world={world} /></div>
+          <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
+          <Icon className="loop" name="loop" />
+          <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => setSound(!sound)}><Icon name="sliders" /></button>
+          <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
+        </div>
+        <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder={`和${who}说句话，或做个动作`} disabled={busy} />
       </div>
       {sound && <div className="sound">
         <h2>声音</h2>
@@ -236,7 +239,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
         <label><span>人声</span><input type="range" min="0" max="100" value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
         {!audio.voiceReady && <small>到「设置 → 语音」接通 MiniMax 后，就能听到{who}的台词</small>}
       </div>}
-      <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder={`和${who}说句话，或做个动作`} disabled={busy} />
     </div>
   </section>;
 }

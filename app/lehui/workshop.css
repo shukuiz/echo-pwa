@@ -1,21 +1,3 @@
-.lehui:has(.workshop:not([hidden])) {
-  position: fixed;
-  inset: var(--lehui-offset, 0px) 0 auto;
-}
-/* 没开键盘时铺满整屏（含底部安全区），不再露出底下的灰条 */
-.lehui:has(.workshop:not([hidden])):not([data-kb]) {
-  inset: 0 0 auto;
-  height: 100vh;
-  height: 100dvh;
-}
-/* 工坊打开时整页不许跟着滑，只有对话区能滚 */
-html:has(.lehui .workshop:not([hidden])),
-body:has(.lehui .workshop:not([hidden])) {
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
-  background: #fafafa;
-}
 .lehui .workshop .work-top,
 .lehui .workshop .work-composer { touch-action: none; }
 .lehui .workshop .work-composer input { touch-action: manipulation; }
@@ -238,14 +220,19 @@ body:has(.lehui .workshop:not([hidden])) {
 .lehui .work-prompt p { padding-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lehui .work-error, .lehui .work-retry { padding: 6px 14px; font-size: 12px; overflow-wrap: anywhere; }
 .lehui .work-error button, .lehui .work-retry button { margin-left: 4px; border: 0; background: none; text-decoration: underline; }
+.lehui .work-bottom {
+  flex: none;
+  display: grid;
+  gap: 4px;
+  padding: 4px 12px max(5px, var(--lehui-safe-bottom));
+  border-top: 1px solid #0000000f;
+  background: #fafafab8;
+  backdrop-filter: blur(28px);
+}
 .lehui .work-composer {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px max(12px, var(--work-safe-bottom, env(safe-area-inset-bottom)));
-  border-top: 1px solid #0000000f;
-  background: #fafafab8;
-  backdrop-filter: blur(28px);
 }
 .lehui .work-round {
   display: grid;
@@ -272,8 +259,8 @@ body:has(.lehui .workshop:not([hidden])) {
   font-size: 16px;
 }
 .lehui .work-composer input::placeholder, .lehui .work-paste input::placeholder { color: #74747a; }
-.lehui .work-finish { display: flex; gap: 10px; padding-inline: 16px; }
-.lehui .work-finish button { flex: 1; min-height: 50px; border-radius: 25px; padding: 0 8px; font-size: 16px; }
+.lehui .work-finish { display: flex; gap: 8px; }
+.lehui .work-finish button { flex: 1; min-height: 44px; border-radius: 22px; padding: 0 8px; font-size: 14px; }
 .lehui .workshop .solid { background: #111; color: #fff; border-color: #111; }
 .lehui .workshop .outline { border-color: #d4d4d8; }
 .lehui .work-dialog {
@@ -293,7 +280,7 @@ body:has(.lehui .workshop:not([hidden])) {
   color: #111;
 }
 .lehui .work-dialog::backdrop { background: #0004; }
-.lehui .work-sheet { padding: 2px 18px max(15px, var(--work-safe-bottom, env(safe-area-inset-bottom))); }
+.lehui .work-sheet { padding: 2px 18px max(15px, var(--lehui-safe-bottom)); }
 .lehui .work-sheet h2 { margin-bottom: 12px; font-size: 18px; font-weight: 650; }
 .lehui .work-grab { display: grid; place-items: center; width: 64px; height: 24px; margin: 0 auto 3px; border: 0; background: none; }
 .lehui .work-grab::after { content: ""; width: 38px; height: 5px; border-radius: 3px; background: #ccc; }
