@@ -60,12 +60,32 @@ export function filterStickerReply(text, body) {
   return filtered === text ? text : filtered.trim();
 }
 
-export function userStickerContext(message) {
-  const item = message?.sticker;
+export function cleanStickerLabel(item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) return null;
-  const name = cleanLabel(item.name);
-  const tags = Array.isArray(item.tags) ? item.tags.slice(0, 12).map((tag) => cleanLabel(tag, 30)).filter(Boolean) : [];
-  return "【她发了一张表情包】" + (name || tags.length ? JSON.stringify({ name, tags }) : "");
+  const name = cleanLabel(item.name) || "未命名表情";
+  const tags = Array.isArray(item.tags) ? item.tags.slice(0, 3).map((tag) => cleanLabel(tag, 30)).filter(Boolean) : [];
+  const id = typeof item.id === "string" && /^[a-z0-9]{1,40}$/i.test(item.id) ? item.id : undefined;
+  return { ...(id ? { id } : {}), name, tags };
+}
+
+export function userStickerContext(message) {
+  const item = cleanStickerLabel(message?.sticker);
+  return item ? `[表情：${[item.name, ...item.tags].join(" / ")}]` : null;
+}
+
+export function stickerImageContext(messages) {
+  const pictures = new Map();
+  let available = 3;
+  for (const message of [...messages].reverse()) {
+    if (message?.role !== "user" || !Array.isArray(message.stickerImages)) continue;
+    const images = message.stickerImages.filter((value) => typeof value === "string" &&
+      value.length <= 560_032 && /^data:image\/(?:png|webp);base64,[a-z\d+/]+=*$/i.test(value)).slice(-available);
+    if (!images.length) continue;
+    pictures.set(message, images);
+    available -= images.length;
+    if (!available) break;
+  }
+  return pictures;
 }
 
 export function cleanRecognition(text) {

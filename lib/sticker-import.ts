@@ -92,8 +92,8 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-async function resized(image: HTMLImageElement, white = false) {
-  const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+async function resized(image: HTMLImageElement, white = false, maxSize = 512) {
+  const scale = Math.min(1, maxSize / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -149,4 +149,12 @@ export function blobDataUrl(blob: Blob) {
 
 export async function forRecognition(blob: Blob) {
   return blobDataUrl(await resized(await loadImage(blob), true));
+}
+
+
+/** Canvas uses the default image (the first frame for GIF) for animated sources. */
+export async function stickerImageForChat(blob: Blob) {
+  const still = await resized(await loadImage(blob), false, 384);
+  if (still.size > 420_000) return undefined;
+  return blobDataUrl(still);
 }

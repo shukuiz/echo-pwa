@@ -50,13 +50,13 @@ export function StickerImage({ sticker, className, preview = false }: { sticker:
   </span>;
 }
 
-export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; expression?: string; status?: string | null }) {
+export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; stickerLabel?: { id?: string }; expression?: string; status?: string | null }) {
   const library = useStickers();
   const input = message.text || "";
   const parsed = message.role === "echo" ? parseStickerMarkers(input, message.status === "streaming") : { text: input, name: "" };
   const expression = message.expression || parsed.name;
   const id = message.id || "";
-  const localId = library.messages[id];
+  const localId = library.messages[id] || message.stickerLabel?.id;
   const found = localId && (message.role === "user" || message.status !== "streaming") ? library.stickers.find((s) => s.id === localId) : undefined;
   const candidate = !localId && message.status !== "streaming" && expression
     ? library.stickers.find((s) => s.id === expression || stickerKey(s.name) === stickerKey(expression)) ||

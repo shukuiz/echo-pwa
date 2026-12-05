@@ -1,3 +1,4 @@
+import type { StickerRef } from "./sticker-contract";
 import type { ChatStep } from "./chat-steps";
 // 浏览器状态与传输层共同使用的领域数据。只在边界处读写持久化。
 export type Role = "user" | "echo";
@@ -40,6 +41,7 @@ export type Msg = {
   /** 用户发的图片（base64 dataURL）：只随这一次请求走，绝不写入 localStorage */
   images?: string[];
   sticker?: boolean;
+  stickerLabel?: StickerRef;
   letterIds?: string[];
   imageCount?: number;
   expression?: string;

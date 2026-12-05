@@ -20,7 +20,7 @@ import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT, WRITE_LETTER_HINT } from "../
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { updateStep } from "../chat-steps.js";
 import { createChatReply } from "../chat-reply.js";
-import { expressionPrompt, filterStickerReply, stickerFreeText, userStickerContext } from "../expressions.js";
+import { cleanStickerLabel, expressionPrompt, filterStickerReply, stickerFreeText, stickerImageContext, userStickerContext } from "../expressions.js";
 import { letterChatContext, postOffice } from "../mail/index.js";
 import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
@@ -80,24 +80,25 @@ function chatDeltas(payload) {
   };
 }
 
-/**
- * 把最后一条 user 消息换成多模态 content（文本 + 图片）。
- * chat/completions 用 text / image_url，responses 用 input_text / input_image，字段名不能混。
- */
-function withImages(messages, images, responses) {
-  const out = messages.slice();
-  let i = out.length - 1;
-  while (i >= 0 && out[i].role !== "user") i--;
-  if (i < 0) return messages;
-  const text = typeof out[i].content === "string" ? out[i].content : "";
-  out[i] = {
-    role: "user",
-    content: responses
-      ? [...(text ? [{ type: "input_text", text }] : []), ...images.map((image_url) => ({ type: "input_image", image_url }))]
-      : [...(text ? [{ type: "text", text }] : []), ...images.map((url) => ({ type: "image_url", image_url: { url } }))],
-  };
-  return out;
+function withImages(messages, images, responses, includeStickers) {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.map(({ stickerImages, ...message }, index) => {
+    const pictures = [
+      ...(index === lastUser ? images : []),
+      ...(includeStickers ? stickerImages || [] : []),
+    ];
+    if (!pictures.length) return message;
+    const text = message.content;
+    return {
+      ...message,
+      content: responses
+        ? [...(text ? [{ type: "input_text", text }] : []), ...pictures.map((image_url) => ({ type: "input_image", image_url }))]
+        : [...(text ? [{ type: "text", text }] : []), ...pictures.map((url) => ({ type: "image_url", image_url: { url } }))],
+    };
+  });
 }
+
+const unsupportedImages = /image|vision|multimodal|modalit|模态|图片|does not support.*content/i;
 
 /** 从 OpenAI / New API / Serein（FastAPI detail）风格的错误体里取出可读原因 */
 function upstreamErrorMessage(text) {
@@ -302,7 +303,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const images = (Array.isArray(lastUserMsg?.images) ? lastUserMsg.images : [])
       .filter((s) => typeof s === "string" && /^data:image\/[a-z.+-]+;base64,/i.test(s) && s.length <= 3_000_000)
       .slice(0, 4);
-    let history = incoming.slice(-MAX_HISTORY).map((m) => ({
+    const recent = incoming.slice(-MAX_HISTORY);
+    const stickerPictures = stickerImageContext(recent);
+    const history = recent.map((m) => ({
+      ...(stickerPictures.has(m) ? { stickerImages: stickerPictures.get(m) } : {}),
       role: m.role === "user" ? "user" : "assistant",
       content: m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripThink(m.text ?? m.content ?? ""),
     }));
@@ -391,9 +395,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
     let cacheKey = "echo-" + String(scene?.scope || win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
+    let includeStickers = stickerPictures.size > 0;
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
-      ? { model, input: images.length ? withImages(messages, images, true) : messages, stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
-      : { ...(withThinking ? plan.extras : {}), model, messages: images.length ? withImages(messages, images, false) : messages, stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
+      ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
+      : { ...(withThinking ? plan.extras : {}), model, messages: withImages(messages, images, false, includeStickers), stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
     const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
       headers: {
@@ -428,6 +433,14 @@ export default async function chatRoute(app, { secured = false, musicService = m
             if (/stream_options|include_usage/i.test(peek)) {
               upstream.body?.cancel().catch(() => {});
               askUsage = false;
+              upstream = await send(messages, true, signal);
+            }
+          }
+          if (includeStickers && [400, 415, 422].includes(upstream.status)) {
+            const detail = await upstream.clone().text().catch(() => "");
+            if (unsupportedImages.test(detail)) {
+              upstream.body?.cancel().catch(() => {});
+              includeStickers = false;
               upstream = await send(messages, true, signal);
             }
           }
@@ -714,11 +727,12 @@ function storedUserMessage(body, id, room) {
     .map(f => ({ name: f.name.slice(0, 255), chars: f.chars,
       ...(Number.isSafeInteger(f.bytes) && f.bytes >= 0 && f.bytes <= 64 * 1024 * 1024 ? { bytes: f.bytes } : {}) })) : [];
   const sticker = body.sticker === true;
+  const stickerLabel = sticker && cleanStickerLabel(body.stickerLabel);
   const letterIds = mailIds(body);
   const imageCount = Number.isInteger(body.imageCount) && body.imageCount > 0 ? Math.min(4, body.imageCount) : 0;
   return {
     id, role: "user", ...(room ? { room } : {}), text: sticker ? "" : plainText(body.text).slice(0, 64000),
-    ...(files.length ? { files } : {}), ...(letterIds.length ? { letterIds } : {}), ...(sticker ? { sticker } : {}), ...(imageCount ? { imageCount } : {}), at: Date.now(),
+    ...(files.length ? { files } : {}), ...(letterIds.length ? { letterIds } : {}), ...(sticker ? { sticker } : {}), ...(stickerLabel ? { stickerLabel } : {}), ...(imageCount ? { imageCount } : {}), at: Date.now(),
   };
 }
 
@@ -763,6 +777,11 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const pickedSkills = scene ? "" : selectedSkillsHint(await getEnabledSkills(), body.skillIds);
   const skillText = [pickedSkills, musicHint, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
+  const picturesByMessage = stickerImageContext(incoming.slice(-MAX_HISTORY));
+  const picturedHistory = [...picturesByMessage.keys()].reverse().filter((message) => message !== lastUser);
+  const historyLabels = picturedHistory.map((message) => userStickerContext(message) ?? String(message.text || ""));
+  const historyHint = historyLabels.length ? `【最近发过的表情，附图按此顺序】\n${historyLabels.join("\n")}\n\n` : "";
+  const stickerImages = [...picturedHistory.flatMap((message) => picturesByMessage.get(message)), ...(picturesByMessage.get(lastUser) || [])];
   if (!text.trim() && !images.length) {
     reply.code(400);
     return { error: "bad_input", message: "要先说点什么呀" };
@@ -799,8 +818,8 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
     let result;
     try {
-      const run = (input, first) => bridge.runTurn({
-        text: input, images: first ? images : [], regenerate: first && regenerate,
+      const run = (input, first, withStickers = true) => bridge.runTurn({
+        text: input, images: first ? [...images, ...(withStickers ? stickerImages : [])].slice(0, 4) : [], regenerate: first && regenerate,
         ...((scene || paperPrompt) ? {
           paper: { prompt: scene?.prompt || paperPrompt, ...(workshop ? { textOnly: true, usePersona: true } : {}), items: codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), scene ? "" : win?.context) },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
@@ -817,7 +836,16 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
           onActivity: () => gen.touch(),
         },
       });
-      result = await run(prefix + text, true);
+      try {
+        result = await run(prefix + historyHint + text, true);
+      } catch (error) {
+        if (!stickerImages.length || !unsupportedImages.test(error.message)) throw error;
+        result = { status: "failed", error: error.message };
+      }
+      if (stickerImages.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
+          unsupportedImages.test(result.error || "")) {
+        result = await run(prefix + text, true, false);
+      }
       const query = musicHint && musicQuery(gen.text);
       if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
         stream.endThought();

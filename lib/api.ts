@@ -111,6 +111,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     card?: Card | null;
     files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
+    stickerLabel?: StickerRef;
     letterIds?: string[];
     imageCount?: number;
     usage?: Usage | null;
@@ -256,6 +257,7 @@ export interface ChatMsgInput {
   role: Role;
   text: string;
   sticker?: StickerRef;
+  stickerImages?: string[];
   letterIds?: string[];
   usedSticker?: boolean;
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
@@ -394,7 +396,7 @@ export const api = {
 
   appendMessage: (message: Msg, windowId?: string) => jsonFetch<{ ok: true }>("/api/chat/messages", {
     method: "POST", body: JSON.stringify({
-      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, letterIds: message.letterIds,
+      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, stickerLabel: message.stickerLabel, letterIds: message.letterIds,
       imageCount: message.images?.length, files: message.files?.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
     }),
   }),
