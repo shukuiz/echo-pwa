@@ -61,7 +61,7 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function streamDisplay(text: string) {
-  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:(?:music_|write_letter|ask_photo|send_photo)[^\n]*$/gm, ""), true).text;
+  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:[^\n]*$/gm, ""), true).text;
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {

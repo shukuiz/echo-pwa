@@ -5,7 +5,8 @@ import { NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePa
 import { useStore } from "@/lib/store";
 import { chatGroup } from "@/lib/chat-presentation";
 import { prepareShotMedia, shotImage, type ShotMedia } from "@/lib/shot-media";
-import { renderChatShot, saveChatShot, type ChatShot } from "@/lib/shot";
+import { renderChatShot, saveChatShot } from "@/lib/shot";
+import { snapshotShotWall, type ShotWall, type ShotJob } from "@/lib/shot-jobs";
 import type { AlbumWho } from "@/lib/api";
 import type { Msg } from "@/lib/model";
 import CallCard from "./CallCard";
@@ -25,7 +26,7 @@ export function shotTheme(): ShotTheme {
   try { return localStorage.getItem(themeKey) === "room" ? "room" : "white"; } catch { return "white"; }
 }
 
-function useShotAssets(rows: readonly Msg[], theme: ShotTheme) {
+function useShotAssets(rows: readonly Msg[], theme: ShotTheme, source?: ShotWall) {
   const { settings } = useStore();
   const [media, setMedia] = useState<Map<string, ShotMedia>>();
   const [avatars, setAvatars] = useState<[string, string]>();
@@ -50,19 +51,14 @@ function useShotAssets(rows: readonly Msg[], theme: ShotTheme) {
     if (theme === "white") { setWallReady(true); return; }
     let live = true;
     setWallReady(false);
-    const node = document.getElementById("g-wall");
-    const style = node && getComputedStyle(node);
-    const shown = style?.display !== "none";
-    const src = shown ? /^url\(["']?(.*?)["']?\)$/.exec(style?.backgroundImage || "")?.[1] : undefined;
-    const filter = node && shown ? getComputedStyle(node, "::before").filter : "";
-    const color = shown ? style?.backgroundColor || "#f3f3f4" : getComputedStyle(document.body).backgroundColor;
+    const { src, color, filter } = source ?? snapshotShotWall();
     shotImage(src, 1400).then(image => {
       if (!live) return;
       setWall({ image: image || "", color, filter: filter || "" });
       setWallReady(true);
     });
     return () => { live = false; };
-  }, [theme]);
+  }, [theme, source]);
   return { media, avatars, wall, ready: !!media && !!avatars && wallReady };
 }
 
@@ -164,10 +160,9 @@ export default function ChatShotPanel({ selection, messages, windowId, close }: 
   </NativeSheet>;
 }
 
-export type ShotJob = { id: string; rows: Msg[]; complete: (parts: ChatShot[]) => void; fail: (error: unknown) => void };
 export function AutomaticChatShot({ job }: { job: ShotJob }) {
   const [options] = useState<Options>(() => ({ ...defaults, theme: shotTheme() }));
-  const assets = useShotAssets(job.rows, options.theme);
+  const assets = useShotAssets(job.rows, options.theme, job.wall);
   const scene = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!assets.ready || !scene.current) return;

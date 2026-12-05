@@ -28,9 +28,10 @@ import { createMemory } from "@/lib/memory";
 import { useChatRecords } from "@/components/chat/useChatRecords";
 import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
-import { saveChatShot, type ChatShot } from "@/lib/shot";
+import { saveChatShot } from "@/lib/shot";
 import { chatPhotoKey, keepChatPhotos } from "@/lib/chat-photos";
-import ChatShotPanel, { AutomaticChatShot, type ShotSelection, type ShotJob } from "@/components/chat/ChatShot";
+import ChatShotPanel, { type ShotSelection } from "@/components/chat/ChatShot";
+import { enqueueChatShot, snapshotShotWall, type ShotWall } from "@/lib/shot-jobs";
 import CallCard from "@/components/chat/CallCard";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
 import { fileBlobKey, fileKey } from "@/lib/chat-files";
@@ -106,12 +107,6 @@ function Chat() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 截图：先选范围，再预览，最后选存哪本相册
   const [shot, setShot] = useState<ShotSelection | null>(null);
-  const [autoShot, setAutoShot] = useState<ShotJob[]>([]);
-  const shotJobs = useRef(new Set<ShotJob>());
-  useEffect(() => {
-    const pending = shotJobs.current;
-    return () => pending.forEach(job => job.fail(new Error("聊天页已关闭，未能完成截图")));
-  }, []);
   const [skills, setSkills] = useState<EchoSkill[]>([]);
   const [skillId, setSkillId] = useState<string | null>(null);
   useEffect(() => { api.getSkills().then(({ skills }) => setSkills(skills.filter((skill) => !skill.builtin))).catch(() => {}); }, []);
@@ -250,11 +245,12 @@ function Chat() {
 
   /** 把最近 20 条消息发给后端，流式逐字回显；模型在这一刻定下，生成中途换模型不影响这一条 */
   function doChat(history: Msg[], errId?: string, regenerate = false, replyOnly = false) {
+    const wall = snapshotShotWall();
     void startGeneration({
       set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
       onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast }),
-      onAction: (action, ctx) => runEchoAction(action, ctx),
+      onAction: (action, ctx) => runEchoAction(action, ctx, wall),
     });
   }
 
@@ -263,7 +259,7 @@ function Chat() {
     if ((!text && imgs.length === 0 && files.length === 0 && !sticker) || busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return false;
     const userMsg: Msg = {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
-      ...(imgs.length ? { images: imgs } : {}),
+      ...(imgs.length ? { images: imgs, imageCount: imgs.length } : {}),
       ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
       ...(sticker ? { sticker: true, stickerLabel: { id: sticker.id, name: stickerLabel(sticker), tags: sticker.tags || [] } } : {}),
       ...(quotedLetter ? { letterIds: [quotedLetter.id] } : {}),
@@ -438,21 +434,6 @@ function Chat() {
     setSel(null); setAnchor(null);
   }
 
-  function exportAutomatically(rows: Msg[]) {
-    return new Promise<ChatShot[]>((resolve, reject) => {
-      const finish = () => {
-        shotJobs.current.delete(job);
-        setAutoShot(queue => queue.filter(item => item !== job));
-      };
-      const job: ShotJob = {
-        id: uid(), rows, complete: parts => { finish(); resolve(parts); },
-        fail: error => { finish(); reject(error); },
-      };
-      shotJobs.current.add(job);
-      setAutoShot(queue => [...queue, job]);
-    });
-  }
-
   /** 合成一条语音并挂到消息上，变成可反复播放的语音条（音频只在内存，不落盘） */
   async function voiceToBar(id: string, text: string, part = 0) {
     const t = stripTr(text).slice(0, 900);
@@ -474,7 +455,7 @@ function Chat() {
   }
 
   /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
-  async function runEchoAction(a: EchoAction, { text, echoId, expression, card, album }: EchoActionContext) {
+  async function runEchoAction(a: EchoAction, { text, echoId, expression, card, album }: EchoActionContext, wall: ShotWall) {
     if (a.kind === "voice") {
       if (settings.mute) throw new Error("聊天当前处于静音状态，无法发语音");
       if (settings.proactiveVoice === false) throw new Error("「主动语音」已关闭，可以在设置 → 语音里打开");
@@ -493,7 +474,7 @@ function Chat() {
         ...previous.slice(previous.length - Math.min(before, previous.length)),
         { ...messagesRef.current[current], id: echoId, role: "echo", at: messagesRef.current[current]?.at ?? Date.now(), status: "done", text, expression, card, album },
       ];
-      const parts = await exportAutomatically(rows);
+      const parts = await enqueueChatShot(rows, wall);
       await saveChatShot(parts, rows, { who: a.who, windowId: chatWindowId, caption: a.caption, savedBy: "echo" });
       toast(`已存 ${parts.length} 张到${a.who === "mine" ? "我的相册" : "祂的相册"}`);
       return true;
@@ -1065,7 +1046,6 @@ function Chat() {
       )}
 
       {shot && <ChatShotPanel key={shot.id} selection={shot} messages={messages} windowId={chatWindowId} close={() => setShot(null)} />}
-      {autoShot[0] && <AutomaticChatShot key={autoShot[0].id} job={autoShot[0]} />}
 
       {askDel && (
         <>

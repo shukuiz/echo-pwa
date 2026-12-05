@@ -267,7 +267,12 @@ export async function renderChatShot(root: HTMLElement, forceCanvas = false): Pr
     try {
       if (!useCanvas) {
         try { await paintDom(ctx, root, frame, slice, font); }
-        catch { useCanvas = true; }
+        catch {
+          useCanvas = true;
+          // A rejected foreignObject can taint the canvas, even if clearing its pixels succeeds.
+          canvas.width = Math.ceil(frame.width) * SCALE;
+          ctx.scale(SCALE, SCALE);
+        }
       }
       if (useCanvas) {
         ctx.clearRect(0, 0, frame.width + 1, slice.end - slice.start);

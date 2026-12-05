@@ -17,7 +17,7 @@
 .album-zoom { display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .album-zoom img { width: 100%; height: 100%; min-height: 0; object-fit: contain; user-select: none; }
 .album-viewer footer { padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); font-size: 13px; text-align: center; overflow: auto; max-height: 32%; }
-.album-viewer footer p { overflow-wrap: anywhere; margin-bottom: 6px; }
+.album-viewer footer p { overflow-wrap: anywhere; white-space: pre-wrap; margin-bottom: 6px; }
 .album-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .album-actions a { display: inline-flex; align-items: center; }
 .album-actions button:disabled, .album-sheet-body button:disabled { opacity: .5; }
@@ -64,3 +64,5 @@ html .ec-page .shot-white :is(.shot-top .wbar, .ec-bubble, .ec-avatar-empty, .ec
 html .ec-page .shot-white .ec-bubble.me[data-who] { background: #171719 !important; color: #fff !important; }
 html .ec-page .shot-white :is(.ec-nav-title, .ec-tr, .chat-group-time, [data-onwp]) { color: #515156 !important; text-shadow: none !important; }
 html .ec-page .shot-white .g::before, html .ec-page .shot-white .g::after { display: none !important; }
+
+.shot-capture-host { z-index: -1; pointer-events: none; }
