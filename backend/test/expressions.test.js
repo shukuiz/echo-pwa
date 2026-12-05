@@ -23,7 +23,7 @@ test("chat and Codex share the expression prompt, output allowlist, and call res
   assert.equal(filterStickerReply("好[表情:猫猫]", { expressions, messages: [{ role: "echo", usedSticker: true }] }), "好");
   assert.equal(filterStickerReply("好[表情:猫猫]", { expressions, call: true }), "好");
   assert.equal(filterStickerReply("好[表情:猫猫]", { expressions: { ...expressions, stickerRate: "off" } }), "好");
-  assert.equal(userStickerContext({ sticker: { name: "开心", tags: ["笑"], image: "PRIVATE" } }), '【她发了一张表情包】{"name":"开心","tags":["笑"]}');
+  assert.equal(userStickerContext({ sticker: { name: "开心", tags: ["笑"], image: "PRIVATE" } }), '[表情：开心 / 笑]');
 });
 
 test("vision adapters send the same data URL in each upstream protocol and validate the response", () => {

@@ -264,14 +264,14 @@ const settings = {
   avatarMe: "local",
 };
 
-test("启动同步保留离线字段，并兼容缺字段的设置响应", () => {
+test("启动同步读取头像并保留缺省字段的本地值", () => {
   const { hydrateSettings } = loadModule("settings-sync");
   assert.deepEqual(hydrateSettings(settings, {
     apiMode: "codex", model: "current", models: ["current"], mute: false,
     avatarMe: "server", quietThink: false, splitBubbles: false, modelPresets: null,
   }), {
     ...settings, apiKey: "", apiMode: "codex", model: "current", models: ["current"],
-    translateShow: "below", mute: false, showStatusBar: undefined, defaultHand: undefined,
+    translateShow: "below", mute: false, avatarMe: "server", avatarEcho: undefined, showStatusBar: undefined, defaultHand: undefined,
     codexEnabled: undefined, claudeEnabled: undefined, tools: undefined,
   });
 });
@@ -545,6 +545,9 @@ test("Worker 推送沿用锁屏通知、角标和当前窗口导航", async () =
   assert.equal(badge, 0);
   await worker.dispatch("notificationclick", { notification: { data: notice.data, close() {} } });
   assert.deepEqual(navigation, ["https://echo.example/chat?from_push=1", "focus"]);
+  await worker.dispatch("push", { data: { json() { throw new SyntaxError("bad JSON"); } } });
+  assert.equal(notice.title, "有新消息");
+  assert.equal(notice.data.url, "/chat");
 });
 
 test("发布记录与界面公告共享当前版本的文案", () => {
@@ -2355,4 +2358,67 @@ test("乐会唱片吸附考虑惯性并限制在唱片架两端", () => {
   assert.equal(snapRecord(0.1, 4, 200, 4), 0);
   assert.equal(snapRecord(3.4, -4, 200, 4), 3);
   assert.equal(snapRecord(.35, -4, 200, 1), 0);
+});
+
+test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {
+  const layout = [];
+  const refs = [];
+  const events = new Map();
+  let resize, mutation;
+  const file = path.join(__dirname, "..", "components/ui/message-scroller.tsx");
+  const { MessageScroller } = loadTypeScript(file, {
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} disconnect() {} },
+    MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} disconnect() {} },
+  }, (specifier) => specifier === "react" ? {
+    useRef() { const ref = {}; refs.push(ref); return ref; },
+    useState: (value) => [value, () => {}],
+    useLayoutEffect: (fn) => layout.push(fn),
+  } : require(specifier));
+  const viewport = {
+    scrollTop: 0, clientHeight: 300, getBoundingClientRect: () => ({ top: 0 }),
+    addEventListener: (name, handler) => events.set(name, handler),
+    removeEventListener: (name) => events.delete(name),
+  };
+  const row = (top, anchor = false) => ({
+    offsetHeight: 100, isConnected: true,
+    hasAttribute: () => anchor,
+    getBoundingClientRect: () => ({ top: top - viewport.scrollTop }),
+  });
+  const rows = [row(0, true), row(100)];
+  let height = 550;
+  MessageScroller({ autoScroll: true, followOnAppend: true, label: "聊天消息" });
+  refs[0].current = viewport;
+  refs[1].current = { querySelectorAll: () => rows };
+  refs[2].current = { style: {}, getBoundingClientRect: () => ({ top: height - viewport.scrollTop }) };
+  const clean = layout[0]();
+  assert.equal(viewport.scrollTop, 250);
+  events.get("scroll")();
+
+  events.get("wheel")({ deltaY: -300 });
+  viewport.scrollTop = 40;
+  events.get("scroll")();
+  height = 600;
+  resize();
+  assert.equal(viewport.scrollTop, 40);
+
+  rows.push(row(600, true));
+  height = 700;
+  mutation();
+  assert.equal(viewport.scrollTop, 400);
+  events.get("scroll")();
+  height = 900;
+  resize();
+  assert.equal(viewport.scrollTop, 600);
+  events.get("scroll")();
+
+  events.get("wheel")({ deltaY: -100 });
+  viewport.scrollTop = 500;
+  events.get("scroll")();
+  height = 930;
+  resize();
+  assert.equal(viewport.scrollTop, 500);
+  viewport.scrollTop = 520;
+  events.get("scroll")();
+  assert.equal(viewport.scrollTop, 630);
+  clean();
 });

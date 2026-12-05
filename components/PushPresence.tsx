@@ -3,14 +3,17 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { uid } from "@/lib/model";
 import { watchPageVisibility } from "@/lib/page-visibility";
 
 export default function PushPresence() {
   const router = useRouter();
 
   useEffect(() => {
+    const clientId = uid();
+    let revision = 0;
     const send = (visible: boolean) => {
-      void api.pushPresence(visible).catch(() => {});
+      void api.pushPresence(visible, { clientId, revision: ++revision }).catch(() => {});
     };
 
     let timer: number | undefined;
@@ -18,7 +21,7 @@ export default function PushPresence() {
       send(visible);
       if (visible) {
         void navigator.clearAppBadge?.().catch(() => {});
-        timer = window.setInterval(() => send(true), 30_000);
+        timer = window.setInterval(() => send(true), 10_000);
       } else {
         window.clearInterval(timer);
         timer = undefined;

@@ -274,6 +274,14 @@ export async function applySettingsPatch(body) {
     }
     if (body.defaultHand === "codex" || body.defaultHand === "claude") next.defaultHand = body.defaultHand;
     if (body.tools && typeof body.tools === "object") next.tools = body.tools;
+    for (const key of ["avatarMe", "avatarEcho"]) {
+      if (body[key] === undefined) continue;
+      const image = body[key];
+      if (image !== "" && (typeof image !== "string" || image.length > 128_000 || !/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(image))) {
+        throw new Error("头像需要是裁剪后的 JPEG 图片");
+      }
+      next[key] = image;
+    }
     if (typeof body.charName === "string") next.charName = body.charName.trim().slice(0, 20);
     if (Array.isArray(body.modelPresets)) {
       if (body.modelPresets.length > MAX_MODEL_PRESETS) throw new Error(`最多保存 ${MAX_MODEL_PRESETS} 个模型预设`);

@@ -1,6 +1,7 @@
 "use client";
 
 // 设置 → 说明书：echo 的 AGENTS.md（人设 / 说话方式 / 规矩）。普通接口每条消息都重新读；Codex 只在开新对话时读
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PageShell } from "@/components/Chrome";
 import { api } from "@/lib/api";
@@ -74,6 +75,7 @@ export default function ManualPage() {
         <div className="block-white space-y-2 rounded-[24px] p-4 text-[13px] leading-relaxed text-mute">
           <p>这就是 <CharName /> 的 AGENTS.md。用普通 API 聊天时，每条消息都会重新读一遍，改完马上生效。</p>
           <p>用 <b className="font-medium text-ink">Codex（ChatGPT 订阅）</b> 时，Codex 只在开始一段新对话时读一次；改完需要「开新对话」才会用上新版。</p>
+          <Link href="/settings#settings-avatars" className="ios-text-button">更换聊天头像</Link>
         </div>
 
         <label className="block">

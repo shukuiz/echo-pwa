@@ -14,7 +14,7 @@ function Row({ href, icon, title, value }: { href: string; icon: string; title: 
   </Link>;
 }
 
-export default function NativeTop() {
+export default function NativeTop({ onEditAvatar }: { onEditAvatar: () => void }) {
   const { settings, set, toast } = useStore();
   const ball = useBall();
   const cn = charNameOf(settings);
@@ -44,7 +44,9 @@ export default function NativeTop() {
   return (
     <div>
       <div className="ios-group ios-settings-profile">
-        {settings.avatarEcho ? <img src={settings.avatarEcho} alt="" className="ios-profile-avatar" /> : <span className="ios-profile-avatar">{cn.slice(0, 1)}</span>}
+        <button type="button" aria-label="更换头像" onClick={onEditAvatar}>
+          {settings.avatarEcho ? <img src={settings.avatarEcho} alt="" className="ios-profile-avatar" /> : <span className="ios-profile-avatar">{cn.slice(0, 1)}</span>}
+        </button>
         <div className="min-w-0 flex-1">
           {editing ? (
             <input autoFocus className="ios-profile-name ios-field" aria-label="角色名称" maxLength={20} defaultValue={settings.charName} placeholder="TA"

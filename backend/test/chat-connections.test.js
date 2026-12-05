@@ -31,7 +31,17 @@ test("chat connections retain their own model and never reuse a Key at a changed
       updatePreset(id, { url: "https://relay.example/v2", model: "replacement-model" }),
       applySettingsPatch({ mute: true }),
     ]);
+    const avatarMe = "data:image/jpeg;base64,/9j/2Q==";
+    const avatarEcho = "data:image/jpeg;base64,/9j/4AA=";
+    await Promise.all([applySettingsPatch({ avatarMe }), applySettingsPatch({ avatarEcho })]);
+    await assert.rejects(applySettingsPatch({ avatarEcho: "data:image/svg+xml;base64,YQ==" }), /JPEG/);
     const finalConfig = await getRawConfig();
+    assert.equal(publicConfig(finalConfig).avatarMe, avatarMe);
+    assert.equal(publicConfig(finalConfig).avatarEcho, avatarEcho);
+    await applySettingsPatch({ avatarEcho: "" });
+    const cleared = publicConfig(await getRawConfig());
+    assert.equal(cleared.avatarMe, avatarMe);
+    assert.equal(cleared.avatarEcho, "");
     assert.equal(finalConfig.presets[1].apiKey, "");
     assert.equal(finalConfig.mute, true);
     assert.equal((await applySettingsPatch({ apiMode: "custom", activePresetId: id })).model, "replacement-model");

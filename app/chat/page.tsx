@@ -39,7 +39,7 @@ import ExpressionPanel from "@/components/chat/ExpressionPanel";
 import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { StickerImage } from "@/components/chat/StickerImage";
-import { rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
+import { rememberStickerMessage, stickerLabel, useStickers, type Sticker } from "@/lib/stickers";
 import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
 import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
 import { composerAction, pendingUserMessages } from "@/lib/chat-send";
@@ -255,7 +255,7 @@ function Chat() {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
       ...(imgs.length ? { images: imgs } : {}),
       ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
-      ...(sticker ? { sticker: true } : {}),
+      ...(sticker ? { sticker: true, stickerLabel: { id: sticker.id, name: stickerLabel(sticker), tags: sticker.tags || [] } } : {}),
       ...(quotedLetter ? { letterIds: [quotedLetter.id] } : {}),
     };
     sending.current = true;
@@ -886,8 +886,7 @@ function Chat() {
     >
       <ChatCss />
       {wallpaperOpen && <ChatWallpaperSettings onClose={() => setWallpaperOpen(false)} /> }
-      <MessageScroller key={chatWindowId ?? "local"} autoScroll defaultScrollPosition="last-anchor"
-        scrollPreviousItemPeek={64} preserveScrollOnPrepend ready={ready} streaming={!!liveMsg && !!live}
+      <MessageScroller key={chatWindowId ?? "local"} autoScroll followOnAppend defaultScrollPosition="end" preserveScrollOnPrepend ready={ready} streaming={!!liveMsg && !!live}
         label="聊天消息" viewportClassName="ec-list px-4" contentClassName="pb-3">
       <ListeningPill />
       {confirm && (

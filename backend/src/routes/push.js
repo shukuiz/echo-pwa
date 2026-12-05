@@ -1,5 +1,6 @@
 import { errorCodes } from "fastify";
 import {
+  hasPushSubscription,
   pushPublicKey,
   pushTitle,
   pushSubscriptionCount,
@@ -55,6 +56,7 @@ export default async function (app) {
         !nonEmptyString(subscription?.keys?.auth)) {
       return badInput(reply, "订阅需要 HTTPS endpoint 和 keys.p256dh、keys.auth");
     }
+    if (req.body.check === true) return { registered: await hasPushSubscription(subscription), publicKey: await pushPublicKey() };
     await subscribePush(subscription, req.headers["user-agent"] || "");
     return { ok: true };
   });
@@ -67,9 +69,11 @@ export default async function (app) {
   });
 
   app.post("/api/push/presence", async (req, reply) => {
-    const visible = req.body?.visible;
+    const { visible, clientId, revision } = req.body || {};
     if (typeof visible !== "boolean") return badInput(reply, "visible 需要是布尔值");
-    await setPushPresence(visible);
+    const tracked = typeof clientId === "string" && /^[a-z0-9-]{1,64}$/i.test(clientId) &&
+      Number.isSafeInteger(revision) && revision > 0;
+    await setPushPresence(visible, tracked ? { clientId, revision } : undefined);
     return { ok: true };
   });
 

@@ -111,6 +111,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     card?: Card | null;
     files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
+    stickerLabel?: StickerRef;
     letterIds?: string[];
     imageCount?: number;
     usage?: Usage | null;
@@ -256,6 +257,7 @@ export interface ChatMsgInput {
   role: Role;
   text: string;
   sticker?: StickerRef;
+  stickerImages?: string[];
   letterIds?: string[];
   usedSticker?: boolean;
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
@@ -379,12 +381,23 @@ export const api = {
     jsonFetch<{ entry: KeychainEntry; imported: boolean }>("/api/keychain/import", { method: "POST", body: JSON.stringify(draft), signal }),
 
   getPushVapid: () => jsonFetch<{ publicKey: string }>("/api/push/vapid", { cache: "no-store" }),
+  pushSubscriptionStatus: (subscription: PushSubscriptionJSON) =>
+    jsonFetch<{ registered?: boolean; publicKey?: string }>("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, check: true }) }),
   subscribePush: (subscription: PushSubscriptionJSON) =>
     jsonFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
   unsubscribePush: (endpoint: string) =>
     jsonFetch("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
-  pushPresence: (visible: boolean) =>
-    jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible }) }),
+  pushPresence: (visible: boolean, page?: { clientId: string; revision: number }) => {
+    const path = "/api/push/presence";
+    const body = JSON.stringify({ visible, ...page });
+    // Keep the authenticated same-origin background update queued when iOS suspends the page.
+    if (!visible && typeof location !== "undefined" && navigator.sendBeacon &&
+        new URL(apiUrl(path), location.href).origin === location.origin &&
+        navigator.sendBeacon(apiUrl(path), new Blob([body], { type: "application/json" }))) {
+      return Promise.resolve({ ok: true });
+    }
+    return jsonFetch(path, { method: "POST", keepalive: !visible, body });
+  },
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
   getProactive: (signal?: AbortSignal) => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store", signal }),
@@ -394,7 +407,7 @@ export const api = {
 
   appendMessage: (message: Msg, windowId?: string) => jsonFetch<{ ok: true }>("/api/chat/messages", {
     method: "POST", body: JSON.stringify({
-      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, letterIds: message.letterIds,
+      id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, stickerLabel: message.stickerLabel, letterIds: message.letterIds,
       imageCount: message.images?.length, files: message.files?.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
     }),
   }),

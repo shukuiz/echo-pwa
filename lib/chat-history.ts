@@ -21,7 +21,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     ...(expression?.name ? { expression: expression.name } : {}),
     ...(m.imageCount ? { imageCount: m.imageCount } : {}),
     ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
-    ...(m.sticker ? { sticker: true } : {}),
+    ...(m.sticker ? { sticker: true, ...(m.stickerLabel ? { stickerLabel: m.stickerLabel } : {}) } : {}),
     ...(card ? { card } : {}),
     steps: Array.isArray(m.steps) ? m.steps : undefined,
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,

@@ -33,6 +33,8 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   const subscription = { endpoint: "https://push.example/echo", keys: { p256dh: "a", auth: "b" } };
   const subscribed = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { subscription } });
   assert.equal(subscribed.statusCode, 200, subscribed.body);
+  const check = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { check: true, subscription } });
+  assert.deepEqual(check.json(), { registered: true, publicKey: vapid });
 
   const enabled = await app.inject({
     method: "PUT", url: "/api/proactive/settings",
@@ -78,4 +80,37 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   assert.equal(notice.app_badge, 5);
   assert.equal(Object.hasOwn(notice.notification, "app_badge"), false);
   await app.inject({ method: "PUT", url: "/api/proactive/settings", payload: { enabled: false } });
+  send.mock.restore();
+  await t.test("回复仅在后台送达，迟到的前台心跳无效，410 清掉旧订阅", async (t) => {
+    const { notifyReply } = await import("../src/reply-notification.js");
+    const { pushSubscriptionCount, subscribePush, unsubscribePush, setPushPresence } = await import("../src/push.js");
+    const endpoint = "https://push.example/echo";
+    const send = t.mock.method(webpush, "sendNotification", async () => {
+      throw Object.assign(Error("expired"), { statusCode: 410 });
+    });
+    await subscribePush({ endpoint, keys: { p256dh: "a", auth: "b" } }, "iPhone");
+    try {
+      await setPushPresence(true, { clientId: "pwa", revision: 1 });
+      await setPushPresence(true, { clientId: "tab", revision: 1 });
+      await setPushPresence(false, { clientId: "tab", revision: 2 });
+      await notifyReply({ text: "还在看聊天", genId: "foreground" });
+      assert.equal(send.mock.callCount(), 0);
+
+      await setPushPresence(false, { clientId: "pwa", revision: 3 });
+      await setPushPresence(true, { clientId: "pwa", revision: 2 });
+      await notifyReply({ text: "<think>私有思考</think>晚安", genId: "background" });
+      assert.equal(send.mock.callCount(), 1);
+      const [sub, payload, options] = send.mock.calls[0].arguments;
+      assert.equal(sub.endpoint, endpoint);
+      assert.ok(options.vapidDetails.publicKey);
+      assert.equal(JSON.parse(payload).notification.body, "晚安");
+      assert.equal(JSON.parse(payload).echo.url, "/chat?from_push=1&gen=background");
+      assert.equal(await pushSubscriptionCount(), 0);
+    const check = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { check: true, subscription } });
+    assert.deepEqual(check.json(), { registered: false, publicKey: vapid });
+    assert.equal(await pushSubscriptionCount(), 0);
+    } finally {
+      await unsubscribePush(endpoint);
+    }
+  });
 });

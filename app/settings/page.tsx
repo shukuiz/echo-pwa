@@ -22,10 +22,18 @@ const MCP_SERVERS = [
   { id: "mcdonalds", name: "麦当劳", desc: "门店、菜单、优惠券、点餐" },
 ];
 
+function openAvatarSettings() {
+  const drawer = document.querySelector<HTMLDetailsElement>("#settings-avatars details");
+  if (!drawer) return;
+  drawer.open = true;
+  drawer.scrollIntoView({ block: "center" });
+}
+
 export default function SettingsPage() {
   const { settings, set, theme, toast } = useStore();
   const [openLehuiImages, setOpenLehuiImages] = useState(false);
   useEffect(() => {
+    if (window.location.hash === "#settings-avatars") openAvatarSettings();
     if (window.location.hash === "#lehui-images") {
       setOpenLehuiImages(true);
       document.getElementById("lehui-images")?.scrollIntoView();
@@ -49,7 +57,7 @@ export default function SettingsPage() {
   return (
     <PageShell title="设置">
       <div className="space-y-5 pt-1">
-        <NativeTop />
+        <NativeTop onEditAvatar={openAvatarSettings} />
         <ChatConnectionSettings />
 
         <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
@@ -151,12 +159,14 @@ export default function SettingsPage() {
           />
         </SettingsDrawer>
 
-        <SettingsDrawer title="头像">
-          <div className="grid grid-cols-2 gap-4 p-4">
-            <AvatarPicker label="我的头像" value={settings.avatarMe} onChange={(v) => set("settings", (s) => ({ ...s, avatarMe: v }))} />
-            <AvatarPicker label="echo 的头像" value={settings.avatarEcho} onChange={(v) => set("settings", (s) => ({ ...s, avatarEcho: v }))} />
-          </div>
-        </SettingsDrawer>
+        <section id="settings-avatars">
+          <SettingsDrawer title="头像">
+            <div className="grid grid-cols-2 gap-4 p-4">
+              <AvatarPicker label="我的头像" field="avatarMe" />
+              <AvatarPicker label="echo 的头像" field="avatarEcho" />
+            </div>
+          </SettingsDrawer>
+        </section>
 
         <SettingsDrawer title="聊天外观">
           <Segmented value={theme} onChange={(value) => set("theme", value)}
@@ -189,14 +199,43 @@ export default function SettingsPage() {
   );
 }
 
-function AvatarPicker({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+function AvatarPicker({ label, field }: { label: string; field: "avatarMe" | "avatarEcho" }) {
+  const { settings, set, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const value = settings[field];
+
+  async function change(file?: File) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = file ? await squareImage(file) : "";
+      set("settings", (current) => ({ ...current, [field]: next }));
+      try {
+        await api.saveSettings({ [field]: next });
+      } catch (error) {
+        if (!ECHO_AUTH_ENABLED && (error as { status?: number }).status === 0) return;
+        set("settings", (current) => current[field] === next ? { ...current, [field]: value } : current);
+        toast((error as Error).message || "头像没保存成功");
+      }
+    } catch (error) {
+      toast((error as Error).message || "图片读取失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <div className="text-center">
-    <label className="block cursor-pointer">
-      {value ? <img src={value} alt={label} className="mx-auto h-20 w-20 rounded-full object-cover" /> : <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-sakura/30 text-[12px] text-mute">选图</div>}
+    <label className="relative block cursor-pointer focus-within:outline focus-within:outline-2">
+      {value ? <img src={value} alt="" className="mx-auto h-20 w-20 rounded-full object-cover" /> : <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-sakura/30 text-[12px] text-mute">选图</div>}
       <span className="mt-2 block text-[13px]">{label}</span>
-      <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; onChange(await squareImage(file, 256)); e.currentTarget.value = ""; }} />
+      <input type="file" accept="image/*" aria-label={label} disabled={busy} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={(event) => {
+        const input = event.currentTarget;
+        const file = input.files?.[0];
+        input.value = "";
+        if (file) void change(file);
+      }} />
     </label>
-    {value && <button type="button" className="mt-1 ios-text-button text-[12px] text-mute underline" onClick={() => onChange("")}>清除</button>}
+    {value && <button type="button" disabled={busy} className="mt-1 ios-text-button text-[12px] text-mute underline" onClick={() => void change()}>清除</button>}
   </div>;
 }
 

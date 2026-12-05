@@ -10,6 +10,9 @@ let queue = Promise.resolve();
 let vapid;
 let subscriptions;
 let lastVisibleAt = null;
+const presence = new Map();
+const PRESENCE_TTL = 25_000;
+const PRESENCE_HISTORY = 5 * 60_000;
 
 function serialize(fn) {
   const run = queue.then(fn);
@@ -75,16 +78,34 @@ export function unsubscribePush(endpoint) {
   });
 }
 
+export function hasPushSubscription({ endpoint, keys }) {
+  return serialize(async () => (await loadSubs()).some((sub) =>
+    sub.endpoint === endpoint && sub.keys.p256dh === keys.p256dh && sub.keys.auth === keys.auth));
+}
+
 export function pushSubscriptionCount() {
   return serialize(async () => (await loadSubs()).length);
 }
 
 export function isAppVisible() {
-  return lastVisibleAt !== null && Date.now() - lastVisibleAt < 45_000;
+  const now = Date.now();
+  return (lastVisibleAt !== null && now - lastVisibleAt < 45_000) ||
+    [...presence.values()].some((page) => page.visible && now - page.at < PRESENCE_TTL);
 }
 
-export async function setPushPresence(visible) {
-  lastVisibleAt = visible ? Date.now() : null;
+export async function setPushPresence(visible, page) {
+  const now = Date.now();
+  if (page) {
+    for (const [id, entry] of presence) {
+      if (now - entry.at >= PRESENCE_HISTORY) presence.delete(id);
+    }
+    if (page.revision <= (presence.get(page.clientId)?.revision ?? 0)) return;
+    presence.delete(page.clientId);
+    presence.set(page.clientId, { ...page, visible, at: now });
+    if (presence.size > 100) presence.delete(presence.keys().next().value);
+  } else {
+    lastVisibleAt = visible ? now : null;
+  }
   if (!visible) return;
   await serialize(async () => {
     // 连续心跳只在角标非零时写盘。
@@ -96,8 +117,9 @@ export async function setPushPresence(visible) {
   });
 }
 
-export async function sendPush({ title, body, url, tag, badge }) {
-  const { keys, subs } = await serialize(async () => {
+export async function sendPush({ title, body, url, tag, badge, onlyWhenHidden }) {
+  const batch = await serialize(async () => {
+    if (onlyWhenHidden && isAppVisible()) return null;
     const current = await loadVapid();
     // 角标随密钥落盘，重启后继续计数。
     const keys = { ...current, unread: Math.min(current.unread + 1, Number.MAX_SAFE_INTEGER) };
@@ -105,6 +127,9 @@ export async function sendPush({ title, body, url, tag, badge }) {
     vapid = keys;
     return { keys, subs: await loadSubs() };
   });
+
+  if (!batch) return { sent: 0, failed: 0 };
+  const { keys, subs } = batch;
 
   const origin = httpsOrigin(process.env.ECHO_APP_URL) || httpsOrigin(process.env.ECHO_AUTH_ORIGIN);
   const target = new URL(url, origin || "https://relative.invalid");
