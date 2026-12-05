@@ -4,8 +4,9 @@
 }
 /* 没开键盘时铺满整屏（含底部安全区），不再露出底下的灰条 */
 .lehui:has(.workshop:not([hidden])):not([data-kb]) {
-  inset: 0;
-  height: auto;
+  inset: 0 0 auto;
+  height: 100vh;
+  height: 100dvh;
 }
 /* 工坊打开时整页不许跟着滑，只有对话区能滚 */
 html:has(.lehui .workshop:not([hidden])),
@@ -13,6 +14,7 @@ body:has(.lehui .workshop:not([hidden])) {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+  background: #fafafa;
 }
 .lehui .workshop .work-top,
 .lehui .workshop .work-composer { touch-action: none; }

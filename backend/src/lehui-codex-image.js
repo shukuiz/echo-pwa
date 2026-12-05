@@ -99,6 +99,9 @@ export async function drawWithCodex(prompt, {
     if (root) {
       const gid = await lookupAgent("-g");
       await fs.chown(cwd, uid, gid);
+      // 后端服务 UMask=0077，root 写出的 prompt.txt 只有 root 能读；交给 agent，否则 Codex 读不到提示词，生图必失败
+      await fs.chown(path.join(cwd, "prompt.txt"), uid, gid);
+      await fs.chmod(path.join(cwd, "prompt.txt"), 0o444);
       await run("/usr/bin/setpriv", ["--reuid", String(uid), "--regid", String(gid), "--init-groups", "--", codex, ...args],
         cwd, { launch, timeoutMs, terminateGroup });
     } else {
