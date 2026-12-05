@@ -387,8 +387,17 @@ export const api = {
     jsonFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
   unsubscribePush: (endpoint: string) =>
     jsonFetch("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
-  pushPresence: (visible: boolean, page?: { clientId: string; revision: number }) =>
-    jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible, ...page }) }),
+  pushPresence: (visible: boolean, page?: { clientId: string; revision: number }) => {
+    const path = "/api/push/presence";
+    const body = JSON.stringify({ visible, ...page });
+    // Keep the authenticated same-origin background update queued when iOS suspends the page.
+    if (!visible && typeof location !== "undefined" && navigator.sendBeacon &&
+        new URL(apiUrl(path), location.href).origin === location.origin &&
+        navigator.sendBeacon(apiUrl(path), new Blob([body], { type: "application/json" }))) {
+      return Promise.resolve({ ok: true });
+    }
+    return jsonFetch(path, { method: "POST", keepalive: !visible, body });
+  },
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
   getProactive: (signal?: AbortSignal) => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store", signal }),

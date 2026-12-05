@@ -22,10 +22,18 @@ const MCP_SERVERS = [
   { id: "mcdonalds", name: "麦当劳", desc: "门店、菜单、优惠券、点餐" },
 ];
 
+function openAvatarSettings() {
+  const drawer = document.querySelector<HTMLDetailsElement>("#settings-avatars details");
+  if (!drawer) return;
+  drawer.open = true;
+  drawer.scrollIntoView({ block: "center" });
+}
+
 export default function SettingsPage() {
   const { settings, set, theme, toast } = useStore();
   const [openLehuiImages, setOpenLehuiImages] = useState(false);
   useEffect(() => {
+    if (window.location.hash === "#settings-avatars") openAvatarSettings();
     if (window.location.hash === "#lehui-images") {
       setOpenLehuiImages(true);
       document.getElementById("lehui-images")?.scrollIntoView();
@@ -49,12 +57,7 @@ export default function SettingsPage() {
   return (
     <PageShell title="设置">
       <div className="space-y-5 pt-1">
-        <NativeTop onEditAvatar={() => {
-          const drawer = document.querySelector<HTMLDetailsElement>("#settings-avatars details");
-          if (!drawer) return;
-          drawer.open = true;
-          drawer.scrollIntoView({ block: "center" });
-        }} />
+        <NativeTop onEditAvatar={openAvatarSettings} />
         <ChatConnectionSettings />
 
         <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
