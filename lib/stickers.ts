@@ -1,19 +1,21 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, ECHO_AUTH_ENABLED } from "./api";
 import { uid } from "./model";
 import { applyRecognition, isKaomoji, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
-import { blobDataUrl, forRecognition, uniqueStickers, type Candidate } from "./sticker-import";
+import { blobDataUrl, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
 
 import { imageInfo, readImageBytes, readStickerBlob, readStickerState, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
 
-export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number };
+export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number; backedUp?: boolean };
 type ImportedSticker = Sticker & { blob?: Blob; still?: Blob };
 export type StickerGroup = { id: string; name: string; echo: boolean };
 export type StickerPreferences = { recommendations: boolean; stickerRate: ExpressionRate; kaomojiRate: ExpressionRate; visionConnection: string; visionModel: string };
 type Library = {
   catalogConfigured?: boolean;
+  backupInitialized?: boolean;
+  deletedBackups?: string[];
   groups: StickerGroup[];
   stickers: Sticker[];
   preferences: StickerPreferences;
@@ -68,7 +70,11 @@ async function updateLibrary(change: (state: Library, save: (images: ImageWrite)
 export const changeStickers = (change: (state: Library) => Library) => updateLibrary(change);
 
 export function deleteSticker(id: string) {
-  return updateLibrary((state) => ({ ...state, stickers: state.stickers.filter((s) => s.id !== id) }), true);
+  return updateLibrary((state) => ({
+    ...state,
+    deletedBackups: [...new Set([...(state.deletedBackups || []), id])],
+    stickers: state.stickers.filter((s) => s.id !== id),
+  }), true).then((state) => { queueStickerBackups(); return state; });
 }
 
 async function incomingImages({ blob, still }: { blob?: Blob; still?: Blob }) {
@@ -86,7 +92,7 @@ export function saveStickerMedia(id: string, images: Omit<ImageWrite, "id">, exp
     if (item.id !== id || (expected && (item.url !== expected.url || item.hash !== expected.hash))) return item;
     save({ id, ...images });
     return { ...item, ...mediaInfo(images, item) };
-  }) }), true);
+  }) }), true).then((state) => { queueStickerBackups(); return state; });
 }
 
 export function useStickers() {
@@ -103,7 +109,8 @@ function subscribe(notify: () => void) { listeners.add(notify); return () => { l
 export const readyStickerLibrary = () => initialized ? Promise.resolve(current) : readStickers().catch(() => current);
 
 export function editSticker(id: string, change: (item: Sticker) => Sticker) {
-  return changeStickers((state) => ({ ...state, stickers: state.stickers.map((s) => s.id === id ? change(s) : s) }));
+  return changeStickers((state) => ({ ...state, stickers: state.stickers.map((s) => s.id === id ? change(s) : s) }))
+    .then((state) => { queueStickerBackups(); return state; });
 }
 
 export async function addStickers(name: string, items: Candidate[]) {
@@ -130,6 +137,7 @@ export async function addStickers(name: string, items: Candidate[]) {
     const groups = stickers.some((s) => s.groupId === groupId) ? [...state.groups, { id: groupId, name, echo: true }] : state.groups;
     return { ...state, groups, stickers: [...state.stickers.filter((s) => !repaired.has(s.id)), ...stickers] };
   }, true);
+  queueStickerBackups();
   return state.stickers.at(-1)?.groupId || groupId;
 }
 
@@ -151,7 +159,7 @@ export function forgetStickerMessage(messageId: string) {
 
 export function echoStickerSet(state: Library) {
   const groups = new Set(state.groups.filter((g) => g.echo).map((g) => g.id));
-  return state.stickers.filter((s) => (s.image || s.url) && groups.has(s.groupId));
+  return state.stickers.filter((s) => (s.image || s.backedUp || s.url) && groups.has(s.groupId));
 }
 
 export function stickerLabel(item: Sticker | undefined, fallback = "未命名表情") {
@@ -272,6 +280,110 @@ export async function restoreStickers(file: File) {
       customKaomoji: [...new Set([...state.customKaomoji, ...faces(value.customKaomoji)])],
     };
   }, true);
+  queueStickerBackups();
+}
+
+type BackupEntry = { group: StickerGroup; sticker: Sticker; original: string; still?: string };
+let catalogRequest: Promise<BackupEntry[]> | undefined;
+let catalogExpires = 0;
+
+function backupCatalog() {
+  if (!catalogRequest || Date.now() >= catalogExpires) {
+    catalogExpires = Date.now() + 15_000;
+    catalogRequest = api.stickerBackupCatalog<BackupEntry>().then(({ entries }) => entries);
+  }
+  return catalogRequest;
+}
+
+export async function readStickerBackup(item: Pick<Sticker, "id" | "hash">) {
+  if (!ECHO_AUTH_ENABLED) return undefined;
+  const entries = await backupCatalog();
+  const entry = entries.find(({ sticker }) => sticker.id === item.id) ||
+    (item.hash && entries.find(({ sticker }) => sticker.hash === item.hash));
+  if (!entry) return undefined;
+  const blob = await api.readStickerBackupImage(entry.original);
+  const still = entry.still ? await api.readStickerBackupImage(entry.still).catch(() => undefined) : undefined;
+  return { blob, still };
+}
+
+function backupMetadata(item: Sticker) {
+  const { id, groupId, name, tags, url, hash, suggestedGroup } = item;
+  return {
+    id, groupId, name, tags, url, hash, suggestedGroup,
+    manualName: Boolean(item.manualName), manualTags: Boolean(item.manualTags),
+    recognized: Boolean(item.recognized), favorite: Boolean(item.favorite),
+  };
+}
+
+const backedUp = new Map<string, string>();
+let syncing = false;
+let syncAgain = false;
+
+async function syncStickerBackups() {
+  const entries = await backupCatalog();
+  const uploaded = new Set(entries.flatMap(({ original, still }) => still ? [original, still] : [original]));
+  const remote = new Map(entries.map((entry) => [entry.sticker.id, entry]));
+  let state = await readyStickerLibrary();
+  if (!state.backupInitialized) {
+    state = await changeStickers((latest) => {
+      if (latest.backupInitialized) return latest;
+      if (latest.stickers.length || latest.deletedBackups?.length) return { ...latest, backupInitialized: true };
+      const groups = new Map(latest.groups.map((group) => [group.id, group]));
+      for (const { group } of entries) if (!groups.has(group.id)) groups.set(group.id, group);
+      return { ...latest, backupInitialized: true, groups: [...groups.values()],
+        stickers: entries.map(({ sticker }) => ({ ...sticker, backedUp: true })) };
+    });
+  }
+  for (const id of state.deletedBackups || []) {
+    if (!current.stickers.some((item) => item.id === id)) {
+      await api.deleteStickerBackup(id);
+      catalogExpires = 0;
+      backedUp.delete(id);
+    }
+    await changeStickers((latest) => ({ ...latest, deletedBackups: latest.deletedBackups?.filter((key) => key !== id) }));
+  }
+  for (const item of state.stickers) {
+    if (!item.image) continue;
+    const group = state.groups.find(({ id }) => id === item.groupId);
+    if (!group) continue;
+    const sticker = backupMetadata(item);
+    const signature = JSON.stringify({ group, sticker, mediaRevision: item.mediaRevision });
+    if (backedUp.get(item.id) === signature) continue;
+    try {
+      const upload = async (blob: Blob | undefined) => {
+        if (!blob) return undefined;
+        const hash = await sha256(blob);
+        if (!uploaded.has(hash)) {
+          await api.saveStickerBackupImage(hash, blob);
+          uploaded.add(hash);
+        }
+        return hash;
+      };
+      const original = await upload(await readStickerBlob(item.id));
+      if (!original) continue;
+      const still = await upload(await readStickerBlob(item.id, "still"));
+      const newEntry = { group, sticker, original, still };
+      const prior = remote.get(item.id);
+      if (!prior || JSON.stringify({ ...prior, sticker: backupMetadata(prior.sticker) }) !== JSON.stringify(newEntry)) {
+        if (!current.stickers.some(({ id }) => id === item.id)) continue;
+        await api.saveStickerBackup(item.id, newEntry);
+        catalogExpires = 0;
+      }
+      backedUp.set(item.id, signature);
+    } catch {
+      // Leave this image eligible when reconnecting or reopening the app.
+    }
+  }
+}
+
+export function queueStickerBackups() {
+  if (!ECHO_AUTH_ENABLED) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  void syncStickerBackups().catch(() => {}).finally(() => {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; queueStickerBackups(); }
+  });
 }
 
 export function downloadFile(blob: Blob, name: string) {

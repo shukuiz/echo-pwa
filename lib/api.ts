@@ -441,6 +441,21 @@ export const api = {
   switchWindow: (body: { selection: ResumeSelection; skipShadow?: boolean; skipContinuity?: boolean }) =>
     jsonFetch<SwitchResult>("/api/windows/switch", { method: "POST", body: JSON.stringify(body) }),
 
+  stickerBackupCatalog: <T>() => jsonFetch<{ entries: T[] }>("/api/stickers/backup", { cache: "no-store" }),
+  saveStickerBackup: (id: string, body: unknown) =>
+    jsonFetch(`/api/stickers/backup/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteStickerBackup: (id: string) => jsonFetch(`/api/stickers/backup/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  saveStickerBackupImage: (hash: string, blob: Blob) =>
+    jsonFetch(`/api/stickers/backup/image/${encodeURIComponent(hash)}`, {
+      method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: blob,
+    }),
+  readStickerBackupImage: async (hash: string) => {
+    const response = await fetch(apiUrl(`/api/stickers/backup/image/${encodeURIComponent(hash)}`), {
+      cache: "no-store", signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.blob();
+  },
   recognizeSticker: (connection: string, model: string, image: string) =>
     jsonFetch<Recognition>("/api/stickers/recognize", { method: "POST", body: JSON.stringify({ connection, model, image }) }),
   searchKaomoji: (q: string, signal?: AbortSignal) =>

@@ -719,7 +719,7 @@ function Chat() {
     </div>
   );
   const suggestions = !panel && !busy && dismissedSuggestions !== input && library.preferences.recommendations
-    ? suggestStickers(library.stickers.filter((sticker) => sticker.image || sticker.url), input) : [];
+    ? suggestStickers(library.stickers.filter((sticker) => sticker.image || sticker.backedUp || sticker.url), input) : [];
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const sendAction = composerAction(input, pendingImages.length + pendingFiles.length);
   const composer = (

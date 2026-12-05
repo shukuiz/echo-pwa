@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { expressionContext, recognizeOnSend, rememberStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, recognizeOnSend, readStickerBackup, rememberStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
 
 import { blobDataUrl, downloadSticker, prepareStickerImage } from "@/lib/sticker-import";
 import { readImageBytes, readStickerBlob, recoverStickerImage } from "@/lib/sticker-storage";
@@ -102,16 +102,20 @@ export function StickerImage({ sticker, className, preview = false, grid = false
       setFailed(false);
       const first = await local().catch(() => undefined);
       if (!active || (first && await display(first).catch(() => false))) return;
-      let downloaded: { blob: Blob; still?: Blob } | undefined;
-      const recovered = await recoverStickerImage(local, async () => {
-        if (!source) return;
-        downloaded = await prepareStickerImage(await downloadSticker(source));
-        return preferStill ? downloaded.still || downloaded.blob : downloaded.blob;
-      }, async () => undefined, (data) => display(data).catch(() => false), () => active);
+      let replacement: { blob: Blob; still?: Blob } | undefined;
+      const tryReplacement = async (load: () => Promise<typeof replacement>) => {
+        replacement = await load();
+        return preferStill ? replacement?.still || replacement?.blob : replacement?.blob;
+      };
+      const recovered = await recoverStickerImage(local, () => tryReplacement(async () => {
+        if (source) return prepareStickerImage(await downloadSticker(source));
+      }), () => tryReplacement(async () => {
+        if (id) return readStickerBackup({ id, hash });
+      }), (data) => display(data).catch(() => false), () => active);
       if (!active) return;
       setFailed(!recovered);
-      if (recovered && downloaded && id) {
-        const { blob, still } = downloaded;
+      if (recovered && replacement && id) {
+        const { blob, still } = replacement;
         const images = { original: await readImageBytes(blob), still: still && await readImageBytes(still) };
         if (active) await saveStickerMedia(id, images, { id, url: source, hash });
       }

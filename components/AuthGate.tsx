@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ApiError, api, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, ECHO_AUTH_VERIFIED_KEY } from "@/lib/api";
+import { queueStickerBackups } from "@/lib/stickers";
 import { resetReads } from "@/lib/read-cache";
 import { waitForPrivateWorker } from "./PWARegister";
 
@@ -70,6 +71,18 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", reconnect);
     };
   }, [offline, check]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const sync = () => { if (!document.hidden) queueStickerBackups(); };
+    sync();
+    window.addEventListener("online", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [authenticated]);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
