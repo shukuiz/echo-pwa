@@ -2359,3 +2359,66 @@ test("乐会唱片吸附考虑惯性并限制在唱片架两端", () => {
   assert.equal(snapRecord(3.4, -4, 200, 4), 3);
   assert.equal(snapRecord(.35, -4, 200, 1), 0);
 });
+
+test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {
+  const layout = [];
+  const refs = [];
+  const events = new Map();
+  let resize, mutation;
+  const file = path.join(__dirname, "..", "components/ui/message-scroller.tsx");
+  const { MessageScroller } = loadTypeScript(file, {
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} disconnect() {} },
+    MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} disconnect() {} },
+  }, (specifier) => specifier === "react" ? {
+    useRef() { const ref = {}; refs.push(ref); return ref; },
+    useState: (value) => [value, () => {}],
+    useLayoutEffect: (fn) => layout.push(fn),
+  } : require(specifier));
+  const viewport = {
+    scrollTop: 0, clientHeight: 300, getBoundingClientRect: () => ({ top: 0 }),
+    addEventListener: (name, handler) => events.set(name, handler),
+    removeEventListener: (name) => events.delete(name),
+  };
+  const row = (top, anchor = false) => ({
+    offsetHeight: 100, isConnected: true,
+    hasAttribute: () => anchor,
+    getBoundingClientRect: () => ({ top: top - viewport.scrollTop }),
+  });
+  const rows = [row(0, true), row(100)];
+  let height = 550;
+  MessageScroller({ autoScroll: true, followOnAppend: true, label: "聊天消息" });
+  refs[0].current = viewport;
+  refs[1].current = { querySelectorAll: () => rows };
+  refs[2].current = { style: {}, getBoundingClientRect: () => ({ top: height - viewport.scrollTop }) };
+  const clean = layout[0]();
+  assert.equal(viewport.scrollTop, 250);
+  events.get("scroll")();
+
+  events.get("wheel")({ deltaY: -300 });
+  viewport.scrollTop = 40;
+  events.get("scroll")();
+  height = 600;
+  resize();
+  assert.equal(viewport.scrollTop, 40);
+
+  rows.push(row(600, true));
+  height = 700;
+  mutation();
+  assert.equal(viewport.scrollTop, 400);
+  events.get("scroll")();
+  height = 900;
+  resize();
+  assert.equal(viewport.scrollTop, 600);
+  events.get("scroll")();
+
+  events.get("wheel")({ deltaY: -100 });
+  viewport.scrollTop = 500;
+  events.get("scroll")();
+  height = 930;
+  resize();
+  assert.equal(viewport.scrollTop, 500);
+  viewport.scrollTop = 520;
+  events.get("scroll")();
+  assert.equal(viewport.scrollTop, 630);
+  clean();
+});
