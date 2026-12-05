@@ -2,10 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { expressionContext, recognizeOnSend, readStickerBackup, rememberStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, readStickerBackup, receiveStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
 
 import { blobDataUrl, downloadSticker, prepareStickerImage } from "@/lib/sticker-import";
 import { readImageBytes, readStickerBlob, recoverStickerImage } from "@/lib/sticker-storage";
+
+import { useStore } from "@/lib/store";
+import { currentConnection } from "@/lib/window-model";
+import type { VisionModel } from "@/lib/vision";
 
 const MAX_GRID_URLS = 12;
 let gridUrls = 0;
@@ -153,7 +157,8 @@ export function StickerImage({ sticker, className, preview = false, grid = false
   </span>;
 }
 
-export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; stickerLabel?: { id?: string }; expression?: string; status?: string | null }) {
+export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; stickerLabel?: { id?: string }; expression?: string; status?: string | null }, chatModel?: VisionModel) {
+  const { settings, toast } = useStore();
   const library = useStickers();
   const input = message.text || "";
   const parsed = message.role === "echo" ? parseStickerMarkers(input, message.status === "streaming") : { text: input, name: "" };
@@ -165,9 +170,12 @@ export function useMessageExpression(message: { id?: string | null; role: string
     ? library.stickers.find((s) => s.id === expression || stickerKey(s.name) === stickerKey(expression)) ||
       library.stickers.find((s) => s.id === expressionContext(library).stickers.find((entry) => stickerKey(entry.name) === stickerKey(expression))?.id)
     : undefined;
+  const receivedId = candidate?.id;
+  const fallbackConnection = chatModel?.connection || currentConnection(settings);
+  const fallbackModel = chatModel?.model || settings.model;
   useEffect(() => {
-    if (!id || !candidate) return;
-    void rememberStickerMessage(id, candidate.id).then(() => recognizeOnSend(candidate.id)).catch(() => {});
-  }, [id, candidate]);
+    if (!id || !receivedId) return;
+    void receiveStickerMessage(id, receivedId, { fallback: { connection: fallbackConnection, model: fallbackModel }, toast });
+  }, [id, receivedId, fallbackConnection, fallbackModel, toast]);
   return { text: parsed.text, sticker: found || candidate, unavailable: message.sticker && !found };
 }

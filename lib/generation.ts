@@ -13,9 +13,7 @@ import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-a
 import { mergeStep, type ChatStep } from "./chat-steps";
 import { fileKey, loadFileText } from "./chat-files";
 import { pendingUserMessages } from "./chat-send";
-import { expressionContext, forgetStickerMessage, readyStickerLibrary, recognizeOnSend, rememberStickerMessage, stickerLabel } from "./stickers";
-import { readStickerBlob } from "./sticker-storage";
-import { stickerImageForChat } from "./sticker-import";
+import { expressionContext, forgetStickerMessage, readyStickerLibrary, stickerLabel } from "./stickers";
 import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
@@ -114,6 +112,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
+  onSticker?: (messageId: string, stickerId: string) => Promise<void>;
   onAction?: (action: EchoAction, ctx: { text: string; echoId: string }) => Promise<boolean> | boolean;
 }) {
   setMsgs = opts.set;
@@ -148,7 +147,7 @@ export async function startGeneration(opts: {
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆
   let lastUser = -1;
   for (let i = recent.length - 1; i >= 0; i--) if (recent[i].role === "user") { lastUser = i; break; }
-  const stickerOf = (m: Msg) => library.stickers.find((s) => s.id === (library.messages[m.id] || m.stickerLabel?.id));
+  const stickerOf = (m: Msg) => library.stickers.find((s) => s.id === (library.messages[m.id] || m.stickerLabel?.id || m.expression));
   const stickerRefOf = (m: Msg) => {
     const item = stickerOf(m);
     return item ? { id: item.id, name: stickerLabel(item), tags: item.tags || [] } : m.stickerLabel;
@@ -158,12 +157,11 @@ export async function startGeneration(opts: {
     const clean = (value: string) => value.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50);
     return `[表情：${[clean(item?.name || "未命名表情"), ...(item?.tags || []).slice(0, 3).map(clean)].filter(Boolean).join(" / ")}]`;
   };
-  const stickerImages = new Map<string, string>();
   const textOf = (m: Msg, i: number) => {
     if (m.card?.type === "player_command") return [m.text, m.card.label].filter(Boolean).join("\n");
     if (m.card?.type === "song") return [m.text, `【分享歌曲：《${m.card.name}》 - ${m.card.artists}，ID ${m.card.id}】`].filter(Boolean).join("\n");
     if (m.sticker) return stickerText(m);
-    if (m.expression) return [m.text, "【echo 发了一张表情包】"].filter(Boolean).join("\n");
+    if (m.expression || (m.role === "echo" && library.messages[m.id])) return [m.text, stickerText(m)].filter(Boolean).join("\n");
     if (!m.files?.length) return m.text || (m.images?.length || m.imageCount ? "【发了图片】" : "");
     if (i !== lastUser && !pendingIds.has(m.id)) {
       return [m.text, ...m.files.map((f) => `【附件：${f.name}（前面发过，内容略）】`)].filter(Boolean).join("\n");
@@ -179,7 +177,6 @@ export async function startGeneration(opts: {
         text: m.text, files: m.files.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
       } } : {}),
       ...(m.sticker ? { sticker: stickerRefOf(m) || { name: "", tags: [] } } : {}),
-      ...(stickerImages.has(m.id) ? { stickerImages: [stickerImages.get(m.id)!] } : {}),
       ...(m.expression || (m.role === "echo" && library.messages[m.id]) ? { usedSticker: true } : {}),
       ...(i === lastUser && !opts.replyOnly && m.images?.length ? { images: m.images } : {}),
     };
@@ -188,25 +185,8 @@ export async function startGeneration(opts: {
   try {
     controller.signal.throwIfAborted();
     if (liveGen()?.genId !== genId) return;
-    const seen = new Set<string>();
-    for (const message of [...recent, ...pending].reverse()) {
-      if (!message.sticker) continue;
-      const item = stickerOf(message);
-      const blob = item && await (async () => await readStickerBlob(item.id, "still") || await readStickerBlob(item.id))().catch(() => undefined);
-      if (!item || !blob || seen.has(item.id)) continue;
-      seen.add(item.id);
-      const image = await stickerImageForChat(blob).catch(() => undefined);
-      if (liveGen()?.genId !== genId) return;
-      controller.signal.throwIfAborted();
-      if (image) stickerImages.set(message.id, image);
-      if (seen.size >= 3) break;
-    }
     const input = recent.map(inputFor);
     if (pending.length) {
-      for (const message of pending) {
-        const stickerId = message.sticker && stickerOf(message)?.id;
-        if (stickerId) void recognizeOnSend(stickerId);
-      }
       const text = (await Promise.all(pending.map(async m => {
         const files = m.files && await Promise.all(m.files.map(async (file, i) => ({
           ...file, text: file.text || await loadFileText(fileKey(m.id, i)),
@@ -217,8 +197,7 @@ export async function startGeneration(opts: {
       controller.signal.throwIfAborted();
       const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
       const letterIds = pending.flatMap(m => m.letterIds ?? []).slice(-5);
-      const pictures = pending.flatMap(m => stickerImages.get(m.id) || []);
-      input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(pictures.length ? { stickerImages: pictures } : {}), ...(letterIds.length ? { letterIds } : {}) });
+      input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(letterIds.length ? { letterIds } : {}) });
     }
     const userId = latestUser?.id;
     await api.chatStream(input, {
@@ -251,7 +230,7 @@ export async function startGeneration(opts: {
     const expression = parseStickerMarkers(parsed.text);
     const name = expressions.stickerRate === "off" ? undefined
       : expressions.stickers.find((s) => s.id === expression.name || stickerKey(s.name) === stickerKey(expression.name));
-    if (name?.id) void rememberStickerMessage(echoId, name.id).catch(() => {});
+    if (name?.id) void opts.onSticker?.(echoId, name.id);
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
       return { ...m, text: expression.text, expression: name ? name.id || name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };

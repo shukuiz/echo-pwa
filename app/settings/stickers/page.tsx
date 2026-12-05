@@ -2,30 +2,18 @@
 
 import { useRef, useState } from "react";
 import { NativePage } from "@/components/NativePage";
-import { OFFICIAL_LABEL } from "@/lib/presets";
 import { changeStickers, downloadFile, exportStickers, libraryBytes, restoreStickers, useStickers, type StickerPreferences } from "@/lib/stickers";
-import { connectionForPreset, currentConnection } from "@/lib/window-model";
 import { useStore } from "@/lib/store";
 
 const rates = [["off", "不用"], ["sometimes", "偶尔"], ["often", "常用"]] as const;
 
 export default function StickerSettings() {
   const library = useStickers();
-  const { settings, toast } = useStore();
+  const { toast } = useStore();
   const { preferences } = library;
   const restore = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const bytes = libraryBytes(library);
-  const connections = [
-    ...Object.entries(OFFICIAL_LABEL).filter(([id]) => settings.officialKeyMasks[id]).map(([id, name]) => ({ id: "official:" + id, name, model: settings.provider === id ? settings.model : "" })),
-    ...settings.presets.map(({ id, name, model }) => ({ id: "custom:" + id, name, model: model || "" })),
-  ];
-  const visionModels = [...new Set([
-    connections.find((c) => c.id === preferences.visionConnection)?.model || "",
-    ...settings.modelPresets.filter((p) => connectionForPreset(p) === preferences.visionConnection).map((p) => p.model),
-    ...(preferences.visionConnection === currentConnection(settings) ? settings.models : []),
-  ].filter(Boolean))];
-
   function update(patch: Partial<StickerPreferences>) {
     void changeStickers((state) => ({ ...state, preferences: { ...state.preferences, ...patch } })).catch(() => toast("没有保存成功"));
   }
@@ -51,23 +39,6 @@ export default function StickerSettings() {
         </div>)}
       <p className="ep-muted">echo 可以从开启「echo 可用」的分组里挑表情。</p>
     </section>
-    <section className="ep-page-card ep-surface ep-form">
-      <label className="ep-label">识图连接<select className="ep-field" value={preferences.visionConnection} onChange={(e) => {
-        const visionConnection = e.target.value;
-        update({ visionConnection, visionModel: "" });
-      }}>
-        <option value="">关闭识图</option>
-        {preferences.visionConnection && !connections.some((c) => c.id === preferences.visionConnection) && <option value={preferences.visionConnection}>连接已不可用</option>}
-        {connections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select></label>
-      {preferences.visionConnection && <label className="ep-label">识图模型
-        <input className="ep-field" list="echo-vision-models" placeholder="选择或输入模型" defaultValue={preferences.visionModel} key={preferences.visionConnection + preferences.visionModel} onBlur={(e) => {
-          const visionModel = e.target.value.trim();
-          if (visionModel !== preferences.visionModel) update({ visionModel });
-        }} maxLength={200} />
-        <datalist id="echo-vision-models">{visionModels.map((model) => <option key={model} value={model} />)}</datalist>
-      </label>}
-      <p className="ep-muted">开启后，首次发送时会把压缩图临时交给所选模型识别。需要已登录的 Echo 后端。</p>
-    </section>
+    <a className="ep-item" href="/settings#vision">识图用的接口和模型</a>
   </NativePage>;
 }

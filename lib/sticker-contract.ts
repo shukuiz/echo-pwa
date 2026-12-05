@@ -1,3 +1,5 @@
+import { isUnnamedSticker } from "./sticker-metadata";
+
 export type StickerRef = { id?: string; name: string; tags: string[] };
 export type ExpressionRate = "off" | "sometimes" | "often";
 export type ExpressionContext = {
@@ -9,11 +11,15 @@ export type ExpressionContext = {
 export type Recognition = StickerRef & { group: string };
 export type Recognizable = StickerRef & { manualName?: boolean; manualTags?: boolean; recognized?: boolean; suggestedGroup?: string };
 
+export const needsStickerName = (item: Recognizable) => !item.manualName && isUnnamedSticker(item.name);
+export const needsStickerRecognition = (item: Recognizable) => !item.recognized &&
+  (needsStickerName(item) || (!item.manualTags && !item.tags.length));
+
 export function applyRecognition<T extends Recognizable>(item: T, result: Recognition): T {
   return {
     ...item,
-    name: item.manualName ? item.name : result.name,
-    tags: item.manualTags ? item.tags : result.tags,
+    name: needsStickerName(item) ? result.name : item.name,
+    tags: item.manualTags || item.tags.length ? item.tags : result.tags,
     suggestedGroup: result.group,
     recognized: true,
   };

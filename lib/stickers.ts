@@ -3,16 +3,17 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, ECHO_AUTH_ENABLED } from "./api";
 import { uid } from "./model";
-import { applyRecognition, isKaomoji, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
-import { blobDataUrl, decodeStickerImage, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
+import { applyRecognition, isKaomoji, needsStickerName, needsStickerRecognition, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
+import { blobDataUrl, decodeStickerImage, downloadSticker, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
 
+import { configuredVision, migrateVision, requestVision, type VisionModel } from "./vision";
 import { stickerMetadata } from "./sticker-metadata";
 import { imageInfo, readImageBytes, readStickerBlob, readStickerState, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
 
 export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number; backedUp?: boolean };
 type ImportedSticker = Sticker & { blob?: Blob; still?: Blob };
 export type StickerGroup = { id: string; name: string; echo: boolean };
-export type StickerPreferences = { recommendations: boolean; stickerRate: ExpressionRate; kaomojiRate: ExpressionRate; visionConnection: string; visionModel: string };
+export type StickerPreferences = { recommendations: boolean; stickerRate: ExpressionRate; kaomojiRate: ExpressionRate };
 type Library = {
   catalogConfigured?: boolean;
   backupInitialized?: boolean;
@@ -20,13 +21,14 @@ type Library = {
   groups: StickerGroup[];
   stickers: Sticker[];
   preferences: StickerPreferences;
+  vision: VisionModel;
   favoriteKaomoji: string[];
   customKaomoji: string[];
   messages: Record<string, string>;
 };
 const EMPTY: Library = {
   catalogConfigured: true, groups: [], stickers: [], favoriteKaomoji: [], customKaomoji: [], messages: {},
-  preferences: { recommendations: true, stickerRate: "sometimes", kaomojiRate: "off", visionConnection: "", visionModel: "" },
+  preferences: { recommendations: true, stickerRate: "sometimes", kaomojiRate: "off" }, vision: { connection: "", model: "" },
 };
 let current = EMPTY;
 let initialized = false;
@@ -34,7 +36,14 @@ let loading: Promise<Library> | undefined;
 const listeners = new Set<() => void>();
 let channel: BroadcastChannel | undefined;
 
-function withCatalogDefaults(state: Library): Library {
+type StoredLibrary = Omit<Library, "vision" | "preferences"> & {
+  vision?: VisionModel;
+  preferences: StickerPreferences & { visionConnection?: unknown; visionModel?: unknown };
+};
+
+function withCatalogDefaults(input: StoredLibrary): Library {
+  const { visionConnection, visionModel, ...preferences } = input.preferences;
+  const state = { ...input, preferences, vision: migrateVision(input.vision, { visionConnection, visionModel }) };
   if (state.catalogConfigured) return state;
   const legacyDefaults = !state.groups.some((group) => group.echo);
   return {
@@ -54,15 +63,17 @@ function publish(value: Library) {
 }
 
 export function readStickers() {
-  loading ??= readStickerState<Library>().then((value) => {
-    publish(withCatalogDefaults(value || EMPTY));
+  loading ??= readStickerState<StoredLibrary>().then(async (value) => {
+    if (value && !value.vision && (value.preferences.visionConnection || value.preferences.visionModel)) {
+      publish(await writeStickerState((stored?: StoredLibrary) => withCatalogDefaults(stored || EMPTY), (state) => state));
+    } else publish(withCatalogDefaults(value || EMPTY));
     return current;
   }).finally(() => { loading = undefined; });
   return loading;
 }
 
 async function updateLibrary(change: (state: Library, save: (images: ImageWrite) => void) => Library, media = false) {
-  const next = await writeStickerState((value?: Library) => withCatalogDefaults(value || EMPTY), change, media);
+  const next = await writeStickerState((value?: StoredLibrary) => withCatalogDefaults(value || EMPTY), change, media);
   publish(next);
   channel?.postMessage("changed");
   return current;
@@ -166,7 +177,8 @@ export function echoStickerSet(state: Library) {
 }
 
 export function stickerLabel(item: Sticker | undefined, fallback = "未命名表情") {
-  return item?.name?.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50) || fallback;
+  if (!item || needsStickerName(item)) return fallback;
+  return item.name.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50) || fallback;
 }
 
 export function expressionContext(state: Library): ExpressionContext {
@@ -182,22 +194,72 @@ export function expressionContext(state: Library): ExpressionContext {
   };
 }
 
-const recognizing = new Set<string>();
-export async function recognizeOnSend(id: string) {
-  if (recognizing.has(id)) return;
-  recognizing.add(id);
+type RecognitionOptions = { fallback?: VisionModel; toast: (text: string) => void; signal?: AbortSignal };
+const recognizing = new Map<string, Promise<boolean>>();
+let activeRecognitions = 0;
+const waitingRecognitions: (() => void)[] = [];
+let lastVisionHint = 0;
+
+export function saveVision(vision: VisionModel) {
+  lastVisionHint = 0;
+  return changeStickers((state) => ({ ...state, vision: migrateVision(vision) }));
+}
+
+export function recognizeOnSend(id: string, options: RecognitionOptions) {
+  const running = recognizing.get(id);
+  if (running) return running;
+  const request = (async () => {
+    if (activeRecognitions >= 2) await new Promise<void>((resolve) => waitingRecognitions.push(resolve));
+    else activeRecognitions++;
+    try {
+      const state = await readyStickerLibrary();
+      const item = state.stickers.find((s) => s.id === id);
+      if (!item || !needsStickerRecognition(item)) return !!item;
+      options.signal?.throwIfAborted();
+      const vision = configuredVision(state.vision) ? state.vision : options.fallback;
+      if (!configuredVision(state.vision) && Date.now() - lastVisionHint >= 30_000) {
+        lastVisionHint = Date.now();
+        options.toast(vision
+          ? "先用聊天模型看看，记得去「设置 → 识图」选个模型呀"
+          : "去「设置 → 识图」选个看图模型呀");
+      }
+      if (!vision || !configuredVision(vision)) return false;
+      const result = await requestVision(async () => {
+        const blob = await readStickerBlob(id, "still").catch(() => undefined) ||
+          await readStickerBlob(id).catch(() => undefined) ||
+          (item.url ? await downloadSticker(item.url).catch(() => undefined) : undefined) ||
+          await readStickerBackup(item).then((backup) => backup?.still || backup?.blob);
+        if (!blob) throw new Error("没有表情图片");
+        const image = await forRecognition(blob);
+        return api.recognizeSticker(vision.connection, vision.model, image, options.signal);
+      }, options.signal);
+      options.signal?.throwIfAborted();
+      await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
+      return true;
+    } catch {
+      if (!options.signal?.aborted) options.toast("这张还没认出来，下次再看看呀");
+      return false;
+    } finally {
+      recognizing.delete(id);
+      const next = waitingRecognitions.shift();
+      if (next) next();
+      else activeRecognitions--;
+    }
+  })();
+  recognizing.set(id, request);
+  return request;
+}
+
+const receiving = new Set<string>();
+export async function receiveStickerMessage(messageId: string, stickerId: string, options: RecognitionOptions) {
+  if (current.messages[messageId] === stickerId || receiving.has(messageId)) return;
+  receiving.add(messageId);
   try {
-    const { stickers, preferences } = await readStickers();
-    const item = stickers.find((s) => s.id === id);
-    if (!item || item.recognized || !preferences.visionConnection || !preferences.visionModel) return;
-    const blob = await readStickerBlob(id, "still") || await readStickerBlob(id);
-    if (!blob) return;
-    const image = await forRecognition(blob);
-    const result = await api.recognizeSticker(preferences.visionConnection, preferences.visionModel, image);
-    await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
+    await rememberStickerMessage(messageId, stickerId);
+    await recognizeOnSend(stickerId, options);
   } catch {
-    // Keep the item eligible for recognition when it is sent again.
-  } finally { recognizing.delete(id); }
+    options.toast("这张表情没存上，等会儿再试呀");
+  } finally { receiving.delete(messageId); }
 }
 
 export const libraryBytes = (state: Library) => state.stickers.reduce((sum, s) => sum + (s.image?.size || 0) + (s.preview?.size || 0), 0) +
@@ -210,7 +272,7 @@ export async function exportStickers(state: Library) {
     const still = await readStickerBlob(values.id, "still");
     stickers.push({ ...values, image: blob && await blobDataUrl(blob), preview: still && await blobDataUrl(still) });
   }
-  return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, catalogConfigured: true, groups: state.groups, stickers, preferences: state.preferences, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
+  return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, catalogConfigured: true, groups: state.groups, stickers, preferences: { ...state.preferences, visionConnection: state.vision.connection, visionModel: state.vision.model }, vision: state.vision, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
 }
 
 export async function restoreStickers(file: File) {
@@ -264,13 +326,12 @@ export async function restoreStickers(file: File) {
       const setting = value.preferences?.[rate];
       if (setting === "off" || setting === "sometimes" || setting === "often") preferences[rate] = setting;
     }
-    for (const field of ["visionConnection", "visionModel"] as const) {
-      if (typeof value.preferences?.[field] === "string") preferences[field] = value.preferences[field].slice(0, 200);
-    }
+    const importedVision = migrateVision(value.vision, value.preferences);
+    const vision = configuredVision(state.vision) || (!importedVision.connection && !importedVision.model) ? state.vision : importedVision;
     const restored = withCatalogDefaults({ ...state, groups, preferences, catalogConfigured: value.catalogConfigured === true });
     for (const group of restored.groups) savedGroups.set(group.id, group);
     return {
-      ...state, stickers: updated, groups: [...savedGroups.values()], preferences: restored.preferences,
+      ...state, stickers: updated, groups: [...savedGroups.values()], preferences: restored.preferences, vision,
       favoriteKaomoji: [...new Set([...state.favoriteKaomoji, ...faces(value.favoriteKaomoji)])],
       customKaomoji: [...new Set([...state.customKaomoji, ...faces(value.customKaomoji)])],
     };

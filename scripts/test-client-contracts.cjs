@@ -1461,7 +1461,7 @@ test("识图结果保留用户手动修改，并回填建议分组", () => {
   const manual = { id: "a", name: "", tags: [], manualName: true, manualTags: true };
   assert.deepEqual(applyRecognition(manual, result), { ...manual, suggestedGroup: "日常", recognized: true });
   assert.deepEqual(applyRecognition({ name: "照片", tags: [], manualTags: true }, result), {
-    name: "偷偷乐", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
+    name: "照片", tags: [], manualTags: true, suggestedGroup: "日常", recognized: true,
   });
 });
 
@@ -2548,4 +2548,46 @@ test("表情导入保留 Echo 字段、清单、文件夹和 SillyTavern 精灵�
     file("pack/manifest.json", JSON.stringify({ sprites: [{ label: "笑到打滚", path: "IMG_0025.gif", tags: ["笑", "开心"] }] })),
   ]);
   assert.deepEqual(items.map(({ name, tags }) => [name, tags]), [["joy-1", []], ["笑到打滚", ["笑", "开心"]]]);
+});
+
+test("保留已有表情名称和导入标签，只识别缺失字段并标记完成", () => {
+  const { applyRecognition, needsStickerRecognition, needsStickerName } = loadModule("sticker-contract");
+  const result = { name: "偷偷乐", tags: ["开心", "害羞"], group: "日常" };
+  const named = { name: "生气的猫", tags: [] };
+  assert.equal(needsStickerRecognition(named), true);
+  assert.equal(needsStickerName(named), false);
+  assert.deepEqual(applyRecognition(named, result), { ...named, tags: result.tags, suggestedGroup: "日常", recognized: true });
+  const tagged = { name: "aImZuNGBAqe B3Pa IMG 5247", tags: ["自己导入的标签"] };
+  const recognized = applyRecognition(tagged, result);
+  assert.equal(recognized.name, "偷偷乐");
+  assert.deepEqual(recognized.tags, tagged.tags);
+  assert.equal(needsStickerRecognition(recognized), false);
+  assert.equal(needsStickerRecognition({ name: "开心", tags: ["笑"] }), false);
+});
+
+test("旧的表情识图偏好迁移到独立配置，清空后不会恢复旧设置", () => {
+  const { migrateVision, configuredVision } = loadModule("vision");
+  const legacy = { visionConnection: "custom:relay", visionModel: "  vision-1  " };
+  const migrated = migrateVision(undefined, legacy);
+  assert.deepEqual(migrated, { connection: "custom:relay", model: "vision-1" });
+  assert.equal(configuredVision(migrated), true);
+  assert.deepEqual(migrateVision({ connection: "", model: "" }, legacy), { connection: "", model: "" });
+  assert.equal(configuredVision(migrateVision(undefined, { visionConnection: "custom:relay" })), false);
+});
+
+test("识图网络错误或无效 JSON 只重试一次，取消不重试", async () => {
+  const { requestVision } = loadModule("vision");
+  const result = { name: "笑到打滚", tags: ["开心", "大笑"], group: "日常" };
+  for (const error of [new TypeError("network"), new SyntaxError("invalid JSON")]) {
+    let calls = 0;
+    assert.deepEqual(await requestVision(async () => { if (++calls === 1) throw error; return result; }), result);
+    assert.equal(calls, 2);
+  }
+  let calls = 0;
+  await assert.rejects(requestVision(async () => { calls++; return { text: "看不懂" }; }), /识图结果格式不对/);
+  assert.equal(calls, 2);
+  calls = 0;
+  const controller = new AbortController();
+  await assert.rejects(requestVision(async () => { calls++; controller.abort(); return result; }, controller.signal), { name: "AbortError" });
+  assert.equal(calls, 1);
 });
