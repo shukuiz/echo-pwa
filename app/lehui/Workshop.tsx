@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { lehuiApi, lehuiReply, type World, type WorldDraft } from "@/lib/lehui";
 import type { WorkshopChange, WorkshopDraft, WorkshopField } from "@/lib/lehui-types";
 import type { WindowModel } from "@/lib/window-model";
+import { charNameOf, useStore } from "@/lib/store";
 import { Icon } from "./Parts";
 import { developing, ImageCard, MusicSheet, SongCard, Vinyl, WorkshopSheet } from "./WorkshopCards";
 
@@ -209,6 +210,8 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
     if (field !== "song" && field !== "imageId") setEditValue(world?.[field] || "");
   }
 
+  const { settings } = useStore();
+  const who = charNameOf(settings);
   const dismiss = () => { setPanel(undefined); setError(""); };
   const draw = () => change({ action: "image" });
 
@@ -235,19 +238,19 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
         const prior = messages[index - 1];
         const label = prior?.type !== "text" || prior.role !== "echo";
         return <div className={`work-turn ${row.role}`} key={row.id}>
-          {row.role === "echo" && label && <span className="work-who">echo</span>}
+          {row.role === "echo" && label && <span className="work-who">{who}</span>}
           <p className="work-bubble">{row.text}</p>
         </div>;
       })}
       {sending && <div className="work-turn user"><p className="work-bubble">{sending}</p></div>}
-      {(task === "chat" || draft?.busy) && <span className="work-typing" role="status" aria-label="Echo 正在想"><i /><i /><i /></span>}
+      {(task === "chat" || draft?.busy) && <span className="work-typing" role="status" aria-label={`${who}正在想`}><i /><i /><i /></span>}
       {task === "load" && <p className="work-sheet-note" role="status">正在打开唱片工坊…</p>}
     </div>
     {error && !panel && <p className="work-error" role="alert">{error}
       {!draft && !task && <button type="button" onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>重试</button>}
     </p>}
     {draft?.canRetry && !locked && count < 5 && <div className="work-retry">
-      <button type="button" onClick={() => void work("chat", reply)}>让 echo 再回一次</button>
+      <button type="button" onClick={() => void work("chat", reply)}>让{who}再回一次</button>
     </div>}
     {count === 5 && world ? <div className="work-composer work-finish">
       <button type="button" className="outline" disabled={locked} onClick={() => preview(world, worldId === "last-train")}>
@@ -258,13 +261,13 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
         if (!signal.aborted) publish(saved);
       })}><Icon name="shelf" />{task === "save" ? "正在保存…" : "放上唱片架"}</button>
     </div> : <form className="work-composer" onSubmit={send}>
-      <button type="button" className="work-round" aria-label="放一首歌给 echo" disabled={!draft || locked}
+      <button type="button" className="work-round" aria-label={`放一首歌给${who}`} disabled={!draft || locked}
         onClick={() => edit("song")}><Icon name="needle" /></button>
-      <input aria-label="和 echo 一起想想…" placeholder="和 echo 一起想想…" value={input} maxLength={2500}
+      <input aria-label={`和${who}一起想想…`} placeholder={`和${who}一起想想…`} value={input} maxLength={2500}
         enterKeyHint="send" onChange={event => setInput(event.target.value)} />
       <button type="submit" className="work-round work-send" aria-label="发送" disabled={!draft || locked || !input.trim()}><Icon name="up" /></button>
     </form>}
-    {panel === "song" && <MusicSheet dismiss={dismiss} locked={locked} error={error}
+    {panel === "song" && <MusicSheet who={who} dismiss={dismiss} locked={locked} error={error}
       shareSong={song => change({ action: "song", ...song })} />}
     {panel === "imageId" && <WorkshopSheet title="背景" dismiss={dismiss}>
       {world?.imageId && <div className="work-selected-image" role="img" aria-label="已选背景"

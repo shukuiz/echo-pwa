@@ -72,8 +72,8 @@ export function WorkshopSheet({ title, dismiss, children }: { title: string; dis
   </dialog>;
 }
 
-export function MusicSheet({ dismiss, shareSong, locked, error }: {
-  dismiss: () => void; shareSong: (song: { share: string } | { songId: number }) => void; locked: boolean; error: string;
+export function MusicSheet({ who, dismiss, shareSong, locked, error }: {
+  who: string; dismiss: () => void; shareSong: (song: { share: string } | { songId: number }) => void; locked: boolean; error: string;
 }) {
   const [recent, setRecent] = useState<ListenRecord[]>();
   const [historyError, setHistoryError] = useState(false);
@@ -101,7 +101,7 @@ export function MusicSheet({ dismiss, shareSong, locked, error }: {
     field.current?.focus();
   }
 
-  return <WorkshopSheet title="放一首歌给 echo" dismiss={dismiss}>
+  return <WorkshopSheet title={`放一首歌给${who}`} dismiss={dismiss}>
     <form className="work-paste" onSubmit={submit}>
       <Icon name="link" />
       <input ref={field} aria-label="网易云歌曲链接" placeholder="粘贴网易云歌曲链接" value={share} maxLength={4000}
