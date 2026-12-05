@@ -579,6 +579,16 @@ test("旧唱片看图补点，约会一次拿齐选项并随回复刷新，坏 J
   const isolated = await mkdtemp(path.join(dir, "scene-options-"));
   const config = await createPreset({ name: "行动选项测试", url: "https://options.example/v1", apiKey: "test-key", model: "saved-model", activate: false });
   const modelConnection = "custom:" + config.presets.find(row => row.name === "行动选项测试").id;
+  const { promptPresets } = await import("../src/prompt-presets.js");
+  const originalPresets = await promptPresets.get();
+  const selected = originalPresets.presets[0];
+  await promptPresets.save({ ...originalPresets, selectedId: selected.id, presets: originalPresets.presets.map(row =>
+    row.id === selected.id ? { ...row, connections: [modelConnection],
+      entries: row.entries.map(entry => entry.id === "skills" ? { ...entry, enabled: false } : entry) } : row) });
+  t.after(async () => {
+    const { revision } = await promptPresets.get();
+    await promptPresets.save({ ...originalPresets, revision });
+  });
   const imageId = "11111111-1111-1111-1111-111111111111";
   const imageDir = path.join(isolated, "lehui", "images");
   await mkdir(imageDir, { recursive: true });
@@ -633,7 +643,9 @@ test("旧唱片看图补点，约会一次拿齐选项并随回复刷新，坏 J
   assert.match(sightings[0].image, /^data:image\/png;base64,/);
   assert.match(sightings[0].prompt, /旧唱片.*三个分散/);
   assert.deepEqual(sightings[0].selection, { modelConnection, model: "window-model" });
-  assert.match(requests[0].messages[0].content, /末班车[\s\S]*靠近他[\s\S]*推进[\s\S]*意外[\s\S]*路灯[\s\S]*邮筒[\s\S]*小猫/);
+  const instructions = requests[0].messages.filter(row => row.content.includes("乐会 · 线下场景"));
+  assert.equal(instructions.length, 1);
+  assert.match(instructions[0].content, /末班车[\s\S]*靠近他[\s\S]*推进[\s\S]*意外[\s\S]*路灯[\s\S]*邮筒[\s\S]*小猫/);
   assert.ok(requests[0].messages.some(row => row.content.includes("雨还没停")));
   assert.deepEqual(state(await send("spot-options")), state(opened));
   assert.equal(requests.length, 1);
@@ -669,14 +681,24 @@ test("旧唱片看图补点，约会一次拿齐选项并随回复刷新，坏 J
 test("内置电车保留四个既有剧情点，首组选项格式错误时只用本地动作兜底", async () => {
   const isolated = await mkdtemp(path.join(dir, "train-options-"));
   const service = createLehui({ dir: isolated });
-  let requests = 0;
-  const run = scene => {
+  let requests = 0, release, started;
+  const entered = new Promise(resolve => { started = resolve; });
+  const run = async scene => {
     if (scene.cached) return scene.cached;
     requests++;
+    assert.match(scene.prompt, /末班车 · 萧煌奇/);
+    const waiting = new Promise(resolve => { release = resolve; });
+    started();
+    await waiting;
     return scene.complete('{"车窗":["一起看一会儿"]}', "");
   };
   const input = { mode: "spot-options", worldId: "last-train" };
-  const first = await service.turn(input, run);
+  const firstRequest = service.turn(input, run);
+  await entered;
+  await assert.rejects(service.turn(input, run), { statusCode: 409 });
+  assert.equal((await service.history("last-train")).busy, true);
+  release();
+  const first = await firstRequest;
   assert.deepEqual(Object.keys(first.spotOptions), ["车窗", "窗外灯光", "座位", "耳机"]);
   assert.ok(Object.values(first.spotOptions).every(items => items.length === 3 && items.every(item => item.length >= 6)));
   assert.equal(first.spots, undefined);
@@ -718,4 +740,18 @@ test("生图用同一个聊天连接写词和看图，各调用一次并保留�
   assert.equal(result.spots[1].x, 92);
   const direct = await service.save("", { ...draft, imageId: result.imageId });
   assert.deepEqual(direct.spots, result.spots);
+});
+
+test("约会生成进行中查询快照也只会读到正文", async () => {
+  const { isolatedGeneration } = await import("../src/generations.js");
+  const { visibleDateReply } = await import("../src/lehui-options.js");
+  const gen = isolatedGeneration({ projectReply: visibleDateReply });
+  try {
+    gen.push("content", "他靠近了车窗。\n「你看。」\n<spot-");
+    assert.equal(gen.snapshot().text.trim(), "他靠近了车窗。\n「你看。」");
+    gen.push("content", "options 不完整的控制块");
+    assert.doesNotMatch(gen.snapshot().text, /控制块|spot-/);
+  } finally {
+    gen.finish("done");
+  }
 });

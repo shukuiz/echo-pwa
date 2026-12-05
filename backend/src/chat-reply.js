@@ -2,8 +2,9 @@ import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from
 import { InnerVoiceStream } from "./inner-voice.js";
 
 // 生成开始时就发响应头。NDJSON 心跳只维持连接，不计入生成活动。
-export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false, projectReply }) {
+export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false }) {
   const raw = reply.raw;
+  const { projectReply } = gen;
   let paper = innerVoice ? new InnerVoiceStream() : null;
   const live = () => !raw.destroyed && !raw.writableEnded;
   const writeFrame = (frame) => raw.write(JSON.stringify(frame) + "\n");

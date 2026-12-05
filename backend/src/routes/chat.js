@@ -377,7 +377,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const now = Date.now();
     const blocks = {
       ...promptParts.blocks, continuity: carried.trimStart(),
-      constantBooks: worldbooks.regularConstant ?? wbConst, skills: skillBlock, actions: actionBlock, cot,
+      constantBooks: worldbooks.regularConstant ?? wbConst, skills: scene ? "" : skillBlock, actions: actionBlock, cot,
       triggeredBooks: worldbooks.regularTriggered ?? wbHit,
       selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
       expressions, letter, now: preset ? presetClock(now) : "",
@@ -398,6 +398,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const sources = preview ? [] : undefined;
     const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex, sources)
       : { messages: [{ role: "system", content: system }, ...history], openingCount: 1 };
+    if (scene && preset) messages.splice(openingCount, 0, { role: "system", content: scene.prompt });
     if (preset) usageParts.system += [...sections.opening, ...sections.tail].filter(entry => entry.enabled && entry.name).map(entry => entry.content).join("\n\n");
     if (preview) {
       if (!preset) {
@@ -419,7 +420,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     try {
       gen = startGeneration({
         genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: scene?.scope || win?.id, room,
-        timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(),
+        timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(), projectReply: scene?.projectReply,
       }, workshop || initialOptions);
     } catch (e) {
       reply.code(409);
@@ -435,7 +436,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
     // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
-      structured, detached, innerVoice, finalContentOnly: workshop || initialOptions, projectReply: scene?.projectReply, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, finalContentOnly: workshop || initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
@@ -886,7 +887,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     let blocks, sections;
     if (preset || preview) {
       const persona = await buildSystemPromptParts();
-      const available = scene ? scene.prompt : availableSkillsHint(await getEnabledSkills());
+      const available = scene ? "" : availableSkillsHint(await getEnabledSkills());
       const now = Date.now();
       blocks = {
         ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
@@ -924,10 +925,11 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const win = await activeWindow().catch(() => null);
   const gen = startGeneration({
     genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: scene?.scope || win?.id, room,
-    timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
+    timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, projectReply: scene?.projectReply,
+    abort: () => { bridge.abortTurn().catch(() => {}); },
   }, workshop || initialOptions);
   const stream = createChatReply(reply, gen, {
-    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: workshop || initialOptions, projectReply: scene?.projectReply, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: workshop || initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
   try {
@@ -942,7 +944,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       const run = (input, first, withStickers = true) => bridge.runTurn({
         text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
         ...((scene || paperPrompt || preset || isolated) ? {
-          paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
+          paper: { prompt: scene?.prompt || (preset ? "" : paperPrompt), ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },

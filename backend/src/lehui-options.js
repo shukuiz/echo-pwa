@@ -2,7 +2,7 @@ import { readModelJSON } from "./lehui-spots.js";
 
 const marker = "<spot-options>";
 const endMarker = "</spot-options>";
-const control = /<spot-options>|(?:^|\n)[\t ]*(?:```|\{)/i;
+const control = /<spot-options\b|(?:^|\n)[\t ]*(?:```|\{)/i;
 
 const trainSpots = [
   { name: "车窗", beat: "雨水顺着玻璃往下淌。", options: ["拉他来画同一个圈", "在玻璃上画出下一站", "用水气给他画个胡子"] },

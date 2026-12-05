@@ -298,16 +298,16 @@ export function createLehui({
       const initial = mode === "spot-options";
       const legacyOptions = mode === "options";
       const worldId = input?.worldId;
-      let world = worldId ? await getWorld(worldId) : worldInput(input?.draft);
       const text = clean(input?.text, 2500);
       const hotspot = clean(input?.hotspot, 80);
-      if ((mode === "date" && !world.id) || (!legacyOptions && !initial && !text) || (legacyOptions && !hotspot)) {
-        throw new LehuiError(400, "请先选一张唱片或输入内容");
-      }
-      const persistent = mode === "date" || (initial && !!world.id);
-      if (persistent && busyWorlds.has(world.id)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
-      if (persistent) busyWorlds.add(world.id);
+      const persistent = !!worldId && (mode === "date" || initial);
+      if (persistent && busyWorlds.has(worldId)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
+      if (persistent) busyWorlds.add(worldId);
       try {
+        let world = worldId ? await getWorld(worldId) : worldInput(input?.draft);
+        if ((mode === "date" && !world.id) || (!legacyOptions && !initial && !text) || (legacyOptions && !hotspot)) {
+          throw new LehuiError(400, "请先选一张唱片或输入内容");
+        }
         if (initial) world = await prepareScene(world, selection);
         const spots = sceneSpots(world);
         const state = optionState(world);
