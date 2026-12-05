@@ -62,3 +62,6 @@ html.dark .echo-calendar td button[data-selected] { color: #111; background: #ff
 .echo-calendar-day small, .echo-calendar-day span { font-size: 12px; }
 .echo-calendar-l .echo-calendar td button { height: 28px; width: 28px; font-size: 14px; }
 .echo-calendar-l .echo-calendar th { font-size: 12px; line-height: 22px; }
+
+.ec-letter-card { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 14px; margin-bottom: 6px; }
+.ec-letter-card small { display: block; font-size: 12px; opacity: .72; }

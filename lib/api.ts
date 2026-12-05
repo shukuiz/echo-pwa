@@ -593,10 +593,10 @@ export type AlbumWho = "mine" | "echo";
 export type AlbumChatRange = { windowId?: string; firstId: string; lastId: string; count: number; summary?: string };
 export type AlbumItem = {
   id: string; who: AlbumWho; title?: string; at: number; size: number; source: string;
-  caption?: string; note?: string; favorite?: boolean; chat?: AlbumChatRange;
+  caption?: string; note?: string; favorite?: boolean; chat?: AlbumChatRange; savedBy?: AlbumWho;
 };
 export type AlbumList = { items: AlbumItem[]; total?: number; limit?: number };
-export type AlbumUpload = { who: AlbumWho; dataUrl: string; title?: string; source?: string; chat?: AlbumChatRange; caption?: string };
+export type AlbumUpload = { who: AlbumWho; dataUrl: string; title?: string; source?: string; chat?: AlbumChatRange; caption?: string; savedBy?: AlbumWho };
 export type AlbumDecision = "shared" | "denied";
 export type AlbumSettings = { enabled: boolean; reminisce: boolean };
 

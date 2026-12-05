@@ -4,7 +4,7 @@ import type { Card } from "./model";
 // [[echo:voice]] / [[echo:shot:mine|echo]] / [[echo:memory:kind|标题|内容]] / [[echo:file:名字]] + ```代码块```
 export type EchoAction =
   | { kind: "voice"; text?: string }
-  | { kind: "shot"; who: "mine" | "echo"; count?: number }
+  | { kind: "shot"; who: "mine" | "echo"; count?: number; caption?: string }
   | { kind: "memory"; memKind: "scene" | "event" | "preference" | "persona"; title: string; text: string }
   | { kind: "file"; name: string; content: string }
   | { kind: "call" };
@@ -63,11 +63,13 @@ export function parseEchoActions(raw: string): { text: string; actions: EchoActi
       continue;
     }
     if (kind === "shot") {
-      const [rawWho = "", rawCount] = payload.split(":");
+      const [range, ...captionParts] = payload.split("|");
+      const [rawWho = "", rawCount] = range.split(":");
+      const caption = captionParts.join("|").trim().slice(0, 200);
       const who = rawWho.trim() === "mine" ? "mine" : "echo";
       const parsedCount = rawCount === undefined ? NaN : Number.parseInt(rawCount.trim(), 10);
       const count = Number.isInteger(parsedCount) ? Math.max(1, Math.min(30, parsedCount)) : undefined;
-      actions.push({ kind: "shot", who, ...(count === undefined ? {} : { count }) });
+      actions.push({ kind: "shot", who, ...(count === undefined ? {} : { count }), ...(caption ? { caption } : {}) });
       continue;
     }
     if (kind === "memory") {

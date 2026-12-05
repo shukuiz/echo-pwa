@@ -48,7 +48,7 @@ export default function AlbumPage() {
     finally { setBusy(false); }
   };
   const items = data.items.filter(item => item.who === who && (
-    filter === "all" || (filter === "echo" ? item.who === "echo" : filter === "favorite" ? item.favorite : item.source === filter)
+    filter === "all" || (filter === "echo" ? (item.savedBy ?? item.who) === "echo" : filter === "favorite" ? item.favorite : item.source === filter)
   ));
   const groups = new Map<string, AlbumItem[]>();
   for (const item of items) {

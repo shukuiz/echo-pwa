@@ -16,6 +16,8 @@ import { pendingUserMessages } from "./chat-send";
 import { expressionContext, forgetStickerMessage, readyStickerLibrary } from "./stickers";
 import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 
+export type EchoActionContext = { text: string; echoId: string; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
+
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };
 
@@ -113,7 +115,7 @@ export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onSticker?: (messageId: string, stickerId: string) => Promise<void>;
-  onAction?: (action: EchoAction, ctx: { text: string; echoId: string }) => Promise<boolean> | boolean;
+  onAction?: (action: EchoAction, ctx: EchoActionContext) => Promise<boolean> | boolean;
 }) {
   setMsgs = opts.set;
   if (live) return;
@@ -139,6 +141,8 @@ export async function startGeneration(opts: {
   const library = await readyStickerLibrary();
   const expressions = expressionContext(library);
   let streamText = "";
+  let album: Msg["album"];
+  let song: Extract<Msg["card"], { type: "song" }> | undefined;
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
   let stepSupport = false;
   try {
@@ -160,8 +164,8 @@ export async function startGeneration(opts: {
         streamLen = text.length;
         patchIf(echoId, genId, () => ({ text: streamDisplay(text) }));
       },
-      onAlbum: album => patchIf(echoId, genId, () => ({ album })),
-      onSong: card => patchIf(echoId, genId, () => ({ card })),
+      onAlbum: data => { album = data; patchIf(echoId, genId, () => ({ album })); },
+      onSong: card => { song = card; patchIf(echoId, genId, () => ({ card })); },
       onPlayerCommand: card => { command = card; patchIf(echoId, genId, () => ({ card })); },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
       onInnerVoice: (text, content) => {
@@ -187,7 +191,7 @@ export async function startGeneration(opts: {
     setLive(null);
     const onAction = opts.onAction;
     if (onAction) parsed.actions.forEach((action, index) => {
-      void runClientAction(action, index, { text: expression.text, echoId }, genId, stepSupport, onAction);
+      void runClientAction(action, index, { text: expression.text, echoId, expression: name?.id || name?.name, card: command ?? song ?? fileCardFromActions(parsed.actions, echoId), album }, genId, stepSupport, onAction);
     });
   } catch (e) {
     const cur = liveGen();
@@ -204,7 +208,7 @@ export async function startGeneration(opts: {
   }
 }
 
-async function runClientAction(action: EchoAction, index: number, context: { text: string; echoId: string },
+async function runClientAction(action: EchoAction, index: number, context: EchoActionContext,
   genId: string, stepSupport: boolean, run: NonNullable<Parameters<typeof startGeneration>[0]["onAction"]>) {
   const name = action.kind === "memory" ? action.title : action.kind === "file" ? action.name : undefined;
   const step: ChatStep = { type: "step", id: `client-${index}`, kind: action.kind === "memory" ? "remember" : action.kind,

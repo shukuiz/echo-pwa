@@ -37,3 +37,30 @@ html.dark .album-sheet-body { color: #f5f5f7; }
 html.dark .album-sheet-body textarea { background: #232325; }
 .album-page .ios-sheet-wrap, .album-request .ios-sheet-wrap { z-index: 100; }
 .album-sheet-body .album-grid button { border-radius: 0; padding: 0; min-height: 0; }
+
+.shot-panel { display: grid; gap: 10px; padding: 8px 14px 14px; color: var(--ios-text); }
+.shot-toggles { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.shot-toggles > div { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.shot-preview { width: 100%; max-height: min(44dvh, 440px); overflow: auto; border: 1px solid #aaa5; border-radius: 14px; }
+.shot-scene { position: relative; isolation: isolate; width: 100%; max-width: 430px; margin-inline: auto; overflow: hidden; background: #f3f3f4; }
+.shot-scene *, .shot-scene *::before, .shot-scene *::after { animation: none !important; transition: none !important; }
+.shot-offscreen { position: fixed; top: 0; left: -10000px; width: min(100vw, 430px); pointer-events: none; }
+.shot-list { position: relative; padding-bottom: 12px; padding-top: 5px; }
+.shot-list .msgrow { position: relative; }
+.shot-wall { position: absolute; inset: 0; background-position: top center; background-size: auto var(--shot-wall-height); background-repeat: repeat-y; pointer-events: none; }
+.shot-top { position: relative; padding: 8px 10px 2px; }
+.shot-top .wbar { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 7px 12px; min-height: 44px; }
+.shot-hide { position: absolute; right: 2px; top: 1px; border-radius: 7px; min-height: 26px; padding: 2px 5px; color: #222; background: #f5f5f5; border: 1px solid #d0d0d0; font-size: 10px; }
+.shot-item[data-who="me"] .shot-hide { right: auto; left: 2px; }
+.shot-scene [data-shot-hidden] { filter: blur(8px); clip-path: inset(0); pointer-events: none; }
+.shot-scene :is(.ec-avatar, .ep-sticker-art, .ec-image) img { display: block; }
+.shot-scene .ep-message-sticker-missing { display: table; padding: 8px 10px; border-radius: 9px; background: #e6e6e8; color: #29292b; }
+.shot-scene .ep-message-sticker-missing[data-who="me"] { margin-left: auto; }
+html .ec-page .shot-white { background: #fff; color: #212123; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+html .ec-page .shot-white :is(.shot-top .wbar, .ec-bubble, .ec-avatar-empty, .ec-callcard, .ec-letter-card) {
+  background: #eeeeef !important; color: #212123 !important; border-color: transparent !important; box-shadow: none !important;
+  text-shadow: none !important; backdrop-filter: none !important;
+}
+html .ec-page .shot-white .ec-bubble.me[data-who] { background: #171719 !important; color: #fff !important; }
+html .ec-page .shot-white :is(.ec-nav-title, .ec-tr, .chat-group-time, [data-onwp]) { color: #515156 !important; text-shadow: none !important; }
+html .ec-page .shot-white .g::before, html .ec-page .shot-white .g::after { display: none !important; }

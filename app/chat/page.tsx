@@ -9,7 +9,7 @@ import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
+import { chatGroup, fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
@@ -21,14 +21,17 @@ import {
   IconHand, IconReply, IconSend, IconStop, IconMic, IconChevron, IconFolder,
 } from "@/components/Icons";
 import { charNameOf, useStore } from "@/lib/store";
-import { albumSave, api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill } from "@/lib/api";
-import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
+import { api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill } from "@/lib/api";
+import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen, type EchoActionContext } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
 import { useChatRecords } from "@/components/chat/useChatRecords";
 import { GIcon } from "@/components/glass/Wall";
 import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
-import { renderChatShot } from "@/lib/shot";
+import { saveChatShot, type ChatShot } from "@/lib/shot";
+import { chatPhotoKey, keepChatPhotos } from "@/lib/chat-photos";
+import ChatShotPanel, { AutomaticChatShot, type ShotSelection, type ShotJob } from "@/components/chat/ChatShot";
+import CallCard from "@/components/chat/CallCard";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
 import { fileBlobKey, fileKey } from "@/lib/chat-files";
 import { fileSize } from "@/lib/file-card";
@@ -102,7 +105,13 @@ function Chat() {
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // 截图：先选范围，再预览，最后选存哪本相册
-  const [shot, setShot] = useState<{ id: string; img?: string; multi?: boolean } | null>(null);
+  const [shot, setShot] = useState<ShotSelection | null>(null);
+  const [autoShot, setAutoShot] = useState<ShotJob[]>([]);
+  const shotJobs = useRef(new Set<ShotJob>());
+  useEffect(() => {
+    const pending = shotJobs.current;
+    return () => pending.forEach(job => job.fail(new Error("聊天页已关闭，未能完成截图")));
+  }, []);
   const [skills, setSkills] = useState<EchoSkill[]>([]);
   const [skillId, setSkillId] = useState<string | null>(null);
   useEffect(() => { api.getSkills().then(({ skills }) => setSkills(skills.filter((skill) => !skill.builtin))).catch(() => {}); }, []);
@@ -274,6 +283,7 @@ function Chat() {
     set("messages", (ms) => ms.some(m => m.id === userMsg.id) ? ms.map(m => m.id === userMsg.id ? { ...m, ...userMsg } : m) : [...ms, userMsg]);
     if (quotedLetter) dismissLetter();
     keepChatAttachments(userMsg.id, files, toast);
+    if (imgs.length) void keepChatPhotos(userMsg.id, imgs).catch(() => {});
     if (sticker) void receiveStickerMessage(userMsg.id, sticker.id, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast });
     return true;
   }
@@ -412,22 +422,6 @@ function Chat() {
   /** 对讲机模式：echo 回复后自动念出来（临时朗读，不存语音条） */
 
 
-  /** 把这条消息存成 .md 文件（浏览器直接下载，不经过服务器） */
-  /** 截一张聊天图：one=只要这一条，n=从这条往前数 n 条 */
-  function buildShot(id: string, n: number | "one") {
-    const idx = messages.findIndex((m) => m.id === id);
-    if (idx < 0) return;
-    const slice = n === "one" ? [messages[idx]] : messages.slice(Math.max(0, idx - n + 1), idx + 1);
-    const rows = slice
-      .filter((m) => (m.text || "").trim() || m.images?.length || m.files?.length)
-      .map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || (m.images?.length ? "（发了图片）" : "（发了文件）") }));
-    try {
-      setShot({ id, img: renderChatShot(rows, { split: bubbleParts, name: cn }) });
-    } catch {
-      toast("这张没画出来，再试一次");
-    }
-  }
-
   /** 通话记录：聊天里留一张卡片（谁打给谁、多久、未接） */
   function logCall(c: { dir: "in" | "out"; dur: number; turns: { role: "user" | "echo"; text: string }[]; missed?: boolean }) {
     const id = uid();
@@ -436,31 +430,27 @@ function Chat() {
     api.saveCallLog({ id, text, ...c }).catch(() => {});
   }
 
-  /** 多选截图：按聊天里的先后顺序截勾选的那几条 */
   function shotFromIds(ids: string[]) {
-    const set_ = new Set(ids);
-    const rows = messages
-      .filter((m) => set_.has(m.id) && ((m.text || "").trim() || m.images?.length || m.files?.length))
-      .map((m) => ({ role: (m.role === "user" ? "user" : "echo") as "user" | "echo", text: m.text || (m.images?.length ? "（发了图片）" : "（发了文件）") }));
+    const selected = new Set(ids);
+    const rows = messages.filter(message => selected.has(message.id));
     if (!rows.length) return;
-    try {
-      setShot({ id: ids[ids.length - 1], img: renderChatShot(rows, { split: bubbleParts, name: cn }), multi: true });
-      setSel(null); setAnchor(null);
-    } catch {
-      toast("这张没画出来，再试一次");
-    }
+    setShot({ id: rows[rows.length - 1].id, rows });
+    setSel(null); setAnchor(null);
   }
 
-  /** 存进相册：mine 是我的（echo 看不到图），echo 是它自己的 */
-  async function saveShot(who: "mine" | "echo") {
-    if (!shot?.img) return;
-    try {
-      await albumSave({ who, dataUrl: shot.img, title: "聊天截图", source: "chat-shot" });
-      toast(who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`);
-      setShot(null);
-    } catch {
-      toast("没存上，等下再试");
-    }
+  function exportAutomatically(rows: Msg[]) {
+    return new Promise<ChatShot[]>((resolve, reject) => {
+      const finish = () => {
+        shotJobs.current.delete(job);
+        setAutoShot(queue => queue.filter(item => item !== job));
+      };
+      const job: ShotJob = {
+        id: uid(), rows, complete: parts => { finish(); resolve(parts); },
+        fail: error => { finish(); reject(error); },
+      };
+      shotJobs.current.add(job);
+      setAutoShot(queue => [...queue, job]);
+    });
   }
 
   /** 合成一条语音并挂到消息上，变成可反复播放的语音条（音频只在内存，不落盘） */
@@ -484,7 +474,7 @@ function Chat() {
   }
 
   /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
-  async function runEchoAction(a: EchoAction, { text, echoId }: { text: string; echoId: string }) {
+  async function runEchoAction(a: EchoAction, { text, echoId, expression, card, album }: EchoActionContext) {
     if (a.kind === "voice") {
       if (settings.mute) throw new Error("聊天当前处于静音状态，无法发语音");
       if (settings.proactiveVoice === false) throw new Error("「主动语音」已关闭，可以在设置 → 语音里打开");
@@ -496,12 +486,16 @@ function Chat() {
       return result;
     }
     if (a.kind === "shot") {
-      const before = a.count ? a.count - 1 : 10;
-      const rows = (before > 0 ? messages.filter(m => m.id !== echoId).slice(-before) : [])
-        .map(m => ({ role: m.role === "user" ? "user" as const : "echo" as const, text: m.text || "" }));
-      const img = renderChatShot([...rows, { role: "echo", text }], { split: bubbleParts, name: cn });
-      await albumSave({ who: a.who, dataUrl: img, title: "聊天截图", source: "chat-shot" });
-      toast(a.who === "mine" ? "存进你的相册了 ✿" : `存进 ${cn} 的相册了 ✿`);
+      const before = (a.count ?? 11) - 1;
+      const current = messagesRef.current.findIndex(m => m.id === echoId);
+      const previous = current < 0 ? messagesRef.current : messagesRef.current.slice(0, current);
+      const rows: Msg[] = [
+        ...previous.slice(previous.length - Math.min(before, previous.length)),
+        { ...messagesRef.current[current], id: echoId, role: "echo", at: messagesRef.current[current]?.at ?? Date.now(), status: "done", text, expression, card, album },
+      ];
+      const parts = await exportAutomatically(rows);
+      await saveChatShot(parts, rows, { who: a.who, windowId: chatWindowId, caption: a.caption, savedBy: "echo" });
+      toast(`已存 ${parts.length} 张到${a.who === "mine" ? "我的相册" : "祂的相册"}`);
       return true;
     }
     if (a.kind === "call") {
@@ -591,10 +585,10 @@ function Chat() {
     } catch (e) {
       if (ECHO_AUTH_ENABLED || !(e instanceof ApiError && e.status === 0)) { toast((e as Error).message || "删除失败"); return; }
     }
-    void delBlobs(byIds(ids).flatMap(m => m.files?.flatMap((_file, index) => {
-      const key = fileKey(m.id, index);
-      return [key, fileBlobKey(key)];
-    }) ?? []));
+    void delBlobs(byIds(ids).flatMap(m => [
+      ...(m.files?.flatMap((_file, index) => { const key = fileKey(m.id, index); return [key, fileBlobKey(key)]; }) ?? []),
+      ...Array.from({ length: m.images?.length ?? m.imageCount ?? 0 }, (_, index) => chatPhotoKey(m.id, index)),
+    ]));
     set("messages", (ms) => ms.filter((m) => !ids.includes(m.id)));
     setSel(null); setAnchor(null);
     toast(ids.length > 1 ? `已删除 ${ids.length} 条` : "已删除");
@@ -921,10 +915,7 @@ function Chat() {
           <p className="ec-empty pt-20 text-center" data-onwp aria-hidden />
         )}
         {messages.map((m, index) => {
-          const prev = messages[index - 1];
-          const sameGroup = !!prev && prev.role === m.role && m.at - prev.at <= 5 * 60 * 1000;
-          const groupFirst = !sameGroup;
-          const showGroupTime = groupFirst && !!prev && m.at - prev.at > 5 * 60 * 1000;
+          const group = chatGroup(messages[index - 1], m);
           return (
           <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel?.includes(m.id) ? "picked" : ""}`}
@@ -935,21 +926,13 @@ function Chat() {
                 <GIcon n="check" s={14} w={3} />
               </span>
             )}
-            {showGroupTime && <div className="chat-group-time" aria-label="消息时间">{new Date(m.at).toDateString() === new Date(prev!.at).toDateString() ? fmtTime(m.at) : `${new Date(m.at).getMonth() + 1}月${new Date(m.at).getDate()}日 ${fmtTime(m.at)}`}</div>}
+            {group.time && <div className="chat-group-time" aria-label="消息时间">{group.time}</div>}
             {m.call ? (
-              <div className={`ec-callrow ${m.call.dir === "out" ? "me" : ""}`}>
-                <button type="button" data-cssg className="g ec-callcard press" onClick={() => { if (m.call!.missed) { unlockAudio(); setCalling("out"); } else setCallLog(m.call!); }} aria-label={m.call.missed ? "回拨" : "看通话记录"}>
-                  <span className={`ec-ci ${m.call.missed ? "miss" : m.call.dir === "out" ? "out" : "in"}`}>
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">{m.call.dir === "out" ? <path d="M7 17L17 7M9 7h8v8" /> : <path d="M17 7L7 17M7 9v8h8" />}</svg>
-                  </span>
-                  <span className="ec-cc">
-                    <b>{m.call.dir === "out" ? `你打给 ${cn}` : `${cn} 打来的电话`}</b>
-                    <small className={m.call.missed ? "miss" : ""}>{m.call.missed ? "未接" : `${m.text} · 点开看记录`}</small>
-                  </span>
-                  {m.call.missed && <span className="ec-callback">回拨</span>}
-                </button>
-              </div>
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={groupFirst} />}
+              <CallCard m={m} name={cn} onOpen={() => {
+                if (m.call!.missed) { unlockAudio(); setCalling("out"); }
+                else setCallLog(m.call!);
+              }} />
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={group.first} />}
           </MessageScrollerItem>
           );
         })}
@@ -1081,32 +1064,8 @@ function Chat() {
         </>
       )}
 
-      {shot && (
-        <>
-          <div className="gmask" onClick={() => setShot(null)} />
-          <div className="gsheet on" role="dialog" aria-label="截成图片">
-            <div className="grab" />
-            <div className="sh-h"><b>{shot.img ? "存到哪本相册？" : "截哪一段？"}</b></div>
-            {shot.img ? (
-              <>
-                <img src={shot.img} alt="聊天截图预览" className="mx-auto max-h-[46vh] w-auto rounded-[18px] object-contain" />
-                <p className="hint" style={{ marginTop: 8, marginBottom: 10 }}>我的相册 {cn} 看不到图，只知道你截了图</p>
-                <div className="addl">
-                  <button className="gbtn" onClick={() => saveShot("mine")}>我的相册</button>
-                  <button className="gbtn" onClick={() => saveShot("echo")}>{cn} 的相册</button>
-                  {!shot.multi && <button className="gbtn" onClick={() => buildShot(shot.id, 10)}>换个范围</button>}
-                </div>
-              </>
-            ) : (
-              <div className="addl">
-                <button className="gbtn" onClick={() => buildShot(shot.id, "one")}>这一条</button>
-                <button className="gbtn" onClick={() => buildShot(shot.id, 10)}>最近 10 条</button>
-                <button className="gbtn" onClick={() => buildShot(shot.id, 30)}>最近 30 条</button>
-              </div>
-            )}
-          </div>
-        </>
-      )}
+      {shot && <ChatShotPanel key={shot.id} selection={shot} messages={messages} windowId={chatWindowId} close={() => setShot(null)} />}
+      {autoShot[0] && <AutomaticChatShot key={autoShot[0].id} job={autoShot[0]} />}
 
       {askDel && (
         <>

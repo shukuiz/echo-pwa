@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { loadPhonePhoto, savePhonePhoto } from "@/lib/album";
 
 export default function PhotoViewer({ src, label, detail, onClose, previous, next, children }: {
   src: string; label: string; detail?: ReactNode; onClose: () => void;
   previous?: () => void; next?: () => void; children?: ReactNode;
 }) {
+  const viewer = useRef<HTMLDivElement>(null);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState("");
   const [scale, setScale] = useState(1);
@@ -19,8 +21,13 @@ export default function PhotoViewer({ src, label, detail, onClose, previous, nex
       .catch(() => { if (live) setError("图片暂时不可用"); });
     return () => { live = false; };
   }, [src, label]);
+  useEffect(() => {
+    const previous = document.activeElement;
+    viewer.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
   const distance = (a: React.Touch, b: React.Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  return <div className="album-viewer" role="dialog" aria-modal="true" aria-label="查看图片" tabIndex={0}
+  return createPortal(<div ref={viewer} className="album-viewer" role="dialog" aria-modal="true" aria-label="查看图片" tabIndex={0}
     onKeyDown={e => { if (e.key === "Escape") onClose(); if (e.key === "ArrowLeft") previous?.(); if (e.key === "ArrowRight") next?.(); }}>
     <header><button onClick={onClose}>关闭</button></header>
     <div className="album-zoom" onDoubleClick={() => { setScale(scale === 1 ? 2 : 1); setOffset({ x: 0, y: 0 }); }}
@@ -63,5 +70,5 @@ export default function PhotoViewer({ src, label, detail, onClose, previous, nex
         {children}
       </div>
     </footer>
-  </div>;
+  </div>, document.body);
 }
