@@ -10,6 +10,7 @@ export type Sticker = Recognizable & { id: string; groupId: string; url?: string
 export type StickerGroup = { id: string; name: string; echo: boolean };
 export type StickerPreferences = { recommendations: boolean; stickerRate: ExpressionRate; kaomojiRate: ExpressionRate; visionConnection: string; visionModel: string };
 type Library = {
+  catalogConfigured?: boolean;
   groups: StickerGroup[];
   stickers: Sticker[];
   preferences: StickerPreferences;
@@ -18,8 +19,8 @@ type Library = {
   messages: Record<string, string>;
 };
 const EMPTY: Library = {
-  groups: [], stickers: [], favoriteKaomoji: [], customKaomoji: [], messages: {},
-  preferences: { recommendations: true, stickerRate: "off", kaomojiRate: "off", visionConnection: "", visionModel: "" },
+  catalogConfigured: true, groups: [], stickers: [], favoriteKaomoji: [], customKaomoji: [], messages: {},
+  preferences: { recommendations: true, stickerRate: "sometimes", kaomojiRate: "off", visionConnection: "", visionModel: "" },
 };
 let current = EMPTY;
 let initialized = false;
@@ -27,6 +28,19 @@ let dbPromise: Promise<IDBDatabase> | undefined;
 let loading: Promise<Library> | undefined;
 const listeners = new Set<() => void>();
 let channel: BroadcastChannel | undefined;
+
+function withCatalogDefaults(state: Library): Library {
+  if (state.catalogConfigured) return state;
+  const legacyDefaults = state.preferences.stickerRate === "off" && !state.groups.some((group) => group.echo);
+  return {
+    ...state,
+    catalogConfigured: true,
+    ...(legacyDefaults ? {
+      groups: state.groups.map((group) => ({ ...group, echo: true })),
+      preferences: { ...state.preferences, stickerRate: "sometimes" },
+    } : {}),
+  };
+}
 
 function publish(value: Library) {
   // IndexedDB returns fresh Blob wrappers even when only usage or tags changed.
@@ -54,7 +68,7 @@ function open() {
 export function readStickers() {
   loading ??= open().then((db) => new Promise<Library>((resolve, reject) => {
     const request = db.transaction("library").objectStore("library").get("state");
-    request.onsuccess = () => { const state = request.result || EMPTY; publish(state); resolve(current); };
+    request.onsuccess = () => { const state = withCatalogDefaults(request.result || EMPTY); publish(state); resolve(current); };
     request.onerror = () => reject(request.error);
   })).finally(() => { loading = undefined; });
   return loading;
@@ -68,7 +82,7 @@ export async function changeStickers(change: (state: Library) => Library) {
     const request = store.get("state");
     let next: Library;
     request.onsuccess = () => {
-      try { next = change(request.result || EMPTY); store.put(next, "state"); }
+      try { next = change(withCatalogDefaults(request.result || EMPTY)); store.put(next, "state"); }
       catch (error) { reject(error); tx.abort(); }
     };
     tx.oncomplete = () => { publish(next); channel?.postMessage("changed"); resolve(current); };
@@ -105,7 +119,7 @@ export function addStickers(name: string, items: Candidate[]) {
     });
     if (!stickers.length) throw new Error("这些表情已经在表情包里");
     const repaired = new Set(stickers.map((s) => s.id));
-    const groups = stickers.some((s) => s.groupId === groupId) ? [...state.groups, { id: groupId, name, echo: false }] : state.groups;
+    const groups = stickers.some((s) => s.groupId === groupId) ? [...state.groups, { id: groupId, name, echo: true }] : state.groups;
     return { ...state, groups, stickers: [...state.stickers.filter((s) => !repaired.has(s.id)), ...stickers] };
   }).then((state) => state.stickers.at(-1)?.groupId || groupId);
 }
@@ -128,12 +142,20 @@ export function forgetStickerMessage(messageId: string) {
 
 export function echoStickerSet(state: Library) {
   const groups = new Set(state.groups.filter((g) => g.echo).map((g) => g.id));
-  return state.stickers.filter((s) => s.blob && s.name.trim() && !/[\[\]\p{Cc}]/u.test(s.name) && groups.has(s.groupId));
+  return state.stickers.filter((s) => s.blob && groups.has(s.groupId));
+}
+
+export function stickerLabel(item: Sticker | undefined, fallback = "未命名表情") {
+  return item?.name?.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50) || fallback;
 }
 
 export function expressionContext(state: Library): ExpressionContext {
   return {
-    stickers: echoStickerSet(state).map(({ name, tags }) => ({ name, tags })),
+    stickers: echoStickerSet(state).slice(0, 40).map((item, index) => ({
+      id: item.id,
+      name: stickerLabel(item, `表情 ${index + 1}`),
+      tags: (item.tags || []).slice(0, 3).map((tag) => tag.slice(0, 24)),
+    })),
     stickerRate: state.preferences.stickerRate,
     kaomojiRate: state.preferences.kaomojiRate,
     favoriteKaomoji: state.favoriteKaomoji,
@@ -163,7 +185,7 @@ export async function exportStickers(state: Library) {
   const stickers = await Promise.all(state.stickers.map(async ({ blob, still, ...values }) => ({
     ...values, image: blob && await blobDataUrl(blob), preview: still && await blobDataUrl(still),
   })));
-  return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, groups: state.groups, stickers, preferences: state.preferences, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
+  return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, catalogConfigured: true, groups: state.groups, stickers, preferences: state.preferences, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
 }
 
 function decodeImage(value: unknown) {
@@ -223,8 +245,10 @@ export async function restoreStickers(file: File) {
     for (const field of ["visionConnection", "visionModel"] as const) {
       if (typeof value.preferences?.[field] === "string") preferences[field] = value.preferences[field].slice(0, 200);
     }
+    const restored = withCatalogDefaults({ ...state, groups, preferences, catalogConfigured: value.catalogConfigured === true });
+    for (const group of restored.groups) savedGroups.set(group.id, group);
     return {
-      ...state, stickers: updated, groups: [...savedGroups.values()], preferences,
+      ...state, stickers: updated, groups: [...savedGroups.values()], preferences: restored.preferences,
       favoriteKaomoji: [...new Set([...state.favoriteKaomoji, ...faces(value.favoriteKaomoji)])],
       customKaomoji: [...new Set([...state.customKaomoji, ...faces(value.customKaomoji)])],
     };

@@ -221,7 +221,7 @@ function GroupManager({ onBack, select, toast, reorder }: { onBack: () => void; 
   };
   function create() {
     if (!name.trim()) return;
-    const group = { id: uid(), name: name.trim(), echo: false };
+    const group = { id: uid(), name: name.trim(), echo: true };
     void changeStickers((state) => ({ ...state, groups: [...state.groups, group] })).then(() => { setName(""); select(group.id); }).catch(() => toast("没有建成分组"));
   }
   return <>

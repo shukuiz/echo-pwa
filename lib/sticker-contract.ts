@@ -1,4 +1,4 @@
-export type StickerRef = { name: string; tags: string[] };
+export type StickerRef = { id?: string; name: string; tags: string[] };
 export type ExpressionRate = "off" | "sometimes" | "often";
 export type ExpressionContext = {
   stickers: StickerRef[];

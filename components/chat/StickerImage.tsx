@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { echoStickerSet, recognizeOnSend, rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, recognizeOnSend, rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
 
 export function StickerImage({ sticker, className, preview = false }: { sticker: Pick<Sticker, "name" | "blob" | "still">; className?: string; preview?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -59,7 +59,9 @@ export function useMessageExpression(message: { id?: string | null; role: string
   const localId = library.messages[id];
   const found = localId && (message.role === "user" || message.status !== "streaming") ? library.stickers.find((s) => s.id === localId) : undefined;
   const candidate = !localId && message.status !== "streaming" && expression
-    ? echoStickerSet(library).find((s) => stickerKey(s.name) === stickerKey(expression)) : undefined;
+    ? library.stickers.find((s) => s.id === expression || stickerKey(s.name) === stickerKey(expression)) ||
+      library.stickers.find((s) => s.id === expressionContext(library).stickers.find((entry) => stickerKey(entry.name) === stickerKey(expression))?.id)
+    : undefined;
   useEffect(() => {
     if (!id || !candidate) return;
     void rememberStickerMessage(id, candidate.id).then(() => recognizeOnSend(candidate.id)).catch(() => {});
