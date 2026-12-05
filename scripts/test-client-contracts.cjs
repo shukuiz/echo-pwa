@@ -306,9 +306,13 @@ test("聊天分气泡按已有规则保护翻译、数字与省略号", () => {
   assert.deepEqual(splitTextIntoBubbles("值是 3.14。下一句"), ["值是 3.14。", "下一句"]);
 });
 
-test("超过五段或 120 个 Unicode 字符的回复仍是一个气泡", () => {
+test("句子再多也拆开，只有超长整段和代码保持一个气泡", () => {
   const { splitTextIntoBubbles } = loadModule("chat-presentation");
-  for (const text of ["一。二。三。四。五。六。", "🌸".repeat(120) + "。", "  "]) {
+  assert.deepEqual(splitTextIntoBubbles("一。二。三。四。五。六。"), ["一。", "二。", "三。", "四。", "五。", "六。"]);
+  assert.deepEqual(splitTextIntoBubbles("真气着了?\n\n不写报告了\n快四点了都"), ["真气着了?", "不写报告了", "快四点了都"]);
+  const long = "🌸".repeat(120) + "。";
+  assert.deepEqual(splitTextIntoBubbles("短的一句\n" + long), ["短的一句", long]);
+  for (const text of [long, "  ", "看这个\n```js\nx()\n```"]) {
     assert.deepEqual(splitTextIntoBubbles(text), [text]);
   }
 });
