@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.29.0";
+export const APP_VERSION = "0.29.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "把聊天收进相册",
+    version: APP_VERSION, date: "2026-12-06", title: "表情祂真的看得见了",
+    items: [
+      { t: "第一次发就亲眼看图", d: "你发一张祂没见过的表情，图会直接给祂看，同时把画面里有什么、什么情绪写成一句话存进这张表情。以后再发同一张就不用再传图，祂读那句描述就知道是哪张。需要新版后端。" },
+      { t: "起名不再耽误祂", d: "没名字的表情也一样能被看懂，名字和描述在后台补上。已经有名字的表情第一次发时也会补一句画面描述。" },
+    ],
+  },
+  {
+    version: "0.29.0", date: "2026-12-06", title: "把聊天收进相册",
     items: [
       { t: "聊天截图长得像聊天", d: "聊天里长按消息，选「截成图片」。默认干净白底，也能跟着聊天室的样式。可以预览、遮住单条消息，长截图会自动分张。存进相册需要新版后端。" },
       { t: "两本相册和乐会的画", d: "桌面打开「相册」，切换「我的」和「祂的」。按日期和来源找图，也可以加图、收藏、写备注，或从截图跳回聊天。新版后端提供缩略图、容量提醒，以及乐会新旧画作。" },

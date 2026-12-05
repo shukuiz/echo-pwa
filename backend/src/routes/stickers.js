@@ -1,7 +1,7 @@
 import { activeUpstream, authHeaders, getRawConfig, OFFICIAL_PROVIDERS } from "../config.js";
 import { cleanRecognition, extractOnlineKaomoji } from "../expressions.js";
 
-const visionPrompt = "识别这张聊天表情包表达的情绪。仅返回 JSON：name（2 到 6 个汉字的表情名）、tags（2 到 3 个中文情绪标签的数组）、group（建议分组名）。";
+const visionPrompt = "仔细看这张聊天表情包。仅返回 JSON：name（2 到 6 个汉字的表情名）、tags（2 到 3 个中文情绪标签的数组）、group（建议分组名）、sight（一句话写清画面里有什么、在做什么、表达什么情绪，不超过 60 字）。";
 const cache = new Map();
 
 export function visionRequest(upstream, model, image) {

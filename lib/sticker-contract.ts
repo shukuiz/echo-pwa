@@ -1,6 +1,6 @@
 import { isUnnamedSticker } from "./sticker-metadata";
 
-export type StickerRef = { id?: string; name: string; tags: string[] };
+export type StickerRef = { id?: string; name: string; tags: string[]; /** 第一次看图时记下的画面描述 */ sight?: string };
 export type ExpressionRate = "off" | "sometimes" | "often";
 export type ExpressionContext = {
   stickers: StickerRef[];
@@ -12,15 +12,18 @@ export type Recognition = StickerRef & { group: string };
 export type Recognizable = StickerRef & { manualName?: boolean; manualTags?: boolean; recognized?: boolean; suggestedGroup?: string };
 
 export const needsStickerName = (item: Recognizable) => !item.manualName && isUnnamedSticker(item.name);
-export const needsStickerRecognition = (item: Recognizable) => !item.recognized &&
-  (needsStickerName(item) || (!item.manualTags && !item.tags.length));
+/** 还没「亲眼看过」：没存画面描述的表情，下次发出时要把图给模型看，并读一遍存下来 */
+export const needsStickerSight = (item: Recognizable) => !item.sight?.trim();
+export const needsStickerRecognition = (item: Recognizable) => needsStickerSight(item) ||
+  (!item.recognized && (needsStickerName(item) || (!item.manualTags && !item.tags.length)));
 
 export function applyRecognition<T extends Recognizable>(item: T, result: Recognition): T {
   return {
     ...item,
-    name: needsStickerName(item) ? result.name : item.name,
+    name: needsStickerName(item) && result.name ? result.name : item.name,
     tags: item.manualTags || item.tags.length ? item.tags : result.tags,
-    suggestedGroup: result.group,
+    ...(result.sight?.trim() || item.sight ? { sight: result.sight?.trim() || item.sight } : {}),
+    suggestedGroup: result.group || item.suggestedGroup,
     recognized: true,
   };
 }

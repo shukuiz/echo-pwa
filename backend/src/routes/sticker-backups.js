@@ -31,6 +31,7 @@ function entryOf(id, body) {
       hash: typeof sticker.hash === "string" && digestPattern.test(sticker.hash) ? sticker.hash : undefined,
       recognized: sticker.recognized === true, manualName: sticker.manualName === true, manualTags: sticker.manualTags === true,
       suggestedGroup: typeof sticker.suggestedGroup === "string" ? sticker.suggestedGroup.slice(0, 40) : undefined,
+      sight: typeof sticker.sight === "string" && sticker.sight.trim() ? sticker.sight.trim().slice(0, 120) : undefined,
       favorite: sticker.favorite === true,
     },
     original,
