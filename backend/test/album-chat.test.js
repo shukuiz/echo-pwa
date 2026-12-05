@@ -59,11 +59,12 @@ test("请求相片、明确同意或拒绝、单轮看图，以及只把祂自�
   assert.equal((await share({ requestId: "r1", ids: [mine.id] })).json().status, "shared");
   assert.equal((await share({ requestId: "r1", ids: [mine.id] })).statusCode, 409);
   await append("u2", "给你看");
-  answer = `[[echo:send_photo:${own.id}]]`;
+  answer = `[[echo:send_photo:${own.id}]]\n[[echo:memory:scene|雨|不能保存的图片细节]]`;
   const second = await turn("u2", "r2");
   assert.equal(second.statusCode, 200, second.body);
   assert.deepEqual((await history()).messages.at(-1).album.picture, { id: own.id, caption: own.caption });
   assert.match(second.body, /"type":"album"/);
+  assert.doesNotMatch((await history()).messages.at(-1).text, /memory|不能保存的图片细节/);
   const next = collected[1].at(-1).content;
   assert.equal(next.filter(part => part.type === "image_url").length, 1);
   assert.match(next[0].text, /只用于本轮对话/);

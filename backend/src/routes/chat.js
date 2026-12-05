@@ -31,8 +31,9 @@ import { albumChat } from "../album-chat.js";
 const emptyAlbumShare = { images: [], note: "" };
 const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
 
-async function finishChatActions(gen, stream, body, { mail, album }) {
-  const result = await albumChat.actions(await finishLetterAction(gen.text, gen, mail), album);
+async function finishChatActions(gen, stream, body, { mail, album, privatePhoto }) {
+  const text = privatePhoto ? gen.text.replace(/^[ \t]*\[\[echo:memory:[^\]\n]*\]\][ \t]*$/gm, "") : gen.text;
+  const result = await albumChat.actions(await finishLetterAction(text, gen, mail), album);
   if (result.display) stream.album(result.display);
   stream.finalText(filterStickerReply(result.text, body));
 }
@@ -421,7 +422,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
     }
-    const albumShare = albumEnabled && !room && !regenerate
+    const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare)
       : emptyAlbumShare;
     images.push(...albumShare.images);
@@ -720,7 +721,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
       else if (scene) stream.finalText(cleanSceneReply(gen.text));
       else await finishChatActions(gen, stream, body, {
-        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error,
+        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
       });
       const status = stopped ? "stopped" : error ? "error" : "done";
       // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
@@ -914,7 +915,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   });
 
   try {
-    const albumShare = albumEnabled && !room && !regenerate
+    const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening } = await readContext(win);
     const isolated = albumShare.images.length > 0;
@@ -923,7 +924,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
-        text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, albumEnabled,
+        text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
         ...((scene || paperPrompt || preset || isolated) ? {
           paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
@@ -979,7 +980,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
     else if (scene) stream.finalText(cleanSceneReply(gen.text));
     else await finishChatActions(gen, stream, body, {
-        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error,
+        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
       });
     const status = stopped ? "stopped" : error ? "error" : "done";
     if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {

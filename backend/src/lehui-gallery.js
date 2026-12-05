@@ -11,8 +11,8 @@ export function lehuiGallery(dir = DATA_DIR) {
   const meta = id => image(id) + ".album.json";
   const missing = error => { if (error.code !== "ENOENT") throw error; };
   return {
-    async list(hidden = []) {
-      const files = await fs.readdir(images).catch(error => missing(error) || []);
+    async list(hidden = [], onlyId) {
+      const files = onlyId ? [onlyId] : await fs.readdir(images).catch(error => missing(error) || []);
       const ids = files.filter(id => lehuiAlbumId(id) && !hidden.includes(id));
       if (!ids.length) return [];
       const worlds = await readJSON(path.join(root, "worlds.json"), []);

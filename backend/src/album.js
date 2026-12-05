@@ -56,7 +56,7 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
     const data = await readJSON(indexFile, {});
     return { ...data, items: Array.isArray(data?.items) ? data.items : [] };
   }
-  const linked = async data => (await gallery.list(data.hiddenLehui)).map(item => ({ ...item, ...data.lehuiDetails?.[item.id] }));
+  const linked = async (data, id) => (await gallery.list(data.hiddenLehui, id)).map(item => ({ ...item, ...data.lehuiDetails?.[item.id] }));
   const list = async (who = "all") => {
     const data = await index();
     return [...data.items, ...(who === "echo" ? [] : await linked(data))]
@@ -66,7 +66,7 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
     if (!albumId(id)) throw missing();
     const data = await index();
     const item = data.items.find(entry => entry.id === id) ||
-      (lehuiAlbumId(id) && (await linked(data)).find(entry => entry.id === id));
+      (lehuiAlbumId(id) && (await linked(data, id))[0]);
     if (!item) throw missing();
     return item;
   };
