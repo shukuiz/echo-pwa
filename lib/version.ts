@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.29.2";
+export const APP_VERSION = "0.30.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "短句都会分开冒出来",
+    version: APP_VERSION, date: "2026-12-06", title: "约会里的剧情点跟着画走",
+    items: [
+      { t: "每张图都有自己的剧情点", d: "在「乐会 → 唱片工坊」，每张新背景的图卡下面会列出三个剧情点。选哪张图就带走哪一组，也可以在工坊里继续聊天换点。旧唱片第一次进约会时，会尝试从选好的背景里补上剧情点。" },
+      { t: "点开就能选，回来能接着聊", d: "约会第一次把所有点的选项一起存好。每个点都可以选靠近、推进剧情或来点意外。回复时会顺手更新选项，切换剧情点可以边看边等，重新进入唱片时接着上次的剧情。" },
+      { t: "乐会铺满整屏", d: "唱片架、前奏和约会都跟着屏幕高度铺开。约会的音乐和输入合在一块，工坊底部也收紧了。" },
+      { t: "需要新版后端", d: "剧情点生成、旧图识别和选项缓存需要新版后端。自动定位和旧图补点需要当前聊天模型支持图片。新图定位失败时会用画图前定的大致位置。" },
+    ],
+  },
+  {
+    version: "0.29.2", date: "2026-12-06", title: "短句都会分开冒出来",
     items: [
       { t: "分气泡不再看句数", d: "祂的回复每行、每句都单独一个气泡，句子再多也拆开。只有一整段特别长的话，才保持一个气泡。代码还是整块显示。" },
     ],
