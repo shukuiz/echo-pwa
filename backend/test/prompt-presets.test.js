@@ -187,3 +187,29 @@ test("常驻世界书先占额度，命中变化不影响开头", async () => {
   assert.match(pack("下雨").constant, /常驻测试/);
   assert.equal(pack("下雨").details[0].status, "over_limit");
 });
+
+test("Codex 用临时线程接收固定区，续接只注入原始聊天，失败时释放线程", async t => {
+  const { dir } = await fixture(t);
+  const { CodexBridge, codexHistoryItems } = await import("../src/codex.js");
+  const bridge = new CodexBridge({ dataDir: dir });
+  t.mock.method(bridge, "ensure", async () => {});
+  const calls = [];
+  let fail = false;
+  t.mock.method(bridge, "call", async (method, params) => {
+    calls.push({ method, params });
+    if (method === "thread/start") return { thread: { id: "temporary-test" } };
+    if (method === "thread/inject_items" && fail) throw new Error("注入失败");
+  });
+  const items = codexHistoryItems([{ role: "user", text: "以前的消息" }]);
+  const opts = { ephemeral: true, presetOpening: "固定区说明", systemAppend: "" };
+  assert.deepEqual(await bridge.startContinuityThread(undefined, items, opts), { threadId: "temporary-test", injected: 1 });
+  assert.equal(calls[0].params.ephemeral, true);
+  assert.equal(calls[0].params.config.project_doc_max_bytes, 0);
+  assert.match(calls[0].params.developerInstructions, /固定区说明$/);
+  assert.equal(calls[1].params.items[0].content[0].text, "以前的消息");
+  assert.equal((await bridge.loadState()).threadId, undefined);
+
+  fail = true;
+  await assert.rejects(bridge.startContinuityThread(undefined, items, opts), /注入失败/);
+  assert.deepEqual(calls.at(-1), { method: "thread/unsubscribe", params: { threadId: "temporary-test" } });
+});
