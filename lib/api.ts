@@ -382,7 +382,7 @@ export const api = {
 
   getPushVapid: () => jsonFetch<{ publicKey: string }>("/api/push/vapid", { cache: "no-store" }),
   pushSubscriptionStatus: (subscription: PushSubscriptionJSON) =>
-    jsonFetch<{ registered?: boolean }>("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, check: true }) }),
+    jsonFetch<{ registered?: boolean; publicKey?: string }>("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, check: true }) }),
   subscribePush: (subscription: PushSubscriptionJSON) =>
     jsonFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
   unsubscribePush: (endpoint: string) =>

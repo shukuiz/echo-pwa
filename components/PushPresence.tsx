@@ -3,13 +3,14 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { uid } from "@/lib/model";
 import { watchPageVisibility } from "@/lib/page-visibility";
 
 export default function PushPresence() {
   const router = useRouter();
 
   useEffect(() => {
-    const clientId = crypto.randomUUID();
+    const clientId = uid();
     let revision = 0;
     const send = (visible: boolean) => {
       void api.pushPresence(visible, { clientId, revision: ++revision }).catch(() => {});

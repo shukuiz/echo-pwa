@@ -56,7 +56,7 @@ export default async function (app) {
         !nonEmptyString(subscription?.keys?.auth)) {
       return badInput(reply, "订阅需要 HTTPS endpoint 和 keys.p256dh、keys.auth");
     }
-    if (req.body.check === true) return { registered: await hasPushSubscription(subscription) };
+    if (req.body.check === true) return { registered: await hasPushSubscription(subscription), publicKey: await pushPublicKey() };
     await subscribePush(subscription, req.headers["user-agent"] || "");
     return { ok: true };
   });

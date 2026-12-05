@@ -33,6 +33,8 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
   const subscription = { endpoint: "https://push.example/echo", keys: { p256dh: "a", auth: "b" } };
   const subscribed = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { subscription } });
   assert.equal(subscribed.statusCode, 200, subscribed.body);
+  const check = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { check: true, subscription } });
+  assert.deepEqual(check.json(), { registered: true, publicKey: vapid });
 
   const enabled = await app.inject({
     method: "PUT", url: "/api/proactive/settings",
@@ -104,6 +106,9 @@ test("空 POST 可试发推送和唤醒主动消息，订阅和设置仍使用 J
       assert.equal(JSON.parse(payload).notification.body, "晚安");
       assert.equal(JSON.parse(payload).echo.url, "/chat?from_push=1&gen=background");
       assert.equal(await pushSubscriptionCount(), 0);
+    const check = await app.inject({ method: "POST", url: "/api/push/subscribe", payload: { check: true, subscription } });
+    assert.deepEqual(check.json(), { registered: false, publicKey: vapid });
+    assert.equal(await pushSubscriptionCount(), 0);
     } finally {
       await unsubscribePush(endpoint);
     }

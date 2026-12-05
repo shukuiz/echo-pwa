@@ -694,7 +694,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (!scene && body.call !== true && status === "done" && gen.text) {
         notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
       }
-      gen.finish(status, error);
 
       stream.finish(error);
     } catch (cause) {
@@ -902,7 +901,6 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (!scene && !call && status === "done" && gen.text) {
       notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
     }
-    gen.finish(status, error);
 
     stream.finish(error);
   } catch (cause) {

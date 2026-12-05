@@ -35,8 +35,9 @@ export async function getPushState(): Promise<PushState> {
   const subscription = await registration?.pushManager.getSubscription();
   const permission = Notification.permission;
   if (!subscription || permission !== "granted") return { supported: true, enabled: false, permission };
-  const { registered } = await api.pushSubscriptionStatus(subscription.toJSON());
-  return { supported: true, enabled: registered !== false, permission };
+  const { registered, publicKey } = await api.pushSubscriptionStatus(subscription.toJSON());
+  const keyMatches = !publicKey || matchesVapid(subscription, decodeVapid(publicKey));
+  return { supported: true, enabled: registered !== false && keyMatches, permission };
 }
 
 function decodeVapid(key: string): Uint8Array {
@@ -45,6 +46,11 @@ function decodeVapid(key: string): Uint8Array {
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   return bytes;
+}
+
+function matchesVapid(subscription: PushSubscription, key: Uint8Array) {
+  const localKey = subscription.options.applicationServerKey;
+  return !!localKey && new Uint8Array(localKey).join(",") === key.join(",");
 }
 
 async function readyRegistration() {
@@ -74,10 +80,8 @@ export async function enablePush() {
   let existing = await registration.pushManager.getSubscription();
   const applicationServerKey = decodeVapid(publicKey);
   if (existing) {
-    const localKey = existing.options.applicationServerKey;
-    const matchingKey = localKey && new Uint8Array(localKey).join(",") === applicationServerKey.join(",");
     const { registered } = await api.pushSubscriptionStatus(existing.toJSON());
-    if (!matchingKey || registered === false) {
+    if (!matchesVapid(existing, applicationServerKey) || registered === false) {
       const endpoint = existing.endpoint;
       await existing.unsubscribe();
       existing = await registration.pushManager.getSubscription();
