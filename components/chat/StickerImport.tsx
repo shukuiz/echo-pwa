@@ -55,7 +55,7 @@ export default function StickerImport({ onBack, onDone }: { onBack: () => void; 
       {items.length > 0 && <>
         <label className="ep-label">分组名<input className="ep-field" value={name} maxLength={50} onChange={(e) => setName(e.target.value)} /></label>
         <div className="ep-grid">{items.map((item, index) => <button className="ep-cell" type="button" key={index} aria-pressed={selected.has(index)} aria-label={item.name || `图片 ${index + 1}`} onClick={() => setSelected((prev) => { const next = new Set(prev); if (next.has(index)) next.delete(index); else next.add(index); return next; })}>
-          <StickerImage sticker={item} />
+          <StickerImage sticker={item} grid />
           <span className="ep-selection">{selected.has(index) && <ExpressionIcon name="check" size={15} />}</span>
         </button>)}</div>
       </>}

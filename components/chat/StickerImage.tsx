@@ -1,52 +1,151 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { expressionContext, recognizeOnSend, rememberStickerMessage, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, recognizeOnSend, rememberStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
 
-export function StickerImage({ sticker, className, preview = false }: { sticker: Pick<Sticker, "name" | "blob" | "still">; className?: string; preview?: boolean }) {
+import { blobDataUrl, downloadSticker, prepareStickerImage } from "@/lib/sticker-import";
+import { readImageBytes, readStickerBlob, recoverStickerImage } from "@/lib/sticker-storage";
+
+const MAX_GRID_URLS = 12;
+let gridUrls = 0;
+const waiting = new Set<() => void>();
+
+function takeGridSlot(start: () => void) {
+  let reserved = false;
+  const enter = () => { gridUrls++; reserved = true; start(); };
+  if (gridUrls < MAX_GRID_URLS) enter();
+  else waiting.add(enter);
+  return () => {
+    waiting.delete(enter);
+    if (!reserved) return;
+    reserved = false;
+    gridUrls--;
+    const next = waiting.values().next().value;
+    if (next) { waiting.delete(next); next(); }
+  };
+}
+
+type Art = Pick<Sticker, "name"> & Partial<Sticker> & { blob?: Blob; still?: Blob };
+
+export function StickerImage({ sticker, className, preview = false, grid = false }: {
+  sticker: Art; className?: string; preview?: boolean; grid?: boolean;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [playing, setPlaying] = useState(false);
   const img = useRef<HTMLImageElement>(null);
+  const [visible, setVisible] = useState(false);
   const [failed, setFailed] = useState(false);
-  const gif = sticker.blob?.type === "image/gif";
-  useEffect(() => {
-    if (!gif || preview || !ref.current || typeof IntersectionObserver === "undefined") return;
-    let visible = false;
-    const sync = () => setPlaying(visible && !document.hidden);
-    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
-    observer.observe(ref.current);
-    document.addEventListener("visibilitychange", sync);
-    return () => { observer.disconnect(); document.removeEventListener("visibilitychange", sync); };
-  }, [gif, preview]);
+  const [retry, setRetry] = useState(0);
+  const { id, url: source, mediaRevision, preview: stillInfo, blob, still, hash } = sticker;
+  const preferStill = grid || preview;
+  const variant = preferStill && stillInfo ? "still" : "original";
 
-  const image = gif && (preview || !playing) ? sticker.still || sticker.blob : sticker.blob;
-  const retryImage = gif && image === sticker.blob ? sticker.still || image : image;
-  useLayoutEffect(() => {
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    let inView = typeof IntersectionObserver === "undefined";
+    const sync = () => setVisible(inView && !document.hidden);
+    const observer = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      sync();
+    }) : undefined;
+    observer?.observe(node);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => { observer?.disconnect(); document.removeEventListener("visibilitychange", sync); };
+  }, []);
+
+  useEffect(() => {
     const node = img.current;
-    if (!image || !node) return;
-    let attempts = 0;
-    let url = URL.createObjectURL(image);
-    const release = () => {
+    if (!visible || !node) return;
+    let active = true;
+    let objectUrl = "";
+    let finish: ((ok: boolean) => void) | undefined;
+    let decodingTimeout: ReturnType<typeof setTimeout> | undefined;
+    const revoke = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = "";
+    };
+    const clear = () => {
+      node.onload = node.onerror = null;
       node.removeAttribute("src");
-      URL.revokeObjectURL(url);
+      revoke();
     };
-    const retry = () => {
-      release();
-      if (attempts++ === 0 && retryImage) {
-        url = URL.createObjectURL(retryImage);
-        node.src = url;
-      } else setFailed(true);
+    const display = async (data: Blob) => {
+      // Keep a small, static thumbnail per visible grid tile. GIFs without a
+      // saved first frame are decoded only while holding a grid slot.
+      const thumbnail = grid && (data.type === "image/gif" ? (await prepareStickerImage(data)).still : data);
+      const inline = thumbnail ? await blobDataUrl(thumbnail) : undefined;
+      return new Promise<boolean>((resolve) => {
+        clear();
+        if (!active) { resolve(false); return; }
+        finish = (ok) => {
+          clearTimeout(decodingTimeout);
+          node.onload = node.onerror = null;
+          finish = undefined;
+          if (!ok) clear();
+          resolve(ok);
+        };
+        try {
+          if (!inline) objectUrl = URL.createObjectURL(data);
+          node.onload = () => finish?.(true);
+          node.onerror = () => finish?.(false);
+          decodingTimeout = setTimeout(() => finish?.(false), 10_000);
+          node.src = inline || objectUrl;
+        } catch { finish?.(false); }
+      });
     };
-    setFailed(false);
-    node.addEventListener("error", retry);
-    node.src = url;
-    return () => { node.removeEventListener("error", retry); release(); };
-  }, [image, retryImage]);
+    const local = async () => id
+      ? await readStickerBlob(id, variant) || (variant === "still" ? await readStickerBlob(id) : undefined)
+      : (preferStill ? still || blob : blob);
+    const run = async () => {
+      setFailed(false);
+      const first = await local().catch(() => undefined);
+      if (!active || (first && await display(first).catch(() => false))) return;
+      let downloaded: { blob: Blob; still?: Blob } | undefined;
+      const recovered = await recoverStickerImage(local, async () => {
+        if (!source) return;
+        downloaded = await prepareStickerImage(await downloadSticker(source));
+        return preferStill ? downloaded.still || downloaded.blob : downloaded.blob;
+      }, async () => undefined, (data) => display(data).catch(() => false), () => active);
+      if (!active) return;
+      setFailed(!recovered);
+      if (recovered && downloaded && id) {
+        const { blob, still } = downloaded;
+        const images = { original: await readImageBytes(blob), still: still && await readImageBytes(still) };
+        if (active) await saveStickerMedia(id, images, { id, url: source, hash });
+      }
+    };
+    const start = () => { void run().catch(() => { if (active && !node.hasAttribute("src")) setFailed(true); }).finally(() => release?.()); };
+    const release = grid ? takeGridSlot(start) : (start(), undefined);
+    return () => {
+      active = false;
+      finish?.(false);
+      clear();
+      release?.();
+    };
+  }, [id, source, hash, mediaRevision, blob, still, variant, visible, preferStill, grid, retry]);
+
+  useEffect(() => {
+    const button = ref.current?.closest("button");
+    if (!failed || !button || !id) return;
+    const again = (event: Event) => { event.preventDefault(); event.stopPropagation(); setRetry((n) => n + 1); };
+    button.addEventListener("click", again, true);
+    const previousLabel = button.getAttribute("aria-label");
+    button.setAttribute("aria-label", "加载失败，点一下重试");
+    return () => {
+      button.removeEventListener("click", again, true);
+      if (previousLabel === null) button.removeAttribute("aria-label");
+      else button.setAttribute("aria-label", previousLabel);
+    };
+  }, [failed, id]);
+
   return <span className={`ep-sticker-art ${className || ""}`} ref={ref}>
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    {image && <img ref={img} hidden={failed} style={failed ? { display: "none" } : undefined} alt={sticker.name} draggable={false} decoding="async" />}
-    {(!image || failed) && <small>加载失败</small>}
+    <img ref={img} hidden={!visible || failed} style={!visible || failed ? { display: "none" } : undefined} alt={sticker.name} draggable={false} decoding="async" />
+    {visible && failed && (id && !grid && !preview && !ref.current?.closest("button")
+      ? <button type="button" onClick={() => setRetry((n) => n + 1)}>加载失败 · 点一下重试</button>
+      : <small>{id ? "加载失败 · 点一下重试" : "加载失败"}</small>)}
   </span>;
 }
 

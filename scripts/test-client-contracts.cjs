@@ -2422,3 +2422,92 @@ test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部�
   assert.equal(viewport.scrollTop, 630);
   clean();
 });
+
+test("表情库 v1 迁移保留元数据，损坏的 Blob 单独标记，改名和使用时间只写 library", async () => {
+  const readable = new Blob(["picture"], { type: "image/gif" });
+  const broken = new Blob(["broken"]);
+  broken.arrayBuffer = async () => { throw Error("WebKitBlobResource"); };
+  const group = { id: "g", name: "一包表情" };
+  const tables = new Map([["library", new Map([["state", {
+    groups: [group], stickers: [
+      { id: "a", name: "好耶", tags: ["开心"], groupId: "g", blob: readable, still: broken },
+      { id: "b", name: "哭哭", groupId: "g", blob: broken },
+    ], messages: { m: "b" },
+  }]])]]);
+  const writes = [];
+  const keyOf = (key) => Array.isArray(key) ? JSON.stringify(key) : key;
+  const db = {
+    objectStoreNames: { contains: (name) => tables.has(name) },
+    createObjectStore: (name) => tables.set(name, new Map()),
+    transaction(names, mode) {
+      const stores = Array.isArray(names) ? names : [names];
+      const tx = { abort() { this.aborted = true; this.onabort?.(); } };
+      tx.objectStore = (name) => {
+        assert.ok(stores.includes(name), name);
+        const table = tables.get(name);
+        const request = (perform) => {
+          const result = {};
+          queueMicrotask(() => {
+            if (tx.aborted) return;
+            result.result = perform();
+            result.onsuccess?.();
+          });
+          return result;
+        };
+        return {
+          get: (key) => request(() => table.get(keyOf(key))),
+          getKey: (key) => request(() => table.has(keyOf(key)) ? key : undefined),
+          put: (value, key) => request(() => {
+            assert.equal(mode, "readwrite");
+            writes.push(name);
+            table.set(keyOf(key), value);
+          }),
+        };
+      };
+      setImmediate(() => { if (!tx.aborted) tx.oncomplete?.(); });
+      return tx;
+    },
+  };
+  const indexedDB = { open(name, version) {
+    assert.equal(name, "echo-stickers");
+    assert.equal(version, 2);
+    const request = { result: db };
+    queueMicrotask(() => { request.onupgradeneeded(); request.onsuccess(); });
+    return request;
+  } };
+  const { readStickerBlob, readStickerState, writeStickerState } = loadModule("sticker-storage", { indexedDB });
+  const state = await readStickerState();
+  assert.deepEqual(state.groups, [group]);
+  assert.deepEqual(state.messages, { m: "b" });
+  assert.deepEqual(state.stickers[0], {
+    id: "a", name: "好耶", tags: ["开心"], groupId: "g",
+    image: { size: 7, type: "image/gif" }, preview: undefined, error: undefined,
+  });
+  assert.equal(state.stickers[1].error, "加载失败");
+  assert.equal(await (await readStickerBlob("a")).text(), "picture");
+  assert.equal(await readStickerBlob("b"), undefined);
+  const stored = tables.get("images").get('["a","original"]');
+  assert.ok(stored.bytes instanceof ArrayBuffer);
+  assert.equal(stored.type, "image/gif");
+  writes.length = 0;
+  await writeStickerState((value) => value, (value) => ({
+    ...value, stickers: value.stickers.map((item) => ({ ...item, name: "新名字", usedAt: 1 })),
+  }));
+  assert.deepEqual(writes, ["library"]);
+  assert.equal(tables.get("images").get('["a","original"]'), stored);
+});
+
+test("图片恢复依次验证本机、原始链接、云端并在成功后停止", async () => {
+  const { recoverStickerImage } = loadModule("sticker-storage");
+  const seen = [];
+  const local = async () => { seen.push("local"); return new Blob(["bad bytes"]); };
+  const download = async () => { seen.push("url"); throw Error("offline"); };
+  const cloud = async () => { seen.push("cloud"); return new Blob(["good bytes"]); };
+  const display = async (blob) => { const bytes = await blob.text(); seen.push(bytes); return bytes === "good bytes"; };
+  assert.equal(await recoverStickerImage(local, download, cloud, display, () => true), true);
+  assert.deepEqual(seen, ["local", "bad bytes", "url", "cloud", "good bytes"]);
+  seen.length = 0;
+  assert.equal(await recoverStickerImage(local, cloud, download, display, () => true), true);
+  assert.deepEqual(seen, ["local", "bad bytes", "cloud", "good bytes"]);
+  assert.equal(await recoverStickerImage(local, download, async () => undefined, display, () => true), false);
+});

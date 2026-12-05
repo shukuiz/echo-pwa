@@ -6,7 +6,10 @@ import { uid } from "./model";
 import { applyRecognition, isKaomoji, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
 import { blobDataUrl, forRecognition, uniqueStickers, type Candidate } from "./sticker-import";
 
-export type Sticker = Recognizable & { id: string; groupId: string; url?: string; hash?: string; blob?: Blob; still?: Blob; favorite?: boolean; usedAt?: number; error?: string };
+import { imageInfo, readImageBytes, readStickerBlob, readStickerState, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
+
+export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number };
+type ImportedSticker = Sticker & { blob?: Blob; still?: Blob };
 export type StickerGroup = { id: string; name: string; echo: boolean };
 export type StickerPreferences = { recommendations: boolean; stickerRate: ExpressionRate; kaomojiRate: ExpressionRate; visionConnection: string; visionModel: string };
 type Library = {
@@ -24,7 +27,6 @@ const EMPTY: Library = {
 };
 let current = EMPTY;
 let initialized = false;
-let dbPromise: Promise<IDBDatabase> | undefined;
 let loading: Promise<Library> | undefined;
 const listeners = new Set<() => void>();
 let channel: BroadcastChannel | undefined;
@@ -43,51 +45,48 @@ function withCatalogDefaults(state: Library): Library {
 }
 
 function publish(value: Library) {
-  // IndexedDB returns fresh Blob wrappers even when only usage or tags changed.
-  const previous = new Map(current.stickers.map((item) => [item.id, item]));
-  current = { ...value, stickers: value.stickers.map((item) => {
-    const old = previous.get(item.id);
-    if (!old || !item.hash || old.hash !== item.hash) return item;
-    const reuse = (next?: Blob, prior?: Blob) => next && prior && next.size === prior.size && next.type === prior.type ? prior : next;
-    return { ...item, blob: reuse(item.blob, old.blob), still: reuse(item.still, old.still) };
-  }) };
+  current = value;
   initialized = true;
   listeners.forEach((notify) => notify());
 }
 
-function open() {
-  dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("echo-stickers", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("library");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  }).catch((error) => { dbPromise = undefined; throw error; });
-  return dbPromise;
-}
-
 export function readStickers() {
-  loading ??= open().then((db) => new Promise<Library>((resolve, reject) => {
-    const request = db.transaction("library").objectStore("library").get("state");
-    request.onsuccess = () => { const state = withCatalogDefaults(request.result || EMPTY); publish(state); resolve(current); };
-    request.onerror = () => reject(request.error);
-  })).finally(() => { loading = undefined; });
+  loading ??= readStickerState<Library>().then((value) => {
+    publish(withCatalogDefaults(value || EMPTY));
+    return current;
+  }).finally(() => { loading = undefined; });
   return loading;
 }
 
-export async function changeStickers(change: (state: Library) => Library) {
-  const db = await open();
-  return new Promise<Library>((resolve, reject) => {
-    const tx = db.transaction("library", "readwrite");
-    const store = tx.objectStore("library");
-    const request = store.get("state");
-    let next: Library;
-    request.onsuccess = () => {
-      try { next = change(withCatalogDefaults(request.result || EMPTY)); store.put(next, "state"); }
-      catch (error) { reject(error); tx.abort(); }
-    };
-    tx.oncomplete = () => { publish(next); channel?.postMessage("changed"); resolve(current); };
-    tx.onabort = () => reject(tx.error || new Error("无法保存表情"));
-  });
+async function updateLibrary(change: (state: Library, save: (images: ImageWrite) => void) => Library, media = false) {
+  const next = await writeStickerState((value?: Library) => withCatalogDefaults(value || EMPTY), change, media);
+  publish(next);
+  channel?.postMessage("changed");
+  return current;
+}
+
+export const changeStickers = (change: (state: Library) => Library) => updateLibrary(change);
+
+export function deleteSticker(id: string) {
+  return updateLibrary((state) => ({ ...state, stickers: state.stickers.filter((s) => s.id !== id) }), true);
+}
+
+async function incomingImages({ blob, still }: { blob?: Blob; still?: Blob }) {
+  if (!blob) return undefined;
+  const original = await readImageBytes(blob);
+  return { original, still: still && await readImageBytes(still) };
+}
+
+function mediaInfo(images: NonNullable<Awaited<ReturnType<typeof incomingImages>>>, previous?: Sticker) {
+  return { mediaRevision: (previous?.mediaRevision || 0) + 1, image: imageInfo(images.original), preview: images.still && imageInfo(images.still), error: undefined };
+}
+
+export function saveStickerMedia(id: string, images: Omit<ImageWrite, "id">, expected?: Pick<Sticker, "id" | "url" | "hash">) {
+  return updateLibrary((state, save) => ({ ...state, stickers: state.stickers.map((item) => {
+    if (item.id !== id || (expected && (item.url !== expected.url || item.hash !== expected.hash))) return item;
+    save({ id, ...images });
+    return { ...item, ...mediaInfo(images, item) };
+  }) }), true);
 }
 
 export function useStickers() {
@@ -107,21 +106,31 @@ export function editSticker(id: string, change: (item: Sticker) => Sticker) {
   return changeStickers((state) => ({ ...state, stickers: state.stickers.map((s) => s.id === id ? change(s) : s) }));
 }
 
-export function addStickers(name: string, items: Candidate[]) {
+export async function addStickers(name: string, items: Candidate[]) {
   const groupId = uid();
-  return changeStickers((state) => {
-    const failed = new Map(state.stickers.filter((s) => s.url && !s.blob).map((s) => [s.url, s]));
-    const stickers = uniqueStickers(items.filter((item) => item.blob), state.stickers.filter((s) => s.blob)).map((item) => {
-      const existing = failed.get(item.url);
-      return existing
-        ? { ...existing, ...item, name: existing.name || item.name, error: undefined }
-        : { ...item, id: uid(), groupId, tags: [] };
+  const incoming = [];
+  for (const { blob, still, ...item } of uniqueStickers(items.filter((item) => item.blob))) {
+    const images = await incomingImages({ blob, still });
+    if (images) incoming.push({ item, images });
+  }
+  const state = await updateLibrary((state, save) => {
+    const known = state.stickers.filter((s) => s.image);
+    const candidates = new Set(uniqueStickers(incoming.map(({ item }) => item), known));
+    const stickers = incoming.flatMap(({ item, images }) => {
+      if (!candidates.has(item)) return [];
+      const existing = state.stickers.find((s) => !s.image &&
+        ((item.url && item.url === s.url) || (item.hash && item.hash === s.hash)));
+      const id = existing?.id || uid();
+      save({ id, ...images });
+      return [{ ...item, ...existing, id, groupId: existing?.groupId || groupId,
+        name: existing?.name || item.name, tags: existing?.tags || [], ...mediaInfo(images, existing) }];
     });
     if (!stickers.length) throw new Error("这些表情已经在表情包里");
     const repaired = new Set(stickers.map((s) => s.id));
     const groups = stickers.some((s) => s.groupId === groupId) ? [...state.groups, { id: groupId, name, echo: true }] : state.groups;
     return { ...state, groups, stickers: [...state.stickers.filter((s) => !repaired.has(s.id)), ...stickers] };
-  }).then((state) => state.stickers.at(-1)?.groupId || groupId);
+  }, true);
+  return state.stickers.at(-1)?.groupId || groupId;
 }
 
 export function rememberStickerMessage(messageId: string, stickerId: string) {
@@ -142,7 +151,7 @@ export function forgetStickerMessage(messageId: string) {
 
 export function echoStickerSet(state: Library) {
   const groups = new Set(state.groups.filter((g) => g.echo).map((g) => g.id));
-  return state.stickers.filter((s) => s.blob && groups.has(s.groupId));
+  return state.stickers.filter((s) => (s.image || s.url) && groups.has(s.groupId));
 }
 
 export function stickerLabel(item: Sticker | undefined, fallback = "未命名表情") {
@@ -169,8 +178,10 @@ export async function recognizeOnSend(id: string) {
   try {
     const { stickers, preferences } = await readStickers();
     const item = stickers.find((s) => s.id === id);
-    if (!item?.blob || item.recognized || !preferences.visionConnection || !preferences.visionModel) return;
-    const image = await forRecognition(item.still || item.blob);
+    if (!item || item.recognized || !preferences.visionConnection || !preferences.visionModel) return;
+    const blob = await readStickerBlob(id, "still") || await readStickerBlob(id);
+    if (!blob) return;
+    const image = await forRecognition(blob);
     const result = await api.recognizeSticker(preferences.visionConnection, preferences.visionModel, image);
     await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
   } catch {
@@ -178,13 +189,16 @@ export async function recognizeOnSend(id: string) {
   } finally { recognizing.delete(id); }
 }
 
-export const libraryBytes = (state: Library) => state.stickers.reduce((sum, s) => sum + (s.blob?.size || 0) + (s.still?.size || 0), 0) +
+export const libraryBytes = (state: Library) => state.stickers.reduce((sum, s) => sum + (s.image?.size || 0) + (s.preview?.size || 0), 0) +
   new Blob([JSON.stringify(state)]).size;
 
 export async function exportStickers(state: Library) {
-  const stickers = await Promise.all(state.stickers.map(async ({ blob, still, ...values }) => ({
-    ...values, image: blob && await blobDataUrl(blob), preview: still && await blobDataUrl(still),
-  })));
+  const stickers = [];
+  for (const { image: _image, preview: _preview, ...values } of state.stickers) {
+    const blob = await readStickerBlob(values.id);
+    const still = await readStickerBlob(values.id, "still");
+    stickers.push({ ...values, image: blob && await blobDataUrl(blob), preview: still && await blobDataUrl(still) });
+  }
   return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, catalogConfigured: true, groups: state.groups, stickers, preferences: state.preferences, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
 }
 
@@ -209,7 +223,7 @@ export async function restoreStickers(file: File) {
     groupIds.add(group.id);
     groups.push({ id: group.id, name: group.name.trim().slice(0, 50) || "新表情包", echo: group.echo === true });
   }
-  const stickers: Sticker[] = value.stickers.map((s: Record<string, unknown>) => {
+  const stickers: ImportedSticker[] = value.stickers.map((s: Record<string, unknown>) => {
     const groupId = s?.groupId;
     if (typeof groupId !== "string" || !groupIds.has(groupId) || typeof s.name !== "string" || !Array.isArray(s.tags)) throw new Error("表情数据损坏");
     const blob = decodeImage(s.image);
@@ -224,17 +238,22 @@ export async function restoreStickers(file: File) {
     };
   });
   const faces = (list: unknown): string[] => Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && isKaomoji(s)).slice(0, 500) : [];
-  await changeStickers((state) => {
+  const incoming = [];
+  for (const { blob, still, ...item } of uniqueStickers(stickers)) {
+    incoming.push({ item, images: await incomingImages({ blob, still }) });
+  }
+  await updateLibrary((state, save) => {
     const updated = [...state.stickers];
     const savedGroups = new Map(state.groups.map((g) => [g.id, g]));
     for (const group of groups) savedGroups.set(group.id, group);
-    for (const item of uniqueStickers(stickers)) {
+    for (const { item, images } of incoming) {
       const index = updated.findIndex((s) => s.id === item.id || (item.hash && s.hash === item.hash) || (item.url && s.url === item.url));
-      if (index < 0) updated.push(item);
-      else {
-        const existing = updated[index];
-        updated[index] = { ...item, id: existing.id, blob: item.blob || existing.blob, still: item.still || existing.still, error: item.blob || existing.blob ? undefined : item.error };
-      }
+      const existing = updated[index];
+      const id = existing?.id || item.id;
+      if (images) save({ id, ...images });
+      const restored = { ...item, id, ...(images ? mediaInfo(images, existing) : { mediaRevision: existing?.mediaRevision, image: existing?.image, preview: existing?.preview, error: existing?.image ? undefined : item.error }) };
+      if (index < 0) updated.push(restored);
+      else updated[index] = restored;
     }
     const preferences = { ...state.preferences };
     if (typeof value.preferences?.recommendations === "boolean") preferences.recommendations = value.preferences.recommendations;
@@ -252,7 +271,7 @@ export async function restoreStickers(file: File) {
       favoriteKaomoji: [...new Set([...state.favoriteKaomoji, ...faces(value.favoriteKaomoji)])],
       customKaomoji: [...new Set([...state.customKaomoji, ...faces(value.customKaomoji)])],
     };
-  });
+  }, true);
 }
 
 export function downloadFile(blob: Blob, name: string) {

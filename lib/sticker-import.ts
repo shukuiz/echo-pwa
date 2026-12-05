@@ -114,7 +114,7 @@ async function resized(image: HTMLImageElement, white = false, maxSize = 512) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("无法压缩图片")), white ? "image/jpeg" : "image/webp", 0.9));
 }
 
-async function prepare(blob: Blob) {
+export async function prepareStickerImage(blob: Blob) {
   if (!blob.size || blob.size > MAX_IMAGE) throw new Error("图片太大或为空");
   const header = new TextDecoder().decode(await blob.slice(0, 6).arrayBuffer());
   const gif = header === "GIF87a" || header === "GIF89a";
@@ -124,7 +124,7 @@ async function prepare(blob: Blob) {
   return gif ? { blob: original, still } : { blob: still };
 }
 
-async function download(url: string) {
+export async function downloadSticker(url: string) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
   try {
@@ -136,21 +136,21 @@ async function download(url: string) {
   }
 }
 
-export async function prepareCandidates(sources: Source[], known: readonly Candidate[]) {
-  const queue = uniqueStickers(sources, known.filter((item) => item.blob));
+export async function prepareCandidates(sources: Source[], known: readonly { url?: string; hash?: string; image?: unknown }[]) {
+  const queue = uniqueStickers(sources, known.filter((item) => item.image));
   const result: Candidate[] = [];
   for (let i = 0; i < queue.length; i += 3) {
     result.push(...await Promise.all(queue.slice(i, i + 3).map(async (source) => {
       const { name, url } = source;
       try {
-        const raw = source.blob || await download(url!).catch(() => download(url!));
-        const image = await prepare(raw);
+        const raw = source.blob || await downloadSticker(url!).catch(() => downloadSticker(url!));
+        const image = await prepareStickerImage(raw);
         const hash = await sha256(raw);
         return { name, url, ...image, hash };
       } catch { return { name, url, error: "加载失败" }; }
     })));
   }
-  return uniqueStickers(result, known.filter((item) => item.blob));
+  return uniqueStickers(result, known.filter((item) => item.image));
 }
 
 export function blobDataUrl(blob: Blob) {

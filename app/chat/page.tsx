@@ -325,7 +325,7 @@ function Chat() {
   }
 
   function sendSticker(sticker: Sticker) {
-    if (busy || confirm || !sticker.blob) return;
+    if (busy || confirm) return;
     unlockAudio();
     sendText("", [], [], sticker);
   }
@@ -719,7 +719,7 @@ function Chat() {
     </div>
   );
   const suggestions = !panel && !busy && dismissedSuggestions !== input && library.preferences.recommendations
-    ? suggestStickers(library.stickers.filter((sticker) => sticker.blob), input) : [];
+    ? suggestStickers(library.stickers.filter((sticker) => sticker.image || sticker.url), input) : [];
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const sendAction = composerAction(input, pendingImages.length + pendingFiles.length);
   const composer = (

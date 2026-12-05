@@ -14,6 +14,7 @@ import { mergeStep, type ChatStep } from "./chat-steps";
 import { fileKey, loadFileText } from "./chat-files";
 import { pendingUserMessages } from "./chat-send";
 import { expressionContext, forgetStickerMessage, readyStickerLibrary, recognizeOnSend, rememberStickerMessage, stickerLabel } from "./stickers";
+import { readStickerBlob } from "./sticker-storage";
 import { stickerImageForChat } from "./sticker-import";
 import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 
@@ -191,7 +192,7 @@ export async function startGeneration(opts: {
     for (const message of [...recent, ...pending].reverse()) {
       if (!message.sticker) continue;
       const item = stickerOf(message);
-      const blob = item?.still || item?.blob;
+      const blob = item && await (async () => await readStickerBlob(item.id, "still") || await readStickerBlob(item.id))().catch(() => undefined);
       if (!item || !blob || seen.has(item.id)) continue;
       seen.add(item.id);
       const image = await stickerImageForChat(blob).catch(() => undefined);

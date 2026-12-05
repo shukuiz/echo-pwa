@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { KAOMOJI_GROUPS, onlineKaomojiQuery, searchKaomoji } from "@/lib/kaomoji";
 import { uid } from "@/lib/model";
 import { isKaomoji, matchesSticker } from "@/lib/sticker-contract";
-import { changeStickers, editSticker, useStickers, type Sticker, type StickerGroup } from "@/lib/stickers";
+import { changeStickers, deleteSticker, editSticker, useStickers, type Sticker, type StickerGroup } from "@/lib/stickers";
 import { ExpressionIcon } from "./ExpressionIcons";
 import { StickerImage } from "./StickerImage";
 import StickerImport from "./StickerImport";
@@ -85,7 +85,7 @@ export default function ExpressionPanel({ send, insert, toast }: { send: (sticke
 
   function confirmEdit() {
     if (!sticker || !edit) return;
-    if (edit === "delete") report(changeStickers((state) => ({ ...state, stickers: state.stickers.filter((s) => s.id !== sticker.id) })));
+    if (edit === "delete") report(deleteSticker(sticker.id));
     else report(editSticker(sticker.id, (s) => {
       if (edit === "name") return { ...s, name: draft.trim(), manualName: true };
       if (edit === "tags") return { ...s, tags: [...new Set(draft.split(/[,，、\s]+/).filter(Boolean))].slice(0, 12), manualTags: true };
@@ -178,7 +178,7 @@ export default function ExpressionPanel({ send, insert, toast }: { send: (sticke
         {library.groups.length > 0 && <button type="button" className="ep-icon" aria-label="管理分组" onClick={() => setScreen("groups")}><ExpressionIcon name="settings" /></button>}
       </div>
       <div className="ep-scroll">
-        {stickers.length ? <div className="ep-grid">{stickers.map((s) => <StickerTile key={s.id} item={s} send={() => s.blob && send(s)} hold={() => setHeld(s.id)} release={(long) => { setHeld(""); if (long) setMenu(s.id); }} menu={() => setMenu(s.id)} />)}</div>
+        {stickers.length ? <div className="ep-grid">{stickers.map((s) => <StickerTile key={s.id} item={s} send={() => send(s)} hold={() => setHeld(s.id)} release={(long) => { setHeld(""); if (long) setMenu(s.id); }} menu={() => setMenu(s.id)} />)}</div>
           : <p className="ep-empty">{query ? "没有匹配的表情" : activeGroup === "favorite" ? "长按表情即可收藏" : activeGroup === "recent" ? "这里会显示最近发送的表情" : "这个分组还没有表情"}</p>}
       </div>
     </> : <>
@@ -197,11 +197,11 @@ export default function ExpressionPanel({ send, insert, toast }: { send: (sticke
 
 function StickerTile({ item, send, hold, release, menu }: { item: Sticker; send: () => void; hold: () => void; release: (held: boolean) => void; menu: () => void }) {
   const { held, handlers } = useHold({ onHold: hold, onRelease: release });
-  return <button type="button" className="ep-cell" aria-label={item.name || (item.blob ? "发送表情" : "加载失败")} {...handlers}
+  return <button type="button" className="ep-cell" aria-label={item.name || (item.image ? "发送表情" : "加载失败")} {...handlers}
     onContextMenu={(e) => { e.preventDefault(); if (e.button === 2) menu(); }}
     onKeyDown={(e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); menu(); } }}
     onClick={() => { if (!held.current) send(); held.current = false; }}>
-    <StickerImage sticker={item} />
+    <StickerImage sticker={item} grid />
     {item.favorite && <span className="ep-favorite"><ExpressionIcon name="heart" size={13} /></span>}
   </button>;
 }
