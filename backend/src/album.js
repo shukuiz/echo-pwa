@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { paths, readJSON, writeJSONAtomic, DATA_DIR, uid } from "./storage.js";
+import { lehuiGallery, lehuiAlbumId } from "./lehui-gallery.js";
 import { albumThumbnail } from "./album-thumbnail.js";
 
 export const ALBUM_LIMIT = 1000;
@@ -39,6 +40,7 @@ function newImage(input) {
 }
 
 export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } = {}) {
+  const gallery = lehuiGallery(dir);
   const indexFile = paths.albumIndex(dir);
   const originalDir = path.join(paths.albumDir(dir), "files");
   const thumbDir = path.join(paths.albumDir(dir), "thumbs");
@@ -54,14 +56,26 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
     const data = await readJSON(indexFile, {});
     return { ...data, items: Array.isArray(data?.items) ? data.items : [] };
   }
-  const list = async (who = "all") => (await index()).items.filter(item => who === "all" || who === item.who).sort(latest);
+  const linked = async data => (await gallery.list(data.hiddenLehui)).map(item => ({ ...item, ...data.lehuiDetails?.[item.id] }));
+  const list = async (who = "all") => {
+    const data = await index();
+    return [...data.items, ...(who === "echo" ? [] : await linked(data))]
+      .filter(item => who === "all" || who === item.who).sort(latest);
+  };
   const find = async id => {
-    const item = albumId(id) && (await index()).items.find(entry => entry.id === id);
+    if (!albumId(id)) throw missing();
+    const data = await index();
+    const item = data.items.find(entry => entry.id === id) ||
+      (lehuiAlbumId(id) && (await linked(data)).find(entry => entry.id === id));
     if (!item) throw missing();
     return item;
   };
   const readImage = async (id) => {
     const item = await find(id);
+    if (item.source === "lehui" && lehuiAlbumId(id)) return gallery.open(id).catch(error => {
+      if (error.code === "ENOENT") throw missing();
+      throw error;
+    });
     const buffer = await fs.readFile(originalPath(item)).catch(error => {
       if (error.code === "ENOENT") throw missing();
       throw error;
@@ -92,7 +106,7 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
         if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 30)
           throw new AlbumError(400, "bad_input", "每次可存 1 到 30 张");
         const data = await index();
-        if (data.items.length + inputs.length > ALBUM_LIMIT)
+        if (data.items.length + (await linked(data)).length + inputs.length > ALBUM_LIMIT)
           throw new AlbumError(409, "album_full", "相册快满了（上限 1000 张），请先腾出一些空间");
         const photos = inputs.map(newImage);
         const written = [];
@@ -121,19 +135,28 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
     update(id, input) {
       return serialize(async () => {
         const data = await index();
-        const item = data.items.find(entry => entry.id === id);
-        if (!item) throw missing();
-        if (typeof input?.note === "string") item.note = short(input.note, 1000);
-        if (typeof input?.favorite === "boolean") item.favorite = input.favorite;
+        const item = await find(id);
+        const isLinked = item.source === "lehui" && lehuiAlbumId(id);
+        const writable = isLinked ? { ...data.lehuiDetails?.[id] } : data.items.find(entry => entry.id === id);
+        if (typeof input?.note === "string") writable.note = short(input.note, 1000);
+        if (typeof input?.favorite === "boolean") writable.favorite = input.favorite;
+        if (isLinked) data.lehuiDetails = { ...data.lehuiDetails, [id]: writable };
         await writeJSONAtomic(indexFile, data);
-        return item;
+        return { ...item, ...writable };
       });
     },
-    remove(id) {
+    remove(id, { original = false } = {}) {
       return serialize(async () => {
         const data = await index();
-        const item = data.items.find(entry => entry.id === id);
-        if (!item || !albumId(id)) throw missing();
+        const item = await find(id);
+        if (item.source === "lehui" && lehuiAlbumId(id)) {
+          if (original) await gallery.remove(id);
+          data.hiddenLehui = [...new Set([...(data.hiddenLehui || []), id])];
+          if (data.lehuiDetails) delete data.lehuiDetails[id];
+          await writeJSONAtomic(indexFile, data);
+          await fs.rm(thumbPath(id), { force: true }).catch(() => {});
+          return { ok: true };
+        }
         data.items = data.items.filter(entry => entry.id !== id);
         await writeJSONAtomic(indexFile, data);
         await Promise.allSettled([originalPath(item), thumbPath(id)].map(file => fs.rm(file, { force: true })));

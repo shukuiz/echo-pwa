@@ -34,5 +34,5 @@ export default async function albumRoute(app, { secured, service = defaultAlbum,
   app.post("/api/album/save", { bodyLimit: 4 * 1024 * 1024 + 4096 }, async req => (await service.save([req.body]))[0]);
   app.post("/api/album/batch", { bodyLimit: 40 * 1024 * 1024 }, async req => ({ items: await service.save(req.body?.items) }));
   app.patch("/api/album/:id", { bodyLimit: 8192 }, req => service.update(req.params.id, req.body));
-  app.delete("/api/album/:id", req => service.remove(req.params.id));
+  app.delete("/api/album/:id", req => service.remove(req.params.id, { original: req.query?.original === "1" }));
 }
