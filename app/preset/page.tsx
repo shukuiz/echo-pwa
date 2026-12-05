@@ -36,7 +36,7 @@ type Screen = { kind: "manage" | "new" | "import" | "preview" }
   | { kind: "builtin"; info: BuiltinPresetInfo; enabled: boolean };
 
 export default function PresetPage() {
-  const { state: { settings, messages, chatWindowId } } = useStore();
+  const { settings, messages, chatWindowId } = useStore();
   const localWindow = useWindowModel(chatWindowId);
   const model = availableWindowModel(localWindow, settings);
   const connection = model?.connection ?? currentConnection(settings);
@@ -281,7 +281,7 @@ export default function PresetPage() {
         else {
           const id = uid();
           save({ presets: [...data.presets, { id, name, entries: builtinEntries, connections: [] }] }, () => {
-            setEditId(id); open(null);
+            setEditId(id); open({ kind: "edit", entry: newEntry() });
           });
         }
       }} />}

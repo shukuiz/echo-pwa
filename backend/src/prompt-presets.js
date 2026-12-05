@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { paths, DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
+import { readFile } from "node:fs/promises";
+import { paths, DATA_DIR, writeJSONAtomic } from "./storage.js";
 import { builtinById, builtinEntries } from "./preset-catalog.js";
 import { defaultEntries } from "./prompt-preset-default.js";
 
@@ -90,7 +91,13 @@ function normalizePresets(value) {
 export function createPromptPresetStore(dir = DATA_DIR) {
   const file = paths.promptPresets(dir);
   let pending = Promise.resolve();
-  const read = () => readJSON(file, null);
+  const read = async () => {
+    try { return JSON.parse(await readFile(file, "utf8")); }
+    catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
   function update(change) {
     const result = pending.then(async () => {
       const stored = await read();
@@ -129,10 +136,8 @@ export function choosePromptPreset(state, connection) {
 }
 
 export function usesPromptPreset(preset) {
-  if (!preset) return false;
-  const builtins = preset.entries.filter(entry => !entry.name);
-  return preset.entries.some(entry => entry.name ? entry.enabled && entry.content.trim() : !entry.enabled)
-    || builtins.some((entry, index) => entry.id !== builtinEntries[index]?.id);
+  // 全开且无自定义正文时走原拼法，调过的内置顺序等预设真正生效后才使用。
+  return !!preset?.entries.some(entry => entry.name ? entry.enabled && entry.content.trim() : !entry.enabled);
 }
 
 export async function activePromptPreset(cfg) {

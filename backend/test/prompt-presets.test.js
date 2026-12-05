@@ -100,7 +100,7 @@ test("未启用及内置全开的空预设：两个 API 协议和 Codex 首轮�
   assert.deepEqual(await recordBaseline(local), baseline);
   const state = (await local.app.inject("/api/prompt-presets")).json();
   assert.equal(state.selectedId, null);
-  const empty = { id: "empty", name: "空预设", entries: [], connections: [] };
+  const empty = { id: "empty", name: "空预设", entries: state.catalog.map(({ id, section }) => ({ id, section, enabled: true })).reverse(), connections: [] };
   const saved = await local.app.inject({ method: "PUT", url: "/api/prompt-presets", payload: { ...state, selectedId: empty.id, presets: [...state.presets, empty] } });
   assert.equal(saved.statusCode, 200, saved.body);
   assert.deepEqual(await recordBaseline(local), baseline);

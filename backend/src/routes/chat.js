@@ -359,14 +359,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     const tail = [wbHit, pickedSkills, albumNote, musicHint, expressions, letter].filter(Boolean).join("\n\n");
+    const now = Date.now();
     const blocks = {
       ...promptParts.blocks, continuity: carried.trimStart(),
       constantBooks: worldbooks.regularConstant ?? wbConst, skills: skillBlock, actions: actionBlock, cot,
       triggeredBooks: worldbooks.regularTriggered ?? wbHit,
       selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
-      expressions, letter, now: preset ? presetClock() : "",
+      expressions, letter, now: preset ? presetClock(now) : "",
     };
-    const sections = preset || preview ? renderPresetEntries(preset, blocks) : null;
+    const sections = preset || preview ? renderPresetEntries(preset, blocks, now) : null;
     if (!preset && tail && lastUserIndex >= 0) {
       const message = history[lastUserIndex];
       history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
@@ -838,15 +839,16 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (preset || preview) {
       const persona = await buildSystemPromptParts();
       const available = scene ? scene.prompt : availableSkillsHint(await getEnabledSkills());
+      const now = Date.now();
       blocks = {
         ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
         skills: available, actions: [ECHO_ACTIONS_HINT, ALBUM_HINT, callHint, mailHint].filter(Boolean).join("\n\n"),
         cot: paperPrompt, triggeredBooks: worldbooks.regularTriggered || (!preset ? worldbooks.regularConstant : ""),
         selectedSkills: pickedSkills, album: "", music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
-        expressions, letter: quotedLetter, now: preset ? presetClock() : "",
+        expressions, letter: quotedLetter, now: preset ? presetClock(now) : "",
       };
       if (!preset) for (const id of ["persona", "memory", "today", "summary"]) blocks[id] = "";
-      sections = renderPresetEntries(preset, blocks);
+      sections = renderPresetEntries(preset, blocks, now);
     }
     const opening = preset ? codexPresetText(sections.opening) : "";
     const tail = preset ? codexPresetText(sections.tail) : "";
