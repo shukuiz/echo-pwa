@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { lehuiApi, type World, type WorldDraft } from "@/lib/lehui";
-import { useStore } from "@/lib/store";
+import { lehuiApi, lehuiErrorMessage, type World, type WorldDraft } from "@/lib/lehui";
+import { charNameOf, useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 import DateScene from "./DateScene";
 import { Prelude, Shelf, Zoom, type ZoomOrigin } from "./Shelf";
@@ -36,7 +36,7 @@ export default function LehuiPage() {
   useEffect(() => {
     let live = true;
     lehuiApi.worlds().then(result => { if (live) setWorlds(result); }, cause => {
-      if (live) setError(cause instanceof Error ? cause.message : "唱片架暂时打不开");
+      if (live) setError(lehuiErrorMessage(cause, "唱片架暂时打不开"));
     });
     return () => { live = false; clearTimeout(timer.current); };
   }, []);
@@ -123,7 +123,8 @@ export default function LehuiPage() {
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}
     {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)} />}
     {view === "prelude" && session && <Prelude world={session.world} back={back} enter={() => setView("date")} />}
-    {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model} audio={audio} back={back} />}
+    {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model}
+      who={charNameOf(settings)} audio={audio} back={back} />}
     {workshopId && <Workshop key={workshopId} worldId={workshopId} model={model} hidden={view !== "workshop"} back={back} preview={preview} publish={publish} />}
   </main>;
 }

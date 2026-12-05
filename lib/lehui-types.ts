@@ -1,11 +1,13 @@
 export type WorldSong = { id: number; name: string; artists: string; cover?: string; durationMs?: number };
-export type WorldDraft = { name: string; intro: string; description: string; song: WorldSong | null; imageId: string };
-export type World = WorldDraft & { id: string; builtin?: boolean };
+export type PlotSpot = { name: string; beat: string; x: number; y: number };
+export type LehuiSceneState = { spots?: PlotSpot[]; spotOptions?: Record<string, string[]>; spotOptionsStoryCount?: number };
+export type WorldDraft = { name: string; intro: string; description: string; song: WorldSong | null; imageId: string; spots?: PlotSpot[] };
+export type World = WorldDraft & LehuiSceneState & { id: string; builtin?: boolean };
 export type StoryTurn = { text: string; hotspot: string; reply: string; at: number };
 export type WorkshopField = "name" | "intro" | "description";
 export type RecordChat = { role: "user" | "echo"; text: string };
 export type DateTurn = {
-  mode: "date" | "preview" | "options";
+  mode: "date" | "preview" | "options" | "spot-options";
   worldId?: string;
   draft?: WorldDraft;
   text?: string;
@@ -33,6 +35,6 @@ export type ImageSettings = {
   style: string; rules: string; styles: ImageStyle[]; hasKey: boolean;
 };
 export type ImageProgress = { status: "queued" | "writing" } | { status: "drawing"; channel: ImageChannel };
-export type GeneratedImage = { imageId: string; url: string; prompt: string };
+export type GeneratedImage = { imageId: string; url: string; prompt: string; spots?: PlotSpot[] };
 export type ImageJob = { id: string } & (ImageProgress |
   { status: "done" } & GeneratedImage | { status: "failed"; message: string });

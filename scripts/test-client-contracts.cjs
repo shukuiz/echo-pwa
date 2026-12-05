@@ -2632,3 +2632,113 @@ test("截图按聊天的五分钟规则分组，超长截图连续分张且保�
   assert.deepEqual(planShotSlices(3300, []), [{ start: 0, end: 1600 }, { start: 1600, end: 3200 }, { start: 3200, end: 3300 }]);
   assert.equal(loadModule("echo-actions").parseEchoActions("[[echo:shot:echo:6|留下雨夜]]").actions[0].caption, "留下雨夜");
 });
+
+test("乐会自定义剧情点使用完整背景图的百分比坐标", () => {
+  const { pictureFrame } = loadModule("lehui");
+  const portrait = pictureFrame(400, 300, 2 / 3);
+  assert.deepEqual(portrait, { left: 100, top: 0, width: 200, height: 300 });
+  assert.deepEqual(pictureFrame(400, 300, 2), { left: 0, top: 50, width: 400, height: 200 });
+  const spot = { x: 20, y: 75 };
+  assert.deepEqual([portrait.left + portrait.width * spot.x / 100, portrait.top + portrait.height * spot.y / 100], [140, 225]);
+});
+
+test("约会首组选项和回复更新用同一个流协议，保存后的选项随剧情一起读取", async () => {
+  const options = { 车窗: ["挪过去和他共用一扇窗", "画出下一站的方向", "给玻璃上的影子画胡子"] };
+  const initial = { spotOptions: options, spotOptionsStoryCount: 0 };
+  const refreshed = { ...initial, spotOptionsStoryCount: 1 };
+  const requests = [];
+  const api = loadModule("api", { fetch: async (url, request) => {
+    const turn = request.body && JSON.parse(request.body).lehui;
+    requests.push({ url, turn });
+    if (!turn) return Response.json({ turns: [], busy: false, ...refreshed });
+    const frames = turn.mode === "spot-options"
+      ? [{ type: "lehui_scene", data: initial }]
+      : [{ type: "content", text: "他看向窗外。" }, { type: "final_text", text: "他看向窗外。\n「再坐一站。」" },
+        { type: "lehui_scene", data: refreshed }];
+    return new Response(frames.map(frame => JSON.stringify(frame)).join("\n") + "\n", { headers: { "Content-Type": "application/x-ndjson" } });
+  } });
+  const { lehuiApi, lehuiReply, lehuiSceneOptions } = loadTypeScript(path.join(__dirname, "../lib/lehui.ts"), {}, () => api);
+  const signal = new AbortController().signal;
+  assert.deepEqual(await lehuiSceneOptions({ worldId: "last-train" }, undefined, signal), initial);
+  const updates = [], scenes = [];
+  const reply = await lehuiReply({ mode: "date", worldId: "last-train", text: options.车窗[0] },
+    undefined, signal, text => updates.push(text), scene => scenes.push(scene));
+  assert.equal(reply, "他看向窗外。\n「再坐一站。」");
+  assert.deepEqual(updates, ["他看向窗外。", reply]);
+  assert.deepEqual(scenes, [refreshed]);
+  assert.deepEqual(await lehuiApi.story("last-train", signal), { turns: [], busy: false, ...refreshed });
+  assert.deepEqual(requests.map(({ turn }) => turn?.mode), ["spot-options", "date", undefined]);
+});
+
+test("约会点热点只读现有选项，回复进行中也可切点", async () => {
+  const effects = [], hooks = [];
+  let index = 0;
+  const element = { left: 0, top: 0, width: 400, height: 300 };
+  const react = {
+    useRef(value) {
+      const slot = index++;
+      return hooks[slot] ||= { current: value };
+    },
+    useState(value) {
+      const slot = index++;
+      if (!(slot in hooks)) hooks[slot] = value;
+      return [hooks[slot], update => { hooks[slot] = typeof update === "function" ? update(hooks[slot]) : update; }];
+    },
+    useEffect(fn) { if (!mounted) effects.push(fn); },
+    useLayoutEffect() {},
+  };
+  let mounted = false;
+  let restoreCalls = 0, optionRequests = 0, replyRequests = 0;
+  let finish, signal;
+  const spotOptions = { 车窗: ["画只水气兔子"], 耳机: ["把一只耳机递给他"] };
+  const helpers = {
+    lehuiApi: { story: async () => { restoreCalls++; return { turns: [], busy: false, spotOptions }; } },
+    sceneReply: () => [],
+    lehuiSceneOptions: async () => { optionRequests++; return { spotOptions }; },
+    lehuiReply: (_turn, _model, requestSignal) => {
+      replyRequests++;
+      signal = requestSignal;
+      return new Promise(resolve => { finish = resolve; });
+    },
+  };
+  const { default: DateScene } = loadTypeScript(path.join(__dirname, "../app/lehui/DateScene.tsx"), {}, specifier => {
+    if (specifier === "react") return react;
+    if (specifier === "@/lib/lehui") return helpers;
+    if (specifier === "@/lib/api") return { ApiError: Error };
+    if (specifier === "next/image") return "img";
+    if (specifier.startsWith("./")) return { Entry: "entry", Icon: "icon", Topbar: "header", RecordArt: "record", SceneArt: "scene" };
+    return require(specifier);
+  });
+  const world = { name: "末班电车", imageId: "" };
+  const audio = { unlock() {}, stopVoice() {}, status: "paused", say() {} };
+  const render = () => {
+    index = 0;
+    return DateScene({ world, worldId: "last-train", train: true, who: "小树", audio, back() {} });
+  };
+  function find(node, match) {
+    if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean);
+    if (!node?.props) return;
+    if (match(node.props)) return node.props;
+    return find(node.props.children, match);
+  }
+  render();
+  mounted = true;
+  effects.map(effect => effect());
+  await new Promise(setImmediate);
+  assert.equal(restoreCalls, 1);
+  const tap = { detail: 0, currentTarget: { getBoundingClientRect: () => element } };
+  let tree = render();
+  find(tree, props => props["aria-label"] === "车窗").onClick(tap);
+  tree = render();
+  find(tree, props => props.children === spotOptions.车窗[0]).onClick();
+  tree = render();
+  find(tree, props => props["aria-label"] === "耳机").onClick(tap);
+  tree = render();
+  assert.ok(find(tree, props => props.children === spotOptions.耳机[0]).disabled);
+  assert.equal(signal.aborted, false);
+  assert.equal(replyRequests, 1);
+  assert.equal(optionRequests, 0);
+  finish("「再坐一站。」");
+  await new Promise(setImmediate);
+  assert.equal(find(render(), props => props.children === spotOptions.耳机[0]).disabled, false);
+});

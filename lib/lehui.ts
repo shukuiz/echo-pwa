@@ -1,7 +1,7 @@
 import { api, blobFetch, jsonFetch, apiUrl } from "./api";
 import type { WindowModel } from "./window-model";
 
-import type { ImageSettings, LehuiTurn, StoryTurn, World, WorldSong, WorkshopChange, WorkshopDraft } from "./lehui-types";
+import type { DateTurn, ImageSettings, LehuiSceneState, LehuiTurn, StoryTurn, World, WorldSong, WorkshopChange, WorkshopDraft } from "./lehui-types";
 export type { DateTurn, ImageSettings, LehuiTurn, RecordChat, StoryTurn, World, WorldDraft, WorldSong } from "./lehui-types";
 
 const base = "/api/lehui";
@@ -13,7 +13,7 @@ const read = <T>(path: string, signal?: AbortSignal) => jsonFetch<T>(path, { cac
 
 export const lehuiApi = {
   worlds: () => read<World[]>(base + "/worlds"),
-  story: (id: string, signal?: AbortSignal) => read<{ turns: StoryTurn[]; busy: boolean }>(base + "/worlds/" + id + "/story", signal),
+  story: (id: string, signal?: AbortSignal) => read<LehuiSceneState & { turns: StoryTurn[]; busy: boolean }>(base + "/worlds/" + id + "/story", signal),
   trainSong: (signal?: AbortSignal) => read<WorldSong | null>(base + "/train-song", signal),
   track: (id: number, signal: AbortSignal) => blobFetch(base + "/music/" + id, { signal, cache: "no-store" }, "audio"),
   workshop: (id: string, signal: AbortSignal) => read<WorkshopDraft>(workshopPath(id), signal),
@@ -27,15 +27,31 @@ export const lehuiApi = {
     write<ImageSettings>(imageSettings, settings, "PUT"),
 };
 
-export async function lehuiReply(turn: LehuiTurn, selection: WindowModel | undefined, signal: AbortSignal, update: (text: string) => void) {
+async function lehuiStream(turn: LehuiTurn, selection: WindowModel | undefined, signal: AbortSignal,
+  update?: (text: string) => void) {
   let text = "";
+  let state: LehuiSceneState | undefined;
   await api.chatStream([], {
     lehui: turn, model: selection?.model, modelConnection: selection?.connection, signal,
-    onDelta: delta => { text += delta; update(text); },
-    onFinalText: final => { text = final; update(text); },
+    onDelta: delta => { text += delta; update?.(text); },
+    onFinalText: final => { text = final; update?.(text); },
+    onLehuiScene: result => { state = result; },
   });
-  if (!text.trim()) throw new Error("这次没有收到回复，再试一次吧");
-  return text.trim();
+  return { text: text.trim(), state };
+}
+
+export async function lehuiReply(turn: LehuiTurn, selection: WindowModel | undefined, signal: AbortSignal,
+  update?: (text: string) => void, onScene?: (state: LehuiSceneState) => void) {
+  const { text, state } = await lehuiStream(turn, selection, signal, update);
+  if (!text) throw new Error("这次没有收到回复，再试一次吧");
+  if (state) onScene?.(state);
+  return text;
+}
+
+export async function lehuiSceneOptions(context: Pick<DateTurn, "worldId" | "draft">, selection: WindowModel | undefined, signal: AbortSignal) {
+  const { state } = await lehuiStream({ ...context, mode: "spot-options" }, selection, signal);
+  if (!state) throw new Error("暂时拿不到行动选项，可以先自己写个动作。");
+  return state;
 }
 
 export function sceneReply(text: string) {
@@ -43,12 +59,13 @@ export function sceneReply(text: string) {
     .map((part, index) => ({ text: part.trim(), spoken: index % 2 === 1 })).filter(part => part.text);
 }
 
-export function actionOptions(text: string, fallback: readonly string[]) {
-  try {
-    const raw: unknown = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""));
-    if (!Array.isArray(raw)) return fallback;
-    const options = [...new Set(raw.filter((item): item is string => typeof item === "string")
-      .map(item => item.trim()).filter(item => item && item.length <= 44))].slice(0, 3);
-    return options.length >= 2 ? options : fallback;
-  } catch { return fallback; }
+export function pictureFrame(width: number, height: number, aspect: number) {
+  const pictureWidth = Math.min(width, height * aspect);
+  const pictureHeight = pictureWidth / aspect;
+  return { left: (width - pictureWidth) / 2, top: (height - pictureHeight) / 2, width: pictureWidth, height: pictureHeight };
+}
+
+export function lehuiErrorMessage(cause: unknown, fallback: string) {
+  if (!(cause instanceof Error)) return fallback;
+  return cause.message.replace(/\becho\s*(?=后端|登录)/gi, "").replace(/^echo\s+/i, "");
 }

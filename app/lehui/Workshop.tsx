@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { lehuiApi, lehuiReply, type World, type WorldDraft } from "@/lib/lehui";
+import { lehuiApi, lehuiErrorMessage, lehuiReply, type World, type WorldDraft } from "@/lib/lehui";
 import type { WorkshopChange, WorkshopDraft, WorkshopField } from "@/lib/lehui-types";
 import type { WindowModel } from "@/lib/window-model";
 import { charNameOf, useStore } from "@/lib/store";
 import { Icon } from "./Parts";
-import { developing, ImageCard, MusicSheet, SongCard, Vinyl, WorkshopSheet } from "./WorkshopCards";
+import { developing, ImageCard, MusicSheet, PlotSpots, SongCard, Vinyl, WorkshopSheet } from "./WorkshopCards";
 
 const fieldLabels = { name: "世界", intro: "引言", description: "场景" };
 const limits = { name: 60, intro: 600, description: 2500 };
@@ -104,7 +104,7 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
       }
       if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal));
     }).catch(cause => {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "暂时打不开唱片工坊");
+      if (!signal.aborted) setError(lehuiErrorMessage(cause, "暂时打不开唱片工坊"));
     }).finally(() => {
       if (signal.aborted) return;
       working.current = false;
@@ -154,7 +154,7 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
     setTask(kind);
     try { await action(signal); }
     catch (cause) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "这一步没完成，请重试");
+      if (!signal.aborted) setError(lehuiErrorMessage(cause, "这一步没完成，请重试"));
     } finally {
       if (!signal.aborted) {
         working.current = false;
@@ -249,29 +249,33 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
     {error && !panel && <p className="work-error" role="alert">{error}
       {!draft && !task && <button type="button" onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>重试</button>}
     </p>}
-    {draft?.canRetry && !locked && count < 5 && <div className="work-retry">
+    {draft?.canRetry && !locked && <div className="work-retry">
       <button type="button" onClick={() => void work("chat", reply)}>让{who}再回一次</button>
     </div>}
-    {count === 5 && world ? <div className="work-composer work-finish">
-      <button type="button" className="outline" disabled={locked} onClick={() => preview(world, worldId === "last-train")}>
-        <Icon name="play" />试听约会
-      </button>
-      <button type="button" className="solid" disabled={locked} onClick={() => void work("save", async signal => {
-        const saved = await lehuiApi.publishWorkshop(worldId, signal);
-        if (!signal.aborted) publish(saved);
-      })}><Icon name="shelf" />{task === "save" ? "正在保存…" : "放上唱片架"}</button>
-    </div> : <form className="work-composer" onSubmit={send}>
-      <button type="button" className="work-round" aria-label={`放一首歌给${who}`} disabled={!draft || locked}
-        onClick={() => edit("song")}><Icon name="needle" /></button>
-      <input aria-label={`和${who}一起想想…`} placeholder={`和${who}一起想想…`} value={input} maxLength={2500}
-        enterKeyHint="send" onChange={event => setInput(event.target.value)} />
-      <button type="submit" className="work-round work-send" aria-label="发送" disabled={!draft || locked || !input.trim()}><Icon name="up" /></button>
-    </form>}
+    <div className="work-bottom">
+      {count === 5 && world && <div className="work-finish">
+        <button type="button" className="outline" disabled={locked} onClick={() => preview(world, worldId === "last-train")}>
+          <Icon name="play" />试听约会
+        </button>
+        <button type="button" className="solid" disabled={locked} onClick={() => void work("save", async signal => {
+          const saved = await lehuiApi.publishWorkshop(worldId, signal);
+          if (!signal.aborted) publish(saved);
+        })}><Icon name="shelf" />{task === "save" ? "正在保存…" : "放上唱片架"}</button>
+      </div>}
+      <form className="work-composer" onSubmit={send}>
+        <button type="button" className="work-round" aria-label={`放一首歌给${who}`} disabled={!draft || locked}
+          onClick={() => edit("song")}><Icon name="needle" /></button>
+        <input aria-label={`和${who}一起想想…`} placeholder={`和${who}一起想想…`} value={input} maxLength={2500}
+          enterKeyHint="send" onChange={event => setInput(event.target.value)} />
+        <button type="submit" className="work-round work-send" aria-label="发送" disabled={!draft || locked || !input.trim()}><Icon name="up" /></button>
+      </form>
+    </div>
     {panel === "song" && <MusicSheet who={who} dismiss={dismiss} locked={locked} error={error}
       shareSong={song => change({ action: "song", ...song })} />}
     {panel === "imageId" && <WorkshopSheet title="背景" dismiss={dismiss}>
       {world?.imageId && <div className="work-selected-image" role="img" aria-label="已选背景"
         style={{ backgroundImage: `url("${lehuiApi.image(world.imageId)}")` }} />}
+      <PlotSpots spots={world?.spots} />
       {savedPrompt?.id === selectedImageId && savedPrompt?.text && <details className="work-prompt">
         <summary>查看这张图的提示词</summary>
         <p>{savedPrompt.text}</p>
