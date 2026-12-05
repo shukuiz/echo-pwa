@@ -565,3 +565,111 @@ test("写词一次返回八行和三个不同位置的剧情点，坐标按物�
   assert.deepEqual(coordinates(spotCoordinates("坏 JSON", plan)), [[22, 56], [78, 34], [50, 56]]);
   assert.equal(spotCoordinates("坏 JSON"), undefined);
 });
+
+test("旧唱片看图补点，约会一次拿齐选项并随回复刷新，坏 JSON 继续沿用旧缓存", async t => {
+  const isolated = await mkdtemp(path.join(dir, "scene-options-"));
+  const config = await createPreset({ name: "行动选项测试", url: "https://options.example/v1", apiKey: "test-key", model: "saved-model", activate: false });
+  const modelConnection = "custom:" + config.presets.find(row => row.name === "行动选项测试").id;
+  const imageId = "11111111-1111-1111-1111-111111111111";
+  const imageDir = path.join(isolated, "lehui", "images");
+  await mkdir(imageDir, { recursive: true });
+  await writeFile(path.join(imageDir, imageId), image);
+  const spots = plan.map(({ name, beat }, i) => ({ name, beat, x: 24 + i * 25, y: 38 + i * 21 }));
+  const sightings = [];
+  const seeImage = async call => { sightings.push(call); return JSON.stringify(spots); };
+  const service = createLehui({ dir: isolated, seeImage });
+  const { call } = await client(t, service, { chat: true });
+  const world = (await call("POST", "/api/lehui/worlds", { ...draft, imageId })).json();
+  assert.equal(world.spots, undefined);
+  const route = `/api/lehui/worlds/${world.id}/story`;
+  const storyDir = path.join(isolated, "lehui", "stories");
+  const oldTurn = { text: "把耳机放下", hotspot: "", reply: "「雨还没停。」", at: 1 };
+  await mkdir(storyDir, { recursive: true });
+  await writeFile(path.join(storyDir, world.id + ".json"), JSON.stringify([oldTurn]));
+
+  const initial = {
+    路灯: ["拉着他走近那盏灯", "踩水绕去灯柱背面", "用手影给灯罩添耳朵"],
+    邮筒: ["牵着他的手去投信", "在信封上写下次日期", "把票根塞成神秘信件"],
+    小猫: ["靠着他蹲在小猫旁", "给小猫腾个干燥座位", "给小猫封个站长头衔"],
+  };
+  const refreshed = { ...initial, 小猫: ["挽着他给小猫让路", "把纸盒搬到站牌下", "学声猫叫把他吓一跳"] };
+  const responses = [
+    [JSON.stringify(initial)], ["他移开了纸盒。\n", "「你来选位置。」\n<spo", "t-options>" + JSON.stringify(refreshed), "</spot-options>"],
+    ["他走到灯下。\n", "「能看清了。」\n<spot-options>{坏 JSON"],
+  ];
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, opts) => {
+    assert.equal(url, "https://options.example/v1/chat/completions");
+    requests.push(JSON.parse(opts.body));
+    const chunks = responses.shift();
+    assert.ok(chunks, "没有预期之外的模型调用");
+    const frames = chunks.map(content => "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n");
+    return new Response(frames.join("") + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  };
+  async function send(mode, text) {
+    const response = await call("POST", "/api/lehui/reply", { modelConnection, model: "window-model",
+      lehui: { mode, worldId: world.id, text, hotspot: text ? "小猫" : undefined } });
+    assert.equal(response.statusCode, 200, response.body);
+    const frames = response.body.trim().split("\n").map(JSON.parse);
+    assert.ok(!frames.some(frame => frame.type === "error"), response.body);
+    return frames;
+  }
+  const state = frames => frames.find(frame => frame.type === "lehui_scene")?.data;
+  const opened = await send("spot-options");
+  assert.deepEqual(state(opened), { spots, spotOptions: initial, spotOptionsStoryCount: 1 });
+  assert.equal(requests.length, 1);
+  assert.equal(sightings.length, 1);
+  assert.match(sightings[0].image, /^data:image\/png;base64,/);
+  assert.match(sightings[0].prompt, /旧唱片.*三个分散/);
+  assert.deepEqual(sightings[0].selection, { modelConnection, model: "window-model" });
+  assert.match(requests[0].messages[0].content, /末班车[\s\S]*靠近他[\s\S]*推进[\s\S]*意外[\s\S]*路灯[\s\S]*邮筒[\s\S]*小猫/);
+  assert.ok(requests[0].messages.some(row => row.content.includes("雨还没停")));
+  assert.deepEqual(state(await send("spot-options")), state(opened));
+  assert.equal(requests.length, 1);
+  assert.deepEqual((await call("GET", route)).json().turns, [oldTurn]);
+
+  const action = await send("date", "给小猫腾个干燥座位");
+  assert.deepEqual(state(action), { spots, spotOptions: refreshed, spotOptionsStoryCount: 2 });
+  assert.equal(requests.length, 2);
+  assert.ok(action.some(frame => frame.type === "content" && frame.text.includes("移开了纸盒")));
+  assert.doesNotMatch(action.filter(frame => ["content", "final_text"].includes(frame.type)).map(frame => frame.text).join(""), /<spo|纸盒搬到/);
+
+  const malformed = await send("date", "看灯下有什么");
+  assert.equal(state(malformed), undefined);
+  assert.doesNotMatch(JSON.stringify(malformed), /坏 JSON|spot-options/);
+  assert.equal(requests.length, 3);
+  assert.equal(sightings.length, 1);
+
+  const reopened = createLehui({ dir: isolated, seeImage });
+  const saved = await reopened.history(world.id);
+  assert.equal(saved.turns.length, 3);
+  assert.equal(saved.turns[1].reply, "他移开了纸盒。\n「你来选位置。」");
+  assert.equal(saved.turns[2].reply, "他走到灯下。\n「能看清了。」");
+  assert.deepEqual(saved.spots, spots);
+  assert.deepEqual(saved.spotOptions, refreshed);
+  assert.equal(saved.spotOptionsStoryCount, 2);
+  assert.deepEqual((await reopened.list()).find(row => row.id === world.id).spotOptions, refreshed);
+  assert.deepEqual((await reopened.save(world.id, { ...draft, imageId })).spotOptions, refreshed);
+  assert.equal((await reopened.save(world.id, { ...draft, imageId, spots: spots.map(spot => ({ ...spot, y: 83 })) })).spotOptions, undefined);
+});
+
+test("内置电车保留四个既有剧情点，首组选项格式错误时只用本地动作兜底", async () => {
+  const isolated = await mkdtemp(path.join(dir, "train-options-"));
+  const service = createLehui({ dir: isolated });
+  let requests = 0;
+  const run = scene => {
+    if (scene.cached) return scene.cached;
+    requests++;
+    return scene.complete('{"车窗":["一起看一会儿"]}', "");
+  };
+  const input = { mode: "spot-options", worldId: "last-train" };
+  const first = await service.turn(input, run);
+  assert.deepEqual(Object.keys(first.spotOptions), ["车窗", "窗外灯光", "座位", "耳机"]);
+  assert.ok(Object.values(first.spotOptions).every(items => items.length === 3 && items.every(item => item.length >= 6)));
+  assert.equal(first.spots, undefined);
+  assert.equal(first.spotOptionsStoryCount, 0);
+  assert.deepEqual(await service.turn(input, run), first);
+  assert.equal(requests, 1);
+});

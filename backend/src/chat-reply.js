@@ -2,7 +2,7 @@ import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from
 import { InnerVoiceStream } from "./inner-voice.js";
 
 // 生成开始时就发响应头。NDJSON 心跳只维持连接，不计入生成活动。
-export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false }) {
+export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false, projectReply }) {
   const raw = reply.raw;
   let paper = innerVoice ? new InnerVoiceStream() : null;
   const live = () => !raw.destroyed && !raw.writableEnded;
@@ -34,8 +34,13 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
   }
 
   function delta(type, text) {
+    const visibleBefore = type === "content" && projectReply ? projectReply(gen.text).length : undefined;
     gen.push(type, text);
     if (!live() || finalContentOnly) return;
+    if (visibleBefore !== undefined) {
+      text = projectReply(gen.text).slice(visibleBefore);
+      if (!text) return;
+    }
     if (structured) writeFrame({ type, text });
     else if (type === "content") raw.write(text);
   }
@@ -129,6 +134,9 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (gen.text === text && !finalContentOnly) return;
       gen.text = text;
       if (structured && live()) writeFrame({ type: "final_text", text });
+    },
+    sceneState(data) {
+      if (structured && live()) writeFrame({ type: "lehui_scene", data });
     },
     album(data) {
       gen.album = data;

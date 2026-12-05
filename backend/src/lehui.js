@@ -5,7 +5,8 @@ import { DATA_DIR, readJSON, readText, writeJSONAtomic } from "./storage.js";
 import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
 import { imageSpotsInstruction, imageStyles, imageSystemPrompt, parseImagePlan, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
-import { normalizeSpots, sightPrompt, spotCoordinates } from "./lehui-spots.js";
+import { normalizeSpots, readModelJSON, sightPrompt, spotCoordinates } from "./lehui-spots.js";
+import { dateReplyOptions, fallbackOptions, optionInstruction, optionState, sceneSpots, validSpotOptions, visibleDateReply } from "./lehui-options.js";
 import { recognizeImage } from "./vision.js";
 import { drawWithCodex } from "./lehui-codex-image.js";
 import { lehuiGallery } from "./lehui-gallery.js";
@@ -234,6 +235,28 @@ export function createLehui({
     return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt, spots };
   }
 
+  function sameBackground(left, right) {
+    return left?.imageId === right.imageId && JSON.stringify(normalizeSpots(left?.spots)) === JSON.stringify(normalizeSpots(right.spots));
+  }
+
+  function updateScene(world, fields) {
+    return serialize(async () => {
+      const rows = await list();
+      const current = rows.find(item => item.id === world.id);
+      if (!current || !sameBackground(current, world)) return world;
+      const updated = { ...current, ...fields };
+      await writeJSONAtomic(worldsPath, rows.map(item => item.id === updated.id ? updated : item));
+      return updated;
+    });
+  }
+
+  async function prepareScene(world, selection) {
+    if (sceneSpots(world).length || !world.imageId) return world;
+    const spots = await readImageSpots(world.imageId) || await reviseSpots(world.imageId, undefined, selection);
+    if (!spots) return world;
+    return world.id ? updateScene(world, { spots }) : { ...world, spots };
+  }
+
   const service = {
     list,
     async save(id, input, newId) {
@@ -248,29 +271,40 @@ export function createLehui({
           const spots = (current?.imageId === world.imageId && normalizeSpots(current.spots)) || await readImageSpots(world.imageId);
           if (spots) world.spots = spots;
         }
-        const saved = { ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}) };
+        const saved = {
+          ...(sameBackground(current, world) ? optionState(current) : {}),
+          ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}),
+        };
         await writeJSONAtomic(worldsPath, current ? rows.map(item => item.id === current.id ? saved : item) : [...rows, saved]);
         return saved;
       });
     },
     async history(id) {
-      await getWorld(id);
-      return { turns: await readJSON(storyPath(id), []), busy: busyWorlds.has(id) };
+      const world = await getWorld(id);
+      return { turns: await readJSON(storyPath(id), []), busy: busyWorlds.has(id), ...optionState(world) };
     },
-    async turn(input, run, selection) {
+    async turn(input, run, selection = {}) {
       if (input?.mode === "workshop") return workshop.turn(input, run, selection);
       const mode = input?.mode;
-      if (!["date", "preview", "options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
-      const world = input?.worldId ? await getWorld(input.worldId) : worldInput(input?.draft);
+      if (!["date", "preview", "options", "spot-options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
+      const initial = mode === "spot-options";
+      const legacyOptions = mode === "options";
+      const worldId = input?.worldId;
+      let world = worldId ? await getWorld(worldId) : worldInput(input?.draft);
       const text = clean(input?.text, 2500);
       const hotspot = clean(input?.hotspot, 80);
-      if ((mode === "date" && !world.id) || (mode !== "options" && !text) || (mode === "options" && !hotspot)) {
+      if ((mode === "date" && !world.id) || (!legacyOptions && !initial && !text) || (legacyOptions && !hotspot)) {
         throw new LehuiError(400, "请先选一张唱片或输入内容");
       }
-      const persistent = mode === "date";
+      const persistent = mode === "date" || (initial && !!world.id);
       if (persistent && busyWorlds.has(world.id)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
       if (persistent) busyWorlds.add(world.id);
       try {
+        if (initial) world = await prepareScene(world, selection);
+        const spots = sceneSpots(world);
+        const state = optionState(world);
+        if (initial && (state.spotOptions || !spots.length)) return await run({ mode, cached: state });
+
         const history = world.id ? await readJSON(storyPath(world.id), []) : [];
         const recent = !world.id
           ? (Array.isArray(input?.recent) ? input.recent.slice(-12).map(row => ({ role: row?.role === "user" ? "user" : "echo", text: clean(row?.text, 2500) })).filter(row => row.text) : [])
@@ -278,20 +312,48 @@ export function createLehui({
             { role: "user", text: turn.hotspot ? `（热点：${turn.hotspot}）${turn.text}` : turn.text },
             { role: "echo", text: turn.reply },
           ]);
-        const instruction = mode === "options"
-          ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
-          : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。";
-        const context = `【乐会 · 线下场景】\n世界名：${world.name || "未命名世界"}\n引言：${world.intro}\n场景描述：${world.description}\n歌曲：${world.song?.name || ""}\n当前热点：${hotspot || "无"}\n${instruction}\n这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出 Echo 动作暗号。`;
+        const refresh = !legacyOptions && !initial && spots.length > 0;
+        const instructions = [
+          legacyOptions
+            ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
+            : initial ? "" : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。",
+          initial || refresh ? optionInstruction(spots, initial) : "",
+        ].filter(Boolean).join("\n");
+        const context = `【乐会 · 线下场景】
+世界名：${world.name || "未命名世界"}
+引言：${world.intro}
+场景描述：${world.description}
+歌曲：${world.song?.name || ""}${world.song?.artists ? " · " + world.song.artists : ""}
+当前热点：${hotspot || "无"}
+${instructions}
+这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出动作暗号。`;
         return await run({
           mode, scope: `lehui-${world.id || "draft"}`, prompt: context,
-          messages: [...recent, { role: "user", text: mode === "options" ? "给我这里的行动选项。" : text }],
-          async complete(reply) {
-            if (!persistent || !reply.trim()) return;
-            await writeJSONAtomic(storyPath(world.id), [...history, { text, hotspot, reply, at: Date.now() }]);
+          ...(refresh ? { projectReply: visibleDateReply } : {}),
+          messages: [...recent, { role: "user", text: initial ? "给我这段剧情的全部行动选项。" : legacyOptions ? "给我这里的行动选项。" : text }],
+          async complete(raw, reply) {
+            if (legacyOptions) return;
+            if (initial) {
+              const options = validSpotOptions(readModelJSON(raw), spots) || fallbackOptions(spots);
+              const fields = { spotOptions: options, spotOptionsStoryCount: history.length };
+              return world.id ? optionState(await updateScene(world, fields)) : { ...state, ...fields };
+            }
+            if (!reply) return;
+            if (persistent) await writeJSONAtomic(storyPath(world.id), [...history, { text, hotspot, reply, at: Date.now() }]);
+            const options = refresh && dateReplyOptions(raw, spots);
+            if (!options) return;
+            const fields = { spotOptions: options, spotOptionsStoryCount: (world.id ? history.length : Math.floor(recent.length / 2)) + 1 };
+            if (!persistent) return fields;
+            try {
+              return optionState(await updateScene(world, fields));
+            } catch (error) {
+              // The story already advanced. Keep the last usable cache if its refresh could not be saved.
+              console.error("乐会行动选项未保存", error.message);
+            }
           },
         });
       } finally {
-        if (persistent) busyWorlds.delete(world.id);
+        if (persistent) busyWorlds.delete(worldId);
       }
     },
     async song(share) {
