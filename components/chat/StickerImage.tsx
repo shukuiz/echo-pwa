@@ -89,6 +89,7 @@ export function StickerImage({ sticker, className, preview = false, grid = false
           node.onload = node.onerror = null;
           finish = undefined;
           if (!ok) clear();
+          else node.onerror = () => { if (!signal.aborted) setRetry((n) => n + 1); };
           resolve(ok);
         };
         try {

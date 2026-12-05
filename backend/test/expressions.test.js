@@ -6,6 +6,7 @@ import path from "node:path";
 import Fastify from "fastify";
 import { installAuth } from "../src/auth.js";
 import stickersRoute, { visionRequest } from "../src/routes/stickers.js";
+import visionRoute, { configuredVisionRequest } from "../src/routes/vision.js";
 import { cleanRecognition, expressionPrompt, extractOnlineKaomoji, filterStickerReply, userStickerContext } from "../src/expressions.js";
 
 test("chat and Codex share the expression prompt, output allowlist, and call restrictions", () => {
@@ -37,6 +38,10 @@ test("vision adapters send the same data URL in each upstream protocol and valid
   assert.deepEqual(cleanRecognition(responses.text({ output: [{ content: [{ type: "output_text", text: ' ```json\n{"name":"偷偷乐","tags":["开心","害羞"],"group":"日常"}\n```' }] }] })), {
     name: "偷偷乐", tags: ["开心", "害羞"], group: "日常",
   });
+  const anthropic = configuredVisionRequest({ kind: "anthropic", apiKey: "test-only" }, "claude-vision", image);
+  assert.equal(anthropic.endpoint, "/messages");
+  assert.equal(anthropic.headers["anthropic-version"], "2023-06-01");
+  assert.deepEqual(anthropic.body.messages[0].content[1], { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AA==" } });
   assert.throws(() => cleanRecognition('{"name":"a","tags":["开心","开心"],"group":"日常"}'), /格式/);
 });
 
@@ -52,12 +57,15 @@ test("recognition and online kaomoji require a signed-in Echo session", async (t
   const password = "test-only-password-for-echo";
   const secured = installAuth(app, { ECHO_AUTH_ORIGIN: origin, ECHO_AUTH_PASSWORD: password, ECHO_DATA_DIR: dir });
   await app.register(stickersRoute, { secured });
+  await app.register(visionRoute, { secured });
   const invalidRecognition = { method: "POST", url: "/api/stickers/recognize", headers: { origin }, payload: { image: "bad" } };
   assert.equal((await app.inject(invalidRecognition)).statusCode, 401);
+  assert.equal((await app.inject({ ...invalidRecognition, url: "/api/vision/sticker" })).statusCode, 401);
   assert.equal((await app.inject("/api/stickers/kaomoji?q=grin")).statusCode, 401);
   const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin }, payload: { password } });
   const cookie = login.headers["set-cookie"].split(";")[0];
   assert.equal((await app.inject({ ...invalidRecognition, headers: { origin, cookie } })).statusCode, 400);
+  assert.equal((await app.inject({ ...invalidRecognition, url: "/api/vision/sticker", headers: { origin, cookie } })).statusCode, 400);
   assert.deepEqual((await app.inject({ url: "/api/stickers/kaomoji?q=!", headers: { cookie } })).json(), { faces: [] });
 });
 

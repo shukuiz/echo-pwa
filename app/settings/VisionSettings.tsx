@@ -61,7 +61,7 @@ export default function VisionSettings({ connections }: { connections: Connectio
     setStatus("");
     try {
       const image = testImage();
-      const result = await requestVision(() => api.recognizeSticker(selection.connection, selection.model.trim(), image));
+      const result = await requestVision(() => api.recognizeVisionSticker(selection.connection, selection.model.trim(), image));
       setStatus(`测试图是一颗粉色爱心，模型看成了「${result.name}」（${result.tags.join("、")}）。`);
     } catch { setStatus("没通过看图测试，检查连接和模型后再试呀"); }
     finally { setBusy(undefined); }

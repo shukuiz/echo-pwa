@@ -255,7 +255,7 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
         }
         signal?.throwIfAborted();
         if (!image) throw new Error("没有可读取的表情图片");
-        return api.recognizeSticker(vision.connection, vision.model, image, signal);
+        return api.recognizeVisionSticker(vision.connection, vision.model, image, signal);
       }, signal);
       options.signal?.throwIfAborted();
       await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));

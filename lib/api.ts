@@ -457,8 +457,8 @@ export const api = {
     if (!response.ok) throw await requestError(response);
     return response.blob();
   },
-  recognizeSticker: (connection: string, model: string, image: string, signal?: AbortSignal) =>
-    jsonFetch<Recognition>("/api/stickers/recognize", { method: "POST", body: JSON.stringify({ connection, model, image }), signal }),
+  recognizeVisionSticker: (connection: string, model: string, image: string, signal?: AbortSignal) =>
+    jsonFetch<Recognition>("/api/vision/sticker", { method: "POST", body: JSON.stringify({ connection, model, image }), signal }),
   searchKaomoji: (q: string, signal?: AbortSignal) =>
     jsonFetch<{ faces: string[] }>(`/api/stickers/kaomoji?q=${encodeURIComponent(q)}`, { signal, cache: "no-store" }),
 
