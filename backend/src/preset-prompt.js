@@ -38,8 +38,8 @@ export function composePresetMessages(sections, history, lastUserIndex, sources)
   const opening = presetOpening(sections, sources);
   const tail = sections.tail.filter(entry => entry.enabled);
   for (const [index] of history.entries()) {
-    if (index === lastUserIndex) sources?.push(...tail.map(({ id }) => [id]), ["latest"]);
-    else sources?.push(["history"]);
+    if (index === lastUserIndex) sources?.push(...tail.map(({ id }) => [id]), ["$latest"]);
+    else sources?.push(["$history"]);
   }
   return {
     openingCount: opening.length,

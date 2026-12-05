@@ -26,7 +26,7 @@ const roles = [
   { value: "assistant", label: "祂" },
 ] as const;
 const messageSources: Record<string, string> = {
-  history: "聊天记录", latest: "你最新的消息", codexInstructions: "Codex 线程说明", stickerHistory: "之前发过的表情",
+  $history: "聊天记录", $latest: "你最新的消息", $codexInstructions: "Codex 线程说明", $stickerHistory: "之前发过的表情",
 };
 const warning = "开头条目里用了会变的宏，会让缓存失效，建议挪到末尾。";
 const newEntry = (): CustomPresetEntry => ({

@@ -41,7 +41,7 @@ async function main() {
         const parts = source.map(entry => ({ ...entry, role: entry.role ?? "system", content: entry.content ?? fixtureText[entry.id] ?? "" }))
           .filter(entry => entry.content);
         return route.fulfill({ json: {
-          channel: "api", openingCount: 1, builtins: fixtureText, sources: [["manual", "v2-1"], ["latest"]],
+          channel: "api", openingCount: 1, builtins: fixtureText, sources: [["manual", "v2-1"], ["$latest"]],
           sections: { opening: parts.filter(part => part.section === "opening"), tail: parts.filter(part => part.section === "tail") },
           messages: [{ role: "system", content: fixtureText.manual }, { role: "user", content: "你现在在做什么？" }],
         } });

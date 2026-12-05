@@ -388,7 +388,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (!preset) {
         sources.push(sections.opening.map(entry => entry.id));
         history.forEach((_, index) => sources.push(index === lastUserIndex
-          ? [...sections.tail.map(entry => entry.id), "latest"] : ["history"]));
+          ? [...sections.tail.map(entry => entry.id), "$latest"] : ["$history"]));
       }
       return {
         channel: "api", openingCount, sections, builtins: blocks, sources,
@@ -869,9 +869,9 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const { input, items, opening, sections, blocks } = await readContext(await activeWindow().catch(() => null));
     const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
     const includedHistory = preset || paperPrompt ? items() : [];
-    const sources = [["codexInstructions", ...sections.opening.filter(entry => entry.enabled).map(entry => entry.id)],
-      ...includedHistory.map(item => [item.role === "developer" ? "continuity" : "history"]),
-      [...sections.tail.filter(entry => entry.enabled).map(entry => entry.id), ...(picturesHint ? ["stickerHistory"] : []), "latest"]];
+    const sources = [["$codexInstructions", ...sections.opening.filter(entry => entry.enabled).map(entry => entry.id)],
+      ...includedHistory.map(item => [item.role === "developer" ? "continuity" : "$history"]),
+      [...sections.tail.filter(entry => entry.enabled).map(entry => entry.id), ...(picturesHint ? ["$stickerHistory"] : []), "$latest"]];
     return {
       channel: "codex", openingCount: 1, sections, builtins: blocks, sources,
       messages: [{ role: "system", content: instructions },
