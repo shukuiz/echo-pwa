@@ -2,7 +2,7 @@ import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from
 import { InnerVoiceStream } from "./inner-voice.js";
 
 // 生成开始时就发响应头。NDJSON 心跳只维持连接，不计入生成活动。
-export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false }) {
+export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false }) {
   const raw = reply.raw;
   let paper = innerVoice ? new InnerVoiceStream() : null;
   const live = () => !raw.destroyed && !raw.writableEnded;
@@ -35,7 +35,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
 
   function delta(type, text) {
     gen.push(type, text);
-    if (!live()) return;
+    if (!live() || finalContentOnly) return;
     if (structured) writeFrame({ type, text });
     else if (type === "content") raw.write(text);
   }
@@ -50,7 +50,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
   const onStep = (type, event) => {
     if (type === "step" && live()) writeFrame(event);
   };
-  if (structured && live()) gen.listeners.add(onStep);
+  if (structured && live() && !finalContentOnly) gen.listeners.add(onStep);
   raw.once("close", onClose);
 
   function startThought() {
@@ -126,7 +126,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (live()) writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
     },
     finalText(text) {
-      if (gen.text === text) return;
+      if (gen.text === text && !finalContentOnly) return;
       gen.text = text;
       if (structured && live()) writeFrame({ type: "final_text", text });
     },

@@ -123,5 +123,7 @@ class Generations {
   }
 }
 
+export const isolatedGeneration = options => new Generation(options);
+
 let shared;
 export function generations() { shared ||= new Generations(); return shared; }

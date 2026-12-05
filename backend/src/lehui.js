@@ -6,6 +6,7 @@ import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
 import { cleanImagePrompt, imageStyles, imageSystemPrompt, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
 import { drawWithCodex } from "./lehui-codex-image.js";
+import { createWorkshop } from "./lehui-workshop.js";
 
 export class LehuiError extends Error {
   constructor(statusCode, message) {
@@ -53,6 +54,8 @@ function worldInput(body) {
   const id = Number(body?.song?.id);
   const song = Number.isSafeInteger(id) && id > 0 ? {
     id, name: clean(body.song.name, 200), artists: clean(body.song.artists, 200),
+    ...(/^https:\/\//i.test(body.song.cover) ? { cover: clean(body.song.cover, 500) } : {}),
+    ...(Number.isSafeInteger(body.song.durationMs) && body.song.durationMs > 0 ? { durationMs: body.song.durationMs } : {}),
   } : null;
   return {
     name: clean(body?.name, 60), intro: clean(body?.intro, 600), description: clean(body?.description, 2500),
@@ -195,21 +198,21 @@ export function createLehui({
       await Promise.allSettled([fs.rm(temporary, { force: true }), fs.rm(promptPath(imageId), { force: true })]);
       throw error;
     }
-    job.result = { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
+    return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
   }
 
-  return {
+  const service = {
     list,
-    async save(id, input) {
+    async save(id, input, newId) {
       const world = worldInput(input);
       if (!world.name || !world.description) throw new LehuiError(400, "请填写世界名和场景描述");
       if (world.imageId) await readImage(world.imageId);
       return serialize(async () => {
         const rows = await list();
-        const current = id ? rows.find(item => item.id === id) : null;
+        const current = rows.find(item => item.id === (id || newId));
         if (id && !current) throw new LehuiError(404, "找不到这张唱片");
-        const saved = { ...world, id: current?.id || randomUUID(), ...(current?.builtin ? { builtin: true } : {}) };
-        await writeJSONAtomic(worldsPath, current ? rows.map(item => item.id === id ? saved : item) : [...rows, saved]);
+        const saved = { ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}) };
+        await writeJSONAtomic(worldsPath, current ? rows.map(item => item.id === current.id ? saved : item) : [...rows, saved]);
         return saved;
       });
     },
@@ -217,9 +220,10 @@ export function createLehui({
       await getWorld(id);
       return { turns: await readJSON(storyPath(id), []), busy: busyWorlds.has(id) };
     },
-    async turn(input, run) {
+    async turn(input, run, selection) {
+      if (input?.mode === "workshop") return workshop.turn(input, run, selection);
       const mode = input?.mode;
-      if (!["date", "preview", "workshop", "options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
+      if (!["date", "preview", "options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
       const world = input?.worldId ? await getWorld(input.worldId) : worldInput(input?.draft);
       const text = clean(input?.text, 2500);
       const hotspot = clean(input?.hotspot, 80);
@@ -231,7 +235,7 @@ export function createLehui({
       if (persistent) busyWorlds.add(world.id);
       try {
         const history = world.id ? await readJSON(storyPath(world.id), []) : [];
-        const recent = mode === "workshop" || !world.id
+        const recent = !world.id
           ? (Array.isArray(input?.recent) ? input.recent.slice(-12).map(row => ({ role: row?.role === "user" ? "user" : "echo", text: clean(row?.text, 2500) })).filter(row => row.text) : [])
           : history.slice(-6).flatMap(turn => [
             { role: "user", text: turn.hotspot ? `（热点：${turn.hotspot}）${turn.text}` : turn.text },
@@ -239,9 +243,7 @@ export function createLehui({
           ]);
         const instruction = mode === "options"
           ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
-          : mode === "workshop"
-            ? "你正在和她一起设计这张唱片。回应她刚才的想法，可以提出具体的场景或互动细节。用简短的自然对话，不进入角色扮演现场。"
-            : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。";
+          : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。";
         const context = `【乐会 · 线下场景】\n世界名：${world.name || "未命名世界"}\n引言：${world.intro}\n场景描述：${world.description}\n歌曲：${world.song?.name || ""}\n当前热点：${hotspot || "无"}\n${instruction}\n这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出 Echo 动作暗号。`;
         return await run({
           mode, scope: `lehui-${world.id || "draft"}`, prompt: context,
@@ -303,7 +305,7 @@ export function createLehui({
         return publicImageSettings(next);
       });
     },
-    async startImage(input) {
+    async startImage(input, onFinished) {
       const settings = await readSettings();
       if (settings.channel === "compatible" && !settings.apiKey) {
         throw new LehuiError(400, "请先在设置 → 乐会 · 生图填写 API Key");
@@ -322,14 +324,18 @@ export function createLehui({
       imageJobs.set(id, job);
       activeImages++;
       const run = async () => {
+        let result;
         try {
-          await generateImage(job, settings, world, input);
+          result = await generateImage(job, settings, world, input);
         } catch (error) {
-          job.result = { status: "failed", message: error instanceof LehuiError ? error.message : "没能生成这张背景，请再试一次。" };
-        } finally {
-          job.finishedAt = Date.now();
-          activeImages--;
+          result = { status: "failed", message: error instanceof LehuiError ? error.message : "没能生成这张背景，请再试一次。" };
         }
+        await onFinished?.({ id, ...result }).catch(error => {
+          console.error("乐会背景状态未保存", error.message);
+        });
+        job.result = result;
+        job.finishedAt = Date.now();
+        activeImages--;
       };
       if (settings.channel === "codex") codexQueue = codexQueue.then(run);
       else void run();
@@ -345,6 +351,12 @@ export function createLehui({
     readPrompt,
     readImage,
   };
+  const workshop = createWorkshop({
+    root, ErrorType: LehuiError, getWorld, saveWorld: service.save, normalizeWorld: worldInput,
+    imageJob: service.imageJob, startImage: service.startImage, resolveSong: service.song,
+    songDetail: id => musicService.detail(id),
+  });
+  return { ...service, workshop };
 }
 
 export const lehui = createLehui();

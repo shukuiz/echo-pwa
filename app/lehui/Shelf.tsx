@@ -152,16 +152,19 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error 
       {worlds[center]?.song && <p>《{worlds[center].song?.name}》</p>}
       {error && <p className="feedback" role="status">{error}</p>}
     </div>
-    {worlds.length > 0 && <p className="shelf-hint">{worlds.length > 1 ? "左右拨动唱片 · 点选放大" : "点选放大 · 在唱片工坊做一张新的"}</p>}
+    {worlds.length > 0 && <div className="shelf-hint">
+      <p>{worlds.length > 1 ? "左右拨动唱片 · 点选放大" : "点选放大"}</p>
+      <button type="button" className="shelf-workshop-link" onClick={workshop}>做一张新的</button>
+    </div>}
   </section>;
 }
 
-export function Zoom({ world, origin, flipping, back, enter }: {
-  world: World; origin?: ZoomOrigin; flipping: boolean; back: () => void; enter: () => void;
+export function Zoom({ world, origin, flipping, back, enter, edit }: {
+  world: World; origin?: ZoomOrigin; flipping: boolean; back: () => void; enter: () => void; edit: () => void;
 }) {
   const style = origin ? { "--from-x": `${origin.x}px`, "--from-y": `${origin.y}px`, "--from-scale": origin.scale } as CSSProperties : undefined;
   return <section className={`screen zoom ${flipping ? "flipping" : ""}`} aria-label="放大唱片">
-    <Topbar back={back} />
+    <Topbar back={back} right={<button type="button" className="pill" disabled={flipping} onClick={edit}>编辑</button>} />
     <div className="zoom-stage">
       <div className="zoom-position" style={style}>
         <button className="zoom-button" type="button" disabled={flipping} onClick={enter} aria-label="翻面收听">

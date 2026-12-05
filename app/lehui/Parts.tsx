@@ -1,6 +1,13 @@
 import type { FormEvent, ReactNode } from "react";
 
 const icons = {
+  needle: <><circle cx="9" cy="14" r="6" /><circle cx="9" cy="14" r="1.3" /><path d="M19 3v9l-5 4" /><circle cx="19" cy="3" r="1" /></>,
+  up: <path d="M12 19V5m-6 6 6-6 6 6" strokeWidth="2.2" />,
+  private: <><path d="M12 4a6 6 0 0 1 6 6c0 2.5-1.4 3.8-2.4 5v2H8.4v-2C7.4 13.8 6 12.5 6 10a6 6 0 0 1 6-6Zm-2.5 16h5M4 4l16 16" /></>,
+  check: <path d="m6 12.5 4 4 8-9" strokeWidth="2.6" />,
+  down: <path d="m5 9 7 7 7-7" />,
+  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1m2 7.7-1 1a4 4 0 0 1-5.7-5.7l3-3a4 4 0 0 1 5.7 0" />,
+  shelf: <><rect x="4" y="4" width="13" height="14" rx="1.5" /><circle cx="17" cy="11" r="5" /><path d="M3 21h18" /></>,
   back: <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />,
   disc: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5.7" /><circle cx="12" cy="12" r="1.4" /></>,
   workshop: <><rect x="3.5" y="5" width="12" height="14" rx="2" /><circle cx="9.5" cy="12" r="2.5" /><path d="M19.5 8v8m-2-4h4" /></>,

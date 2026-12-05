@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { actionOptions, lehuiApi, lehuiReply, sceneReply, type LehuiTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
+import { actionOptions, lehuiApi, lehuiReply, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
 import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
 import { RecordArt, SceneArt } from "./SceneArt";
@@ -87,7 +87,7 @@ export default function DateScene({ world, worldId, train, model, audio, back }:
     if (story.current && stickToEnd.current) story.current.scrollTop = story.current.scrollHeight;
   }, [turns, pending, restoring]);
 
-  function sceneContext(): Pick<LehuiTurn, "worldId" | "draft" | "recent"> {
+  function sceneContext(): Pick<DateTurn, "worldId" | "draft" | "recent"> {
     if (worldId) return { worldId };
     const recent = turns.slice(-6).flatMap<RecordChat>(turn => [
       { role: "user", text: turn.hotspot ? `（热点：${turn.hotspot}）${turn.text}` : turn.text },

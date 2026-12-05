@@ -337,10 +337,10 @@ export class CodexBridge extends EventEmitter {
    * （Serein docs/codex-continuity-packet.md 的顺序：thread/start → thread/inject_items → 保存新线程 ID）。
    * 只有注入成功才改用新线程；失败时旧线程照旧，抛错给调用方。ephemeral=true 只用来做一次性检查，不保存。
    */
-  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false } = {}) {
+  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
-    const dev = textOnly ? systemAppend : [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n");
+    const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n") : systemAppend;
     const res = await this.call("thread/start", {
       ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}),
       ...(textOnly ? { config: {
@@ -391,7 +391,7 @@ export class CodexBridge extends EventEmitter {
     try {
       // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
       ({ threadId, note } = paper
-        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly })
+        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona })
         : await this.ensureThread(cfg));
       if (signal?.aborted || shouldStop?.()) {
         if (paper) await this.releaseEphemeralThread(threadId);
