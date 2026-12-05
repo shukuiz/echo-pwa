@@ -347,7 +347,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
     const worldbooks = await worldbookContext(win, recentText, {
-      limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0, sources: !!preset || preview,
+      limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0, sources: !!preset || preview, openingFirst: !!preset,
       musicMemory: !scene && secured && body.call !== true, inMusicRoom: room === "music",
       musicQuery: plainText(lastUserMsg?.attachmentMeta?.text ?? lastUserMsg?.text ?? lastUserMsg?.content),
     });
@@ -825,7 +825,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const call = body.call === true;
   const readContext = async win => {
     const worldbooks = await worldbookContext(win, text, {
-      limit: cfg.worldbookTokenLimit, split: !!preset, sources: !!preset || preview,
+      limit: cfg.worldbookTokenLimit, split: !!preset, sources: !!preset || preview, openingFirst: !!preset,
       musicMemory: !scene && secured && !call, inMusicRoom: room === "music",
       musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
     });

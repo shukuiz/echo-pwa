@@ -145,9 +145,11 @@ export default function PresetPage() {
     const next = current.entries.filter(item => item.id !== entry.id);
     if (old?.section === entry.section) next.splice(current.entries.indexOf(old), 0, named);
     else {
-      const insert = entry.section === "opening" ? next.findIndex(item => item.id === "manual") + 1
+      const first = entry.section === "opening" ? next.findIndex(item => item.id === "manual") + 1
         : next.findIndex(item => item.section === "tail");
-      next.splice(insert < 0 ? next.length : insert, 0, named);
+      let insert = first < 0 ? next.length : first;
+      while (next[insert]?.section === entry.section && isCustomEntry(next[insert])) insert++;
+      next.splice(insert, 0, named);
     }
     update(current, { entries: next }, () => open(null));
   }
@@ -197,7 +199,8 @@ export default function PresetPage() {
           ? `跟随接口 · ${connectionNames.get(connection) ?? connection}`
           : current ? `跟随接口 · ${follows(current)}` : "聊天沿用原有设置"}</small>
       </div>
-      <button disabled={!data} onClick={() => { setEditId(null); backToManage(); }}>切换 <GIcon n="down" s={13} /></button>
+      {editId ? <button onClick={() => setEditId(null)}>返回当前</button>
+        : <button disabled={!data} onClick={backToManage}>切换 <GIcon n="right" s={12} /></button>}
     </div>
     <div className="preset-cache ios-group">
       <i className={changing ? "changing" : ""} />

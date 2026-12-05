@@ -12,7 +12,7 @@ export async function taskPreset(cfg, { win, persona, at } = {}) {
   const [current, parts, skills] = await Promise.all([
     win ?? activeWindow(), persona ?? buildSystemPromptParts(), getEnabledSkills(),
   ]);
-  const books = await worldbookContext(current, "", { limit: cfg.worldbookTokenLimit, split: true });
+  const books = await worldbookContext(current, "", { limit: cfg.worldbookTokenLimit, openingFirst: true });
   const sections = renderPresetEntries(preset, {
     ...parts.blocks,
     continuity: cfg.apiMode !== "codex" && !isSereinGateway(cfg) && current?.context

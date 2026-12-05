@@ -167,10 +167,32 @@ export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_T
     ...(sources ? { regularConstant: sourceText([regular[0]]), regularTriggered: sourceText([regular[1]]), music: sourceText(music) } : {}) };
 }
 
+export function packPresetWorldbooks(books, ids, recent, options) {
+  const fixed = (book, entry) => book.category !== MUSIC_MEMORY_CATEGORY && (entry.constant || !entry.keys.length);
+  const only = predicate => books.map(book => ({ ...book, entries: book.entries.filter(entry => predicate(book, entry)) }));
+  const opening = packWorldbooks(only(fixed), ids, "", { ...options, split: false });
+  const remainder = Math.max(0, (options.limit ?? DEFAULT_WORLDBOOK_TOKEN_LIMIT) -
+    Math.ceil(estimate(opening.text ? opening.text + "\n\n" : "")));
+  const tail = packWorldbooks(only((book, entry) => !fixed(book, entry)), ids, recent, {
+    ...options, limit: remainder, split: false, sources: true,
+  });
+  const details = opening.details.map((item, index) => {
+    const dynamic = tail.details[index];
+    const injectedTokens = item.injectedTokens + dynamic.injectedTokens;
+    const totalTokens = item.totalTokens + dynamic.totalTokens;
+    const status = !totalTokens ? "no_match" : !injectedTokens ? "over_limit"
+      : [item.status, dynamic.status].every(state => state === "all" || state === "no_match") ? "all" : "partial";
+    return { ...item, status, injectedTokens, totalTokens };
+  });
+  return { constant: opening.text, triggered: tail.text, text: [opening.text, tail.text].filter(Boolean).join("\n\n"),
+    regularConstant: opening.text, regularTriggered: tail.regularConstant, music: tail.music, details };
+}
+
 export async function worldbookContext(window, recent, options) {
   const ids = activeBookIds(window);
   const music = options?.musicMemory === true;
   const books = ids.length || music ? await loadBooks(new Set(ids), music) : [];
   const musicIds = music ? books.filter(book => book.category === MUSIC_MEMORY_CATEGORY).map(book => book.id) : [];
-  return packWorldbooks(books, [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)], recent, options);
+  const ordered = [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)];
+  return options?.openingFirst ? packPresetWorldbooks(books, ordered, recent, options) : packWorldbooks(books, ordered, recent, options);
 }
