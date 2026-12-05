@@ -149,6 +149,9 @@ html .ios-page, html .ios-page :is(input,textarea,button,select) { font-family: 
   color: var(--ios-text); width: 100%; min-height: 44px; background: var(--ios-fill);
   border: 0; border-radius: 10px; padding: 8px 10px; font-size: 1rem;
 }
+/* 多行输入框不要被压成 44px：保留各页面自己的 min-h（如说明书 52dvh） */
+.ios-page textarea:is(.field,.fld,.tk-input) { min-height: 6.5em; }
+.ios-page textarea.field.min-h-\[52dvh\] { min-height: 52dvh; }
 .ios-button, .ios-page :is(.btn,.btn-primary,.tk-btn,.gbtn) {
   min-height: 44px; padding: 7px 12px; border-radius: 12px; color: var(--ios-action-text); background: var(--ios-action);
   font-size: 1rem; font-weight: 600; text-align: center;
