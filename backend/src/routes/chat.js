@@ -10,7 +10,7 @@ import { readChat, mutateChat } from "../chat-store.js";
 import { generations, cleanGenId } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
-import { isSereinGateway, normalizeBaseUrl } from "../connection.js";
+import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "../connection.js";
 import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
 import { codexBridge, codexHistoryItems, gentleCodexError } from "../codex.js";
@@ -290,8 +290,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const incoming = Array.isArray(body.messages) ? body.messages : [];
     // 模型在发送这一刻就定下：生成中途换模型，这条照样用旧模型写完
     const model = body.model || cfg.model;
-    const useResponses = cfg.provider === "openai" && typeof model === "string" &&
-      /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(model) && !/-(?:chat|codex)(?:-|$)/i.test(model);
+    const useResponses = usesChatResponses(cfg.provider, model);
 
     // 最近 20 条历史（含本次用户消息），映射为 OpenAI 消息格式；
     // 只发正文：思考（reasoning / <think>）永远不回传给下一轮

@@ -1,4 +1,9 @@
 export const normalizeBaseUrl = (u) => String(u || "").replace(/\/+$/, "");
+
+export function usesChatResponses(provider, model) {
+  return provider === "openai" && typeof model === "string" &&
+    /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(model) && !/-(?:chat|codex)(?:-|$)/i.test(model);
+}
 const LOCAL_SEREIN_GATEWAY = "http://127.0.0.1:18217/v1";
 
 /** 当前聊天连接是不是 Serein 网关 */

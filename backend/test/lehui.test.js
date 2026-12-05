@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +10,7 @@ const dir = await mkdtemp(path.join(tmpdir(), "echo-lehui-test-"));
 process.env.ECHO_DATA_DIR = dir;
 const { installAuth } = await import("../src/auth.js");
 const { parseSongShare, createLehui } = await import("../src/lehui.js");
+const { cleanImagePrompt, imageSystemPrompt, imageStyles } = await import("../src/lehui-prompt.js");
 const { applySettingsPatch, createPreset } = await import("../src/config.js");
 const { ensureDataTree } = await import("../src/storage.js");
 const { default: chatRoute } = await import("../src/routes/chat.js");
@@ -20,6 +22,18 @@ const origin = "https://echo.example.com";
 const password = "test-only-echo-password";
 const draft = { name: "午夜小站", intro: "还有一站。", description: "有雨的电车", song: { id: 42, name: "末班车", artists: "萧煌奇" } };
 const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmFcAAAAASUVORK5CYII=", "base64");
+const prompt = [
+  "第一行：梦幻童话粉彩像素画，画面里没有任何人",
+  "场景：花丛旁有一座车站，远处能看到小镇",
+  "时间和光：雨停后的午夜，灯光洒在铁轨上",
+  "色调：粉蓝、浅黄、粉绿，阴影是淡紫色",
+  "视角：略高的远景，像站在小山坡上看过去，层次分明",
+  "质感：pixel art，清晰硬边，方形像素网格",
+  "构图：竖版 2:3，最上方留少量天空",
+  "不要：人物、文字、水印",
+].join("\n");
+const imagesUrl = "/api/lehui/images";
+const imageSettingsUrl = "/api/settings/lehui-images";
 
 async function client(t, service, { chat = false } = {}) {
   const app = Fastify();
@@ -32,6 +46,17 @@ async function client(t, service, { chat = false } = {}) {
   return {
     app, call: (method, url, payload) => app.inject({ method, url, payload, headers: { cookie, origin } }),
   };
+}
+
+async function waitForImage(call, id, status) {
+  for (let tries = 0; tries < 100; tries++) {
+    const response = await call("GET", "/api/lehui/image-jobs/" + id);
+    assert.equal(response.statusCode, 200, response.body);
+    const job = response.json();
+    if (job.status === status || ["done", "failed"].includes(job.status)) return job;
+    await delay(5);
+  }
+  assert.fail("画图任务未进入 " + status);
 }
 
 test("网易云分享文字、网页地址、hash 地址和 163cn.tv 短链", async () => {
@@ -62,13 +87,14 @@ test("生图需要登录，Key 只在后端保存和发给生图服务", async t
   const secret = "test-image-secret-that-must-not-return";
   const filename = path.join(dir, "lehui", "image-settings.json");
   let fail = false;
-  const service = createLehui({ dir, request: async (url, options) => {
+  const service = createLehui({ dir, writePrompt: async () => prompt, request: async (url, options) => {
     assert.equal(url.href, "https://api.siliconflow.cn/v1/images/generations");
     assert.equal(options.headers.Authorization, "Bearer " + secret);
     const body = JSON.parse(options.body);
     assert.equal(body.model, "Kwai-Kolors/Kolors");
     assert.equal(body.image_size, "1024x1024");
-    assert.match(body.prompt, /午夜小站[\s\S]*有雨的电车[\s\S]*末班车/);
+    assert.equal(body.prompt, prompt);
+    assert.doesNotMatch(options.body, new RegExp(secret));
     if (fail) throw new Error(secret);
     return { status: 200, buffer: Buffer.from(JSON.stringify({ data: [{ b64_json: image.toString("base64") }] })) };
   } });
@@ -76,9 +102,13 @@ test("生图需要登录，Key 只在后端保存和发给生图服务", async t
   const url = "/api/settings/lehui-images";
   assert.equal((await app.inject({ url })).statusCode, 401);
   const defaults = (await call("GET", url)).json();
-  const saved = await call("PUT", url, { ...defaults, apiKey: secret, prompt: "画 {世界名} 和 {场景描述}" });
+  assert.equal(defaults.channel, "codex");
+  assert.equal(defaults.styles.length, 1);
+  assert.equal(defaults.rules, imageStyles[0].rules);
+  const saved = await call("PUT", url, { ...defaults, channel: "compatible", apiKey: secret, rules: "按{世界名}输出八行" });
   assert.equal(saved.statusCode, 200);
   assert.equal(saved.json().hasKey, true);
+  assert.equal(saved.json().rules, "按{世界名}输出八行");
   assert.equal((await stat(filename)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(filename, "utf8")).apiKey, secret);
   for (const response of [saved, await call("GET", url)]) {
@@ -86,18 +116,161 @@ test("生图需要登录，Key 只在后端保存和发给生图服务", async t
     assert.equal("apiKey" in response.json(), false);
   }
   const generated = await call("POST", "/api/lehui/images", draft);
-  assert.equal(generated.statusCode, 200);
-  assert.doesNotMatch(generated.body, new RegExp(secret));
-  assert.equal((await app.inject({ url: generated.json().url })).statusCode, 401);
-  const picture = await call("GET", generated.json().url);
+  assert.equal(generated.statusCode, 202);
+  const result = await waitForImage(call, generated.json().id, "done");
+  assert.equal(result.status, "done");
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(secret));
+  assert.equal((await app.inject({ url: result.url })).statusCode, 401);
+  assert.equal((await app.inject({ url: result.url + "/prompt" })).statusCode, 401);
+  assert.equal((await app.inject({ url: "/api/lehui/image-jobs/" + result.id })).statusCode, 401);
+  const picture = await call("GET", result.url);
   assert.equal(picture.headers["content-type"], "image/png");
   assert.deepEqual(picture.rawPayload, image);
+  assert.deepEqual((await call("GET", result.url + "/prompt")).json(), { prompt });
   fail = true;
   const error = await call("POST", "/api/lehui/images", draft);
-  assert.equal(error.statusCode, 502);
-  assert.doesNotMatch(error.body, new RegExp(secret));
-  const changed = await call("PUT", url, { ...defaults, baseUrl: "https://images.example/v1" });
+  const failure = await waitForImage(call, error.json().id, "failed");
+  assert.equal(failure.status, "failed");
+  assert.doesNotMatch(JSON.stringify(failure), new RegExp(secret));
+  const changed = await call("PUT", url, { ...defaults, channel: "compatible", baseUrl: "https://images.example/v1" });
   assert.equal(changed.json().hasKey, false);
+});
+
+test("写词规则替换五个占位符并限制工坊对话，清洗后的八行保留原文", () => {
+  const recent = [
+    { role: "user", text: "不要带这条旧消息" },
+    ...Array.from({ length: 7 }, (_, i) => ({ role: "echo", text: "提议 " + i })),
+    { role: "user", text: "种绣球花" + "花".repeat(500) + "被截掉" },
+  ];
+  const system = imageSystemPrompt(imageStyles[0].rules, draft, recent);
+  assert.match(system, /末班车 - 萧煌奇[\s\S]*午夜小站[\s\S]*有雨的电车[\s\S]*Echo：提议 6[\s\S]*她：种绣球花/);
+  assert.doesNotMatch(system, /[{}]|旧消息|被截掉/);
+  assert.equal(imageSystemPrompt("{世界名} {歌名}", { name: "{歌名}", song: draft.song }), "{歌名} 末班车");
+  assert.equal(cleanImagePrompt("<think>思考</think>\n给你写好了：\n```text\n" + prompt + "\n```\n你觉得如何？"), prompt);
+  assert.equal(cleanImagePrompt("生图提示词如下：\r\n" + prompt.replaceAll("\n", "\r\n") + "\r\n以上供参考。"), prompt);
+  assert.equal(cleanImagePrompt("写好了：\n" + prompt.split("\n").slice(1).join("\n"), true), "");
+  assert.equal(cleanImagePrompt("这次没有写全\n场景：车站"), "");
+});
+
+test("旧模板升级到像素规则，兼容接口的 Key 切回后仍可使用", async () => {
+  const oldDir = await mkdtemp(path.join(dir, "old-"));
+  const service = createLehui({ dir: oldDir });
+  const folder = path.join(oldDir, "lehui");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "image-settings.json"), JSON.stringify({
+    baseUrl: "https://api.siliconflow.cn/v1", model: "legacy-model", size: "1024x1024",
+    apiKey: "legacy-key", prompt: "{世界名} + {歌曲名}",
+  }));
+  const settings = await service.settings();
+  assert.equal(settings.channel, "codex");
+  assert.equal(settings.rules, imageStyles[0].rules);
+  assert.equal(settings.model, "legacy-model");
+  const compatible = await service.saveSettings({ ...settings, channel: "compatible" });
+  assert.equal(compatible.hasKey, true);
+  const codex = await service.saveSettings({ ...compatible, channel: "codex" });
+  assert.equal(codex.channel, "codex");
+  assert.equal((await service.saveSettings({ ...codex, channel: "compatible" })).hasKey, true);
+});
+
+test("工坊写词走当前聊天连接，换一张用已保存的上一份提示词，写词失败可重试", async t => {
+  const isolated = await mkdtemp(path.join(dir, "writer-"));
+  const preset = await createPreset({ name: "生图写词测试", url: "https://writer.example/v1", apiKey: "only-for-chat", model: "saved-model", activate: false });
+  const modelConnection = "custom:" + preset.presets.find(item => item.name === "生图写词测试").id;
+  const requests = [];
+  const drawn = [];
+  const service = createLehui({ dir: isolated, draw: async value => { drawn.push(value); return image; } });
+  const { call } = await client(t, service);
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; });
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://writer.example/v1/chat/completions");
+    assert.equal(options.headers.Authorization, "Bearer only-for-chat");
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 2) return new Response(null, { status: 503 });
+    const answer = requests.length === 1 ? prompt : prompt.replace("花丛旁", "围栏旁");
+    return Response.json({ choices: [{ message: { content: "写好了。\n```\n" + answer + "\n```" } }] });
+  };
+  const input = { ...draft, modelConnection, model: "window-model", recent: [{ role: "user", text: "窗边放一盆绣球" }] };
+  const first = await call("POST", imagesUrl, input);
+  const created = await waitForImage(call, first.json().id, "done");
+  assert.equal(created.prompt, prompt);
+  assert.equal(requests[0].model, "window-model");
+  assert.equal(requests[0].messages[0].role, "system");
+  assert.match(requests[0].messages[0].content, /她：窗边放一盆绣球/);
+
+  const previousImageId = created.imageId;
+  const second = await call("POST", imagesUrl, { ...input, previousImageId });
+  const failure = await waitForImage(call, second.json().id, "failed");
+  assert.match(failure.message, /没能写出提示词.*再试/);
+  assert.deepEqual(drawn, [prompt]);
+  assert.equal((await call("GET", created.url + "/prompt")).json().prompt, prompt);
+
+  const retry = await call("POST", imagesUrl, { ...input, previousImageId });
+  const revised = await waitForImage(call, retry.json().id, "done");
+  assert.equal(revised.status, "done");
+  assert.notEqual(revised.imageId, previousImageId);
+  assert.match(requests[2].messages[1].content, /保留同一个地方，换一个角度或几个小细节/);
+  assert.ok(requests[2].messages[1].content.endsWith(prompt));
+  assert.deepEqual(drawn, [prompt, revised.prompt]);
+});
+
+test("本机 Codex 串行绘画，超时的任务结束后会继续队列", async t => {
+  const isolated = await mkdtemp(path.join(dir, "queue-"));
+  let attempts = 0;
+  let expire;
+  const service = createLehui({
+    dir: isolated, writePrompt: async () => prompt,
+    draw: async () => {
+      attempts++;
+      if (attempts === 1) await new Promise((_, reject) => {
+        expire = () => reject(Object.assign(new Error("process details"), { name: "TimeoutError" }));
+      });
+      return image;
+    },
+  });
+  const { call } = await client(t, service);
+  const first = (await call("POST", imagesUrl, draft)).json();
+  assert.equal((await waitForImage(call, first.id, "drawing")).channel, "codex");
+  const second = (await call("POST", imagesUrl, draft)).json();
+  assert.equal((await waitForImage(call, second.id, "queued")).status, "queued");
+  assert.equal(attempts, 1);
+  expire();
+  const failed = await waitForImage(call, first.id, "failed");
+  assert.match(failed.message, /画图等得太久了.*重试/);
+  assert.doesNotMatch(JSON.stringify(failed), /process details/);
+  assert.equal((await waitForImage(call, second.id, "done")).status, "done");
+  assert.equal(attempts, 2);
+  assert.equal((await call("GET", imageSettingsUrl)).json().hasKey, false);
+});
+
+test("聊天走 Codex 时在独立的纯文本线程写词，写词超时不进入生图", async t => {
+  const { setCodexBridgeForTests } = await import("../src/codex.js");
+  const isolated = await mkdtemp(path.join(dir, "codex-writer-"));
+  const turns = [];
+  let drawings = 0;
+  setCodexBridgeForTests({
+    async runTurn(turn) {
+      turns.push(turn);
+      if (turns.length === 1) throw Object.assign(new Error("internal timeout"), { name: "TimeoutError" });
+      turn.handlers.onContent(prompt);
+      return { status: "completed" };
+    },
+  });
+  t.after(() => setCodexBridgeForTests(undefined));
+  const service = createLehui({ dir: isolated, draw: async () => { drawings++; return image; } });
+  const { call } = await client(t, service);
+  const input = { ...draft, modelConnection: "codex", model: "window-codex" };
+  const first = (await call("POST", imagesUrl, input)).json();
+  const failed = await waitForImage(call, first.id, "failed");
+  assert.match(failed.message, /写提示词等得太久了.*重试/);
+  assert.equal(drawings, 0);
+  const second = (await call("POST", imagesUrl, input)).json();
+  assert.equal((await waitForImage(call, second.id, "done")).prompt, prompt);
+  assert.equal(drawings, 1);
+  assert.deepEqual(turns[1].paper.items, []);
+  assert.equal(turns[1].paper.textOnly, true);
+  assert.equal(turns[1].cfg.model, "window-codex");
+  assert.match(turns[1].paper.prompt, /午夜小站/);
 });
 
 test("约会沿用窗口选择的接口和实时流，剧情只写进对应唱片", async t => {

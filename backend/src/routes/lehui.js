@@ -24,7 +24,10 @@ export default async function lehuiRoute(app, { secured, service = defaultLehui 
   });
   app.get("/api/settings/lehui-images", () => service.settings());
   app.put("/api/settings/lehui-images", { bodyLimit: 16384 }, req => service.saveSettings(req.body));
-  app.post("/api/lehui/images", { bodyLimit: 8192 }, req => service.generate(req.body));
+  app.post("/api/lehui/images", { bodyLimit: 32 * 1024 }, async (req, reply) =>
+    reply.code(202).send(await service.startImage(req.body)));
+  app.get("/api/lehui/image-jobs/:id", req => service.imageJob(req.params.id));
+  app.get("/api/lehui/images/:id/prompt", req => service.readPrompt(req.params.id));
   app.get("/api/lehui/images/:id", async (req, reply) => {
     const { type, buffer } = await service.readImage(req.params.id);
     return reply.type(type).header("X-Content-Type-Options", "nosniff").send(buffer);

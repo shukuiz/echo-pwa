@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.27.0";
+export const APP_VERSION = "0.27.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-04", title: "新 App 乐会",
+    version: APP_VERSION, date: "2026-12-05", title: "乐会会先写词，再画世界",
+    items: [
+      { t: "自动写词", d: "在「乐会 → 唱片工坊」生成世界背景，Echo 会根据歌曲、场景和工坊聊天写词，默认画成像素童话风。「换一张」会沿用同一个地方，图下可以展开看这次的提示词。" },
+      { t: "画风和通道", d: "在「设置 → 乐会 · 生图」可修改或恢复默认写词规则，也能切换生图通道。需要新版 Echo 后端和已接通的聊天模型。默认用后端同机登录的 Codex，OpenAI 兼容接口需要配置生图 Key。" },
+    ],
+  },
+  {
+    version: "0.27.0", date: "2026-12-04", title: "新 App 乐会",
     items: [
       { t: "唱片约会", d: "从桌面打开「乐会」，左右拖动选唱片，点开听前奏。约会里可以点场景或自由输入，每张唱片都能接着上次的剧情。需要新版 Echo 后端和已接通的聊天模型。" },
       { t: "唱片工坊", d: "在「唱片工坊」和 Echo 商量细节，粘贴网易云歌曲分享，做成一张可以试听的唱片。背景音乐沿用音乐 App 的网易云连接，人声沿用设置里的 MiniMax 语音。" },

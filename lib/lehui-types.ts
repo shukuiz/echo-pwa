@@ -11,4 +11,13 @@ export type LehuiTurn = {
   hotspot?: string;
   recent?: RecordChat[];
 };
-export type ImageSettings = { baseUrl: string; model: string; size: string; prompt: string; hasKey: boolean };
+export type ImageChannel = "codex" | "compatible";
+export type ImageStyle = { id: string; label: string; rules: string };
+export type ImageSettings = {
+  baseUrl: string; model: string; size: string; channel: ImageChannel;
+  style: string; rules: string; styles: ImageStyle[]; hasKey: boolean;
+};
+export type ImageProgress = { status: "queued" | "writing" } | { status: "drawing"; channel: ImageChannel };
+export type GeneratedImage = { imageId: string; url: string; prompt: string };
+export type ImageJob = { id: string } & (ImageProgress |
+  { status: "done" } & GeneratedImage | { status: "failed"; message: string });
