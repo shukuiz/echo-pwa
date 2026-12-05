@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.27.2";
+export const APP_VERSION = "0.27.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-05", title: "唱片工坊，一进去就能聊",
+    version: APP_VERSION, date: "2026-12-05", title: "表情包到啦，聊天也跟上啦",
+    items: [
+      { t: "表情到啦", d: "聊天里的表情加载失败会再试一次。Echo 能从可用分组里挑表情，也能认出你发的那张。收发表情需要新版后端，看图需要支持图片的模型。" },
+      { t: "聊天跟上啦", d: "发完就到最底下，往上翻还能慢慢看。锁屏回复提醒需要新版后端，并在「主动消息」里开启推送。" },
+      { t: "换个新头像", d: "在「设置 → 头像」给你们俩换张新照片，聊天里马上就能看到。跨设备同步需要新版后端。" },
+    ],
+  },
+  {
+    version: "0.27.2", date: "2026-12-05", title: "唱片工坊，一进去就能聊",
     items: [
       { t: "和 Echo 做唱片", d: "打开「乐会 → 唱片工坊」就能和 Echo 聊。点唱针分享网易云歌曲，展开唱片清单可以查看进度或手动改。对话跟着草稿保存，回到工坊能接着聊，工坊对话不进记忆。" },
       { t: "看背景显影", d: "定好场景后，Echo 会在对话里画背景。选好背景、五项都打勾后，就能试听或放上唱片架。需要新版 Echo 后端和已接通的聊天模型。歌曲沿用音乐 App 的网易云连接，画图通道在「设置 → 乐会 · 生图」。" },
