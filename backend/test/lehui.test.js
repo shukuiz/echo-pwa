@@ -377,7 +377,7 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
   await ensureDataTree(dir);
   const config = await createPreset({ name: "工坊测试", url: "https://workshop.example/v1", apiKey: "test-chat-key", model: "saved-model", activate: false });
   const song = { ...draft.song, cover: "https://p1.music.126.net/test/42.jpg", durationMs: 232000 };
-  const imageRequests = [];
+  const imageRequests = [], sightRequests = [];
   const services = {
     dir: isolated, musicService: { detail: async id => { assert.equal(id, song.id); return song; } },
     writePrompt: async ({ system, user, selection }) => {
@@ -385,6 +385,7 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
       return planned();
     },
     seeImage: async ({ prompt: task }) => {
+      sightRequests.push(task);
       if (task.includes("长椅")) return JSON.stringify([{ name: "长椅", x: 63, y: 78 }]);
       return JSON.stringify([{ name: "路灯", x: 16, y: 48 }]);
     },
@@ -475,11 +476,19 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
   const renamed = [{ ...plan[0], name: "长椅" }, ...plan.slice(1)];
   replies.push(["好，改成树下那张长椅。\n<record-update>" + JSON.stringify({ spots: renamed }) + "</record-update>"]);
   assert.match((await send({ text: "把路灯那个剧情点换成长椅。" })).body, /改成树下那张长椅/);
-  const edited = await state();
+  let edited = await state();
   assert.deepEqual(edited.world.spots[0], { name: "长椅", beat: plan[0].beat, x: 63, y: 78 });
   assert.deepEqual(edited.messages.find(row => row.id === revised.id).spots, edited.world.spots);
   assert.equal(edited.messages.find(row => row.id === card.id).spots[0].name, "路灯");
   assert.equal(imageRequests.length, 2);
+  assert.equal(sightRequests.length, 3);
+
+  renamed[0] = { ...renamed[0], beat: "我们可以把纸袋暂放在长椅上。" };
+  replies.push(["那就把纸袋先放在这里。\n<record-update>" + JSON.stringify({ spots: renamed }) + "</record-update>"]);
+  await send({ text: "长椅可以用来放纸袋，位置不要变。" });
+  edited = await state();
+  assert.deepEqual(edited.world.spots[0], { name: "长椅", beat: renamed[0].beat, x: 63, y: 78 });
+  assert.equal(sightRequests.length, 3);
 
   const publication = await call("POST", route + "/publish");
   assert.equal(publication.statusCode, 200, publication.body);
@@ -650,6 +659,8 @@ test("旧唱片看图补点，约会一次拿齐选项并随回复刷新，坏 J
   assert.deepEqual(saved.spots, spots);
   assert.deepEqual(saved.spotOptions, refreshed);
   assert.equal(saved.spotOptionsStoryCount, 2);
+  assert.deepEqual(state(await send("spot-options")), { spots, spotOptions: refreshed, spotOptionsStoryCount: 2 });
+  assert.equal(requests.length, 3);
   assert.deepEqual((await reopened.list()).find(row => row.id === world.id).spotOptions, refreshed);
   assert.deepEqual((await reopened.save(world.id, { ...draft, imageId })).spotOptions, refreshed);
   assert.equal((await reopened.save(world.id, { ...draft, imageId, spots: spots.map(spot => ({ ...spot, y: 83 })) })).spotOptions, undefined);
@@ -672,4 +683,39 @@ test("内置电车保留四个既有剧情点，首组选项格式错误时只�
   assert.equal(first.spotOptionsStoryCount, 0);
   assert.deepEqual(await service.turn(input, run), first);
   assert.equal(requests, 1);
+});
+
+test("生图用同一个聊天连接写词和看图，各调用一次并保留像素提示词", async t => {
+  const isolated = await mkdtemp(path.join(dir, "image-vision-"));
+  const config = await createPreset({ name: "剧情点识图测试", url: "https://image-vision.example/v1", apiKey: "test-key", model: "vision-model", activate: false });
+  const modelConnection = "custom:" + config.presets.find(row => row.name === "剧情点识图测试").id;
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, opts) => {
+    assert.equal(url, "https://image-vision.example/v1/chat/completions");
+    const body = JSON.parse(opts.body);
+    requests.push(body);
+    assert.equal(opts.headers.Authorization, "Bearer test-key");
+    const text = requests.length === 1 ? planned() : JSON.stringify([
+      { name: "邮筒", x: 108, y: 36 }, { name: "小猫", x: 48, y: 64 }, { name: "路灯", x: 20, y: 46 },
+    ]);
+    return Response.json({ choices: [{ message: { content: text } }] });
+  };
+  const service = createLehui({ dir: isolated, draw: async value => {
+    assert.equal(value, drawingPrompt);
+    assert.equal(requests.length, 1);
+    return image;
+  } });
+  const { call } = await client(t, service);
+  const job = await call("POST", imagesUrl, { ...draft, modelConnection, model: "vision-model" });
+  const result = await waitForImage(call, job.json().id, "done");
+  assert.equal(requests.length, 2);
+  assert.match(requests[0].messages[1].content, /三个互不相同[\s\S]*顶部四分之一/);
+  assert.deepEqual(requests[1].messages[0].content[1], {
+    type: "image_url", image_url: { url: "data:image/png;base64," + image.toString("base64") },
+  });
+  assert.equal(result.spots[1].x, 92);
+  const direct = await service.save("", { ...draft, imageId: result.imageId });
+  assert.deepEqual(direct.spots, result.spots);
 });

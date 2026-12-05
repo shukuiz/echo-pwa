@@ -27,6 +27,7 @@ const train = {
   description: "深夜的末班电车，雨点打在车窗上，远处灯光沿着铁轨后退。车厢里空着几排座位，窗边放着一副有线耳机。",
   song: null, imageId: "", builtin: true,
 };
+const trainTrack = { name: "末班车", artists: "萧煌奇" };
 const defaults = {
   baseUrl: "https://api.siliconflow.cn/v1",
   model: "Kwai-Kolors/Kolors",
@@ -151,7 +152,13 @@ export function createLehui({
 
   const readImageSpots = async id => normalizeSpots(await readJSON(spotsPath(id), null));
 
-  async function reviseSpots(id, plan, selection) {
+  async function reviseSpots(id, plan, selection, previous) {
+    if (previous && plan) {
+      const byName = new Map(previous.map(spot => [spot.name, spot]));
+      if (plan.every(spot => byName.has(spot.name))) {
+        return plan.map(({ name, beat }) => ({ ...byName.get(name), beat }));
+      }
+    }
     const image = await readImage(id).catch(() => undefined);
     if (image) return locateSpots(image, plan, selection);
   }
@@ -280,8 +287,9 @@ export function createLehui({
       });
     },
     async history(id) {
+      const busy = busyWorlds.has(id);
       const world = await getWorld(id);
-      return { turns: await readJSON(storyPath(id), []), busy: busyWorlds.has(id), ...optionState(world) };
+      return { turns: await readJSON(storyPath(id), []), busy: busy || busyWorlds.has(id), ...optionState(world) };
     },
     async turn(input, run, selection = {}) {
       if (input?.mode === "workshop") return workshop.turn(input, run, selection);
@@ -313,6 +321,7 @@ export function createLehui({
             { role: "echo", text: turn.reply },
           ]);
         const refresh = !legacyOptions && !initial && spots.length > 0;
+        const song = world.song || (world.id === train.id ? trainTrack : undefined);
         const instructions = [
           legacyOptions
             ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
@@ -323,7 +332,7 @@ export function createLehui({
 世界名：${world.name || "未命名世界"}
 引言：${world.intro}
 场景描述：${world.description}
-歌曲：${world.song?.name || ""}${world.song?.artists ? " · " + world.song.artists : ""}
+歌曲：${song?.name || ""}${song?.artists ? " · " + song.artists : ""}
 当前热点：${hotspot || "无"}
 ${instructions}
 这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出动作暗号。`;
@@ -366,7 +375,7 @@ ${instructions}
       return musicService.detail(result.id);
     },
     async trainSong() {
-      const tracks = await musicService.search("末班车 萧煌奇");
+      const tracks = await musicService.search(`${trainTrack.name} ${trainTrack.artists}`);
       const song = tracks.find(track => /^末班[车車]$/.test(track.name) && /[萧蕭]煌奇/.test(track.artists));
       return song || null;
     },

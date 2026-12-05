@@ -29,7 +29,7 @@ export function imageSystemPrompt(rules, world, recent) {
 
 export const reviseImage = "保留同一个地方，换一个角度或几个小细节";
 
-export const imageSpotsInstruction = `定三个互不相同、可以互动的具体物体作为剧情点。每个物体用 2～6 个汉字命名，配一句这里可能发生的事。
+export const imageSpotsInstruction = `定三个互不相同、可以互动的具体物体作为剧情点。每个物体用 2～6 个字命名，配一句这里可能发生的事。
 把三个物体及其大致方位都写进原八行的「场景」行，放在画面不同区域，避开顶部四分之一的留白。保留像素风和原有八行格式。
 输出八行后另起一行，附上 <image-spots>[{"name":"路灯","beat":"可以一起找找灯柱上的刻痕。","position":"左中"},另外两项]</image-spots>。
 position 从左上、上中、右上、左中、中、右中、左下、下中、右下中选择三个不同的位置。除此之外不输出说明。`;

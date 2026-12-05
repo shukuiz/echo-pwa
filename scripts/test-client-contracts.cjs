@@ -2742,3 +2742,17 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
   await new Promise(setImmediate);
   assert.equal(find(render(), props => props.children === spotOptions.耳机[0]).disabled, false);
 });
+
+test("乐会各页默认按动态屏高铺满，约会和工坊各自只用一次底部安全区", () => {
+  const page = fs.readFileSync(path.join(__dirname, "../app/lehui/page.tsx"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "../app/lehui/lehui.css"), "utf8");
+  const workshop = fs.readFileSync(path.join(__dirname, "../app/lehui/workshop.css"), "utf8");
+  assert.match(page, /node\.contains\(input\)[\s\S]*viewport\.scale === 1[\s\S]*clientHeight - viewport\.height > 120/);
+  assert.match(page, /if \(keyboard\) \{[\s\S]*setProperty\("--lehui-height"[\s\S]*\} else \{[\s\S]*removeProperty\("--lehui-height"/);
+  assert.match(css, /\.lehui \{[^}]*height: 100dvh;/);
+  assert.match(css, /\.lehui\[data-kb\] \{[^}]*height: var\(--lehui-height\);[^}]*--lehui-safe-bottom: 0px;/);
+  assert.match(css, /body:has\(\.lehui:is\(\[data-view="prelude"\], \[data-view="date"\]\)\) \{ background: #171717; \}/);
+  assert.match(css, /\.date-controls\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
+  assert.match(workshop, /\.work-bottom \{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
+  assert.match(workshop, /\.work-finish button \{[^}]*min-height: 44px/);
+});

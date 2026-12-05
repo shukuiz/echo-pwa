@@ -84,7 +84,11 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
         setLoadingOptions(true);
         const initial = await lehuiSceneOptions(worldId ? { worldId } : { draft: world },
           selectedModel.current, controller.signal);
-        if (!controller.signal.aborted) setSceneState(initial);
+        if (controller.signal.aborted) return;
+        setSceneState(initial);
+        if (!initial.spots?.length && !train && world.imageId) {
+          setError("暂时没能从背景找到剧情点，可以先自己写个动作。");
+        }
       } catch (cause) {
         if (controller.signal.aborted) return;
         if (worldId && cause instanceof ApiError && cause.status === 409) {

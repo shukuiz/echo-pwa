@@ -22,7 +22,7 @@ export function parseWorkshopReply(answer) {
   const display = start < 0 ? raw : raw.slice(0, start).trim();
   const text = display.split(/```|\{\s*["'](?:name|intro|description|draw|spots)["']\s*:/i, 1)[0].trim();
   const end = start < 0 ? -1 : raw.indexOf(closer, start + marker.length);
-  let update = {}, draw = false, spots;
+  let update = {}, draw = false, spots, spotImage;
   if (end >= 0 && raw.startsWith(marker, start)) {
     try {
       const parsed = JSON.parse(raw.slice(start + marker.length, end));
@@ -33,10 +33,11 @@ export function parseWorkshopReply(answer) {
         }
         draw = parsed.draw === true;
         spots = spotPlan(parsed.spots);
+        if (spots && parsed.spotImage === "selected") spotImage = parsed.spotImage;
       }
     } catch { /* A malformed update leaves the draft as it was. */ }
   }
-  return { text, update, draw, ...(spots ? { spots } : {}) };
+  return { text, update, draw, ...(spots ? { spots } : {}), ...(spotImage ? { spotImage } : {}) };
 }
 
 export function workshopCount({ name, song, intro, description, imageId }) {
@@ -228,8 +229,8 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
           : draft.pending;
         const lastCard = lastImage(draft);
         const latest = lastCard && withProgress(lastCard);
-        const target = latest?.status === "done" ? latest : draft.world;
-        const spotsHelp = target.imageId ? `\n如果她明确想修改这张图的剧情点，控制块的 spots 填完整三项，每项含 name（2～6 个汉字）、beat（一句能发生的事）、position（左上、上中、右上、左中、中、右中、左下、下中或右下）。点应是图中已有的物体，分散且避开顶部留白。当前图的剧情点：${JSON.stringify(target.spots || [])}。` : "";
+        const newest = latest?.status === "done" ? latest : draft.world;
+        const spotsHelp = newest.imageId ? `\n如果她明确想修改剧情点，控制块的 spots 填完整三项，每项含 name（2～6 个字）、beat（一句能发生的事）、position（左上、上中、右上、左中、中、右中、左下、下中或右下）。点应是图中已有的物体，分散且避开顶部留白。默认修改最新画好的图，其剧情点：${JSON.stringify(newest.spots || [])}。如果她明确指已选背景，附上 "spotImage":"selected"，已选背景的剧情点：${JSON.stringify(draft.world.spots || [])}。` : "";
         return {
           mode: "workshop",
           scope: `lehui-workshop-${draft.id}`,
@@ -244,8 +245,9 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
             if (!parsed.text) return "";
             const changedScene = parsed.update.description && parsed.update.description !== draft.world.description;
             const wantsImage = parsed.draw || /^(?:(?:请|帮我|给我|再)\s*)?(?:画一张|换一张|画背景|生成背景|重画背景)(?:吧|吗)?[。！!？?]*$/.test(text || current);
+            const target = parsed.spotImage === "selected" && draft.world.imageId ? draft.world : newest;
             const spots = !openingTurn && !changedScene && !wantsImage && parsed.spots && target.imageId
-              ? await reviseSpots(target.imageId, parsed.spots, selection) : undefined;
+              ? await reviseSpots(target.imageId, parsed.spots, selection, target.spots) : undefined;
             return serialize(async () => {
               const draft = await load(key);
               const before = workshopCount(draft.world);
