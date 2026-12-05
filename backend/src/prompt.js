@@ -8,7 +8,7 @@ export async function buildSystemPrompt() {
 }
 
 /** 同上，另外分出「说明书」和「记忆」两块原文，tokens 日志按它们估占比 */
-export async function buildSystemPromptParts() {
+export async function buildSystemPromptParts({ moveToday = false } = {}) {
   const agents = await readText(paths.agents(DATA_DIR));
   const aboutYou = await readText(paths.aboutYou(DATA_DIR));
   const aboutUs = await readText(paths.aboutUs(DATA_DIR));
@@ -35,12 +35,13 @@ export async function buildSystemPromptParts() {
   const td = meaningful(today);
   if (ay) sections.push("【关于用户】\n" + ay);
   if (au) sections.push("【关于你们】\n" + au);
-  if (td) sections.push("【今天】\n" + td);
+  const todaySection = td ? "【今天】\n" + td : "";
+  if (todaySection && !moveToday) sections.push(todaySection);
 
   const summary = byTab("summary");
   if (summary.length) sections.push("【今日总结记忆】\n" + fmt(summary));
 
   const full = sections.join("\n\n");
   const manual = sections[0] || "";
-  return { text: full, manual, memory: sections.slice(1).join("\n\n") };
+  return { text: full, manual, memory: sections.slice(1).join("\n\n"), today: todaySection };
 }

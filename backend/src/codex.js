@@ -60,9 +60,9 @@ const hashText = (s) => createHash("sha256").update(String(s || "")).digest("hex
 const meaningful = (s) => String(s || "").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).join("\n").trim();
 
 /** 给 Codex 的开发者说明：说明书本身由 Codex 从 cwd 的 AGENTS.md 读取，这里只交代「这是聊天」和记忆工具 */
-export async function codexDeveloperInstructions(dir = DATA_DIR) {
+export async function codexDeveloperInstructions(dir = DATA_DIR, { explicitManual = false } = {}) {
   const parts = [
-    "你现在在 echo 聊天 App 里和用户聊天。你的身份、性格和说话方式以工作目录里的 AGENTS.md（echo 的说明书）为准。",
+    explicitManual ? "你现在在聊天 App 里和她聊天。" : "你现在在 echo 聊天 App 里和用户聊天。你的身份、性格和说话方式以工作目录里的 AGENTS.md（echo 的说明书）为准。",
     "这是日常聊天，不是编程任务：不要读写文件、不要运行命令，除非用户明确要求。回复像聊天消息一样自然，不用 Markdown 标题和长列表。",
     "如果有 serein 记忆工具：聊到过去的事、她的喜好或约定时，可以先用 recall_memory 查一查；遇到值得长期记住的事，用 write_scene 记下来。不要把工具的原始结果念给她听。",
   ];
@@ -337,15 +337,18 @@ export class CodexBridge extends EventEmitter {
    * （Serein docs/codex-continuity-packet.md 的顺序：thread/start → thread/inject_items → 保存新线程 ID）。
    * 只有注入成功才改用新线程；失败时旧线程照旧，抛错给调用方。ephemeral=true 只用来做一次性检查，不保存。
    */
-  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly } = {}) {
+  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly, presetOpening } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
-    const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n") : systemAppend;
+    const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir, { explicitManual: presetOpening !== undefined }), presetOpening, systemAppend].filter(Boolean).join("\n\n") : systemAppend;
     const res = await this.call("thread/start", {
       ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}),
-      ...(textOnly ? { config: {
-        "features.shell_tool": false, "features.unified_exec": false, "features.image_generation": false,
-        "features.apps": false, "features.plugins": false, "mcp_servers.serein.enabled": false, web_search: "disabled",
+      ...(textOnly || presetOpening !== undefined ? { config: {
+        ...(textOnly ? {
+          "features.shell_tool": false, "features.unified_exec": false, "features.image_generation": false,
+          "features.apps": false, "features.plugins": false, "mcp_servers.serein.enabled": false, web_search: "disabled",
+        } : {}),
+        ...(presetOpening !== undefined ? { project_doc_max_bytes: 0 } : {}),
       } } : {}),
     });
     const threadId = res?.thread?.id || "";
@@ -391,7 +394,7 @@ export class CodexBridge extends EventEmitter {
     try {
       // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
       ({ threadId, note } = paper
-        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona })
+        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona, presetOpening: paper.presetOpening })
         : await this.ensureThread(cfg));
       if (signal?.aborted || shouldStop?.()) {
         if (paper) await this.releaseEphemeralThread(threadId);
