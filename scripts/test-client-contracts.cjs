@@ -2251,7 +2251,8 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
   const resolve = name => {
     if (name.startsWith("@/lib/")) {
       if (name === "@/lib/store") return { useStore: () => ({ settings: {} }) };
-      if (name === "@/lib/chat-files") return {};
+      if (name === "@/lib/chat-files" || name === "@/lib/chat-photos") return {};
+      if (name === "@/lib/idb") return { useBlobUrls: () => [] };
       return loadModule(name.slice(6));
     }
     if (name === "@/components/Icons" || name === "@/components/glass/Wall") return { IconChevron: icon, IconClock: icon, GIcon: icon };
@@ -2263,7 +2264,7 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
     if (name === "./ThoughtText") return { ThoughtText: () => null };
     if (name === "./StickerImage") return { useMessageExpression: message => ({ text: message.text }) };
     if (name === "./InnerVoiceNote") return () => "纸条内容";
-    if (name === "./FilePreview" || name === "@/components/music/CloudControls") return {};
+    if (name === "./FilePreview" || name === "@/components/music/CloudControls" || name === "@/components/album/PhotoViewer" || name === "./AlbumMessage" || name === "./LetterCard") return {};
     return require(name);
   };
   const { default: MessageBubble } = from("chat/MessageBubble.tsx", resolve);
@@ -2280,6 +2281,19 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
     bubble("legacy", "第三条回复", { reasoning: "在想些什么" }),
   ]);
   assert.match(markup, /纸条内容.*ec-message-thoughts.*echo-chat-trace.*第一条回复.*ec-message-thoughts.*查看思考过程.*第二条回复.*ec-message-thoughts.*ec-think.*第三条回复/);
+  const sticker = (role, id, groupFirst, stickerImage) => React.createElement(MessageBubble, {
+    key: id, m: { ...message, id, role, text: "", sticker: true }, groupFirst, quiet: true, translateShow: "off",
+    capture: { showAvatar: true, avatar: "data:image/png;base64,AVATAR", paper: false,
+      media: { images: [], expression: { text: "", name: "雨滴", sticker: stickerImage }, letters: {} } },
+  });
+  const captured = renderToStaticMarkup([
+    sticker("user", "mine", true, "data:image/png;base64,MINESTICKER"),
+    sticker("user", "following", false, undefined),
+    sticker("echo", "other", true, "data:image/png;base64,THEIRSTICKER"),
+  ]);
+  assert.equal((captured.match(/ec-avatar[^"]*invisible/g) ?? []).length, 1);
+  assert.equal((captured.match(/data:image\/png;base64,AVATAR/g) ?? []).length, 3);
+  assert.match(captured, /MINESTICKER.*雨滴.*THEIRSTICKER/);
   const failedStep = markup.match(/data-status="error".*?aria-controls="([^"]+)" aria-expanded="false".*?没能发出语音.*?<div id="([^"]+)" hidden="" class="echo-trace-detail">.*?MiniMax 合成失败（MiniMax 1004）/);
   assert.ok(failedStep);
   assert.equal(failedStep[1], failedStep[2]);
@@ -2591,4 +2605,19 @@ test("识图网络错误或无效 JSON 只重试一次，取消不重试", async
   const controller = new AbortController();
   await assert.rejects(requestVision(async () => { calls++; controller.abort(); return result; }, controller.signal), { name: "AbortError" });
   assert.equal(calls, 1);
+});
+
+test("截图按聊天的五分钟规则分组，超长截图连续分张且保留最后一条", () => {
+  const { planShotSlices, SHOT_MAX_HEIGHT } = loadModule("shot");
+  const { chatGroup } = loadModule("chat-presentation");
+  const first = { role: "user", at: +new Date(2026, 11, 5, 15, 0) };
+  assert.deepEqual(chatGroup(first, { ...first, at: first.at + 300000 }), { first: false, time: "" });
+  assert.deepEqual(chatGroup(first, { ...first, at: first.at + 360000 }), { first: true, time: "15:06" });
+  assert.deepEqual(chatGroup(first, { ...first, role: "echo" }), { first: true, time: "" });
+  const parts = planShotSlices(5110, [600, 1200, 1560, 2700, 2900, 4625]);
+  assert.equal(parts[0].end, 1560);
+  assert.equal(parts.at(-1).end, 5110);
+  assert.ok(parts.every(({start, end}, index) => end - start <= SHOT_MAX_HEIGHT && start === (parts[index - 1]?.end ?? 0)));
+  assert.deepEqual(planShotSlices(3300, []), [{ start: 0, end: 1600 }, { start: 1600, end: 3200 }, { start: 3200, end: 3300 }]);
+  assert.equal(loadModule("echo-actions").parseEchoActions("[[echo:shot:echo:6|留下雨夜]]").actions[0].caption, "留下雨夜");
 });

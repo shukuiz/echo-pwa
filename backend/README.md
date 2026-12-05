@@ -163,3 +163,11 @@ NEXT_PUBLIC_ECHO_API=http://<altare-ip>:8787
   - `ECHO_SEREIN_TOKEN_FILE`（默认用 `ECHO_CODEX_SEREIN_TOKEN_FILE`，即 Serein 的 Gateway Key 文件）
   - `ECHO_SEREIN_GATEWAY_URL`（默认 `http://127.0.0.1:18217/v1`）：聊天连接地址等于它（或 `ECHO_SEREIN_API_BASE`）时，按 Serein 网关处理：带 `X-Serein-Window-ID`，新窗口第一条带 `/resume`。
 - 回复等待：`settings.timeouts = { firstToken, codexFirstToken, stall, total }`（秒），设置 → 回复等待 里改。
+
+
+## 0.29.0 相册
+
+- 新版后端沿用 `album/index.json` 和 `album/files/`。新照片同时写入 `album/thumbs/`，旧照片第一次显示时补缩略图。升级前可按原有流程备份数据目录。
+- 缩略图复用前端锁定的 Next 14.2.15 随附的 Squoosh WASM 编解码器。前后端同目录运行时，在仓库根目录按 lockfile 安装即可。只部署后端目录时，将该版本的 Next 放在后端可解析的位置，或把 `ECHO_ALBUM_NEXT_DIR` 指向该 Next 包的绝对路径（目录内含 `dist/`）。
+- 登录后才能请求和分享私人相册图。相册互动设置、请求结果和待分享引用保存在 `album/chat.json`。图片随所在聊天窗口的下一次新消息带进模型请求，选择的图片数据不进聊天历史。Codex 收图用临时线程，并关闭该线程的记忆工具。
+- 乐会画作继续保存在 `lehui/images/`。新图附带可读的曲名或场景名，旧图从已有场景和图片文件补录。移除相册引用的记录写在原相册索引里。

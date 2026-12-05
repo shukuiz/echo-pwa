@@ -1,175 +1,194 @@
 "use client";
 
-// 相册：我的 / echo 的，两个分开的册子。我的这本 echo 看不到图，只知道我截图了
-import { useEffect, useState } from "react";
-import { PageShell } from "@/components/Chrome";
-import { IconTrash } from "@/components/Icons";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { NativeEmpty, NativeIconButton, NativePage, NativeSegments, NativeSheet } from "@/components/NativePage";
+import PhotoViewer from "@/components/album/PhotoViewer";
+import AlbumThumb from "@/components/album/AlbumThumb";
+import { albumDay, albumSource, downloadPhonePhoto, loadPhonePhoto, resizeAlbumUpload, savePhonePhotos } from "@/lib/album";
+import { ECHO_AUTH_ENABLED, albumDelete, albumFileUrl, albumList, albumSave, albumShare, albumUpdate,
+  type AlbumItem, type AlbumList, type AlbumWho } from "@/lib/api";
 import { peekRead } from "@/lib/read-cache";
-import { albumDelete, albumFileUrl, albumList, type AlbumItem } from "@/lib/api";
-import { CharName } from "@/lib/store";
+import { useStore } from "@/lib/store";
 
-type Who = "mine" | "echo";
-
-/** 存到手机：能系统分享就分享（iOS 可直接存进相册），否则逐张下载 */
-async function saveToPhone(items: AlbumItem[], toast: (t: string) => void) {
-  try {
-    const files: File[] = [];
-    for (const it of items) {
-      const res = await fetch(albumFileUrl(it.id));
-      const blob = await res.blob();
-      files.push(new File([blob], `${it.title || "echo"}-${it.id}.png`, { type: blob.type || "image/png" }));
-    }
-    const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
-    if (nav.share && nav.canShare?.({ files })) {
-      await nav.share({ files });
-      return;
-    }
-    for (const f of files) {
-      const url = URL.createObjectURL(f);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = f.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    }
-    toast("已经导出到下载了");
-  } catch (e) {
-    if ((e as Error)?.name === "AbortError") return;
-    toast("存到手机没成功，再试一次");
-  }
-}
+const filters = [
+  { value: "all", label: "全部" }, { value: "chat-shot", label: "聊天截图" },
+  { value: "upload", label: "我加的图" }, { value: "echo", label: "祂存的" },
+  { value: "lehui", label: "乐会" }, { value: "favorite", label: "收藏" },
+] as const;
+type Filter = (typeof filters)[number]["value"];
+const empty: AlbumList = { items: [] };
+const MAX_SHARE_PRELOAD = 12;
 
 export default function AlbumPage() {
-  const [who, setWho] = useState<Who>("mine");
-  const [items, setItems] = useState<AlbumItem[]>(() => peekRead<{ items: AlbumItem[] }>("/api/album/list?who=mine")?.items ?? []);
-  const [loading, setLoading] = useState(() => !peekRead("/api/album/list?who=mine"));
-  const [pick, setPick] = useState<AlbumItem | null>(null);
+  const { chatWindowId } = useStore();
+  const [who, setWho] = useState<AlbumWho>("mine");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [data, setData] = useState(() => peekRead<AlbumList>("/api/album/list?who=all") || empty);
+  const [loading, setLoading] = useState(!data.items.length);
+  const [pickId, setPick] = useState("");
   const [selecting, setSelecting] = useState(false);
-  const [sel, setSel] = useState<string[]>([]);
-  const [note, setNote] = useState<string | null>(null);
-
-  const toast = (t: string) => {
-    setNote(t);
-    setTimeout(() => setNote(null), 1800);
-  };
-
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  const [editing, setEditing] = useState<"note" | "delete" | null>(null);
+  const [note, setNote] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    let active = true;
-    const cached = peekRead<{ items: AlbumItem[] }>(`/api/album/list?who=${who}`);
-    setItems(cached?.items ?? []);
-    setLoading(!cached);
-    albumList(who)
-      .then(r => { if (active) setItems(r.items || []); })
-      .catch(() => {})
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [who]);
-
-  const remove = async (ids: string[]) => {
-    try {
-      await Promise.all(ids.map((id) => albumDelete(id)));
-      setItems((x) => x.filter((i) => !ids.includes(i.id)));
-      toast(`删掉 ${ids.length} 张`);
-    } catch {
-      toast("没删掉，等下再试");
-    }
-    setSel([]);
-    setPick(null);
-  };
-
-  const toggle = (id: string) =>
-    setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
-
-  const picked = items.filter((i) => sel.includes(i.id));
-
-  return (
-    <PageShell
-      title="相册"
-      right={
-        <button
-          type="button"
-          className="press rounded-capsule px-3 py-1.5 text-[14px] text-rose"
-          onClick={() => { setSelecting((v) => !v); setSel([]); }}
-        >
-          {selecting ? "完成" : "选择"}
-        </button>
+    let live = true;
+    albumList().then(value => { if (live) setData(value); }).catch(error => { if (live) setFeedback(error.message); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setBulkFiles([]);
+    if (!selected.length || selected.length > MAX_SHARE_PRELOAD) return;
+    const preload = async () => {
+      const files: File[] = [];
+      for (const id of selected) {
+        const title = data.items.find(item => item.id === id)?.title || "相册图片";
+        files.push(await loadPhonePhoto(albumFileUrl(id), title, controller.signal));
       }
-    >
-      <div className="glass mb-3 mt-1 flex rounded-capsule p-1">
-        {([["mine", "我"], ["echo", "echo"]] as [Who, string][]).map(([v, label]) => (
-          <button
-            key={v}
-            onClick={() => { setWho(v); setSel([]); }}
-            className={`flex-1 rounded-capsule px-3 py-2 text-[15px] transition ${who === v ? "bg-tile font-semibold text-rose shadow-soft" : "text-ink/75"}`}
-          >
-            {label}
-          </button>
-        ))}
+      if (!controller.signal.aborted) setBulkFiles(files);
+    };
+    preload().catch(() => { if (!controller.signal.aborted) setFeedback("有图片暂时无法导出"); });
+    return () => controller.abort();
+  }, [selected, data.items]);
+  const clearSelection = () => { setSelecting(false); setSelected([]); };
+  const total = data.total ?? data.items.length;
+  const limit = data.limit ?? 1000;
+  const change = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setFeedback("");
+    try { await action(); }
+    catch (error) { setFeedback((error as Error).message || "操作失败，请再试一次"); }
+    finally { setBusy(false); }
+  };
+  const items = data.items.filter(item => item.who === who && (
+    filter === "all" || (filter === "echo" ? (item.savedBy ?? item.who) === "echo" : filter === "favorite" ? item.favorite : item.source === filter)
+  ));
+  const groups = new Map<string, AlbumItem[]>();
+  for (const item of items) {
+    const day = albumDay(item.at);
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day)!.push(item);
+  }
+  const position = items.findIndex(item => item.id === pickId);
+  const pick = items[position] || data.items.find(item => item.id === pickId);
+  const chat = pick?.chat;
+  const search = chat && `focus=${encodeURIComponent(chat.firstId)}&end=${encodeURIComponent(chat.lastId)}`;
+  const chatHref = chat?.windowId && chat.windowId !== chatWindowId
+    ? `/chat/windows?id=${encodeURIComponent(chat.windowId)}&${search}`
+    : `/chat?${search}`;
+  const update = (id: string, fields: { note?: string; favorite?: boolean }) => change(async () => {
+    const item = await albumUpdate(id, fields);
+    setData(value => ({ ...value, items: value.items.map(row => row.id === id ? item : row) }));
+    setEditing(null);
+  });
+  const deleteItem = async (id: string, original: boolean) => {
+    await albumDelete(id, original);
+    setData(value => ({ ...value, total: Math.max(0, (value.total ?? value.items.length) - 1), items: value.items.filter(row => row.id !== id) }));
+    setSelected(ids => ids.filter(selectedId => selectedId !== id));
+  };
+  const remove = (id: string, original = false) => change(async () => {
+    await deleteItem(id, original);
+    setEditing(null); setPick("");
+    setFeedback("已删除");
+  });
+  const removeSelected = (original: boolean) => change(async () => {
+    for (const id of selected) await deleteItem(id, original);
+    setConfirmBulk(false);
+    clearSelection();
+    setFeedback(`已删除 ${selected.length} 张`);
+  });
+  const largeSelection = selected.length > MAX_SHARE_PRELOAD;
+  const exportSelected = () => change(async () => {
+    if (largeSelection) {
+      for (const id of selected) {
+        const title = data.items.find(item => item.id === id)?.title || "相册图片";
+        downloadPhonePhoto(await loadPhonePhoto(albumFileUrl(id), title));
+      }
+    } else {
+      try { await savePhonePhotos(bulkFiles); }
+      catch (error) { if ((error as Error).name !== "AbortError") throw error; }
+    }
+  });
+  const includesLehui = data.items.some(item => selected.includes(item.id) && item.source === "lehui");
+  return <NativePage title="相册" className="album-page" right={<>
+    <button className="ios-text-button" onClick={() => selecting ? clearSelection() : setSelecting(true)}>{selecting ? "完成" : "选择"}</button>
+    <NativeIconButton icon="plus" label="添加图片" onClick={() => {
+      if (total >= limit) { setFeedback("相册已满，请先腾出一些空间"); return; }
+      input.current?.click();
+    }} />
+  </>}>
+    <input ref={input} type="file" accept="image/*" hidden onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = "";
+      if (!file) return;
+      void change(async () => {
+        const dataUrl = await resizeAlbumUpload(file);
+        const item = await albumSave({ who: "mine", dataUrl, title: file.name.replace(/\.[^.]+$/, "") });
+        setData(value => ({ ...value, total: (value.total ?? value.items.length) + 1, items: [item, ...value.items] }));
+        setWho("mine"); setFilter("all"); clearSelection(); setFeedback("已添加到我的相册");
+      });
+    }} />
+    <NativeSegments label="相册" value={who} options={[{ value: "mine", label: "我的" }, { value: "echo", label: "祂的" }]}
+      onChange={value => { setWho(value); setFilter("all"); clearSelection(); }} />
+    <div className="album-filters" role="group" aria-label="筛选">
+      {filters.map(option => <button key={option.value} aria-pressed={option.value === filter} onClick={() => { setFilter(option.value); setSelected([]); }}>{option.label}</button>)}
+    </div>
+    {(feedback || total >= limit) && <p className="album-status" role="status">{feedback || "相册已满，请先腾出一些空间"}</p>}
+    {loading ? <p className="album-status">正在翻开相册…</p> : !items.length ?
+      <NativeEmpty icon="image" title="还没有图片">{filter === "all" && (who === "mine" ? "可以在聊天里截图，或从手机里添加。" : "祂存下的聊天截图会出现在这里。")}</NativeEmpty> :
+      Array.from(groups, ([day, rows]) => <section key={day} className="album-day">
+        <h2>{day}</h2><div className="album-grid">{rows.map(item => <button key={item.id} aria-pressed={selecting ? selected.includes(item.id) : undefined}
+          onClick={() => selecting ? setSelected(ids => ids.includes(item.id) ? ids.filter(id => id !== item.id) : [...ids, item.id]) : setPick(item.id)}>
+          <AlbumThumb item={item} />{item.favorite && <span aria-label="已收藏" className="album-favorite">收藏</span>}
+        </button>)}</div>
+      </section>)}
+    {selecting && selected.length > 0 && <div className="album-actions album-selection">
+      <button disabled={busy || (!largeSelection && bulkFiles.length !== selected.length)}
+        onClick={exportSelected}>存到手机（{selected.length} 张）</button>
+      <button disabled={busy} className="album-destructive" onClick={() => setConfirmBulk(true)}>删除</button>
+    </div>}
+    {confirmBulk && <NativeSheet title={`删除 ${selected.length} 张图片`} onClose={() => setConfirmBulk(false)}>
+      <div className="album-sheet-body">
+        {includesLehui ? <>
+          <p>可以保留选中的乐会原图。选中的其他图片会从相册删除。</p>
+          <button disabled={busy} onClick={() => removeSelected(false)}>保留乐会原图</button>
+          <button disabled={busy} className="album-destructive" onClick={() => removeSelected(true)}>连乐会原图一起删除</button>
+        </> : <button disabled={busy} className="album-destructive" onClick={() => removeSelected(false)}>确认删除</button>}
+        {feedback && <p role="status">{feedback}</p>}
       </div>
-
-      <p className="mb-3 text-[12.5px] leading-relaxed text-mute">
-        {who === "mine"
-          ? <>这个相册 <CharName /> 看不到里面的图，只知道你截了图。多选可以再存一份到手机相册。</>
-          : <><CharName /> 自己存进来的截图，它也能看到。</>}
-      </p>
-
-      {loading ? (
-        <p className="py-20 text-center text-mute">正在翻开相册…</p>
-      ) : items.length === 0 ? (
-        <p className="rounded-[24px] bg-tile/70 px-4 py-16 text-center text-[14px] leading-relaxed text-mute">
-          还没有图。<br />聊天里长按一条消息 → 「截成图片」，就会存进来
-        </p>
-      ) : (
-        <div className="grid grid-cols-3 gap-2">
-          {items.map((it) => (
-            <button
-              key={it.id}
-              type="button"
-              onClick={() => (selecting ? toggle(it.id) : setPick(it))}
-              className="relative aspect-square overflow-hidden rounded-2xl bg-tile"
-            >
-              {/* 图片要带登录 cookie，所以走同一个域名 */}
-              <img src={albumFileUrl(it.id)} alt={it.title || "相册图片"} className="h-full w-full object-cover" loading="lazy" />
-              {sel.includes(it.id) && (
-                <span className="absolute inset-0 grid place-items-center bg-ink/35 text-[22px] text-white">✓</span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {selecting && picked.length > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[430px] border-t border-line bg-cream/95 px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-3 backdrop-blur">
-          <div className="flex items-center gap-2">
-            <button onClick={() => saveToPhone(picked, toast)} className="btn-primary min-h-11 flex-1">
-              存到手机（{picked.length}）
-            </button>
-            <button onClick={() => remove(sel)} className="btn-ghost flex min-h-11 items-center gap-1 px-4 text-rose">
-              <IconTrash size={16} /> 删除
-            </button>
-          </div>
-        </div>
-      )}
-
-      {pick && (
-        <div className="fixed inset-0 z-40 flex flex-col bg-black/95">
-          <div className="flex items-center justify-between px-4 pb-2 pt-[calc(env(safe-area-inset-top)+12px)] text-white">
-            <span className="text-[14px] opacity-70">{new Date(pick.at).toLocaleString("zh-CN")}</span>
-            <button onClick={() => setPick(null)} className="rounded-capsule px-3 py-1.5 text-[15px]">关闭</button>
-          </div>
-          <img src={albumFileUrl(pick.id)} alt="相册图片" className="m-auto max-h-[76vh] w-full object-contain" />
-          <div className="flex items-center justify-center gap-3 pb-[calc(env(safe-area-inset-bottom)+18px)] pt-3">
-            <button onClick={() => saveToPhone([pick], toast)} className="rounded-capsule bg-white px-5 py-2.5 text-[15px] text-ink">存到手机</button>
-            <button onClick={() => remove([pick.id])} className="rounded-capsule bg-white/15 px-5 py-2.5 text-[15px] text-white">删除</button>
-          </div>
-        </div>
-      )}
-
-      {note && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center">
-          <span className="animate-pop rounded-capsule bg-ink/85 px-4 py-2 text-[14px] text-cream">{note}</span>
-        </div>
-      )}
-    </PageShell>
-  );
+    </NativeSheet>}
+    {pick && <PhotoViewer key={pick.id} src={albumFileUrl(pick.id)} label={pick.title || "相册图片"} onClose={() => setPick("")}
+      previous={position > 0 ? () => setPick(items[position - 1].id) : undefined}
+      next={position >= 0 && position < items.length - 1 ? () => setPick(items[position + 1].id) : undefined}
+      detail={<><p>{albumSource(pick)}</p>{pick.caption && <p>{pick.caption}</p>}{pick.note && <p>{pick.note}</p>}{feedback && <p role="status">{feedback}</p>}</>}>
+      {chat && <Link href={chatHref}>跳回聊天原处</Link>}
+      <button disabled={busy} onClick={() => update(pick.id, { favorite: !pick.favorite })}>{pick.favorite ? "取消收藏" : "收藏"}</button>
+      <button disabled={busy} onClick={() => { setNote(pick.note || ""); setEditing("note"); }}>写备注</button>
+      {pick.who === "mine" && ECHO_AUTH_ENABLED && <button disabled={busy || !chatWindowId} onClick={() => void change(async () => {
+        if (!chatWindowId) return;
+        await albumShare({ windowId: chatWindowId, ids: [pick.id] });
+        setFeedback("会随你的下一条聊天消息给祂看一次");
+      })}>给祂看</button>}
+      <button disabled={busy} className="album-destructive" onClick={() => setEditing("delete")}>删除</button>
+    </PhotoViewer>}
+    {pick && editing && <NativeSheet title={editing === "note" ? "写备注" : "删除图片"} onClose={() => setEditing(null)}>
+      <div className="album-sheet-body">
+        {editing === "note" ? <><textarea aria-label="备注" value={note} onChange={e => setNote(e.target.value)} maxLength={1000} rows={4} />
+          <button disabled={busy} onClick={() => update(pick.id, { note })}>保存备注</button></> :
+          pick.source === "lehui" ? <>
+            <p>只从相册移除会保留乐会原图。连原图一起删后，乐会也无法再使用这张画。</p>
+            <button disabled={busy} onClick={() => remove(pick.id)}>只从相册移除</button>
+            <button disabled={busy} className="album-destructive" onClick={() => remove(pick.id, true)}>连原图一起删除</button>
+          </> : <><p>删除后无法找回。</p><button disabled={busy} className="album-destructive" onClick={() => remove(pick.id)}>确认删除</button></>}
+      </div>
+    </NativeSheet>}
+  </NativePage>;
 }

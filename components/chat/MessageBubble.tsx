@@ -20,6 +20,13 @@ import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlayb
 import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "./FilePreview";
+import { chatPhotoKey } from "@/lib/chat-photos";
+import { useBlobUrls } from "@/lib/idb";
+import { albumFileUrl } from "@/lib/api";
+import PhotoViewer from "@/components/album/PhotoViewer";
+import { AlbumRequest } from "./AlbumMessage";
+import type { ShotMedia } from "@/lib/shot-media";
+import LetterCard from "./LetterCard";
 import InnerVoiceNote from "./InnerVoiceNote";
 
 /** 喇叭图标（图标库里没有，内联一个） */
@@ -32,13 +39,13 @@ function IconSpeaker({ size = 15, className = "" }: { size?: number; className?:
   );
 }
 
-export function Avatar({ mine = false, hidden = false }: { mine?: boolean; hidden?: boolean }) {
+export function Avatar({ mine = false, hidden = false, override }: { mine?: boolean; hidden?: boolean; override?: string }) {
   const { settings } = useStore();
-  const src = mine ? settings.avatarMe : settings.avatarEcho;
-  if (src) return <img src={src} alt={mine ? "我" : "echo"} className={`ec-avatar h-9 w-9 shrink-0 self-start rounded-full object-cover ${hidden ? "invisible" : ""}`} />;
+  const src = override ?? (mine ? settings.avatarMe : settings.avatarEcho);
+  if (src) return <img src={src} alt={mine ? "我" : "祂"} className={`ec-avatar h-9 w-9 shrink-0 self-start rounded-full object-cover ${hidden ? "invisible" : ""}`} />;
   return (
     <span data-cssg className={`g ec-avatar ec-avatar-empty grid h-9 w-9 shrink-0 place-items-center self-start rounded-full text-[14px] ${hidden ? "invisible" : ""}`} style={{ "--r": "999px" } as React.CSSProperties}>
-      {mine ? "我" : "e"}
+      {mine ? "我" : "祂"}
     </span>
   );
 }
@@ -47,13 +54,13 @@ export function Avatar({ mine = false, hidden = false }: { mine?: boolean; hidde
 const voicePeaks = new Map<string, number[]>();
 const fallbackPeaks = (id: string) => Array.from({ length: 28 }, (_, i) => 5 + ((id.charCodeAt(i % id.length) * 17 + i * 29) % 15));
 
-function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: Msg; text: string; part?: number; onRegen: (m: Msg) => void; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown> }) {
+function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticView }: { m: Msg; text: string; part?: number; onRegen: (m: Msg) => void; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [peaks, setPeaks] = useState(() => voicePeaks.get(`${m.id}:${part}`) || fallbackPeaks(`${m.id}:${part}`));
   const blob = getVoiceBlob(m.id, part);
   useEffect(() => {
-    if (!blob || voicePeaks.has(`${m.id}:${part}`)) return;
+    if (staticView || !blob || voicePeaks.has(`${m.id}:${part}`)) return;
     let live = true;
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
@@ -68,7 +75,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
       void ctx.close().catch(() => {});
     }).catch(() => { void ctx.close().catch(() => {}); });
     return () => { live = false; };
-  }, [blob, m.id, part]);
+  }, [blob, m.id, part, staticView]);
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
@@ -79,7 +86,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
   if (m.voice?.pending) {
     return <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div></div>;
   }
-  if (!blob) {
+  if (!blob && !staticView) {
     return (
       <button type="button" onClick={() => onRegen(m)} className="press mt-1.5 flex items-center gap-1.5 pl-1 text-[12px] text-rose underline underline-offset-2" data-onwp>
         <IconSpeaker size={13} /> 语音条失效，点此重新生成
@@ -88,6 +95,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press }: { m: M
   }
   const dur = m.voice?.dur || 0;
   const toggle = () => {
+    if (!blob) return;
     unlockAudio();
     if (playing) { stopPlaying(); setPlaying(false); return; }
     setProgress(0); setPlaying(true);
@@ -203,20 +211,27 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
   );
 }
 
-export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
+type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
+export default function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = messageSide(m.role) === "me";
-  const expression = useMessageExpression(m, stickerChatModel);
+  const liveExpression = useMessageExpression(m, stickerChatModel, !!capture);
+  const expression = capture ? { ...capture.media.expression, unavailable: !!capture.media.expression.name && !capture.media.expression.sticker }
+    : liveExpression;
   const [zoom, setZoom] = useState<string | null>(null);
-  const hasImages = !!(m.images && m.images.length);
-  const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), selecting || m.status === "streaming");
+  const picture = m.album?.picture;
+  const cached = useBlobUrls(!capture && !m.images?.length ? Array.from({ length: m.imageCount ?? 0 }, (_, i) => chatPhotoKey(m.id, i)) : []);
+  const sent = m.images?.length ? m.images : cached.filter((src): src is string => !!src);
+  const images = capture ? capture.media.images : picture ? [albumFileUrl(picture.id), ...sent] : sent;
+  const hasImages = images.length > 0;
+  const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), !!capture || selecting || m.status === "streaming");
   const thoughts = !mine && hasTaskTrace(m.steps) ? <ChatTrace key={m.genId ?? m.id} steps={m.steps!} reasoning={m.reasoning} streaming={m.status === "streaming"} translate={translateThink} />
     : !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
     : !mine && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
-  const paper = !mine && m.status !== "streaming" && m.innerVoice?.trim()
-    ? <div className="pl-10"><InnerVoiceNote text={m.innerVoice} at={m.at} /></div>
+  const paper = (!capture || capture.paper) && !mine && m.status !== "streaming" && m.innerVoice?.trim()
+    ? <div className="pl-10"><InnerVoiceNote expanded={!!capture} text={m.innerVoice} at={m.at} /></div>
     : null;
-  const beforeBubble = (thoughts || m.proactiveThinking) && (
+  const beforeBubble = !capture && (thoughts || m.proactiveThinking) && (
     <div className="ec-message-thoughts">
       {thoughts}
       {m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
@@ -233,7 +248,7 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
   const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
     return <>{beforeBubble}<p className="cm-command-note">{m.card.label}</p></>;
-  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
+  if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !m.album?.request && !m.letterIds?.length && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
     return (beforeBubble || paper) && (
       <div className="pt-2">
         {paper}
@@ -258,18 +273,21 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
     {paper}
     {beforeBubble}
     <div className={`flex items-end gap-2 ${mine ? "justify-end" : ""}`}>
-      {!mine && <Avatar hidden={!groupFirst} />}
+      {!mine && (!capture || capture.showAvatar) && <Avatar hidden={!groupFirst} override={capture?.avatar} />}
       <div className={`max-w-[80%] ${m.card && m.status === "done" ? "w-[80%]" : ""}`}>
         {hasImages && (
           <div className={`mb-1.5 flex flex-wrap gap-1.5 ${mine ? "justify-end" : ""}`}>
-            {m.images!.map((src, i) => (
-              <button key={i} type="button" onClick={() => setZoom(src)} className="press overflow-hidden rounded-xl">
+            {images.map((src, i) => (
+              <button key={i} type="button" onClick={() => setZoom(src)} aria-label="查看图片" {...press} className="press overflow-hidden rounded-xl">
                 <img src={src} alt="" className="ec-image h-24 w-24 object-cover" />
               </button>
             ))}
           </div>
         )}
+        {picture?.caption && <p className="mb-1 text-[13px]" data-onwp>{picture.caption}</p>}
+        {m.album?.request && <AlbumRequest id={m.id} request={m.album.request} capture={!!capture} />}
         {!hasImages && !!m.imageCount && <p className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>此处没有可预览的原图</p>}
+        {m.letterIds?.map(id => <LetterCard key={id} id={id} prepared={capture ? capture.media.letters[id] ?? null : undefined} />)}
         {!!m.files?.length && (
           <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
             {m.files.map((f, i) => (
@@ -281,7 +299,7 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
         {<div className={`ec-bubbles${multi ? ` flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}` : ""}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
             <Fragment key={i}>
-            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} /> : <div
+            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} /> : <div
               {...press}
               data-part={i}
               data-cssg
@@ -303,8 +321,11 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
           ); })}
         </div>}
         {mine && <div className="clear-both" />}
-        {expression.sticker && <div {...press} className="ep-message-sticker" data-who={messageSide(m.role)} data-part="0"><StickerImage sticker={expression.sticker} /></div>}
-        {expression.unavailable && <p {...press} className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>表情包不在这台设备上</p>}
+        {expression.sticker && <div {...press} className="ep-message-sticker" data-who={messageSide(m.role)} data-part="0">{typeof expression.sticker === "string"
+          // eslint-disable-next-line @next/next/no-img-element -- 截图表情已转换成本机 data URL
+          ? <span className="ep-sticker-art"><img src={expression.sticker} alt={capture?.media.expression.name || "表情"} /></span>
+          : <StickerImage sticker={expression.sticker} />}</div>}
+        {expression.unavailable && <p {...press} className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>{capture?.media.expression.name || "表情包不在这台设备上"}</p>}
         {translation && translateShow !== "off" && (
           translateShow === "tap" && !showTranslation ? (
             <button type="button" onClick={() => setShowTranslation(true)} className="mt-1 min-h-11 px-2 text-left text-[13px] text-mute">看翻译</button>
@@ -312,19 +333,15 @@ export default function MessageBubble({ stickerChatModel, voiceTextOpen, m, quie
             <button type="button" onClick={() => setShowTranslation(false)} className="mt-1 min-h-11 px-2 text-left text-[13px] leading-5 text-mute">{translation}</button>
           ) : <div className="mt-1 px-2 text-[13px] leading-5 text-mute">{translation}</div>
         )}
-        {m.card && m.card.type !== "translate" && m.card.type !== "player_command" && m.status === "done" && <ResultCard card={m.card} />}
+        {m.card && m.card.type !== "translate" && m.card.type !== "player_command" && m.status === "done" && <ResultCard card={m.card.type === "song" && capture ? { ...m.card, cover: capture.media.cover || "" } : m.card} />}
         {m.status === "stopped" && <p className="mt-1 pl-2 text-[12px]" data-onwp>已停止生成，写出的字留着</p>}
         {m.note && <p className="mt-1 pl-2 text-[12px]" data-onwp>{m.note}</p>}
       </div>
-      {mine && <Avatar mine hidden={!groupFirst} />}
+      {mine && (!capture || capture.showAvatar) && <Avatar mine hidden={!groupFirst} override={capture?.avatar} />}
     </div>
     {m.card?.type === "player_command" && m.status === "done" && <p className="cm-command-note">{m.card.label}</p>}
     {m.status === "error" && <div className="mt-1.5"><ErrorCard m={m} onAction={onAction} busy={busy} /></div>}
-    {zoom && (
-      <div className="fixed inset-0 z-[80] grid place-items-center bg-black/80 p-4" onClick={() => setZoom(null)}>
-        <img src={zoom} alt="" className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain" />
-      </div>
-    )}
+    {zoom && <PhotoViewer src={zoom} label={picture?.caption || "聊天图片"} onClose={() => setZoom(null)} />}
     </div>
   );
 }

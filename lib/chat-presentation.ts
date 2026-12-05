@@ -20,3 +20,14 @@ export const fmtDur = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
+
+const GROUP_GAP = 5 * 60 * 1000;
+export function chatGroup(previous: { role: string; at: number } | undefined, message: { role: string; at: number }) {
+  const time = !!previous && message.at - previous.at > GROUP_GAP;
+  const date = new Date(message.at);
+  const stamp = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return {
+    first: !previous || previous.role !== message.role || time,
+    time: time ? (new Date(previous!.at).toDateString() === date.toDateString() ? stamp : `${date.getMonth() + 1}月${date.getDate()}日 ${stamp}`) : "",
+  };
+}

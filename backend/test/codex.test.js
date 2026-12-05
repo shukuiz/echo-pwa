@@ -132,8 +132,11 @@ test("command approvals are declined, failures are explained in Chinese", async 
   }
   assert.deepEqual(answer.result, { decision: "decline" });
   const failed = await chat({ messages: [{ role: "user", text: "fail" }] });
-  assert.equal(failed.statusCode, 502);
-  assert.match(failed.json().message, /额度/);
+  assert.equal(failed.statusCode, 200); // The NDJSON stream opens before the model responds.
+  const frame = lines(failed.body).at(-1);
+  assert.equal(frame.type, "error");
+  assert.equal(frame.kind, "quota");
+  assert.match(frame.text, /额度/);
 });
 
 test("stopping the request interrupts the Codex turn and keeps the partial reply", async () => {

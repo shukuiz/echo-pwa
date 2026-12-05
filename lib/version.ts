@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.28.2";
+export const APP_VERSION = "0.29.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "面板真的能滑能关啦",
+    version: APP_VERSION, date: "2026-12-06", title: "把聊天收进相册",
+    items: [
+      { t: "聊天截图长得像聊天", d: "聊天里长按消息，选「截成图片」。默认干净白底，也能跟着聊天室的样式。可以预览、遮住单条消息，长截图会自动分张。存进相册需要新版后端。" },
+      { t: "两本相册和乐会的画", d: "桌面打开「相册」，切换「我的」和「祂的」。按日期和来源找图，也可以加图、收藏、写备注，或从截图跳回聊天。新版后端提供缩略图、容量提醒，以及乐会新旧画作。" },
+      { t: "想给祂看时再分享", d: "你的图默认私密。祂开口请求时，你可以选图或拒绝，也可以在相册主动选「给祂看」。图只随下一轮聊天分享一次。祂也可以发来自己的图。「设置 → 相册」可打开偶尔聊起旧截图，每天最多一次。互动需要新版后端并登录。" },
+    ],
+  },
+  {
+    version: "0.28.2", date: "2026-12-06", title: "面板真的能滑能关啦",
     items: [
       { t: "预设里的面板", d: "说明书这类长内容能往下翻，叉号一直在顶上。点叉、点旁边空白、按住顶部往下一拉都能关。" },
     ],

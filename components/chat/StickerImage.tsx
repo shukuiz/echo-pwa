@@ -165,7 +165,7 @@ export function StickerImage({ sticker, className, preview = false, grid = false
   </span>;
 }
 
-export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; stickerLabel?: { id?: string }; expression?: string; status?: string | null }, chatModel?: VisionModel) {
+export function useMessageExpression(message: { id?: string | null; role: string; text?: string | null; sticker?: boolean; stickerLabel?: { id?: string }; expression?: string; status?: string | null }, chatModel?: VisionModel, capture = false) {
   const { settings, toast } = useStore();
   const library = useStickers();
   const input = message.text || "";
@@ -182,8 +182,8 @@ export function useMessageExpression(message: { id?: string | null; role: string
   const fallbackConnection = chatModel?.connection || currentConnection(settings);
   const fallbackModel = chatModel?.model || settings.model;
   useEffect(() => {
-    if (!id || !receivedId) return;
+    if (capture || !id || !receivedId) return;
     void receiveStickerMessage(id, receivedId, { fallback: { connection: fallbackConnection, model: fallbackModel }, toast });
-  }, [id, receivedId, fallbackConnection, fallbackModel, toast]);
+  }, [id, receivedId, fallbackConnection, fallbackModel, toast, capture]);
   return { text: parsed.text, sticker: found || candidate, unavailable: message.sticker && !found };
 }

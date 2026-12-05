@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import test from "node:test";
+import Fastify from "fastify";
+import { createAlbum, ALBUM_LIMIT } from "../src/album.js";
+import albumRoute from "../src/routes/album.js";
+import { lehuiGallery } from "../src/lehui-gallery.js";
+import { paths, writeJSON } from "../src/storage.js";
+
+const require = createRequire(import.meta.url);
+const { imageSize } = require("next/dist/compiled/image-size");
+const fixture = new URL("../../public/icon-512.png", import.meta.url);
+
+test("相册为新图和旧图生成 360 像素缩略图，乐会图引用原图", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "echo-album-"));
+  const png = await readFile(fixture);
+  const input = { who: "mine", dataUrl: "data:image/png;base64," + png.toString("base64") };
+  const app = Fastify();
+  t.after(async () => { await app.close(); await rm(dir, { force: true, recursive: true }); });
+  const service = createAlbum({ dir });
+  await app.register(albumRoute, { service });
+  const first = await app.inject({ method: "POST", url: "/api/album/save", payload: input });
+  assert.equal(first.statusCode, 200, first.body);
+  const saved = first.json();
+  const preview = await app.inject(`/api/album/thumb/${saved.id}`);
+  assert.equal(preview.statusCode, 200);
+  assert.equal(preview.headers["content-type"], "image/webp");
+  assert.deepEqual([imageSize(preview.rawPayload).width, imageSize(preview.rawPayload).height], [360, 360]);
+  assert.ok((await stat(path.join(dir, "album", "thumbs", saved.id + ".webp"))).size > 0);
+  assert.deepEqual((await app.inject(`/api/album/file/${saved.id}`)).rawPayload, png);
+
+  const index = paths.albumIndex(dir);
+  const old = { id: "old", who: "echo", title: "旧截图", at: 1, size: png.length, source: "chat-shot", ext: "png" };
+  await writeJSON(index, { keepField: "legacy", items: [old, saved] });
+  await writeFile(path.join(dir, "album", "files", "old.png"), png);
+  const thumbs = () => stat(path.join(dir, "album", "thumbs", "old.webp"));
+  await assert.rejects(thumbs, { code: "ENOENT" });
+  await app.inject("/api/album/thumb/old");
+  const before = await thumbs();
+  await app.inject("/api/album/thumb/old");
+  assert.equal((await thumbs()).mtimeMs, before.mtimeMs);
+  await app.inject({ method: "PATCH", url: "/api/album/old", payload: { note: "留下", favorite: true } });
+  assert.equal(JSON.parse(await readFile(index, "utf8")).keepField, "legacy");
+
+  const linkedIds = ["e2c31bd1-5e8a-4a3c-82c0-eaf9da936cce", "dc534dfd-2d58-4820-a216-679efeb86e69"];
+  await mkdir(path.join(dir, "lehui", "images"), { recursive: true });
+  for (const id of linkedIds) await writeFile(path.join(dir, "lehui", "images", id), png);
+  await lehuiGallery(dir).track(linkedIds[0], { song: { name: "夜雨" }, name: "窗边" });
+  const photos = (await app.inject("/api/album/list?who=mine")).json().items;
+  assert.deepEqual(photos.filter(item => item.source === "lehui").map(item => item.title).sort(), ["场景画", "夜雨 / 窗边"]);
+  assert.equal((await app.inject(`/api/album/thumb/${linkedIds[0]}`)).statusCode, 200);
+  await assert.rejects(stat(path.join(dir, "album", "files", linkedIds[0])), { code: "ENOENT" });
+  await app.inject({ method: "DELETE", url: `/api/album/${linkedIds[0]}` });
+  assert.ok(await stat(path.join(dir, "lehui", "images", linkedIds[0])));
+  assert.equal((await app.inject(`/api/album/file/${linkedIds[0]}`)).statusCode, 404);
+  await app.inject({ method: "DELETE", url: `/api/album/${linkedIds[1]}?original=1` });
+  await assert.rejects(stat(path.join(dir, "lehui", "images", linkedIds[1])), { code: "ENOENT" });
+});
+
+test("到上限返回明确提醒，批量存图保持原子性和并发容量", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "echo-album-full-"));
+  const app = Fastify();
+  t.after(async () => { await app.close(); await rm(dir, { force: true, recursive: true }); });
+  await app.register(albumRoute, { service: createAlbum({ dir, makeThumbnail: async () => Buffer.from("thumb") }) });
+  const existing = Array.from({ length: ALBUM_LIMIT - 1 }, (_, i) => ({ id: "legacy" + i, who: "mine", at: i }));
+  await writeJSON(paths.albumIndex(dir), { items: existing });
+  const png = await readFile(fixture);
+  const input = { who: "mine", dataUrl: "data:image/png;base64," + png.toString("base64") };
+  const response = await app.inject({ method: "POST", url: "/api/album/batch", payload: { items: [input, input] } });
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().error, "album_full");
+  assert.match(response.json().message, /相册.*1000 张/);
+  const simultaneous = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: "/api/album/save", payload: input })));
+  assert.deepEqual(simultaneous.map(result => result.statusCode).sort(), [200, 409]);
+  const { items, total, limit } = (await app.inject("/api/album/list")).json();
+  assert.deepEqual([total, limit], [1000, 1000]);
+  assert.deepEqual(items.slice(1).map(item => item.id).sort(), existing.map(item => item.id).sort());
+});

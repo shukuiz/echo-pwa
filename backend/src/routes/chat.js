@@ -18,7 +18,7 @@ import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } f
 import { codexBridge, codexDeveloperInstructions, codexHistoryItems, gentleCodexError } from "../codex.js";
 import { innerVoicePrompt } from "../inner-voice.js";
 import { availableSkillsHint, getEnabledSkills, selectedSkillsHint } from "../skills.js";
-import { ALBUM_HINT, CALL_HINT, ECHO_ACTIONS_HINT, WRITE_LETTER_HINT } from "../echo-actions-hint.js";
+import { CALL_HINT, chatActionHint, WRITE_LETTER_HINT } from "../echo-actions-hint.js";
 import { webSearch, formatResults, WEBSEARCH_HINT, websearchEnabled } from "../websearch.js";
 import { updateStep } from "../chat-steps.js";
 import { createChatReply } from "../chat-reply.js";
@@ -26,6 +26,17 @@ import { cleanStickerLabel, expressionPrompt, filterStickerReply, stickerFreeTex
 import { letterChatContext, postOffice } from "../mail/index.js";
 import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
+import { albumChat } from "../album-chat.js";
+
+const emptyAlbumShare = { images: [], note: "" };
+const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
+
+async function finishChatActions(gen, stream, body, { mail, album, privatePhoto }) {
+  const text = privatePhoto ? gen.text.replace(/^[ \t]*\[\[echo:memory:[^\]\n]*\]\][ \t]*$/gm, "") : gen.text;
+  const result = await albumChat.actions(await finishLetterAction(text, gen, mail), album);
+  if (result.display) stream.album(result.display);
+  stream.finalText(filterStickerReply(result.text, body));
+}
 
 
 const mailIds = message => (Array.isArray(message?.letterIds) ? message.letterIds : [])
@@ -279,14 +290,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const searchEnabled = !scene && body.call !== true && websearchEnabled();
     const skills = scene ? [] : await getEnabledSkills();
     const pickedSkills = selectedSkillsHint(skills, body.skillIds);
-    const album = scene ? { items: [] } : await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
-    const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
+    const albumEnabled = !scene && secured && body.call !== true && (await albumChat.settings()).enabled;
+    const legacyAlbum = scene || albumEnabled ? { items: [] } : await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
+    const recentMine = (legacyAlbum.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
     const skillBlock = scene ? scene.prompt : availableSkillsHint(skills, { bullet: "· " });
-    const actionBlock = scene ? "" : ALBUM_HINT +
-      (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
+    const actionBlock = scene ? "" : chatActionHint(albumEnabled, { call: body.call === true }) +
       (searchEnabled ? WEBSEARCH_HINT : "") + await mailActionHint(secured && body.streamFormat === "ndjson" && body.call !== true);
     const skillText = "\n\n" + skillBlock + (scene ? "" : "\n" + actionBlock);
-    const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
+    const albumNote = albumEnabled ? await albumChat.context({ preview, allowLook: !room && !body.regenerate }) :
+      recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
     const structured = body.streamFormat === "ndjson";
     // 前端带上自己的消息 id，删除 / 重新生成时前后端才对得上；regenerate = 重新生成本轮，用户消息已在记录里
     const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -409,6 +421,14 @@ export default async function chatRoute(app, { secured = false, musicService = m
     } catch (e) {
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
+    }
+    const albumShare = albumEnabled && structured && !room && !regenerate
+      ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare)
+      : emptyAlbumShare;
+    images.push(...albumShare.images);
+    if (albumShare.note) {
+      const current = [...messages].reverse().find(m => m.role === "user");
+      if (current) current.content = albumReference(albumShare.note, current.content);
     }
     // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
@@ -700,14 +720,16 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
       if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
       else if (scene) stream.finalText(cleanSceneReply(gen.text));
-      else stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+      else await finishChatActions(gen, stream, body, {
+        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
+      });
       const status = stopped ? "stopped" : error ? "error" : "done";
       // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
       if (resumeAnchor && status === "done" && gen.text) {
         await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
       }
       // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-      if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
+      if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
         gen.usage = buildUsage({
           parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
           firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
@@ -767,14 +789,14 @@ function storedUserMessage(body, id, room) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error }) {
-  if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice && !gen.steps.length) return;
+  if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice && !gen.steps.length && !gen.album) return;
   try {
     await mutateChat((chat) => {
       if (chat.messages.some((m) => m.genId === gen.genId)) return false;
       const id = gen.messageId && !chat.messages.some((m) => m.id === gen.messageId) ? gen.messageId : uid();
       gen.messageId = id;
       chat.messages.push({
-        id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
+        id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.album ? { album: gen.album } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(gen.steps.length ? { steps: gen.steps } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
@@ -832,6 +854,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const paperPrompt = scene ? "" : innerVoicePrompt(settings.thinking);
 
   const call = body.call === true;
+  const albumEnabled = !scene && secured && !call && (await albumChat.settings()).enabled;
   const readContext = async win => {
     const worldbooks = await worldbookContext(win, text, {
       limit: cfg.worldbookTokenLimit, split: !!preset, sources: !!preset || preview, openingFirst: !!preset,
@@ -840,9 +863,10 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     });
     const wb = worldbooks.text;
     const mailHint = await mailActionHint(!scene && secured && structured && !call);
+    const albumNote = albumEnabled ? await albumChat.context({ preview, allowLook: !room && !regenerate }) : "";
     const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
     const callHint = call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】` : "";
-    const prefix = (callHint ? callHint + "\n" : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
+    const prefix = (callHint ? callHint + "\n" : "") + skillText + (albumNote ? albumNote + "\n\n" : "") + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
     let blocks, sections;
     if (preset || preview) {
       const persona = await buildSystemPromptParts();
@@ -850,9 +874,9 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       const now = Date.now();
       blocks = {
         ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
-        skills: available, actions: [ECHO_ACTIONS_HINT, ALBUM_HINT, callHint, mailHint].filter(Boolean).join("\n\n"),
+        skills: available, actions: [chatActionHint(albumEnabled, { codex: true }), callHint, mailHint].filter(Boolean).join("\n\n"),
         cot: paperPrompt, triggeredBooks: worldbooks.regularTriggered || (!preset ? worldbooks.regularConstant : ""),
-        selectedSkills: pickedSkills, album: "", music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
+        selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
         expressions, letter: quotedLetter, now: preset ? presetClock(now) : "",
       };
       if (!preset) for (const id of ["persona", "memory", "today", "summary"]) blocks[id] = "";
@@ -867,7 +891,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
 
   if (preview) {
     const { input, items, opening, sections, blocks } = await readContext(await activeWindow().catch(() => null));
-    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
+    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset, albumEnabled }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
     const includedHistory = preset || paperPrompt ? items() : [];
     const sources = [["$codexInstructions", ...sections.opening.filter(entry => entry.enabled).map(entry => entry.id)],
       ...includedHistory.map(item => [item.role === "developer" ? "continuity" : "$history"]),
@@ -891,13 +915,18 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   });
 
   try {
+    const albumShare = albumEnabled && structured && !room && !regenerate
+      ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening } = await readContext(win);
+    const isolated = albumShare.images.length > 0;
+    const albumText = albumReference(albumShare.note, text);
+    const turnStickers = isolated ? [] : stickerImages;
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
-        text: input, images: first ? [...(withStickers ? stickerImages : []), ...images] : [], regenerate: first && regenerate && withStickers,
-        ...((scene || paperPrompt || preset) ? {
-          paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop ? { textOnly: true, usePersona: true } : {}), items: items() },
+        text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
+        ...((scene || paperPrompt || preset || isolated) ? {
+          paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -913,14 +942,14 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         },
       });
       try {
-        result = await run(input(picturesHint, text), true);
+        result = await run(input(isolated ? historyHint : picturesHint, albumText), true, !isolated);
       } catch (error) {
-        if (!stickerImages.length || !unsupportedImages.test(error.message)) throw error;
+        if (isolated || !turnStickers.length || !unsupportedImages.test(error.message)) throw error;
         result = { status: "failed", error: error.message };
       }
-      if (stickerImages.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
+      if (!isolated && turnStickers.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
           unsupportedImages.test(result.error || "")) {
-        result = await run(input(historyHint, text), true, false);
+        result = await run(input(historyHint, albumText), true, false);
       }
       const query = musicHint && musicQuery(gen.text);
       if (query && !gen.stopRequested && !gen.timeout && result.status !== "failed") {
@@ -928,7 +957,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         const results = await searchMusicPrompt(musicService, query, gen);
         if (!gen.stopRequested && !gen.timeout) {
           stream.nextMusicRound();
-          result = await run(paperPrompt || preset ? input("", text) + "\n\n" + results : results, false);
+          result = await run(paperPrompt || preset || isolated ? input("", text) + "\n\n" + results : results, false);
         }
       }
     } catch (e) {
@@ -950,9 +979,11 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
     if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
     else if (scene) stream.finalText(cleanSceneReply(gen.text));
-    else stream.finalText(filterStickerReply(await finishLetterAction(gen.text, gen, secured && body.call !== true && !stopped && !error), body));
+    else await finishChatActions(gen, stream, body, {
+        mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
+      });
     const status = stopped ? "stopped" : error ? "error" : "done";
-    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card)) {
+    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
       const u = result.usage;
       gen.usage = buildUsage({
         parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },

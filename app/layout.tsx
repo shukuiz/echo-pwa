@@ -5,12 +5,14 @@ import "./ball.css";
 import "./desktop.css";
 import "./chat-widget.css";
 import "./native.css";
+import "./album.css";
 import "./cloud-music.css";
 import "./music-design.css";
 import "./server.css";
 import "./expressions.css";
 import "./chat-components.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
+import ShotExportHost from "@/components/chat/ShotExportHost";
 import { StoreProvider } from "@/lib/store";
 import PWARegister from "@/components/PWARegister";
 import PushPresence from "@/components/PushPresence";
@@ -51,7 +53,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <BeautyProvider>
           <GlassMount />
-          <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync />{children}<UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
+          <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync />{children}<ShotExportHost /><UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
         <PushPresence />

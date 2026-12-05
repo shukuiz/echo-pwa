@@ -13,6 +13,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SongCard } from "@/components/music/CloudControls";
 import { NativePage } from "@/components/NativePage";
 import { StickerImage, useMessageExpression } from "@/components/chat/StickerImage";
+import { albumFileUrl } from "@/lib/api";
+import PhotoViewer from "@/components/album/PhotoViewer";
 import InnerVoiceNote from "@/components/chat/InnerVoiceNote";
 import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import { GIcon } from "@/components/glass/Wall";
@@ -30,7 +32,7 @@ export default function WindowsPage() {
 function Windows() {
   const params = useSearchParams();
   const id = params.get("id");
-  return id ? <WindowView key={id} id={id} /> : <WindowList />;
+  return id ? <WindowView key={id} id={id} focus={params.get("focus")} end={params.get("end")} /> : <WindowList />;
 }
 
 function WindowList() {
@@ -63,7 +65,7 @@ function WindowCard({ w, active }: { w: ChatWindow; active: boolean }) {
   );
 }
 
-function WindowView({ id }: { id: string }) {
+function WindowView({ id, focus, end }: { id: string; focus: string | null; end: string | null }) {
   const { ready } = useStore();
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getWindow>> | null>(null);
   const [err, setErr] = useState("");
@@ -75,6 +77,10 @@ function WindowView({ id }: { id: string }) {
     });
     return () => controller.abort();
   }, [ready, id]);
+  useEffect(() => {
+    if (!data || !focus) return;
+    (document.getElementById("archive-msg-" + focus) || document.getElementById("archive-msg-" + end))?.scrollIntoView({ block: "center" });
+  }, [data, focus, end]);
   const messages = useMemo(() => widgetHistory(data?.messages ?? []), [data]);
   useChatWidgetSeen(messages, id, false, !!data);
   const w = data?.window;
@@ -94,7 +100,7 @@ function WindowView({ id }: { id: string }) {
         </section>
       )}
       <div className="wlog" aria-label="这一窗的聊天（只读）">
-        {data?.messages.map((m, i) => <ArchivedMessage key={m.id ?? i} m={m} />)}
+        {data?.messages.map((m, i) => <div key={m.id ?? i} id={m.id ? "archive-msg-" + m.id : undefined}><ArchivedMessage m={m} /></div>)}
         {data && !data.messages.length && <p className="hint" style={{ textAlign: "center" }}>这一窗没有聊天记录</p>}
       </div>
       <p className="hint" style={{ textAlign: "center", paddingBottom: 12 }}>历史窗口只能看，不能改；想接着聊，回到当前窗口就好</p>
@@ -104,10 +110,12 @@ function WindowView({ id }: { id: string }) {
 
 function ArchivedMessage({ m }: { m: HistoryMessage }) {
   const expression = useMessageExpression(m);
+  const [photo, setPhoto] = useState(false);
+  const picture = m.album?.picture;
   const { settings } = useStore();
   const trace = m.role === "echo" && (hasTaskTrace(m.steps) ? <ChatTrace steps={m.steps!} streaming={false} translate={settings.thinkTranslate !== false} />
     : m.reasoning?.trim() && <ThinkLine think={{ text: m.reasoning, tags: [] }} translate={settings.thinkTranslate !== false} />);
-  if (!trace && !expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && !m.imageCount && !m.files?.length && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
+  if (!trace && !expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && !m.album && !m.imageCount && !m.files?.length && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
   return <div className={`wmsg ${messageSide(m.role) === "me" ? "me" : ""}`}>
     {trace}
     {m.proactive && m.at != null && <ProactiveReadMarker source="chat" at={m.at} />}
@@ -115,6 +123,12 @@ function ArchivedMessage({ m }: { m: HistoryMessage }) {
     {m.card?.type === "song" && <SongCard song={m.card} />}
     {m.card?.type === "player_command" && <p className="cm-command-note">{m.card.label}</p>}
     {expression.text && <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{expression.text}</div>}
+    {picture && <button onClick={() => setPhoto(true)} aria-label="查看图片">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={albumFileUrl(picture.id)} className="h-24 w-24 rounded-xl object-cover" alt={picture.caption || "聊天图片"} />
+    </button>}
+    {photo && picture && <PhotoViewer src={albumFileUrl(picture.id)} label={picture.caption || "聊天图片"} onClose={() => setPhoto(false)} />}
+    {m.album?.request && <p className="album-request">祂想看：{m.album.request.reason}</p>}
     {expression.sticker && <div className="ep-message-sticker"><StickerImage sticker={expression.sticker} /></div>}
     {expression.unavailable && <p className="ep-message-sticker-missing">表情包不在这台设备上</p>}
     {!!m.imageCount && <p>此处没有可预览的原图</p>}

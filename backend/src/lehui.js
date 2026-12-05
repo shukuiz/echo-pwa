@@ -6,6 +6,7 @@ import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
 import { cleanImagePrompt, imageStyles, imageSystemPrompt, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
 import { drawWithCodex } from "./lehui-codex-image.js";
+import { lehuiGallery } from "./lehui-gallery.js";
 import { createWorkshop } from "./lehui-workshop.js";
 
 export class LehuiError extends Error {
@@ -80,6 +81,7 @@ export function createLehui({
   writePrompt = writeImagePrompt, draw = drawWithCodex,
 } = {}) {
   const root = path.join(dir, "lehui");
+  const gallery = lehuiGallery(dir);
   const worldsPath = path.join(root, "worlds.json");
   const settingsPath = path.join(root, "image-settings.json");
   const images = path.join(root, "images");
@@ -198,6 +200,7 @@ export function createLehui({
       await Promise.allSettled([fs.rm(temporary, { force: true }), fs.rm(promptPath(imageId), { force: true })]);
       throw error;
     }
+    await gallery.track(imageId, world).catch(error => console.error("乐会相册资料未保存", error.message));
     return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
   }
 

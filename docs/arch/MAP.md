@@ -56,10 +56,10 @@ flowchart LR
 | 模型与线程 | `config.js` 持有 `memory/settings/config.json`；向量/重排另由 `memory-model-config` 持有 `memory-models.json`。Codex 进程桥持有连接/当前 turn，`codex-thread.json` 保存线程 ID。前端表单暂存编辑草稿 |
 | 聊天预设 | `prompt-presets` 持有 `data/memory/prompt-presets.json`，按版本号原子保存。页面以 `echo-prompt-presets-v1` 缓存只读快照，发送在后端重新按绑定解析 |
 | 记忆、提醒与提示词 | 记忆路由持有 `memory/store.json` 的两部分；开启共享时记忆条目的权威在 Serein SQLite，提醒留在 Echo。提示词用 `about-you.md`、`about-us.md`、`today.md`、说明书和未归档记忆。召回向量是进程内缓存 |
-| 文件与收藏 | 文件路由持有 `memory/files/index.json` 及对应正文，世界书沿用文件仓库。收藏路由持有 `favorites.json`，非登录兜底 `echo-favorites-v1`；相册路由持有 `album/index.json` 和 `album/files/` |
-| 美化与媒体 | 美化 Provider 持有 `echo-beauty-v1` 和 `memory/beauty.json` 备份，按 `savedAt` 同步；`echo-media` IndexedDB v1 的 `blobs` 存壁纸、桌面照片/动图、悬浮球图和附件正文。语音 Blob 与播放器是进程内缓存 |
-| 独立终端偏好 | `echo-ball-v1` 悬浮球、`echo-chat-css-v1` 聊天样式草稿/预设、`echo-beauty-open-v1` 设置展开项、`echo-glass-guard` WebGL 保护、`echo-seen-version` 已读公告 |
-| 通知与主动消息 | SW 持有 CacheStorage `echo-v34`（基线 `echo-v32`） 和浏览器 push subscription；后端 `push` 持有 `vapid.json`、`push-subs.json` 和在场状态，`proactive` 持有设置、定时器、`proactive-state.json`、`proactive-log.json` |
+| 文件与收藏 | 文件路由持有 `memory/files/index.json` 及对应正文，世界书沿用文件仓库。收藏路由持有 `favorites.json`，非登录兜底 `echo-favorites-v1`；相册仓储持有 `album/index.json`、`album/files/` 和 `album/thumbs/`。乐会画作引用 `lehui/images/`。相册互动持有 `album/chat.json`，只存已授权的待分享引用和请求状态 |
+| 美化与媒体 | 美化 Provider 持有 `echo-beauty-v1` 和 `memory/beauty.json` 备份，按 `savedAt` 同步；`echo-media` IndexedDB v1 的 `blobs` 存壁纸、桌面照片/动图、悬浮球图、附件正文和聊天图片缩略图。语音 Blob 与播放器是进程内缓存 |
+| 独立终端偏好 | `echo-ball-v1` 悬浮球、`echo-chat-css-v1` 聊天样式草稿/预设、`echo-beauty-open-v1` 设置展开项、`echo-glass-guard` WebGL 保护、`echo-seen-version` 已读公告、`echo-shot-theme-v1` 截图样式 |
+| 通知与主动消息 | SW 持有 CacheStorage `echo-v65`（基线 `echo-v32`） 和浏览器 push subscription；后端 `push` 持有 `vapid.json`、`push-subs.json` 和在场状态，`proactive` 持有设置、定时器、`proactive-state.json`、`proactive-log.json` |
 | 使用记录 | `usage` 写用量日志，Codex 配额路由持有短时缓存。页面筛选或展开项由页面维护 |
 
 明确兼容面包括所有上述存储名称及历史形状、Fastify HTTP 和流式协议、SW 缓存策略和系统推送；路由名、环境变量以及生产进程配置独立于内部模块组织。

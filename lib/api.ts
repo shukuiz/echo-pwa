@@ -96,6 +96,7 @@ type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKe
 
 export type GenSnapshot = {
   room?: Msg["room"];
+  album?: Msg["album"];
   card?: Extract<Card, { type: "song" | "player_command" }>;
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: ReplyStatus; text: string; reasoning: string; note: string; steps?: ChatStep[];
@@ -110,6 +111,7 @@ export type HistoryMessage = Pick<Msg, "role"> &
     text?: string | null;
     status?: ReplyStatus | null;
     card?: Card | null;
+    album?: Msg["album"];
     files?: Omit<NonNullable<Msg["files"]>[number], "text">[];
     sticker?: boolean;
     stickerLabel?: StickerRef;
@@ -273,6 +275,7 @@ async function chatStream(
     model?: string; signal?: AbortSignal; onDelta: (text: string) => void; onFinalText?: (text: string) => void; onReasoning?: (text: string) => void; onReasoningTranslated?: (text: string) => void;
     /** 后端的小提示：比如接口不认思考参数、已经去掉参数重试 */
     onSong?: (card: Extract<Card, { type: "song" }>) => void;
+    onAlbum?: (data: NonNullable<Msg["album"]>) => void;
     onPlayerCommand?: (card: Extract<Card, { type: "player_command" }>) => void;
     room?: Msg["room"]; musicNow?: object | null;
     onNote?: (text: string) => void;
@@ -321,6 +324,7 @@ async function chatStream(
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "step") opts.onStep?.(event);
     if (event.type === "note") opts.onNote?.(event.text);
+    if (event.type === "album" && event.data) opts.onAlbum?.(event.data);
     if (event.type === "song" && event.card?.type === "song") opts.onSong?.(event.card);
     if (event.type === "player_command" && event.card?.type === "player_command") opts.onPlayerCommand?.(event.card);
     if (event.type === "usage" && event.usage) opts.onUsage?.(event.usage as Usage);
@@ -585,8 +589,27 @@ export const api = {
   testModelPreset: (id: string) => jsonFetch<SpeedResult>(`/api/model-presets/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" }),
 };
 
-export type AlbumItem = { id:string; who:'mine'|'echo'; title?:string; at:number; size:number; source:string };
-export const albumList = (who:'mine'|'echo'|'all'='all') => readJson<{items:AlbumItem[]}>(`/api/album/list?who=${who}`);
-export const albumSave = (v:{who:'mine'|'echo';dataUrl:string;title?:string;source?:string}) => jsonFetch<AlbumItem>('/api/album/save',{method:'POST',body:JSON.stringify(v)});
-export const albumDelete = (id:string) => jsonFetch(`/api/album/${encodeURIComponent(id)}`,{method:'DELETE'});
-export const albumFileUrl = (id:string) => `${API_BASE}/api/album/file/${encodeURIComponent(id)}`;
+export type AlbumWho = "mine" | "echo";
+export type AlbumChatRange = { windowId?: string; firstId: string; lastId: string; count: number; summary?: string };
+export type AlbumItem = {
+  id: string; who: AlbumWho; title?: string; at: number; size: number; source: string;
+  caption?: string; note?: string; favorite?: boolean; chat?: AlbumChatRange; savedBy?: AlbumWho;
+};
+export type AlbumList = { items: AlbumItem[]; total?: number; limit?: number };
+export type AlbumUpload = { who: AlbumWho; dataUrl: string; title?: string; source?: string; chat?: AlbumChatRange; caption?: string; savedBy?: AlbumWho };
+export type AlbumDecision = "shared" | "denied";
+export type AlbumSettings = { enabled: boolean; reminisce: boolean };
+
+export const albumList = (who: AlbumWho | "all" = "all") => readJson<AlbumList>(`/api/album/list?who=${who}`);
+export const albumSave = (v: AlbumUpload) => jsonFetch<AlbumItem>("/api/album/save", { method: "POST", body: JSON.stringify(v) });
+export const albumSaveBatch = (items: AlbumUpload[]) => jsonFetch<{ items: AlbumItem[] }>("/api/album/batch", { method: "POST", body: JSON.stringify({ items }) });
+export const albumDelete = (id: string, original = false) => jsonFetch(`/api/album/${encodeURIComponent(id)}${original ? "?original=1" : ""}`, { method: "DELETE" });
+export const albumUpdate = (id: string, change: { note?: string; favorite?: boolean }) =>
+  jsonFetch<AlbumItem>(`/api/album/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(change) });
+export const albumFileUrl = (id: string) => `${API_BASE}/api/album/file/${encodeURIComponent(id)}`;
+export const albumThumbUrl = (id: string) => `${API_BASE}/api/album/thumb/${encodeURIComponent(id)}`;
+export const albumSettings = () => jsonFetch<AlbumSettings>("/api/album/chat-settings");
+export const albumSetSettings = (change: Partial<AlbumSettings>) => jsonFetch<AlbumSettings>("/api/album/chat-settings", { method: "PUT", body: JSON.stringify(change) });
+export const albumDecision = (id: string) => jsonFetch<{ status: AlbumDecision | null }>(`/api/album/decision/${encodeURIComponent(id)}`);
+export const albumShare = (v: { windowId: string; ids?: string[]; requestId?: string; denied?: boolean }) =>
+  jsonFetch<{ status: AlbumDecision }>("/api/album/share", { method: "POST", body: JSON.stringify(v) });
