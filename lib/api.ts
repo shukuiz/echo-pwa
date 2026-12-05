@@ -381,12 +381,14 @@ export const api = {
     jsonFetch<{ entry: KeychainEntry; imported: boolean }>("/api/keychain/import", { method: "POST", body: JSON.stringify(draft), signal }),
 
   getPushVapid: () => jsonFetch<{ publicKey: string }>("/api/push/vapid", { cache: "no-store" }),
+  pushSubscriptionStatus: (subscription: PushSubscriptionJSON) =>
+    jsonFetch<{ registered?: boolean }>("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, check: true }) }),
   subscribePush: (subscription: PushSubscriptionJSON) =>
     jsonFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
   unsubscribePush: (endpoint: string) =>
     jsonFetch("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
-  pushPresence: (visible: boolean) =>
-    jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible }) }),
+  pushPresence: (visible: boolean, page?: { clientId: string; revision: number }) =>
+    jsonFetch("/api/push/presence", { method: "POST", keepalive: !visible, body: JSON.stringify({ visible, ...page }) }),
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
   getProactive: (signal?: AbortSignal) => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store", signal }),

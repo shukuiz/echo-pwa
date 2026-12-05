@@ -34,7 +34,9 @@ export async function getPushState(): Promise<PushState> {
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
   const permission = Notification.permission;
-  return { supported: true, enabled: permission === "granted" && !!subscription, permission };
+  if (!subscription || permission !== "granted") return { supported: true, enabled: false, permission };
+  const { registered } = await api.pushSubscriptionStatus(subscription.toJSON());
+  return { supported: true, enabled: registered !== false, permission };
 }
 
 function decodeVapid(key: string): Uint8Array {
@@ -69,10 +71,23 @@ export async function enablePush() {
 
   const { publicKey } = await api.getPushVapid();
   const registration = await readyRegistration();
-  const existing = await registration.pushManager.getSubscription();
+  let existing = await registration.pushManager.getSubscription();
+  const applicationServerKey = decodeVapid(publicKey);
+  if (existing) {
+    const localKey = existing.options.applicationServerKey;
+    const matchingKey = localKey && new Uint8Array(localKey).join(",") === applicationServerKey.join(",");
+    const { registered } = await api.pushSubscriptionStatus(existing.toJSON());
+    if (!matchingKey || registered === false) {
+      const endpoint = existing.endpoint;
+      await existing.unsubscribe();
+      existing = await registration.pushManager.getSubscription();
+      if (existing) throw new Error("旧推送还没关闭，请再试一次");
+      await api.unsubscribePush(endpoint);
+    }
+  }
   const subscription = existing ?? await registration.pushManager.subscribe({
     userVisibleOnly: true,
-    applicationServerKey: decodeVapid(publicKey),
+    applicationServerKey,
   });
 
   try {

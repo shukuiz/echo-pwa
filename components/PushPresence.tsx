@@ -9,8 +9,10 @@ export default function PushPresence() {
   const router = useRouter();
 
   useEffect(() => {
+    const clientId = crypto.randomUUID();
+    let revision = 0;
     const send = (visible: boolean) => {
-      void api.pushPresence(visible).catch(() => {});
+      void api.pushPresence(visible, { clientId, revision: ++revision }).catch(() => {});
     };
 
     let timer: number | undefined;
@@ -18,7 +20,7 @@ export default function PushPresence() {
       send(visible);
       if (visible) {
         void navigator.clearAppBadge?.().catch(() => {});
-        timer = window.setInterval(() => send(true), 30_000);
+        timer = window.setInterval(() => send(true), 10_000);
       } else {
         window.clearInterval(timer);
         timer = undefined;
