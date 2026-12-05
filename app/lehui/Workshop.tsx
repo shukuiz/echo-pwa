@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { lehuiApi, lehuiReply, type RecordChat, type World, type WorldDraft } from "@/lib/lehui";
+import type { ImageProgress } from "@/lib/lehui-types";
 import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
 import { RecordArt, SceneArt } from "./SceneArt";
 
 const blank: WorldDraft = { name: "", intro: "", description: "", song: null, imageId: "" };
+
+function imageStatus(progress?: ImageProgress) {
+  if (progress?.status === "queued") return "排队中…";
+  if (progress?.status === "drawing") return progress.channel === "codex" ? "正在画，大约一两分钟" : "正在画背景…";
+  return "正在写提示词…";
+}
 
 export default function Workshop({ worlds, model, hidden, back, preview, publish }: {
   worlds: World[]; model?: WindowModel; hidden: boolean;
@@ -15,6 +22,8 @@ export default function Workshop({ worlds, model, hidden, back, preview, publish
   const [draft, setDraft] = useState<WorldDraft>(blank);
   const [share, setShare] = useState("");
   const [candidate, setCandidate] = useState("");
+  const [imagePrompt, setImagePrompt] = useState<{ imageId: string; prompt: string }>();
+  const [progress, setProgress] = useState<ImageProgress>();
   const [messages, setMessages] = useState<RecordChat[]>([]);
   const [incoming, setIncoming] = useState("");
   const [input, setInput] = useState("");
@@ -22,17 +31,28 @@ export default function Workshop({ worlds, model, hidden, back, preview, publish
   const [task, setTask] = useState<"song" | "image" | "save" | "chat">();
   const conversation = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController>();
+  const imageId = candidate || draft.imageId;
+  const prompt = imagePrompt?.imageId === imageId ? imagePrompt.prompt : "";
 
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
   }, [messages, incoming]);
+  useEffect(() => {
+    if (!imageId || imagePrompt?.imageId === imageId) return;
+    const controller = new AbortController();
+    lehuiApi.imagePrompt(imageId, controller.signal).then(({ prompt }) => {
+      if (!controller.signal.aborted) setImagePrompt({ imageId, prompt });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [imageId, imagePrompt?.imageId]);
 
   function select(world?: World) {
     setEditing(world);
     setDraft(world || blank);
     setShare("");
     setCandidate("");
+    setImagePrompt(undefined);
     setMessages([]);
     setInput("");
     setError("");
@@ -59,8 +79,18 @@ export default function Workshop({ worlds, model, hidden, back, preview, publish
 
   function generate() {
     void work("image", async () => {
-      const image = await lehuiApi.generate(draft);
-      setCandidate(image.imageId);
+      const controller = new AbortController();
+      request.current = controller;
+      try {
+        const image = await lehuiApi.generate(draft, messages, model, imageId, controller.signal, setProgress);
+        if (controller.signal.aborted) return;
+        setCandidate(image.imageId);
+        setImagePrompt({ imageId: image.imageId, prompt: image.prompt });
+      } catch (cause) {
+        if (!controller.signal.aborted) throw cause;
+      } finally {
+        if (!controller.signal.aborted) setProgress(undefined);
+      }
     });
   }
 
@@ -122,9 +152,13 @@ export default function Workshop({ worlds, model, hidden, back, preview, publish
       <div className="generator">
         <h2>一起生成世界背景</h2>
         <div className="preview-card">
-          <SceneArt imageId={candidate || draft.imageId} />
-          <p>{task === "image" ? "正在生成背景…" : candidate ? "看看这一张" : draft.imageId ? "已选作贴纸和场景背景" : "默认电车场景"}</p>
+          <SceneArt imageId={imageId} />
+          <p role="status">{task === "image" ? imageStatus(progress) : candidate ? "看看这一张" : imageId ? "已选作贴纸和场景背景" : "默认电车场景"}</p>
         </div>
+        {prompt && <details className="image-prompt" key={imageId}>
+          <summary>查看这张图的提示词</summary>
+          <p>{prompt}</p>
+        </details>}
         <div className="preview-controls">
           <button className="outline" disabled={!!task || !complete} onClick={generate}>{candidate || draft.imageId ? "换一张" : "生成背景"}</button>
           {candidate && <button className="solid" disabled={!!task} onClick={() => { setDraft(current => ({ ...current, imageId: candidate })); setCandidate(""); }}>就用这张</button>}

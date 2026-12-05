@@ -337,11 +337,17 @@ export class CodexBridge extends EventEmitter {
    * （Serein docs/codex-continuity-packet.md 的顺序：thread/start → thread/inject_items → 保存新线程 ID）。
    * 只有注入成功才改用新线程；失败时旧线程照旧，抛错给调用方。ephemeral=true 只用来做一次性检查，不保存。
    */
-  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "" } = {}) {
+  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
-    const dev = [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n");
-    const res = await this.call("thread/start", { ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}) });
+    const dev = textOnly ? systemAppend : [await codexDeveloperInstructions(this.dataDir), systemAppend].filter(Boolean).join("\n\n");
+    const res = await this.call("thread/start", {
+      ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}),
+      ...(textOnly ? { config: {
+        "features.shell_tool": false, "features.unified_exec": false, "features.image_generation": false,
+        "features.apps": false, "features.plugins": false, "mcp_servers.serein.enabled": false, web_search: "disabled",
+      } } : {}),
+    });
     const threadId = res?.thread?.id || "";
     if (!threadId) throw new Error("Codex 没有返回对话 id");
     try {
@@ -378,16 +384,16 @@ export class CodexBridge extends EventEmitter {
    * 跑一轮。handlers: { onContent(text), onThought(text), onTool(label) }；返回 { status, error, note }
    * regenerate=true 时先把上一轮从 Codex 的记录里撤掉，再重新问。
    */
-  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {}, paper, shouldStop }) {
+  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {}, paper, shouldStop, signal }) {
     if (this.busy) throw Object.assign(new Error("上一条还在回复中，等它说完再发吧"), { code: "busy" });
     this.preparing = true;
     let threadId, note;
     try {
       // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
       ({ threadId, note } = paper
-        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt })
+        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly })
         : await this.ensureThread(cfg));
-      if (shouldStop?.()) {
+      if (signal?.aborted || shouldStop?.()) {
         if (paper) await this.releaseEphemeralThread(threadId);
         return { status: "interrupted" };
       }
@@ -435,6 +441,9 @@ export class CodexBridge extends EventEmitter {
       this.turn = turn;
       turn.touch();
     });
+    const active = this.turn;
+    const onAbort = () => { if (this.turn === active) this.abortTurn().catch(() => {}); };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await this.call("turn/start", {
         threadId, input,
@@ -444,11 +453,13 @@ export class CodexBridge extends EventEmitter {
       });
       const turnId = res?.turn?.id || "";
       if (this.turn && !this.turn.turnId) this.turn.turnId = turnId;
+      if (signal?.aborted && this.turn === active) this.interrupt().catch(() => {});
       if (!paper && turnId && this.threadId === threadId) await this.saveState({ lastTurnId: turnId });
     } catch (e) {
       this.#finishTurn({ status: "failed", error: e.message });
     }
     const result = await finished;
+    signal?.removeEventListener("abort", onAbort);
     if (paper) await this.releaseEphemeralThread(threadId);
     return { ...result, note };
   }

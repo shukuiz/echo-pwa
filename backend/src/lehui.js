@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
+import { DATA_DIR, readJSON, readText, writeJSONAtomic } from "./storage.js";
 import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
+import { cleanImagePrompt, imageStyles, imageSystemPrompt, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
+import { drawWithCodex } from "./lehui-codex-image.js";
 
 export class LehuiError extends Error {
   constructor(statusCode, message) {
@@ -24,8 +26,10 @@ const defaults = {
   baseUrl: "https://api.siliconflow.cn/v1",
   model: "Kwai-Kolors/Kolors",
   size: "1024x1024",
-  prompt: "【可在设置中填写画风、构图与光线要求】\n为线下约会世界绘制一张场景背景。\n世界名：{世界名}\n场景：{场景描述}\n歌曲：{歌曲名}",
+  channel: "codex",
+  style: imageStyles[0].id,
 };
+const channels = ["codex", "compatible"];
 
 export function parseSongShare(value) {
   const text = clean(value, 4000);
@@ -57,8 +61,8 @@ function worldInput(body) {
 }
 
 function publicImageSettings(settings) {
-  const { baseUrl, model, size, prompt } = settings;
-  return { baseUrl, model, size, prompt, hasKey: !!settings.apiKey };
+  const { baseUrl, model, size, channel, style, rules } = settings;
+  return { baseUrl, model, size, channel, style, rules, styles: imageStyles, hasKey: !!settings.apiKey };
 }
 
 function imageType(buffer) {
@@ -68,14 +72,21 @@ function imageType(buffer) {
   throw new LehuiError(502, "生图接口没有返回可用的图片");
 }
 
-export function createLehui({ dir = DATA_DIR, request = readLehuiResource, musicService = music } = {}) {
+export function createLehui({
+  dir = DATA_DIR, request = readLehuiResource, musicService = music,
+  writePrompt = writeImagePrompt, draw = drawWithCodex,
+} = {}) {
   const root = path.join(dir, "lehui");
   const worldsPath = path.join(root, "worlds.json");
   const settingsPath = path.join(root, "image-settings.json");
   const images = path.join(root, "images");
   const imagePath = id => path.join(images, id);
+  const promptPath = id => imagePath(id) + ".prompt.txt";
   const storyPath = id => path.join(root, "stories", id + ".json");
   let writes = Promise.resolve();
+  let codexQueue = Promise.resolve();
+  let activeImages = 0;
+  const imageJobs = new Map();
   const busyWorlds = new Set();
 
   function serialize(operation) {
@@ -84,7 +95,11 @@ export function createLehui({ dir = DATA_DIR, request = readLehuiResource, music
     return result;
   }
 
-  const readSettings = async () => ({ ...defaults, ...await readJSON(settingsPath, {}) });
+  const readSettings = async () => {
+    const settings = { ...defaults, ...await readJSON(settingsPath, {}) };
+    const style = imageStyles.find(preset => preset.id === settings.style) || imageStyles[0];
+    return { ...settings, style: style.id, rules: settings.rules || style.rules };
+  };
   const list = async () => {
     const worlds = await readJSON(worldsPath, []);
     return worlds.some(world => world.id === train.id) ? worlds : [train, ...worlds];
@@ -103,6 +118,84 @@ export function createLehui({ dir = DATA_DIR, request = readLehuiResource, music
       throw error;
     });
     return { buffer, type: imageType(buffer) };
+  }
+
+  async function readPrompt(id) {
+    if (!idPattern.test(id)) throw new LehuiError(404, "找不到这张背景图");
+    return { prompt: await readText(promptPath(id)) };
+  }
+
+  async function drawCompatible(settings, prompt) {
+    const endpoint = new URL(settings.baseUrl + "/images/generations");
+    const siliconFlow = ["api.siliconflow.cn", "api.siliconflow.com"].includes(endpoint.hostname);
+    const body = JSON.stringify({ model: settings.model, prompt, [siliconFlow ? "image_size" : "size"]: settings.size, n: 1 });
+    const signal = AbortSignal.timeout(120_000);
+    const response = await request(endpoint, {
+      method: "POST", body, headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json" },
+      limit: 16 * 1024 * 1024, signal,
+    });
+    if (response.status < 200 || response.status >= 300) throw new LehuiError(502, `生图接口返回 HTTP ${response.status}`);
+    const data = JSON.parse(response.buffer.toString("utf8"));
+    const image = data.data?.[0] ?? data.images?.[0];
+    if (typeof image?.b64_json === "string") return Buffer.from(image.b64_json, "base64");
+    if (typeof image?.url === "string") {
+      let url = new URL(image.url);
+      for (let step = 0; step < 4 && url.protocol === "https:"; step++) {
+        const download = await request(url, { limit: 10 * 1024 * 1024, signal, publicOnly: true, redirect: true });
+        if (download.status >= 200 && download.status < 300) return download.buffer;
+        if (!download.location) break;
+        url = new URL(download.location, url);
+      }
+    }
+  }
+
+  async function generateImage(job, settings, world, input) {
+    job.result = { status: "writing" };
+    const system = imageSystemPrompt(settings.rules, world, input?.recent);
+    const previous = input?.previousImageId ? (await readPrompt(input.previousImageId)).prompt : "";
+    const user = input?.previousImageId
+      ? `换一张。${reviseImage}。${previous ? "\n\n上一次的提示词：\n" + previous : ""}`
+      : "请按写词规则，只输出这张背景图的八行提示词。";
+    let prompt;
+    const signal = AbortSignal.timeout(75_000);
+    try {
+      const answer = await writePrompt({
+        system, user, selection: { connection: input?.modelConnection, model: input?.model }, signal,
+      });
+      signal.throwIfAborted();
+      prompt = cleanImagePrompt(answer, settings.rules === imageStyles[0].rules);
+    } catch (error) {
+      const timedOut = signal.aborted || error?.name === "TimeoutError";
+      throw new LehuiError(502, timedOut ? "写提示词等得太久了，点一次生成重试吧。"
+        : "这次没能写出提示词，检查聊天模型连接后再试一次吧。");
+    }
+    if (!prompt) throw new LehuiError(502, "写出的提示词格式不完整，点一次生成再试吧。");
+
+    job.result = { status: "drawing", channel: settings.channel };
+    let buffer;
+    try {
+      buffer = settings.channel === "codex" ? await draw(prompt) : await drawCompatible(settings, prompt);
+    } catch (error) {
+      if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+        throw new LehuiError(504, "这次画图等得太久了，请点一次生成重试。");
+      }
+      if (error instanceof LehuiError) throw error;
+      throw new LehuiError(502, "这张背景没画出来，请再试一次。");
+    }
+    if (!buffer?.length || buffer.length > 10 * 1024 * 1024) throw new LehuiError(502, "生图接口没有返回可用的图片");
+    imageType(buffer);
+    const imageId = randomUUID();
+    const temporary = imagePath(imageId) + ".tmp";
+    await fs.mkdir(images, { recursive: true });
+    try {
+      await fs.writeFile(promptPath(imageId), prompt, { flag: "wx", mode: 0o600 });
+      await fs.writeFile(temporary, buffer, { flag: "wx", mode: 0o600 });
+      await fs.rename(temporary, imagePath(imageId));
+    } catch (error) {
+      await Promise.allSettled([fs.rm(temporary, { force: true }), fs.rm(promptPath(imageId), { force: true })]);
+      throw error;
+    }
+    job.result = { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
   }
 
   return {
@@ -194,6 +287,9 @@ export function createLehui({ dir = DATA_DIR, request = readLehuiResource, music
     saveSettings(input) {
       return serialize(async () => {
         const old = await readSettings();
+        const channel = input?.channel ?? old.channel;
+        const style = imageStyles.find(preset => preset.id === (input?.style ?? old.style));
+        if (!channels.includes(channel) || !style) throw new LehuiError(400, "请选择可用的生图通道和风格");
         const baseUrl = clean(input?.baseUrl, 500).replace(/\/+$/, "");
         let url;
         try { url = new URL(baseUrl); } catch {}
@@ -202,55 +298,51 @@ export function createLehui({ dir = DATA_DIR, request = readLehuiResource, music
           !model || !/^[1-9]\d{2,3}x[1-9]\d{2,3}$/.test(size)) throw new LehuiError(400, "请检查 Base URL、模型和图片尺寸（例如 1024x1024）");
         const apiKey = input?.clearKey ? "" : clean(input?.apiKey, 2048) || (baseUrl === old.baseUrl ? old.apiKey : "") || "";
         if (/\s/.test(apiKey)) throw new LehuiError(400, "API Key 不能包含空白字符");
-        const next = { baseUrl, model, size, prompt: clean(input?.prompt, 5000) || defaults.prompt, apiKey };
+        const next = { baseUrl, model, size, channel, style: style.id, rules: clean(input?.rules, 5000) || style.rules, apiKey };
         await writeJSONAtomic(settingsPath, next, { mode: 0o600 });
         return publicImageSettings(next);
       });
     },
-    async generate(input) {
+    async startImage(input) {
       const settings = await readSettings();
-      if (!settings.apiKey) throw new LehuiError(400, "请先在设置 → 乐会 · 生图填写 API Key");
+      if (settings.channel === "compatible" && !settings.apiKey) {
+        throw new LehuiError(400, "请先在设置 → 乐会 · 生图填写 API Key");
+      }
       const world = worldInput(input);
       if (!world.name || !world.description) throw new LehuiError(400, "请先填写世界名和场景描述");
-      const variables = { 世界名: world.name, 场景描述: world.description, 歌曲名: world.song?.name || "未绑定歌曲" };
-      const used = new Set();
-      let prompt = settings.prompt.replace(/\{(世界名|场景描述|歌曲名)\}/g, (_, name) => {
-        used.add(name);
-        return variables[name];
-      });
-      for (const [name, value] of Object.entries(variables)) {
-        if (!used.has(name)) prompt += `\n${name}：${value}`;
-      }
-      const endpoint = new URL(settings.baseUrl + "/images/generations");
-      const siliconFlow = ["api.siliconflow.cn", "api.siliconflow.com"].includes(endpoint.hostname);
-      const body = JSON.stringify({ model: settings.model, prompt, [siliconFlow ? "image_size" : "size"]: settings.size, n: 1 });
-      const signal = AbortSignal.timeout(120_000);
-      const response = await request(endpoint, {
-        method: "POST", body, headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json" },
-        limit: 16 * 1024 * 1024, signal,
-      });
-      if (response.status < 200 || response.status >= 300) throw new LehuiError(502, `生图接口返回 HTTP ${response.status}`);
-      const data = JSON.parse(response.buffer.toString("utf8"));
-      const image = data.data?.[0] ?? data.images?.[0];
-      let buffer;
-      if (typeof image?.b64_json === "string") buffer = Buffer.from(image.b64_json, "base64");
-      else if (typeof image?.url === "string") {
-        let url = new URL(image.url);
-        for (let step = 0; step < 4; step++) {
-          if (url.protocol !== "https:") break;
-          const download = await request(url, { limit: 10 * 1024 * 1024, signal, publicOnly: true, redirect: true });
-          if (download.status >= 200 && download.status < 300) { buffer = download.buffer; break; }
-          if (!download.location) break;
-          url = new URL(download.location, url);
+      if (input?.previousImageId && !idPattern.test(input.previousImageId)) throw new LehuiError(400, "上一张背景图格式不正确");
+      if (activeImages >= 6) throw new LehuiError(429, "画图队列已满，请等一会再试。");
+      for (const [id, job] of imageJobs) {
+        if (job.finishedAt && (Date.now() - job.finishedAt >= 30 * 60_000 || imageJobs.size >= 64)) {
+          imageJobs.delete(id);
         }
       }
-      if (!buffer?.length || buffer.length > 10 * 1024 * 1024) throw new LehuiError(502, "生图接口没有返回可用的图片");
-      imageType(buffer);
-      const imageId = randomUUID();
-      await fs.mkdir(images, { recursive: true });
-      await fs.writeFile(imagePath(imageId), buffer, { flag: "wx", mode: 0o600 });
-      return { imageId, url: "/api/lehui/images/" + imageId };
+      const id = randomUUID();
+      const job = { result: { status: settings.channel === "codex" ? "queued" : "writing" } };
+      imageJobs.set(id, job);
+      activeImages++;
+      const run = async () => {
+        try {
+          await generateImage(job, settings, world, input);
+        } catch (error) {
+          job.result = { status: "failed", message: error instanceof LehuiError ? error.message : "没能生成这张背景，请再试一次。" };
+        } finally {
+          job.finishedAt = Date.now();
+          activeImages--;
+        }
+      };
+      if (settings.channel === "codex") codexQueue = codexQueue.then(run);
+      else void run();
+      return { id, ...job.result };
     },
+    imageJob(id) {
+      const job = imageJobs.get(id);
+      if (!job || (job.finishedAt && Date.now() - job.finishedAt >= 30 * 60_000)) {
+        throw new LehuiError(404, "这次画图任务已结束，请重新生成。");
+      }
+      return { id, ...job.result };
+    },
+    readPrompt,
     readImage,
   };
 }
