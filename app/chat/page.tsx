@@ -886,8 +886,7 @@ function Chat() {
     >
       <ChatCss />
       {wallpaperOpen && <ChatWallpaperSettings onClose={() => setWallpaperOpen(false)} /> }
-      <MessageScroller key={chatWindowId ?? "local"} autoScroll defaultScrollPosition="last-anchor"
-        scrollPreviousItemPeek={64} preserveScrollOnPrepend ready={ready} streaming={!!liveMsg && !!live}
+      <MessageScroller key={chatWindowId ?? "local"} autoScroll followOnAppend defaultScrollPosition="end" preserveScrollOnPrepend ready={ready} streaming={!!liveMsg && !!live}
         label="聊天消息" viewportClassName="ec-list px-4" contentClassName="pb-3">
       <ListeningPill />
       {confirm && (

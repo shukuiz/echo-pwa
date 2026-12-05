@@ -5,12 +5,13 @@ import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode 
 type ScrollMode = "follow" | "anchor" | "free";
 type Position = "end" | "start" | "last-anchor";
 const EDGE = 3;
+const FOLLOW_DISTANCE = 120;
 const UP_KEYS = ["ArrowUp", "PageUp", "Home"];
 
 export function MessageScroller({ children, autoScroll, defaultScrollPosition = "end", scrollPreviousItemPeek = 64,
-  preserveScrollOnPrepend = false, ready = true, streaming, label, viewportClassName = "", contentClassName = "" }: {
+  preserveScrollOnPrepend = false, followOnAppend = false, ready = true, streaming, label, viewportClassName = "", contentClassName = "" }: {
   children: ReactNode; autoScroll: boolean; defaultScrollPosition?: Position; scrollPreviousItemPeek?: number;
-  preserveScrollOnPrepend?: boolean; ready?: boolean; streaming?: boolean; label: string;
+  preserveScrollOnPrepend?: boolean; followOnAppend?: boolean; ready?: boolean; streaming?: boolean; label: string;
   viewportClassName?: string; contentClassName?: string;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -92,8 +93,9 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
         move(top(saved.row) - saved.offset);
         remember();
         return;
-      } else if (appended && autoScroll && mode !== "free") {
-        mode = "anchor";
+      } else if (appended && autoScroll) {
+        if (followOnAppend) followEnd();
+        else if (mode !== "free") mode = "anchor";
       }
       sync();
     }
@@ -105,8 +107,8 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       const current = el.scrollTop;
       if (appliedTop !== undefined && Math.abs(current - appliedTop) < 1) {
         appliedTop = undefined;
-      } else if (current < lastTop - 0.5) release();
-      else if (mode === "free" && current > lastTop && bottom() - current <= EDGE) followEnd();
+      } else if (current < lastTop - 0.5 && bottom() - current > EDGE) release();
+      else if (mode === "free" && current > lastTop && bottom() - current <= (followOnAppend ? FOLLOW_DISTANCE : EDGE)) followEnd();
       remember();
     }
     const wheel = (event: WheelEvent) => { if (event.deltaY < 0) release(); };
@@ -144,7 +146,7 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       el.removeEventListener("message-scroller:release", release);
       jump.current = undefined;
     };
-  }, [autoScroll, defaultScrollPosition, preserveScrollOnPrepend, ready, scrollPreviousItemPeek]);
+  }, [autoScroll, defaultScrollPosition, followOnAppend, preserveScrollOnPrepend, ready, scrollPreviousItemPeek]);
 
   return <div className="echo-message-scroller">
     <div ref={viewport} data-message-viewport tabIndex={0} aria-label={label}
