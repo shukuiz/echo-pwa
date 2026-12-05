@@ -34,7 +34,7 @@ function newImage(input) {
     ? { ...(albumId(windowId) ? { windowId } : {}), firstId, lastId, count, ...(who === "echo" ? { summary: short(summary, 240) } : {}) }
     : undefined;
   return { buffer, item: {
-    id: uid(), who, title: short(input.title, 100), at: Date.now(), size: buffer.length, source, ext,
+    id: uid(), who, ...(input.savedBy === "echo" || input.savedBy === "mine" ? { savedBy: input.savedBy } : {}), title: short(input.title, 100), at: Date.now(), size: buffer.length, source, ext,
     ...(chat ? { chat } : {}), ...(who === "echo" && input.caption ? { caption: short(input.caption, 200) } : {}),
   } };
 }
@@ -103,8 +103,8 @@ export function createAlbum({ dir = DATA_DIR, makeThumbnail = albumThumbnail } =
     },
     save(inputs) {
       return serialize(async () => {
-        if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 30)
-          throw new AlbumError(400, "bad_input", "每次可存 1 到 30 张");
+        if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > ALBUM_LIMIT)
+          throw new AlbumError(400, "bad_input", "每次可存 1 到 1000 张");
         const data = await index();
         if (data.items.length + (await linked(data)).length + inputs.length > ALBUM_LIMIT)
           throw new AlbumError(409, "album_full", "相册快满了（上限 1000 张），请先腾出一些空间");

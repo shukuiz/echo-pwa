@@ -58,15 +58,14 @@ export function createAlbumChat({ dir = DATA_DIR, photos = album, chat = readCha
         return { status: denied ? "denied" : "shared" };
       });
     },
-    async take(windowId, userId, existingImages = 0) {
+    async take(windowId, userId) {
       if (!albumId(windowId) || !albumId(userId)) return { images: [], note: "" };
       const turn = await update(async state => {
         const pending = state.queue[windowId];
         if (!state.enabled || !pending) return;
         const current = await chat();
         if (current.windowId !== windowId || !current.messages.some(m => m.id === userId && m.role === "user" && !m.room)) return;
-        const fresh = userId !== pending.afterUser;
-        const ids = fresh ? pending.ids.slice(0, Math.max(0, 4 - existingImages)) : [];
+        const ids = userId === pending.afterUser ? [] : pending.ids;
         if (!ids.length && !pending.denied) return;
         const remaining = pending.ids.filter(id => !ids.includes(id));
         if (remaining.length) state.queue[windowId] = { ...pending, ids: remaining, afterUser: userId, denied: false };

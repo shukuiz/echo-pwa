@@ -422,7 +422,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
     }
     const albumShare = albumEnabled && !room && !regenerate
-      ? await albumChat.take(win?.id, userId, images.length).catch(() => emptyAlbumShare)
+      ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare)
       : emptyAlbumShare;
     images.push(...albumShare.images);
     if (albumShare.note) {
@@ -915,11 +915,11 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
 
   try {
     const albumShare = albumEnabled && !room && !regenerate
-      ? await albumChat.take(win?.id, userId, images.length).catch(() => emptyAlbumShare) : emptyAlbumShare;
+      ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening } = await readContext(win);
     const isolated = albumShare.images.length > 0;
     const albumText = albumReference(albumShare.note, text);
-    const turnStickers = stickerImages.slice(0, Math.max(0, 4 - images.length - albumShare.images.length));
+    const turnStickers = isolated ? [] : stickerImages;
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
