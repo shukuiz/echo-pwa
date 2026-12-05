@@ -112,10 +112,12 @@ export function activeBookIds(window) {
 }
 
 /** 按勾选顺序装入完整条目。普通 API 可把常驻条目留在系统提示的缓存前缀里。 */
-export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false, inMusicRoom = false, musicQuery = "" } = {}) {
+export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false, inMusicRoom = false, musicQuery = "", sources = false } = {}) {
   const byId = new Map(books.map((book) => [book.id, book]));
   const hay = String(recent || "").toLowerCase();
   const groups = [[], []];
+  const regular = [[], []];
+  const music = [[], []];
   const details = [];
   let used = 0;
   let full = false;
@@ -149,14 +151,41 @@ export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_T
       used = next;
     }
     lines.forEach((entries, group) => {
-      if (entries.length) groups[group].push(header + entries.join("\n"));
+      if (entries.length) {
+        const block = header + entries.join("\n");
+        groups[group].push(block);
+        if (sources) (musicMemory ? music : regular)[group].push(block);
+      }
     });
     const total = wanted[0] + wanted[1];
     const status = total === 0 ? "no_match" : sent === total ? "all" : sent ? "partial" : "over_limit";
     details.push({ id, title: book.title, status, injectedTokens: Math.ceil(sent), totalTokens: Math.ceil(total) });
   }
   const [constant, triggered] = groups.map((group) => group.length ? INTRO + group.join("\n\n") : "");
-  return { constant, triggered, text: [constant, triggered].filter(Boolean).join("\n\n"), details };
+  const sourceText = groups => groups.filter(group => group.length).map(group => INTRO + group.join("\n\n")).join("\n\n");
+  return { constant, triggered, text: [constant, triggered].filter(Boolean).join("\n\n"), details,
+    ...(sources ? { regularConstant: sourceText([regular[0]]), regularTriggered: sourceText([regular[1]]), music: sourceText(music) } : {}) };
+}
+
+export function packPresetWorldbooks(books, ids, recent, options) {
+  const fixed = (book, entry) => book.category !== MUSIC_MEMORY_CATEGORY && (entry.constant || !entry.keys.length);
+  const only = predicate => books.map(book => ({ ...book, entries: book.entries.filter(entry => predicate(book, entry)) }));
+  const opening = packWorldbooks(only(fixed), ids, "", { ...options, split: false });
+  const remainder = Math.max(0, (options.limit ?? DEFAULT_WORLDBOOK_TOKEN_LIMIT) -
+    Math.ceil(estimate(opening.text ? opening.text + "\n\n" : "")));
+  const tail = packWorldbooks(only((book, entry) => !fixed(book, entry)), ids, recent, {
+    ...options, limit: remainder, split: false, sources: true,
+  });
+  const details = opening.details.map((item, index) => {
+    const dynamic = tail.details[index];
+    const injectedTokens = item.injectedTokens + dynamic.injectedTokens;
+    const totalTokens = item.totalTokens + dynamic.totalTokens;
+    const status = !totalTokens ? "no_match" : !injectedTokens ? "over_limit"
+      : [item.status, dynamic.status].every(state => state === "all" || state === "no_match") ? "all" : "partial";
+    return { ...item, status, injectedTokens, totalTokens };
+  });
+  return { constant: opening.text, triggered: tail.text, text: [opening.text, tail.text].filter(Boolean).join("\n\n"),
+    regularConstant: opening.text, regularTriggered: tail.regularConstant, music: tail.music, details };
 }
 
 export async function worldbookContext(window, recent, options) {
@@ -164,5 +193,6 @@ export async function worldbookContext(window, recent, options) {
   const music = options?.musicMemory === true;
   const books = ids.length || music ? await loadBooks(new Set(ids), music) : [];
   const musicIds = music ? books.filter(book => book.category === MUSIC_MEMORY_CATEGORY).map(book => book.id) : [];
-  return packWorldbooks(books, [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)], recent, options);
+  const ordered = [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)];
+  return options?.openingFirst ? packPresetWorldbooks(books, ordered, recent, options) : packWorldbooks(books, ordered, recent, options);
 }

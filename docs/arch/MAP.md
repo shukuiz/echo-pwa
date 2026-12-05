@@ -10,6 +10,7 @@
 | 桌面和外观 | 首页、`components/home/*`、`components/glass/*`、`components/beauty/*`、`lib/beauty.tsx`、`color`、`ball`、全局和主题 CSS | 桌面网格、小部件、壁纸与玻璃合成、用户美化、悬浮球 |
 | 对话 | `app/chat/`、`components/chat/*`、`lib/generation.ts`、`chat-history`、`chat-presentation`、`echo-actions`、`shot`、`wav` | 当前聊天、流式回复与回前台接续、思考翻译、气泡/截图、附件、语音和电话、窗口归档与换窗 |
 | 个人资料 | 记忆本、提醒、文件、收藏、相册、世界书页面；`lib/memory`、`favorites`、`worldbook`、`idb`、`docx`、`parseTime` | 资料编辑和本地兜底，资料导入、预览、导出；世界书启用记录按窗管理 |
+| 聊天预设 | `app/preset`、`lib/prompt-preset`、`routes/prompt-presets`、`prompt-presets`、`preset-catalog`、`preset-prompt`、`task-preset` | 条目编辑、发送预览、连接绑定、导入导出。后端按连接选择预设，普通聊天和 Codex 共用来源目录，后台写作任务共用可用的固定区条目 |
 | 设置与工具 | 设置及子页、工作台、tokens、主动消息页面；`lib/presets`、`tokens`、`push` | 聊天连接与模型预设、记忆模型、语音、思考、等待、说明书、配额与用量、通知与主动消息 |
 | 浏览器数据边界 | `lib/api.ts`、`lib/model.ts`、`lib/store.tsx`、`settings-sync`、`browser-preferences`、`public/sw.js` | JSON、流和二进制 HTTP 客户端；共享画面状态及持久化；SW 安装、网络/缓存策略、推送和点击 |
 | Fastify 入口 | `backend/server.js`、`src/auth.js`、`src/routes/*` | 入口装配、健康检查、鉴权或 CORS、路由契约与入参处理 |
@@ -53,6 +54,7 @@ flowchart LR
 | 正在生成 | `lib/generation.ts` 持有接续用的 genId、流/轮询和 AbortController，UI 共享消息是显示快照。服务端 `generations.js` 持有结果、计时器与取消；最终结果写入聊天仓储 |
 | 窗口 | `chat-store` 持有 `memory/chat.json` 和写入队列；`windows-store` 持有 `memory/windows/index.json`，归档 `windows/<id>.json`；世界书激活列表与恢复锚点在窗口索引 |
 | 模型与线程 | `config.js` 持有 `memory/settings/config.json`；向量/重排另由 `memory-model-config` 持有 `memory-models.json`。Codex 进程桥持有连接/当前 turn，`codex-thread.json` 保存线程 ID。前端表单暂存编辑草稿 |
+| 聊天预设 | `prompt-presets` 持有 `data/memory/prompt-presets.json`，按版本号原子保存。页面以 `echo-prompt-presets-v1` 缓存只读快照，发送在后端重新按绑定解析 |
 | 记忆、提醒与提示词 | 记忆路由持有 `memory/store.json` 的两部分；开启共享时记忆条目的权威在 Serein SQLite，提醒留在 Echo。提示词用 `about-you.md`、`about-us.md`、`today.md`、说明书和未归档记忆。召回向量是进程内缓存 |
 | 文件与收藏 | 文件路由持有 `memory/files/index.json` 及对应正文，世界书沿用文件仓库。收藏路由持有 `favorites.json`，非登录兜底 `echo-favorites-v1`；相册路由持有 `album/index.json` 和 `album/files/` |
 | 美化与媒体 | 美化 Provider 持有 `echo-beauty-v1` 和 `memory/beauty.json` 备份，按 `savedAt` 同步；`echo-media` IndexedDB v1 的 `blobs` 存壁纸、桌面照片/动图、悬浮球图和附件正文。语音 Blob 与播放器是进程内缓存 |

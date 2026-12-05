@@ -19,28 +19,26 @@ export async function buildSystemPromptParts() {
   const byTab = (t) => (store.memory || []).filter((m) => m.tab === t && m.status !== "archived");
   const fmt = (items) => items.map((m) => `- ${m.title ? m.title + "：" : ""}${m.text}`).join("\n");
 
-  const sections = [];
-  sections.push("【说明书 · 你是谁 / 怎么说话】\n" + agents.trim());
-
-  const persona = byTab("persona");
-  if (persona.length) sections.push("【人设记忆】\n" + fmt(persona));
-
-  const text = byTab("text");
-  if (text.length) sections.push("【文字记忆】\n" + fmt(text));
-
   // about-you/about-us/today 这类可手改的 md：只取非注释行的有效内容拼接
   const meaningful = (s) => s.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).join("\n").trim();
-  const ay = meaningful(aboutYou);
-  const au = meaningful(aboutUs);
-  const td = meaningful(today);
-  if (ay) sections.push("【关于用户】\n" + ay);
-  if (au) sections.push("【关于你们】\n" + au);
-  if (td) sections.push("【今天】\n" + td);
-
-  const summary = byTab("summary");
-  if (summary.length) sections.push("【今日总结记忆】\n" + fmt(summary));
-
-  const full = sections.join("\n\n");
-  const manual = sections[0] || "";
-  return { text: full, manual, memory: sections.slice(1).join("\n\n") };
+  const memoryBlock = (label, tab) => {
+    const items = byTab(tab);
+    return items.length ? label + "\n" + fmt(items) : "";
+  };
+  const noteBlock = (label, markdown) => {
+    const text = meaningful(markdown);
+    return text ? label + "\n" + text : "";
+  };
+  const blocks = {
+    manual: "【说明书 · 你是谁 / 怎么说话】\n" + agents.trim(),
+    persona: memoryBlock("【人设记忆】", "persona"),
+    memory: memoryBlock("【文字记忆】", "text"),
+    aboutYou: noteBlock("【关于用户】", aboutYou),
+    aboutUs: noteBlock("【关于你们】", aboutUs),
+    today: noteBlock("【今天】", today),
+    summary: memoryBlock("【今日总结记忆】", "summary"),
+  };
+  const { manual, ...recall } = blocks;
+  const memory = Object.values(recall).filter(Boolean).join("\n\n");
+  return { text: [manual, memory].filter(Boolean).join("\n\n"), manual, memory, blocks };
 }

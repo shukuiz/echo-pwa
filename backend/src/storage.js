@@ -12,6 +12,7 @@ export const paths = {
   store: (d) => path.join(d, "memory", "store.json"), // 结构化记忆唯一数据源
   chat: (d) => path.join(d, "memory", "chat.json"), // 聊天记录
   favorites: (d) => path.join(d, "memory", "favorites.json"),
+  promptPresets: (d) => path.join(d, "memory", "prompt-presets.json"),
   albumDir: (d) => path.join(d, "album"),
   albumIndex: (d) => path.join(d, "album", "index.json"),
   skills: (d) => path.join(d, "memory", "skills.json"), // 收藏本

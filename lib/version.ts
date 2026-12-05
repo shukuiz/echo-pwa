@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.27.4";
+export const APP_VERSION = "0.28.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-05", title: "小表情有名字啦",
+    version: APP_VERSION, date: "2026-12-05", title: "给祂准备一张小抄",
+    items: [
+      { t: "桌面多了「预设」", d: "能看看每轮带了什么，也能给祂添几句、拖顺序、跟随接口。「活人感 v2」放在里面，等你亲手切换。发送、预览和同步都需要新版后端。" },
+    ],
+  },
+  {
+    version: "0.27.4", date: "2026-12-05", title: "小表情有名字啦",
     items: [
       { t: "给小表情起个名", d: "导入时会留下原来的名字和标签。「设置 → 表情」可以一键起名，也能逐张改。到「设置 → 识图」选个会看图的模型，就能在收发表情时自动补名和标签。识图需要新版 Echo 后端。" },
       { t: "小表情自己回家", d: "表情面板只加载看到的图片。图片打不开时会试着从原链接或云备份找回来。云备份和跨设备恢复需要新版 Echo 后端并登录。" },

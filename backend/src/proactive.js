@@ -1,8 +1,10 @@
+import { taskPreset } from "./task-preset.js";
+import { localTime } from "./local-time.js";
 import path from "node:path";
 import { DATA_DIR, paths, readJSON, writeJSON, uid } from "./storage.js";
 import { readChat, mutateChat } from "./chat-store.js";
 import { getConfig, getRawConfig, configForModelPreset, authHeaders } from "./config.js";
-import { codexBridge } from "./codex.js";
+import { codexHistoryItems, codexBridge } from "./codex.js";
 import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
@@ -38,19 +40,6 @@ const RANGES = {
   maxUnanswered: [0, 5],
 };
 
-const localFormatter = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: process.env.ECHO_TZ || "Asia/Shanghai",
-  calendar: "gregory",
-  numberingSystem: "latn",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  weekday: "long",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
 let timer;
 let queue = Promise.resolve();
 let settingsCache;
@@ -61,13 +50,6 @@ function serialize(fn) {
   const run = queue.then(fn);
   queue = run.catch(() => {});
   return run;
-}
-
-function localTime(at) {
-  const { year, month, day, weekday, hour, minute } = Object.fromEntries(
-    localFormatter.formatToParts(at).map(({ type, value }) => [type, value]),
-  );
-  return { date: `${year}-${month}-${day}`, weekday, time: `${hour}:${minute}` };
 }
 
 function isQuiet(time, { quietStart, quietEnd }) {
@@ -349,8 +331,9 @@ async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday,
     '只输出 JSON。summary 写一两句给用户看的触发缘由与写信意图，最多 140 字。决定不发时 message 留空。格式为 {"thought":"此刻的心里话","summary":"给用户看的简短缘由","usedListening":false,"send":true,"message":"想发的话（草稿）"}。',
   ].filter(Boolean).join("\n");
 
+  const opening = await taskPreset(cfg, { at: now });
   const prompt = [
-    { role: "system", content: (await buildSystemPromptParts()).text },
+    ...(opening?.messages ?? [{ role: "system", content: (await buildSystemPromptParts()).text }]),
     { role: "system", content: instruction },
     ...recentChatMessages(messages),
     { role: "user", content: "（现在轮到你自己决定，按要求只输出 JSON）" },
@@ -367,7 +350,7 @@ function writingInstruction(now, thought, draft) {
   return `（这不是她发来的消息。现在是 ${date} ${weekday} ${time}，你自己想找她说说话。你刚才心里想的是：${thought}。草稿是：${draft}。现在直接写出你要发给她的那句话，像平时聊天一样自然，可以很短；只输出这句话本身，不要解释，不要写任何 [[echo:…]] 暗号，不要提「醒来」「系统」「主动消息」。）`;
 }
 
-async function writeWithCodex(bridge, cfg, text) {
+async function writeWithCodex(bridge, cfg, text, paper) {
   let buf = "";
   let timeout;
   try {
@@ -381,6 +364,7 @@ async function writeWithCodex(bridge, cfg, text) {
     const result = await Promise.race([
       bridge.runTurn({
         text,
+        ...(paper ? { paper } : {}),
         cfg: { model: cfg.codex?.model, effort: cfg.codex?.effort || "medium", showThinking: false },
         handlers: { onContent: (t) => { buf += t; } },
       }),
@@ -416,7 +400,9 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
       const bridge = codexBridge();
       if (bridge.busy) return fallback("Codex 正忙，用了草稿");
       const instruction = writingInstruction(Date.now(), thought, draft);
-      const finalText = cleanFinalText(await writeWithCodex(bridge, chatCfg, instruction));
+      const opening = await taskPreset(chatCfg);
+      const paper = opening ? { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } : undefined;
+      const finalText = cleanFinalText(await writeWithCodex(bridge, chatCfg, instruction, paper));
       if (!finalText) return fallback("Codex 没有给出可发送的内容，用了草稿");
       return { finalText, writerUsed: "codex", model: chatCfg.codex?.model };
     } catch (err) {
@@ -429,8 +415,9 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
   }
 
   try {
+    const opening = await taskPreset(chatCfg);
     const prompt = [
-      { role: "system", content: (await buildSystemPromptParts()).text },
+      ...(opening?.messages ?? [{ role: "system", content: (await buildSystemPromptParts()).text }]),
       ...recentChatMessages(messages),
       { role: "user", content: writingInstruction(Date.now(), thought, draft) },
     ];

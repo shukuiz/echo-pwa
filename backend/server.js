@@ -25,6 +25,8 @@ import windowsRoute from "./src/routes/windows.js";
 import albumRoute from "./src/routes/album.js";
 import usageRoute from "./src/routes/usage.js";
 import worldbooksRoute from "./src/routes/worldbooks.js";
+import promptPresetRoute from "./src/routes/prompt-presets.js";
+import { promptPresets } from "./src/prompt-presets.js";
 import pushRoute from "./src/routes/push.js";
 import keychainRoute from "./src/routes/keychain.js";
 import lehuiRoute from "./src/routes/lehui.js";
@@ -41,6 +43,7 @@ const app = Fastify({
 
 const secured = installAuth(app);
 await ensureDataTree(DATA_DIR);
+await promptPresets.get();
 
 if (!secured) {
   await app.register(cors, {
@@ -74,6 +77,7 @@ await app.register(windowsRoute);
 await app.register(albumRoute);
 await app.register(usageRoute);
 await app.register(worldbooksRoute);
+await app.register(promptPresetRoute);
 await app.register(pushRoute);
 await app.register(keychainRoute, { secured });
 await app.register(serverRoute, { secured });
