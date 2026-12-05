@@ -65,7 +65,7 @@ function publish(value: Library) {
 export function readStickers() {
   loading ??= readStickerState<StoredLibrary>().then(async (value) => {
     if (value && !value.vision && (value.preferences.visionConnection || value.preferences.visionModel)) {
-      publish(await writeStickerState((stored?: StoredLibrary) => withCatalogDefaults(stored || EMPTY), (state) => state));
+      publish(await writeStickerState<Library>((stored?: StoredLibrary) => withCatalogDefaults(stored || EMPTY), (state) => state));
     } else publish(withCatalogDefaults(value || EMPTY));
     return current;
   }).finally(() => { loading = undefined; });
@@ -89,13 +89,13 @@ export function deleteSticker(id: string) {
   }), true).then((state) => { queueStickerBackups(); return state; });
 }
 
-async function incomingImages({ blob, still }: { blob?: Blob; still?: Blob }) {
+async function incomingImages({ blob, still }: { blob?: Blob; still?: Blob }): Promise<Omit<ImageWrite, "id"> | undefined> {
   if (!blob) return undefined;
   const original = await readImageBytes(blob);
   return { original, still: still && await readImageBytes(still) };
 }
 
-function mediaInfo(images: NonNullable<Awaited<ReturnType<typeof incomingImages>>>, previous?: Sticker) {
+function mediaInfo(images: Omit<ImageWrite, "id">, previous?: Sticker) {
   return { mediaRevision: (previous?.mediaRevision || 0) + 1, image: imageInfo(images.original), preview: images.still && imageInfo(images.still), error: undefined };
 }
 
@@ -107,14 +107,15 @@ export function saveStickerMedia(id: string, images: Omit<ImageWrite, "id">, exp
   }) }), true).then((state) => { queueStickerBackups(); return state; });
 }
 
-export function markStickerMediaError(id: string, mediaRevision?: number) {
+export function updateStickerMediaError(id: string, mediaRevision: number | undefined, failed: boolean) {
   const item = current.stickers.find((sticker) => sticker.id === id);
-  if (!item || item.error || item.mediaRevision !== mediaRevision) return Promise.resolve();
+  const error = failed ? "加载失败" : undefined;
+  if (!item || item.error === error || item.mediaRevision !== mediaRevision) return Promise.resolve();
   return changeStickers((state) => ({
     ...state,
     stickers: state.stickers.map((sticker) => sticker.id === id && sticker.mediaRevision === mediaRevision
-      ? { ...sticker, error: "加载失败" } : sticker),
-  }));
+      ? { ...sticker, error } : sticker),
+  })).then(() => { if (!failed) queueStickerBackups(); });
 }
 
 export function useStickers() {
@@ -137,7 +138,7 @@ export function editSticker(id: string, change: (item: Sticker) => Sticker) {
 
 export async function addStickers(name: string, items: Candidate[]) {
   const groupId = uid();
-  const incoming = [];
+  const incoming: { item: Candidate; images: Omit<ImageWrite, "id"> }[] = [];
   for (const { blob, still, ...item } of uniqueStickers(items.filter((item) => item.blob))) {
     const images = await incomingImages({ blob, still });
     if (images) incoming.push({ item, images });
@@ -326,7 +327,7 @@ export async function restoreStickers(file: File) {
     };
   });
   const faces = (list: unknown): string[] => Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && isKaomoji(s)).slice(0, 500) : [];
-  const incoming = [];
+  const incoming: { item: Sticker; images?: Omit<ImageWrite, "id"> }[] = [];
   for (const { blob, still, ...item } of uniqueStickers(stickers)) {
     incoming.push({ item, images: await incomingImages({ blob, still }) });
   }

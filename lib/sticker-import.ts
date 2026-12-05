@@ -11,7 +11,7 @@ export function extractImageLinks(input: string, format = ""): string[] {
   const links = new Set<string>();
   const scan = (text: string, all = false) => {
     const decoded = text.replace(/&amp;/gi, "&").replace(/&#(?:38|x26);/gi, "&").replace(/[,;](?=https?:\/\/)/gi, " ");
-    for (const match of decoded.matchAll(/https?:\/\/[^\s<>"'`\[\]]+/gi)) {
+    for (const match of decoded.matchAll(/https?:\/\/[^\s<>"'`\[\]|]+/gi)) {
       let raw = match[0].replace(/[,.;，。]+$/u, "");
       while (raw.endsWith(")") && raw.split(")").length > raw.split("(").length) raw = raw.slice(0, -1);
       try {
@@ -84,7 +84,11 @@ function manifestItems(text: string, format = ""): ManifestItem[] {
       return;
     }
     if (Array.isArray(value)) {
-      if (isReference(key) && value.every((item) => typeof item === "string")) add(key, { tags: value });
+      const [first, second, tags] = value;
+      if (value.length <= 3 && typeof first === "string" && typeof second === "string" && isReference(first) !== isReference(second)) {
+        const [path, name] = isReference(first) ? [first, second] : [second, first];
+        add(path, { name, tags });
+      } else if (isReference(key) && value.every((item) => typeof item === "string")) add(key, { tags: value });
       else for (const child of value) walk(child, "", depth + 1);
       return;
     }
@@ -118,7 +122,7 @@ function manifestItems(text: string, format = ""): ManifestItem[] {
     if (line.includes("<") || markdown.test(line)) continue;
     const links = extractImageLinks(line);
     if (links.length === 1) {
-      const raw = line.match(/https?:\/\/[^\s<>"']+/i)?.[0];
+      const raw = line.match(/https?:\/\/[^\s<>"'|]+/i)?.[0];
       if (raw) add(links[0], { name: line.replace(raw, "").replace(/^[\s,;:：|]+|[\s,;:：|]+$/gu, "") || undefined });
     }
     const relative = /^\s*(.+?\.[a-z]{3,5})\s*[:：=\t]\s*(.+)$/i.exec(line);
@@ -167,7 +171,8 @@ async function folderSources(entries: { name: string; blob: Blob }[]) {
     .map(({ name, blob }): [string, Source] => [name, { ...filenameMetadata(name), blob }]));
   const linked: Source[] = [];
   for (const { name, blob } of entries) {
-    if (!manifestExt.test(name) || blob.size > 4 * 1024 * 1024) continue;
+    if (!manifestExt.test(name)) continue;
+    if (blob.size > 4 * 1024 * 1024) throw new Error("链接清单太大");
     const text = await blob.text();
     const format = name.split(".").pop()?.toLowerCase();
     const folder = name.slice(0, name.lastIndexOf("/") + 1);

@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { parseStickerMarkers, stickerKey } from "@/lib/sticker-contract";
-import { expressionContext, markStickerMediaError, readStickerBackup, receiveStickerMessage, saveStickerMedia, useStickers, type Sticker } from "@/lib/stickers";
+import { expressionContext, readStickerBackup, receiveStickerMessage, saveStickerMedia, updateStickerMediaError, useStickers, type Sticker } from "@/lib/stickers";
 
 import { blobDataUrl, downloadSticker, prepareStickerImage } from "@/lib/sticker-import";
-import { readImageBytes, readStickerBlob, recoverStickerImage } from "@/lib/sticker-storage";
+import { readImageBytes, readStickerBlob, recoverStickerImage, type ImageVariant } from "@/lib/sticker-storage";
 
 import { useStore } from "@/lib/store";
 import { currentConnection } from "@/lib/window-model";
 import type { VisionModel } from "@/lib/vision";
 
-const MAX_GRID_DECODES = 12;
+const MAX_GRID_DECODES = 4;
 let gridDecodes = 0;
 const waiting = new Set<() => void>();
 
@@ -42,7 +42,7 @@ export function StickerImage({ sticker, className, preview = false, grid = false
   const [retry, setRetry] = useState(0);
   const { id, url: source, mediaRevision, preview: stillInfo, blob, still, hash } = sticker;
   const preferStill = grid || preview;
-  const variant = preferStill && stillInfo ? "still" : "original";
+  const variant: ImageVariant = preferStill && stillInfo ? "still" : "original";
 
   useEffect(() => {
     const node = ref.current;
@@ -106,7 +106,11 @@ export function StickerImage({ sticker, className, preview = false, grid = false
     const run = async () => {
       setFailed(false);
       const first = await local().catch(() => undefined);
-      if (signal.aborted || (first && await display(first).catch(() => false))) return;
+      if (signal.aborted) return;
+      if (first && await display(first).catch(() => false)) {
+        if (id && !signal.aborted) await updateStickerMediaError(id, mediaRevision, false);
+        return;
+      }
       let replacement: { blob: Blob; still?: Blob } | undefined;
       const tryReplacement = async (load: () => Promise<typeof replacement>) => {
         replacement = await load();
@@ -123,8 +127,8 @@ export function StickerImage({ sticker, className, preview = false, grid = false
         const { blob, still } = replacement;
         const images = { original: await readImageBytes(blob), still: still && await readImageBytes(still) };
         if (!signal.aborted) await saveStickerMedia(id, images, { id, url: source, hash, mediaRevision });
-      } else if (!recovered && id) {
-        await markStickerMediaError(id, mediaRevision);
+      } else if (id) {
+        await updateStickerMediaError(id, mediaRevision, !recovered);
       }
     };
     const start = () => { void run().catch(() => { if (!signal.aborted && !node.hasAttribute("src")) setFailed(true); }).finally(() => release?.()); };

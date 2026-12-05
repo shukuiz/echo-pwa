@@ -33,12 +33,16 @@ function readState(db: IDBDatabase) {
   return resultOf(db.transaction("library").objectStore("library").get("state"));
 }
 
-export async function migrateStickerMedia(item: LegacyMedia, save: (variant: ImageVariant, image: ImageBytes) => Promise<void>) {
+export async function migrateStickerMedia(
+  item: LegacyMedia,
+  save: (variant: ImageVariant, image: ImageBytes) => Promise<void>,
+  readStaged?: (variant: ImageVariant) => Promise<ImageInfo | undefined>,
+) {
   const { blob, still, ...metadata } = item;
   const convert = async (variant: ImageVariant, source?: Blob) => {
     if (!source) return undefined;
     const data = await readImageBytes(source).catch(() => undefined);
-    if (!data) return undefined;
+    if (!data) return readStaged?.(variant);
     await save(variant, data);
     return imageInfo(data);
   };
@@ -52,7 +56,7 @@ async function migrateDatabase(db: IDBDatabase) {
   if (!legacy || legacy.byteStorage) return;
   // Blob conversion is asynchronous on Safari. Stage bytes in separate transactions
   // and leave the original snapshot intact until every recoverable image is saved.
-  const stickers = [];
+  const stickers: StickerMedia[] = [];
   for (const item of legacy.stickers) {
     stickers.push(await migrateStickerMedia(item, async (variant, data) => {
       const tx = db.transaction(["library", "images"], "readwrite");
@@ -68,6 +72,9 @@ async function migrateDatabase(db: IDBDatabase) {
         existing.onsuccess = () => { if (!existing.result) store.put(data, key); };
       };
       await done;
+    }, async (variant) => {
+      const staged = await readBytes(db, item.id, variant);
+      return staged && imageInfo(staged);
     }));
   }
   const tx = db.transaction("library", "readwrite");
@@ -110,9 +117,12 @@ export async function readStickerState<T>() {
   return await readState(await open()) as T | undefined;
 }
 
+function readBytes(db: IDBDatabase, id: string, variant: ImageVariant): Promise<ImageBytes | undefined> {
+  return resultOf(db.transaction("images").objectStore("images").get(imageKey(id, variant)));
+}
+
 export async function readStickerBlob(id: string, variant: ImageVariant = "original") {
-  const db = await open();
-  const data: ImageBytes | undefined = await resultOf(db.transaction("images").objectStore("images").get(imageKey(id, variant)));
+  const data = await readBytes(await open(), id, variant);
   return data?.bytes.byteLength ? new Blob([data.bytes], { type: data.type }) : undefined;
 }
 

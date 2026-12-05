@@ -2532,6 +2532,7 @@ test("表情导入保留 Echo 字段、清单、文件夹和 SillyTavern 精灵�
   assert.deepEqual([echo.name, echo.tags], ["笑到打滚", ["笑", "开心", "猫", "大笑", "在地上打滚"]]);
   const examples = [
     [`笑到打滚|笑,开心 ${url}`, undefined],
+    [`${url}|笑到打滚|笑,开心`, undefined],
     [`![笑到打滚|笑,开心](${url})`, "md"],
     [`name,url,tags\n笑到打滚,${url},"笑,开心"`, "csv"],
     [`<img src="${url}" alt="笑到打滚" data-tags="笑,开心">`, "html"],
