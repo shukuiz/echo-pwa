@@ -264,14 +264,14 @@ const settings = {
   avatarMe: "local",
 };
 
-test("启动同步保留离线字段，并兼容缺字段的设置响应", () => {
+test("启动同步读取头像并保留缺省字段的本地值", () => {
   const { hydrateSettings } = loadModule("settings-sync");
   assert.deepEqual(hydrateSettings(settings, {
     apiMode: "codex", model: "current", models: ["current"], mute: false,
     avatarMe: "server", quietThink: false, splitBubbles: false, modelPresets: null,
   }), {
     ...settings, apiKey: "", apiMode: "codex", model: "current", models: ["current"],
-    translateShow: "below", mute: false, showStatusBar: undefined, defaultHand: undefined,
+    translateShow: "below", mute: false, avatarMe: "server", avatarEcho: undefined, showStatusBar: undefined, defaultHand: undefined,
     codexEnabled: undefined, claudeEnabled: undefined, tools: undefined,
   });
 });

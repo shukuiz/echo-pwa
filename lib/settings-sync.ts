@@ -39,6 +39,8 @@ export function hydrateSettings(current: Settings, incoming: EchoSettings): Sett
   return {
     ...copyFields(next, incoming, CONNECTION_DETAILS),
     apiKey: "",
+    avatarMe: typeof incoming.avatarMe === "string" ? incoming.avatarMe : current.avatarMe,
+    avatarEcho: typeof incoming.avatarEcho === "string" ? incoming.avatarEcho : current.avatarEcho,
     codexEnabled: incoming.codexEnabled ?? current.codexEnabled,
     claudeEnabled: incoming.claudeEnabled ?? current.claudeEnabled,
     defaultHand: incoming.defaultHand ?? current.defaultHand,

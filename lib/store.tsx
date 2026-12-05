@@ -78,10 +78,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // 读取本地存储
   useEffect(() => {
     if (ECHO_AUTH_ENABLED) {
-      // 登录模式下聊天/记忆以后端为准，本地只记浅色 / 深色（以前连它也不存，刷新就回到浅色）
+      // 登录模式下保留主题和头像供首屏使用，聊天及记忆由后端同步
       try {
         const saved = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || "{}") as Partial<State>;
-        if (saved.theme === "dark" || saved.theme === "light") setState((p) => ({ ...p, theme: saved.theme as State["theme"] }));
+        const { avatarMe, avatarEcho } = saved.settings || {};
+        setState((p) => ({
+          ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
+          settings: {
+            ...p.settings,
+            ...(typeof avatarMe === "string" ? { avatarMe } : {}),
+            ...(typeof avatarEcho === "string" ? { avatarEcho } : {}),
+          },
+        }));
       } catch {}
       setReady(true);
       return;
@@ -110,7 +118,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ ...f, text: "" })) };
       };
       const persist = ECHO_AUTH_ENABLED
-        ? { theme: state.theme }
+        ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho } }
         : { ...state, messages: state.messages.map(strip) };
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
