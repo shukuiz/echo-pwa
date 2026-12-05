@@ -26,28 +26,36 @@ async function main() {
       deviceScaleFactor: 1, serviceWorkers: "block", colorScheme: "light", reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("echo-seen-version", "0.28.0"));
     await page.route("**/api/**", async route => {
-      const resource = new URL(route.request().url()).pathname;
-      if (resource === "/api/auth/session") return route.fulfill({ json: { authenticated: true } });
+      const request = route.request();
+      const resource = new URL(request.url()).pathname;
+      const headers = {
+        "access-control-allow-origin": origin,
+        "access-control-allow-headers": "content-type",
+        "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+      };
+      const json = (data, status = 200) => route.fulfill({ json: data, status, headers });
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (resource === "/api/auth/session") return json({ authenticated: true });
       if (resource === "/api/prompt-presets") {
         if (route.request().method() === "PUT") {
           const { selectedId, presets } = route.request().postDataJSON();
           Object.assign(state, { selectedId, presets, revision: state.revision + 1 });
         }
-        return route.fulfill({ json: state });
+        return json(state);
       }
       if (resource === "/api/prompt-presets/preview") {
         const selected = state.presets.find(preset => preset.id === state.selectedId);
         const source = selected?.entries ?? builtins;
         const parts = source.map(entry => ({ ...entry, role: entry.role ?? "system", content: entry.content ?? fixtureText[entry.id] ?? "" }))
           .filter(entry => entry.content);
-        return route.fulfill({ json: {
+        return json({
           channel: "api", openingCount: 1, builtins: fixtureText, sources: [["manual", "v2-1"], ["$latest"]],
           sections: { opening: parts.filter(part => part.section === "opening"), tail: parts.filter(part => part.section === "tail") },
           messages: [{ role: "system", content: fixtureText.manual }, { role: "user", content: "你现在在做什么？" }],
-        } });
+        });
       }
-      if (resource === "/api/chat/history") return route.fulfill({ json: { messages: [], windowId: "w-test" } });
-      return route.fulfill({ status: 404, json: { message: "测试中没有这个资源" } });
+      if (resource === "/api/chat/history") return json({ messages: [], windowId: "w-test" });
+      return json({ message: "测试中没有这个资源" }, 404);
     });
     await mkdir(output, { recursive: true });
     async function shot(name, fullPage = false) {
@@ -57,7 +65,7 @@ async function main() {
     await page.goto(origin + "/preset");
     await page.getByText("未启用预设").waitFor();
     await page.getByRole("button", { name: "切换" }).click();
-    await page.getByRole("dialog", { name: "我的预设" }).getByRole("button", { name: "活人感 v2 7 条 · 未绑定" }).click();
+    await page.getByRole("dialog", { name: "我的预设" }).getByRole("button", { name: /^活人感 v2.*7 条/ }).click();
     await page.getByRole("button", { name: "② 说话的质地", exact: true }).waitFor();
     await shot("list", true);
 
