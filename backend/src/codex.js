@@ -365,6 +365,7 @@ export class CodexBridge extends EventEmitter {
     const old = (await this.loadState()).threadId;
     this.threadId = threadId;
     this.threadLoaded = true;
+    this.threadAlbumEnabled = albumEnabled === true;
     await this.saveState({ threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: old || undefined, injected: items.length });
     return { threadId, injected: items.length, previous: old };
   }

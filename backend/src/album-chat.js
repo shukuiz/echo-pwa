@@ -34,14 +34,17 @@ export function createAlbumChat({ dir = DATA_DIR, photos = album, chat = readCha
         return preferences(state);
       });
     },
-    async decision(id) { return (await read()).decisions[id] || null; },
+    async decision(id) {
+      const { decisions } = await read();
+      return albumId(id) && Object.hasOwn(decisions, id) ? decisions[id] : null;
+    },
     stage({ ids, requestId, windowId, denied } = {}) {
       return update(async state => {
         if (!state.enabled) throw new AlbumError(409, "disabled", "相册互动已关闭");
         const current = await chat();
         if (!albumId(windowId) || current.windowId !== windowId) throw new AlbumError(409, "window_changed", "聊天窗口已变化，请回到聊天重试");
         if (requestId && (!albumId(requestId) || !current.messages.some(m => m.id === requestId && m.role === "echo" && m.album?.request))) throw unavailable();
-        if (requestId && state.decisions[requestId]) throw new AlbumError(409, "already_decided", "你已经回应过这条请求");
+        if (requestId && Object.hasOwn(state.decisions, requestId)) throw new AlbumError(409, "already_decided", "你已经回应过这条请求");
         const selected = Array.isArray(ids) ? [...new Set(ids)].filter(albumId).slice(0, 4) : [];
         if (!denied && (!selected.length || !(await Promise.all(selected.map(id => photos.find(id)))).every(item => item.who === "mine"))) throw unavailable();
         if (denied && !requestId) throw unavailable();
