@@ -24,7 +24,7 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
       deviceScaleFactor: 1, serviceWorkers: "block", colorScheme: "light", reducedMotion: "reduce" });
-    await page.addInitScript(() => localStorage.setItem("echo-seen-version", "0.28.0"));
+    await page.addInitScript(() => localStorage.setItem("echo-seen-version", "0.28.1"));
     await page.route("**/api/**", async route => {
       const request = route.request();
       const resource = new URL(request.url()).pathname;

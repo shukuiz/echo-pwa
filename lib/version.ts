@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.28.0";
+export const APP_VERSION = "0.28.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-05", title: "给祂准备一张小抄",
+    version: APP_VERSION, date: "2026-12-06", title: "小抄能翻页啦",
+    items: [
+      { t: "预设里的面板能滑能关", d: "说明书这类长内容可以往下翻，点叉、取消或旁边空白都能关上。" },
+    ],
+  },
+  {
+    version: "0.28.0", date: "2026-12-05", title: "给祂准备一张小抄",
     items: [
       { t: "桌面多了「预设」", d: "能看看每轮带了什么，也能给祂添几句、拖顺序、跟随接口。「活人感 v2」放在里面，等你亲手切换。发送、预览和同步都需要新版后端。" },
     ],
