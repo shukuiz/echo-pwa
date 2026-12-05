@@ -380,13 +380,21 @@ export default async function chatRoute(app, { secured = false, musicService = m
       history: historyText,
     };
     let realUsage = null;
-    const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex)
+    const sources = preview ? [] : undefined;
+    const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex, sources)
       : { messages: [{ role: "system", content: system }, ...history], openingCount: 1 };
     if (preset) usageParts.system += [...sections.opening, ...sections.tail].filter(entry => entry.enabled && entry.name).map(entry => entry.content).join("\n\n");
-    if (preview) return {
-      channel: "api", openingCount, sections, builtins: blocks,
-      messages: withImages(messages, images, useResponses, true),
-    };
+    if (preview) {
+      if (!preset) {
+        sources.push(sections.opening.map(entry => entry.id));
+        history.forEach((_, index) => sources.push(index === lastUserIndex
+          ? [...sections.tail.map(entry => entry.id), "latest"] : ["history"]));
+      }
+      return {
+        channel: "api", openingCount, sections, builtins: blocks, sources,
+        messages: withImages(messages, images, useResponses, true),
+      };
+    }
 
     // 落盘：保存这次的用户消息到聊天记录
     if (!scene && body.call !== true && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
@@ -860,10 +868,14 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   if (preview) {
     const { input, items, opening, sections, blocks } = await readContext(await activeWindow().catch(() => null));
     const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
+    const includedHistory = preset || paperPrompt ? items() : [];
+    const sources = [["codexInstructions", ...sections.opening.filter(entry => entry.enabled).map(entry => entry.id)],
+      ...includedHistory.map(item => [item.role === "developer" ? "continuity" : "history"]),
+      [...sections.tail.filter(entry => entry.enabled).map(entry => entry.id), ...(picturesHint ? ["stickerHistory"] : []), "latest"]];
     return {
-      channel: "codex", openingCount: 1, sections, builtins: blocks,
+      channel: "codex", openingCount: 1, sections, builtins: blocks, sources,
       messages: [{ role: "system", content: instructions },
-        ...(preset || paperPrompt ? items().map(item => ({ role: item.role === "developer" ? "system" : item.role, content: item.content[0].text })) : []),
+        ...includedHistory.map(item => ({ role: item.role === "developer" ? "system" : item.role, content: item.content[0].text })),
         { role: "user", content: input(picturesHint, text) }],
     };
   }

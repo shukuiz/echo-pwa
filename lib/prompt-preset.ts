@@ -12,6 +12,7 @@ export type PresetPreview = {
   openingCount: number;
   sections: Record<PresetSection, PreviewEntry[]>;
   builtins: Record<string, string>;
+  sources: string[][];
   messages: { role: PresetRole; content: string | { type: string; text?: string }[] }[];
 };
 

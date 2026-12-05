@@ -135,6 +135,8 @@ test("固定区两轮逐字节相同，末尾条目在最新输入前且从未�
   assert.equal(preview.sections.opening.find(item => item.id === "cot").enabled, false);
   assert.equal(preview.sections.tail.find(item => item.id === "tail-user").name, "自定义末尾");
   assert.equal(preview.messages[0].content, first[0].content);
+  assert.deepEqual(preview.sources[0].slice(0, 3), ["manual", "fixed", "persona"]);
+  assert.deepEqual(preview.sources.at(-2), ["now"]);
   assert.equal(sent.length, 2);
 
   await chat("codex", "她最新说的话");

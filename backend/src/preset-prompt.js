@@ -18,24 +18,33 @@ export function renderPresetEntries(preset, blocks, at = Date.now()) {
   return sections;
 }
 
-export function presetOpening(sections) {
+export function presetOpening(sections, sources) {
   const messages = [];
-  for (const { enabled, role, content } of sections.opening) {
+  for (const { id, enabled, role, content } of sections.opening) {
     if (!enabled) continue;
     const last = messages.at(-1);
-    if (role === "system" && last?.role === role) last.content += "\n\n" + content;
-    else messages.push({ role, content });
+    if (role === "system" && last?.role === role) {
+      last.content += "\n\n" + content;
+      sources?.at(-1)?.push(id);
+    } else {
+      messages.push({ role, content });
+      sources?.push([id]);
+    }
   }
   return messages;
 }
 
-export function composePresetMessages(sections, history, lastUserIndex) {
-  const opening = presetOpening(sections);
-  const tail = sections.tail.filter(entry => entry.enabled).map(({ role, content }) => ({ role, content }));
+export function composePresetMessages(sections, history, lastUserIndex, sources) {
+  const opening = presetOpening(sections, sources);
+  const tail = sections.tail.filter(entry => entry.enabled);
+  for (const [index] of history.entries()) {
+    if (index === lastUserIndex) sources?.push(...tail.map(({ id }) => [id]), ["latest"]);
+    else sources?.push(["history"]);
+  }
   return {
     openingCount: opening.length,
     messages: lastUserIndex < 0 ? [...opening, ...history] : [
-      ...opening, ...history.slice(0, lastUserIndex), ...tail, ...history.slice(lastUserIndex),
+      ...opening, ...history.slice(0, lastUserIndex), ...tail.map(({ role, content }) => ({ role, content })), ...history.slice(lastUserIndex),
     ],
   };
 }

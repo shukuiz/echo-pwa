@@ -25,6 +25,9 @@ const roles = [
   { value: "user", label: "她" },
   { value: "assistant", label: "祂" },
 ] as const;
+const messageSources: Record<string, string> = {
+  history: "聊天记录", latest: "你最新的消息", codexInstructions: "Codex 线程说明", stickerHistory: "之前发过的表情",
+};
 const warning = "开头条目里用了会变的宏，会让缓存失效，建议挪到末尾。";
 const newEntry = (): CustomPresetEntry => ({
   id: uid(), name: "", content: "", section: "opening", role: "system", enabled: true,
@@ -329,21 +332,23 @@ export default function PresetPage() {
       {visibleError}
       {preview && <div className="preset-preview">
         {preview.channel === "codex" && <p className="preset-help">这里显示交给 Codex 的说明和本轮输入。常驻线程里的历史由 Codex 管理。</p>}
-        {sections.map(({ value, label }) => <section key={value}>
-          <h3 className="preset-section">{label}<span className={value === "tail" || changing ? "preset-tag warm" : "preset-tag"}>
-            {value === "tail" ? "本轮 · 不缓存" : changing ? "含会变的内容" : "开头 · 可缓存"}</span></h3>
-          {preview.sections?.[value].filter(part => part.enabled).map(part => <article className="ios-group" key={part.id}>
-            <header><strong>{part.name ?? builtinInfo.get(part.id)?.name}</strong><span className="preset-role">{presetRoleLabels[part.role]}</span></header>
-            <pre>{part.content}</pre>
-          </article>)}
-        </section>)}
+        {preview.messages.map((item, index) => <article className="ios-group" key={index}>
+          <header><strong>{presetRoleLabels[item.role]}</strong>{index < preview.openingCount
+            && <span className={changing ? "preset-tag warm" : "preset-tag"}>{changing ? "开头 · 含会变的内容" : "开头 · 可缓存"}</span>}</header>
+          <p className="preset-help">{preview.sources?.[index]?.map(id => messageSources[id] ?? builtinInfo.get(id)?.name
+            ?? [...preview.sections.opening, ...preview.sections.tail].find(part => part.id === id)?.name).filter(Boolean).join(" · ")}</p>
+          <pre>{typeof item.content === "string" ? item.content : item.content.map(part => part.text ?? "【图片】").join("\n")}</pre>
+        </article>)}
         <details>
-          <summary>本轮原始消息</summary>
-          {preview.messages.map((item, index) => <article className="ios-group" key={index}>
-            <header><strong>{presetRoleLabels[item.role]}</strong>{index < preview.openingCount
-              && <span className={changing ? "preset-tag warm" : "preset-tag"}>{changing ? "开头 · 含会变的内容" : "开头 · 可缓存"}</span>}</header>
-            <pre>{typeof item.content === "string" ? item.content : item.content.map(part => part.text ?? "【图片】").join("\n")}</pre>
-          </article>)}
+          <summary>逐条看来源和正文</summary>
+          {sections.map(({ value, label }) => <section key={value}>
+            <h3 className="preset-section">{label}<span className={value === "tail" || changing ? "preset-tag warm" : "preset-tag"}>
+              {value === "tail" ? "本轮 · 不缓存" : changing ? "含会变的内容" : "开头 · 可缓存"}</span></h3>
+            {preview.sections?.[value].filter(part => part.enabled).map(part => <article className="ios-group" key={part.id}>
+              <header><strong>{part.name ?? builtinInfo.get(part.id)?.name}</strong><span className="preset-role">{presetRoleLabels[part.role]}</span></header>
+              <pre>{part.content}</pre>
+            </article>)}
+          </section>)}
         </details>
       </div>}
     </NativeSheet>}
@@ -357,13 +362,13 @@ function EntryRow({ entry, info, group, index, locked, onEdit, onMove, onToggle 
   const name = entry.name ?? info?.name ?? "";
   const [over, setOver] = useState<string>();
   const [dragging, setDragging] = useState(false);
-  const targets = useRef<{ from: number; to: number } | null>(null);
+  const pointer = useRef<number | null>(null);
   function target(event: PointerEvent<HTMLButtonElement>) {
     const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-preset-entry]");
     return group.findIndex(item => item.id === row?.dataset.presetEntry);
   }
   function clear() {
-    targets.current = null;
+    pointer.current = null;
     setDragging(false);
     setOver(undefined);
   }
@@ -385,18 +390,18 @@ function EntryRow({ entry, info, group, index, locked, onEdit, onMove, onToggle 
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        targets.current = { from: index, to: index };
+        pointer.current = event.pointerId;
         setDragging(true);
       }}
       onPointerMove={event => {
-        if (!targets.current) return;
+        if (pointer.current !== event.pointerId) return;
         const next = target(event);
-        if (next >= 0) { targets.current.to = next; setOver(group[next].id); }
+        if (next >= 0) setOver(group[next].id);
         if (event.clientY < 68) window.scrollBy(0, -14);
         if (event.clientY > window.innerHeight - 50) window.scrollBy(0, 14);
       }}
       onPointerUp={event => {
-        if (!targets.current) return;
+        if (pointer.current !== event.pointerId) return;
         const next = target(event);
         if (next >= 0) onMove(entry.id, group[next].id);
         clear();

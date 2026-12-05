@@ -41,7 +41,7 @@ async function main() {
         const parts = source.map(entry => ({ ...entry, role: entry.role ?? "system", content: entry.content ?? fixtureText[entry.id] ?? "" }))
           .filter(entry => entry.content);
         return route.fulfill({ json: {
-          channel: "api", openingCount: 1, builtins: fixtureText,
+          channel: "api", openingCount: 1, builtins: fixtureText, sources: [["manual", "v2-1"], ["latest"]],
           sections: { opening: parts.filter(part => part.section === "opening"), tail: parts.filter(part => part.section === "tail") },
           messages: [{ role: "system", content: fixtureText.manual }, { role: "user", content: "你现在在做什么？" }],
         } });
@@ -72,7 +72,7 @@ async function main() {
     await page.getByRole("button", { name: "取消", exact: true }).click();
 
     await page.getByRole("button", { name: "预览发送", exact: true }).click();
-    await page.getByRole("dialog", { name: "预览发送" }).getByText("① 底色", { exact: true }).waitFor();
+    await page.getByRole("dialog", { name: "预览发送" }).getByText(/祂的说明书 · ① 底色/).waitFor();
   } finally {
     await browser.close();
   }
