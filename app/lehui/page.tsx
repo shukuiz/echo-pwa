@@ -10,6 +10,7 @@ import { Prelude, Shelf, Zoom, type ZoomOrigin } from "./Shelf";
 import Workshop from "./Workshop";
 import { useDateAudio } from "./useDateAudio";
 import "./lehui.css";
+import "./workshop.css";
 
 type View = "shelf" | "zoom" | "flip" | "prelude" | "date" | "workshop";
 type Session = { world: WorldDraft; id?: string; train: boolean };
@@ -25,7 +26,8 @@ export default function LehuiPage() {
   const [selected, setSelected] = useState(0);
   const [origin, setOrigin] = useState<ZoomOrigin>();
   const [session, setSession] = useState<Session>();
-  const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [workshopId, setWorkshopId] = useState<string>();
+  const [workshopReturn, setWorkshopReturn] = useState<"shelf" | "zoom">("shelf");
   const audio = useDateAudio();
   const shell = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -42,10 +44,23 @@ export default function LehuiPage() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const resize = () => shell.current?.style.setProperty("--lehui-height", `${viewport.height}px`);
+    const resize = () => {
+      const style = shell.current?.style;
+      style?.setProperty("--lehui-height", `${viewport.height}px`);
+      style?.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
+      if (document.documentElement.clientHeight - viewport.height > 120 && viewport.scale === 1) {
+        style?.setProperty("--work-safe-bottom", "0px");
+      } else {
+        style?.removeProperty("--work-safe-bottom");
+      }
+    };
     viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
     resize();
-    return () => viewport.removeEventListener("resize", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+    };
   }, []);
 
   useEffect(() => {
@@ -57,7 +72,7 @@ export default function LehuiPage() {
   function back() {
     clearTimeout(timer.current);
     if (view === "shelf") { router.push("/"); return; }
-    if (view === "workshop") { setWorkshopOpen(false); setView("shelf"); return; }
+    if (view === "workshop") { setWorkshopId(undefined); setView(workshopReturn); return; }
     audio.stop();
     if (view === "date" || view === "prelude") {
       setView(session?.id ? "zoom" : "workshop");
@@ -78,6 +93,12 @@ export default function LehuiPage() {
     timer.current = setTimeout(() => setView("prelude"), reduced ? 0 : 1390);
   }
 
+  function openWorkshop(id = "new") {
+    setWorkshopReturn(view === "zoom" ? "zoom" : "shelf");
+    setWorkshopId(id);
+    setView("workshop");
+  }
+
   function preview(world: WorldDraft, train: boolean) {
     setSession({ world, train });
     void audio.start(world, train);
@@ -89,18 +110,18 @@ export default function LehuiPage() {
     setWorlds(updated);
     setSelected(updated.findIndex(item => item.id === world.id));
     setError("");
-    setWorkshopOpen(false);
+    setWorkshopId(undefined);
     setView("shelf");
   }
 
   const showShelf = view === "shelf" || view === "zoom" || view === "flip";
   return <main ref={shell} className="lehui" aria-label="乐会">
     {showShelf && <Shelf worlds={worlds} selected={selected} obscured={view !== "shelf"} back={back} error={error}
-      workshop={() => { setWorkshopOpen(true); setView("workshop"); }}
+      workshop={() => openWorkshop()}
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}
-    {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} />}
+    {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)} />}
     {view === "prelude" && session && <Prelude world={session.world} back={back} enter={() => setView("date")} />}
     {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model} audio={audio} back={back} />}
-    {workshopOpen && <Workshop worlds={worlds} model={model} hidden={view !== "workshop"} back={back} preview={preview} publish={publish} />}
+    {workshopId && <Workshop key={workshopId} worldId={workshopId} model={model} hidden={view !== "workshop"} back={back} preview={preview} publish={publish} />}
   </main>;
 }

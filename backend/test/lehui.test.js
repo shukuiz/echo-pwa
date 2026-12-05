@@ -343,3 +343,183 @@ test("Codex 约会把最近剧情交给临时线程，保留主聊天线程", as
   assert.equal((await service.history("last-train")).turns.length, 2);
   assert.deepEqual((await call("GET", "/api/chat/history")).json(), before);
 });
+
+test("工坊控制块只确认允许的字段，坏块和截断块都留住正文", async () => {
+  const { parseWorkshopReply, workshopCount } = await import("../src/lehui-workshop.js");
+  const reply = "那就叫午夜小站吧。";
+  assert.deepEqual(parseWorkshopReply(reply + '\n<record-update>{"name":" 午夜小站 ","intro":"还有一站。","description":"雨夜的车厢","draw":true,"imageId":"ignored"}</record-update>'), {
+    text: reply, update: { name: "午夜小站", intro: "还有一站。", description: "雨夜的车厢" }, draw: true,
+  });
+  for (const malformed of [
+    '<record-update>{"name":</record-update>', '<record-update>{"name":"没写完"}',
+    '<record-upd', '```json\n{\n"name": "没有外层标记"\n}\n```',
+    '{\n"description": "没有外层标记"\n}',
+  ]) {
+    assert.deepEqual(parseWorkshopReply(reply + "\n" + malformed), { text: reply, update: {}, draw: false });
+  }
+  const complete = { ...draft, imageId: "selected" };
+  assert.equal(workshopCount({}), 0);
+  assert.equal(workshopCount(complete), 5);
+  for (const field of Object.keys(complete)) assert.equal(workshopCount({ ...complete, [field]: null }), 4, field);
+  assert.equal(workshopCount({ ...complete, name: " ", intro: "\n" }), 3);
+});
+
+test("工坊从开场到上架，分享即打勾，控制块隐去，对话和背景随草稿恢复", async t => {
+  const isolated = await mkdtemp(path.join(dir, "workshop-"));
+  await ensureDataTree(dir);
+  const config = await createPreset({ name: "工坊测试", url: "https://workshop.example/v1", apiKey: "test-chat-key", model: "saved-model", activate: false });
+  const song = { ...draft.song, cover: "https://p1.music.126.net/test/42.jpg", durationMs: 232000 };
+  const imageRequests = [];
+  const services = {
+    dir: isolated, musicService: { detail: async id => { assert.equal(id, song.id); return song; } },
+    writePrompt: async ({ system, user, selection }) => {
+      imageRequests.push({ system, user, selection });
+      return prompt;
+    },
+    draw: async () => image,
+  };
+  const service = createLehui(services);
+  const { app, call } = await client(t, service, { chat: true });
+  const route = "/api/lehui/workshops/new";
+  const state = async () => (await call("GET", route)).json();
+  const edit = (action, fields) => call("PATCH", route, { action, ...fields });
+  const history = (await call("GET", "/api/chat/history")).json();
+  const active = (await call("GET", "/api/chat/active")).json();
+  const memory = await readFile(path.join(dir, "memory", "store.json"), "utf8");
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; });
+  const requests = [];
+  const modelConnection = "custom:" + config.presets.find(row => row.name === "工坊测试").id;
+  const replies = [
+    ["这次想去哪个世界？\n先放首歌给我听听吧", "\n<record-", "update>{}</record-update>"],
+    ["这首歌适合一个雨夜。\n<record-update>{坏 JSON}</record-update>"],
+    ["好，留一个靠窗的位置。", '\n<record-update>{"name":"午夜小站","intro":"还有一站。","description":"有雨的电车"}</record-update>'],
+  ];
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://workshop.example/v1/chat/completions");
+    requests.push(JSON.parse(options.body));
+    const frames = replies.shift().map(value => "data: " + JSON.stringify({ choices: [{ delta: { content: value } }] }) + "\n\n");
+    return new Response(frames.join("") + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  };
+  const send = (fields = {}) => call("POST", "/api/lehui/reply", {
+    modelConnection, model: "window-model", lehui: { mode: "workshop", workshopId: "new", ...fields },
+  });
+
+  assert.equal((await app.inject({ url: route })).statusCode, 401);
+  assert.equal((await state()).count, 0);
+  assert.equal((await call("POST", route + "/publish")).statusCode, 409);
+  const opened = await send({ opening: true });
+  assert.match(opened.body, /这次想去哪个世界/);
+  assert.doesNotMatch(opened.body, /record-update|"type":"content"/);
+  assert.equal(requests[0].model, "window-model");
+  assert.match(requests[0].messages[0].content, /唱片工坊.*\n/);
+  assert.equal((await state()).messages.length, 2);
+  assert.equal((await send({ opening: true })).statusCode, 409);
+
+  const shared = (await edit("song", { share: "分享 https://music.163.com/#/song?id=42" })).json();
+  assert.equal(shared.count, 1);
+  assert.deepEqual(shared.world.song, song);
+  assert.deepEqual(shared.messages.at(-1).song, song);
+  assert.equal(shared.messages.at(-1).type, "song");
+  const response = await send();
+  assert.match(response.body, /这首歌适合一个雨夜/);
+  assert.doesNotMatch(response.body, /坏 JSON|record-update/);
+  assert.equal((await state()).count, 1);
+  assert.match(JSON.stringify(requests[1].messages.slice(1)), /分享网易云歌曲《末班车》/);
+
+  const text = "就叫午夜小站，窗外下雨，引言是还有一站。";
+  const savedTurn = await send({ text });
+  assert.match(savedTurn.body, /留一个靠窗的位置/);
+  assert.doesNotMatch(savedTurn.body, /record-update|description/);
+  const developing = await state();
+  assert.equal(developing.count, 4);
+  assert.equal(developing.world.imageId, "");
+  const card = developing.messages.at(-1);
+  assert.equal(card.type, "image");
+  assert.deepEqual(developing.world, { ...draft, song, imageId: "" });
+  const drawn = await waitForImage(call, card.id, "done");
+  assert.equal(drawn.status, "done");
+  assert.match(imageRequests[0].system, /她：就叫午夜小站.*\nEcho：好，留一个靠窗的位置/);
+  assert.equal(imageRequests[0].selection.connection, modelConnection);
+
+  const reopened = await createLehui(services).workshop.read("new");
+  assert.equal(reopened.count, 4);
+  assert.equal(reopened.messages.at(-1).imageId, drawn.imageId);
+  assert.ok(reopened.messages.some(row => row.text === text));
+
+  const revised = (await edit("image", { modelConnection, model: "window-model" })).json().messages.at(-1);
+  const replacement = await waitForImage(call, revised.id, "done");
+  assert.match(imageRequests[1].user, /保留同一个地方.*\n\n上一次的提示词/);
+  assert.ok(imageRequests[1].user.endsWith(prompt));
+  assert.equal((await edit("accept", { cardId: card.id })).statusCode, 409);
+  const confirmed = (await edit("accept", { cardId: revised.id })).json();
+  assert.equal(confirmed.count, 5);
+  assert.equal(confirmed.world.imageId, replacement.imageId);
+  assert.equal(confirmed.messages.at(-2).text, "都定好啦");
+
+  const publication = await call("POST", route + "/publish");
+  assert.equal(publication.statusCode, 200, publication.body);
+  const world = publication.json();
+  const publishedDraft = await createLehui(services).workshop.read(world.id);
+  assert.equal(publishedDraft.count, 5);
+  assert.deepEqual(publishedDraft.messages, confirmed.messages);
+  assert.equal((await state()).count, 0);
+  assert.equal((await service.history(world.id)).turns.length, 0);
+  assert.deepEqual((await call("GET", "/api/chat/history")).json(), history);
+  assert.deepEqual((await call("GET", "/api/chat/active")).json(), active);
+  assert.equal(await readFile(path.join(dir, "memory", "store.json"), "utf8"), memory);
+
+  const legacy = (await call("POST", "/api/lehui/worlds", draft)).json();
+  const legacyDraft = (await call("GET", "/api/lehui/workshops/" + legacy.id)).json();
+  assert.equal(legacyDraft.count, 4);
+  assert.equal(legacyDraft.world.description, draft.description);
+  assert.deepEqual(legacyDraft.messages, []);
+  replies.push(["那我把雨夜画下来。\n<record-update>{}</record-update>"]);
+  assert.match((await send({ workshopId: legacy.id, text: "画一张吧。" })).body, /把雨夜画下来/);
+  const legacyImage = (await service.workshop.read(legacy.id)).messages.at(-1);
+  assert.equal(legacyImage.type, "image");
+  assert.equal((await waitForImage(call, legacyImage.id, "done")).status, "done");
+  assert.match(imageRequests[2].system, /有雨的电车[\s\S]*她：画一张吧/);
+});
+
+test("工坊 Codex 走带人设的纯文本临时会话，失败后保留用户消息并可重试", async t => {
+  const { setCodexBridgeForTests } = await import("../src/codex.js");
+  const isolated = await mkdtemp(path.join(dir, "workshop-codex-"));
+  const calls = [];
+  setCodexBridgeForTests({
+    busy: false,
+    async runTurn(turn) {
+      calls.push(turn);
+      if (calls.length < 3) return { status: "failed", error: "mock error" };
+      turn.handlers.onContent("我们去海边。\n<record-update>{\"name\":\"海边的雨\"}</record-update>");
+      return { status: "completed" };
+    },
+  });
+  t.after(() => setCodexBridgeForTests(undefined));
+  const service = createLehui({ dir: isolated, musicService: { detail: async id => ({ ...draft.song, id }) } });
+  const { call } = await client(t, service, { chat: true });
+  const send = fields => call("POST", "/api/lehui/reply", {
+    modelConnection: "codex", model: "gpt-mock", lehui: { mode: "workshop", workshopId: "new", ...fields },
+  });
+  const route = "/api/lehui/workshops/new";
+  await send({ opening: true });
+  const fallback = await service.workshop.read("new");
+  assert.match(fallback.messages[0].text, /想去哪个世界/);
+  const shared = (await call("PATCH", route, { action: "song", songId: 42 })).json();
+  assert.equal(shared.count, 1);
+  assert.equal(shared.world.song.id, 42);
+  const failure = await send({ text: "我们去海边好吗？" });
+  assert.match(failure.body, /"type":"error"/);
+  const failedDraft = await createLehui({ dir: isolated }).workshop.read("new");
+  assert.equal(failedDraft.canRetry, true);
+  assert.equal(failedDraft.messages.at(-1).text, "我们去海边好吗？");
+  const retried = await send({});
+  assert.match(retried.body, /我们去海边/);
+  assert.doesNotMatch(retried.body, /record-update/);
+  const done = await service.workshop.read("new");
+  assert.equal(done.count, 2);
+  assert.equal(done.canRetry, false);
+  assert.equal(done.messages.filter(row => row.text === "我们去海边好吗？").length, 1);
+  assert.ok(calls.every(turn => turn.cfg.model === "gpt-mock" && turn.paper.textOnly && turn.paper.usePersona));
+  assert.equal(calls[2].text, "我们去海边好吗？");
+});

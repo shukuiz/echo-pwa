@@ -1,187 +1,297 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
-import { lehuiApi, lehuiReply, type RecordChat, type World, type WorldDraft } from "@/lib/lehui";
-import type { ImageProgress } from "@/lib/lehui-types";
+import { lehuiApi, lehuiReply, type World, type WorldDraft } from "@/lib/lehui";
+import type { WorkshopChange, WorkshopDraft, WorkshopField } from "@/lib/lehui-types";
 import type { WindowModel } from "@/lib/window-model";
-import { Entry, Icon, Topbar } from "./Parts";
-import { RecordArt, SceneArt } from "./SceneArt";
+import { Icon } from "./Parts";
+import { developing, ImageCard, MusicSheet, SongCard, Vinyl, WorkshopSheet } from "./WorkshopCards";
 
-const blank: WorldDraft = { name: "", intro: "", description: "", song: null, imageId: "" };
+const fieldLabels = { name: "世界", intro: "引言", description: "场景" };
+const limits = { name: 60, intro: 600, description: 2500 };
+const sides = [["name", "song", "intro"], ["description", "imageId"]] as const;
+const labels = { ...fieldLabels, song: "歌曲", imageId: "背景" };
 
-function imageStatus(progress?: ImageProgress) {
-  if (progress?.status === "queued") return "排队中…";
-  if (progress?.status === "drawing") return progress.channel === "codex" ? "正在画，大约一两分钟" : "正在画背景…";
-  return "正在写提示词…";
+type Panel = "song" | "imageId" | WorkshopField;
+
+function fieldValue(world: WorldDraft | undefined, field: Panel) {
+  if (field === "song") return world?.song ? `${world.song.name} · 单曲循环` : "";
+  return world?.[field] || "";
 }
 
-export default function Workshop({ worlds, model, hidden, back, preview, publish }: {
-  worlds: World[]; model?: WindowModel; hidden: boolean;
+function Check({ checked }: { checked: boolean }) {
+  return <span className={`work-check${checked ? " checked" : ""}`} aria-hidden="true">
+    {checked && <Icon name="check" />}
+  </span>;
+}
+
+function RecordList({ world, count, expanded, toggle, edit }: {
+  world?: WorldDraft; count: number; expanded: boolean; toggle: () => void; edit: (field: Panel) => void;
+}) {
+  return <section className={`work-list${expanded ? " expanded" : ""}`} aria-label="唱片清单">
+    <button className="work-list-toggle" type="button" aria-expanded={expanded} aria-controls="work-record-sides" onClick={toggle}>
+      {!expanded && <Check checked={count > 0} />}
+      <span>这张唱片 · {count}/5 已定</span>
+      {expanded ? <span>收起</span> : <Icon name="down" />}
+    </button>
+    <div id="work-record-sides" hidden={!expanded || !world}>
+      {sides.map((side, index) => <div key={index}>
+        <p className="work-side">SIDE {index === 0 ? "A" : "B"}</p>
+        {side.map(field => <button key={field} className="work-list-item" type="button" onClick={() => edit(field)}>
+          <Check checked={!!world?.[field]} />
+          <span>{labels[field]}</span>
+          {field === "imageId" && world?.imageId
+            ? <span className="work-list-image"><i style={{ backgroundImage: `url("${lehuiApi.image(world.imageId)}")` }} />已选</span>
+            : <span className={!world?.[field] ? "empty" : ""}>{fieldValue(world, field) || "还在想…"}</span>}
+        </button>)}
+      </div>)}
+    </div>
+  </section>;
+}
+
+export default function Workshop({ worldId, model, hidden, back, preview, publish }: {
+  worldId: string; model?: WindowModel; hidden: boolean;
   back: () => void; preview: (draft: WorldDraft, train: boolean) => void; publish: (world: World) => void;
 }) {
-  const [editing, setEditing] = useState<World>();
-  const [draft, setDraft] = useState<WorldDraft>(blank);
-  const [share, setShare] = useState("");
-  const [candidate, setCandidate] = useState("");
-  const [imagePrompt, setImagePrompt] = useState<{ imageId: string; prompt: string }>();
-  const [progress, setProgress] = useState<ImageProgress>();
-  const [messages, setMessages] = useState<RecordChat[]>([]);
-  const [incoming, setIncoming] = useState("");
+  const [draft, setDraft] = useState<WorkshopDraft>();
   const [input, setInput] = useState("");
+  const [sending, setSending] = useState("");
+  const [task, setTask] = useState<"load" | "chat" | "change" | "save" | undefined>("load");
   const [error, setError] = useState("");
-  const [task, setTask] = useState<"song" | "image" | "save" | "chat">();
+  const [expanded, setExpanded] = useState(false);
+  const [panel, setPanel] = useState<Panel>();
+  const [editValue, setEditValue] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const lifecycle = useRef<AbortController>();
+  const working = useRef(true);
+  const selectedModel = useRef(model);
   const conversation = useRef<HTMLDivElement>(null);
-  const request = useRef<AbortController>();
-  const imageId = candidate || draft.imageId;
-  const prompt = imagePrompt?.imageId === imageId ? imagePrompt.prompt : "";
+  const latestImageCard = useRef<HTMLElement | null>(null);
+  const world = draft?.world;
+  const messages = draft?.messages;
+  const count = draft?.count || 0;
+  const latestImage = [...(messages || [])].reverse().find(row => row.type === "image" && row.scene === world?.description);
+  const image = latestImage?.type === "image" ? latestImage : undefined;
+  const activeImage = messages?.some(row => row.type === "image" && developing(row));
+  const locked = !!task || !!draft?.busy;
+  const opening = !messages?.some(row => row.type !== "text" || row.role === "user") && count === 0;
+  const [heightKey, setHeightKey] = useState(0);
+  const [savedPrompt, setSavedPrompt] = useState<{ id: string; text: string }>();
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => { selectedModel.current = model; }, [model]);
   useEffect(() => {
-    if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
-  }, [messages, incoming]);
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const resize = () => setHeightKey(viewport.height);
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
+  }, []);
+
   useEffect(() => {
-    if (!imageId || imagePrompt?.imageId === imageId) return;
     const controller = new AbortController();
-    lehuiApi.imagePrompt(imageId, controller.signal).then(({ prompt }) => {
-      if (!controller.signal.aborted) setImagePrompt({ imageId, prompt });
+    const { signal } = controller;
+    lifecycle.current = controller;
+    setTask("load");
+    working.current = true;
+    lehuiApi.workshop(worldId, signal).then(async initial => {
+      if (signal.aborted) return;
+      setDraft(initial);
+      if (initial.messages.length || initial.busy) return;
+      setTask("chat");
+      try {
+        await lehuiReply({ mode: "workshop", workshopId: worldId, opening: true }, selectedModel.current, signal, () => {});
+      } catch {
+        // The backend saves a short greeting when the selected model is unavailable.
+      }
+      if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal));
+    }).catch(cause => {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "暂时打不开唱片工坊");
+    }).finally(() => {
+      if (signal.aborted) return;
+      working.current = false;
+      setTask(undefined);
+    });
+    return () => controller.abort();
+  }, [worldId, loadAttempt]);
+
+  useEffect(() => {
+    if (task || hidden || (!draft?.busy && !activeImage)) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const update = async () => {
+      try {
+        const next = await lehuiApi.workshop(worldId, controller.signal);
+        if (!controller.signal.aborted && !working.current) setDraft(next);
+      } catch {
+        if (!controller.signal.aborted) timer = setTimeout(update, 2500);
+      }
+    };
+    timer = setTimeout(update, 1200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [activeImage, draft, hidden, task, worldId]);
+
+  const selectedImageId = world?.imageId;
+  useEffect(() => {
+    if (panel !== "imageId" || !selectedImageId) return;
+    const controller = new AbortController();
+    lehuiApi.imagePrompt(selectedImageId, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSavedPrompt({ id: selectedImageId, text: result.prompt });
     }).catch(() => {});
     return () => controller.abort();
-  }, [imageId, imagePrompt?.imageId]);
+  }, [panel, selectedImageId]);
 
-  function select(world?: World) {
-    setEditing(world);
-    setDraft(world || blank);
-    setShare("");
-    setCandidate("");
-    setImagePrompt(undefined);
-    setMessages([]);
-    setInput("");
-    setError("");
-  }
+  const lastMessage = messages?.at(-1);
+  const scrollKey = lastMessage?.type === "image" ? `${lastMessage.id}-${lastMessage.status}` : lastMessage?.id;
+  useEffect(() => {
+    const log = conversation.current;
+    if (!hidden && log) log.scrollTop = log.scrollHeight;
+  }, [scrollKey, sending, task, hidden, heightKey]);
 
-  async function work(kind: NonNullable<typeof task>, action: () => Promise<void>) {
-    if (task) return;
+  async function work(kind: "chat" | "change" | "save", action: (signal: AbortSignal) => Promise<void>) {
+    const signal = lifecycle.current?.signal;
+    if (!signal || signal.aborted || working.current || draft?.busy) return;
+    working.current = true;
     setError("");
     setTask(kind);
-    try { await action(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "这一步没完成，请重试"); }
-    finally { setTask(undefined); }
-  }
-
-  function resolveSong(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!share.trim()) return;
-    void work("song", async () => {
-      const song = await lehuiApi.song(share);
-      setDraft(current => ({ ...current, song }));
-      setShare("");
-    });
-  }
-
-  function generate() {
-    void work("image", async () => {
-      const controller = new AbortController();
-      request.current = controller;
-      try {
-        const image = await lehuiApi.generate(draft, messages, model, imageId, controller.signal, setProgress);
-        if (controller.signal.aborted) return;
-        setCandidate(image.imageId);
-        setImagePrompt({ imageId: image.imageId, prompt: image.prompt });
-      } catch (cause) {
-        if (!controller.signal.aborted) throw cause;
-      } finally {
-        if (!controller.signal.aborted) setProgress(undefined);
+    try { await action(signal); }
+    catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "这一步没完成，请重试");
+    } finally {
+      if (!signal.aborted) {
+        working.current = false;
+        setTask(undefined);
       }
-    });
+    }
   }
 
-  function discuss() {
+  async function reply(signal: AbortSignal, text?: string) {
+    try {
+      await lehuiReply({ mode: "workshop", workshopId: worldId, text }, selectedModel.current, signal, () => {});
+    } catch (cause) {
+      if (!signal.aborted) {
+        const next = await lehuiApi.workshop(worldId, signal).catch(() => undefined);
+        if (next) setDraft(next);
+        if (text && !next?.messages.slice(messages?.length || 0).some(row => row.type === "text" && row.role === "user" && row.text === text)) {
+          setInput(value => value || text);
+        }
+      }
+      throw cause;
+    }
+    if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal));
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     const text = input.trim();
     if (!text) return;
-    void work("chat", async () => {
-      const controller = new AbortController();
-      request.current = controller;
-      setIncoming("");
+    void work("chat", async signal => {
       setInput("");
-      const recent = messages.slice(-10);
-      const next: RecordChat[] = [...messages, { role: "user", text }];
-      setMessages(next);
-      try {
-        const reply = await lehuiReply({ mode: "workshop", draft, recent, text }, model, controller.signal, setIncoming);
-        if (!controller.signal.aborted) setMessages([...next, { role: "echo", text: reply }]);
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setMessages(messages);
-          setInput(current => current || text);
-          throw cause;
-        }
-      } finally {
-        if (!controller.signal.aborted) setIncoming("");
+      setSending(text);
+      try { await reply(signal, text); }
+      finally { if (!signal.aborted) setSending(""); }
+    });
+  }
+
+  function change(action: WorkshopChange) {
+    void work("change", async signal => {
+      const next = await lehuiApi.changeWorkshop(worldId, action, selectedModel.current, signal);
+      if (signal.aborted) return;
+      setDraft(next);
+      setPanel(undefined);
+      if (action.action === "song" && next.count < 5) {
+        setTask("chat");
+        await reply(signal);
       }
     });
   }
 
-  const complete = !!draft.name.trim() && !!draft.description.trim();
-  const train = editing?.id === "last-train";
-  const canPublish = complete && (train || !!draft.song);
+  function edit(field: Panel) {
+    setError("");
+    setPanel(field);
+    if (field !== "song" && field !== "imageId") setEditValue(world?.[field] || "");
+  }
+
+  const dismiss = () => { setPanel(undefined); setError(""); };
+  const draw = () => change({ action: "image" });
 
   return <section className="screen workshop" aria-label="唱片工坊" hidden={hidden}>
-    <Topbar back={back} />
-    <div className="work-head"><h1>唱片工坊</h1>
-      <button className="pill" disabled={!!task} onClick={() => select()}><Icon name="plus" />做一张新的</button>
+    <header className="work-top">
+      <button type="button" className="work-back" aria-label="返回" onClick={back}><Icon name="back" /></button>
+      <Vinyl className="work-header-disc" sticker={world?.imageId ? lehuiApi.image(world.imageId) : undefined} />
+      <div className="work-title"><h1>{world?.name || "唱片工坊"}</h1>
+        <span>新唱片 · {count}/5 已定</span></div>
+      <span className="work-memory"><Icon name="private" />不进记忆</span>
+    </header>
+    <RecordList world={world} count={count} expanded={expanded} toggle={() => setExpanded(value => !value)} edit={edit} />
+    <div ref={conversation} className={`work-log${opening && !expanded ? " opening" : ""}`}
+      role="log" aria-label="唱片工坊对话">
+      {messages?.map((row, index) => {
+        if (row.type === "song") return <SongCard key={row.id} song={row.song} />;
+        if (row.type === "image") {
+          const active = latestImage?.id === row.id;
+          return <ImageCard key={row.id} image={row} active={active} locked={locked}
+            selected={row.status === "done" && row.imageId === world?.imageId} draw={draw}
+            cardRef={active ? node => { latestImageCard.current = node; } : undefined}
+            accept={() => change({ action: "accept", cardId: row.id })} />;
+        }
+        const prior = messages[index - 1];
+        const label = prior?.type !== "text" || prior.role !== "echo";
+        return <div className={`work-turn ${row.role}`} key={row.id}>
+          {row.role === "echo" && label && <span className="work-who">echo</span>}
+          <p className="work-bubble">{row.text}</p>
+        </div>;
+      })}
+      {sending && <div className="work-turn user"><p className="work-bubble">{sending}</p></div>}
+      {(task === "chat" || draft?.busy) && <span className="work-typing" role="status" aria-label="Echo 正在想"><i /><i /><i /></span>}
+      {task === "load" && <p className="work-sheet-note" role="status">正在打开唱片工坊…</p>}
     </div>
-    <div className="work-scroll">
-      <div className="draft-list" aria-label="编辑唱片">
-        {worlds.map(world => <button className="draft-row" key={world.id} aria-pressed={editing?.id === world.id} disabled={!!task} onClick={() => select(world)}>
-          <RecordArt world={world} />
-          <span className="draft-copy"><strong>{world.name}</strong><small>{world.song ? `《${world.song.name}》` : "唱片架上的世界"}</small></span>
-          <span className="draft-tag">编辑</span>
-        </button>)}
+    {error && !panel && <p className="work-error" role="alert">{error}
+      {!draft && !task && <button type="button" onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>重试</button>}
+    </p>}
+    {draft?.canRetry && !locked && count < 5 && <div className="work-retry">
+      <button type="button" onClick={() => void work("chat", reply)}>让 echo 再回一次</button>
+    </div>}
+    {count === 5 && world ? <div className="work-composer work-finish">
+      <button type="button" className="outline" disabled={locked} onClick={() => preview(world, worldId === "last-train")}>
+        <Icon name="play" />试听约会
+      </button>
+      <button type="button" className="solid" disabled={locked} onClick={() => void work("save", async signal => {
+        const saved = await lehuiApi.publishWorkshop(worldId, signal);
+        if (!signal.aborted) publish(saved);
+      })}><Icon name="shelf" />{task === "save" ? "正在保存…" : "放上唱片架"}</button>
+    </div> : <form className="work-composer" onSubmit={send}>
+      <button type="button" className="work-round" aria-label="放一首歌给 echo" disabled={!draft || locked}
+        onClick={() => edit("song")}><Icon name="needle" /></button>
+      <input aria-label="和 echo 一起想想…" placeholder="和 echo 一起想想…" value={input} maxLength={2500}
+        enterKeyHint="send" onChange={event => setInput(event.target.value)} />
+      <button type="submit" className="work-round work-send" aria-label="发送" disabled={!draft || locked || !input.trim()}><Icon name="up" /></button>
+    </form>}
+    {panel === "song" && <MusicSheet dismiss={dismiss} locked={locked} error={error}
+      shareSong={song => change({ action: "song", ...song })} />}
+    {panel === "imageId" && <WorkshopSheet title="背景" dismiss={dismiss}>
+      {world?.imageId && <div className="work-selected-image" role="img" aria-label="已选背景"
+        style={{ backgroundImage: `url("${lehuiApi.image(world.imageId)}")` }} />}
+      {savedPrompt?.id === selectedImageId && savedPrompt?.text && <details className="work-prompt">
+        <summary>查看这张图的提示词</summary>
+        <p>{savedPrompt.text}</p>
+      </details>}
+      {!world?.description && <p className="work-sheet-note">先定下场景，就可以画背景了。</p>}
+      {error && <p className="work-error" role="alert">{error}</p>}
+      <div className="work-image-actions">
+        {world?.imageId && <button type="button" className="outline" disabled={locked} onClick={() => change({ action: "clear-image" })}>取消选用</button>}
+        {latestImage && <button type="button" className="outline" onClick={() => {
+          dismiss();
+          requestAnimationFrame(() => latestImageCard.current?.scrollIntoView({ block: "nearest" }));
+        }}>看图卡片</button>}
+        <button type="button" className="solid" disabled={locked || !world?.description || !!(image && developing(image))}
+          onClick={draw}>{world?.imageId || latestImage ? "换一张" : "画一张"}</button>
       </div>
-      <div className="draft-fields">
-        <label className="draft-name"><span>世界名</span><input value={draft.name} maxLength={60} placeholder="给这张唱片取个名字" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-        <label><span>引言</span><textarea rows={2} maxLength={600} value={draft.intro} placeholder="前奏里逐行出现，可以换行" onChange={event => setDraft({ ...draft, intro: event.target.value })} /></label>
-        <label><span>场景描述</span><textarea rows={3} maxLength={2500} value={draft.description} placeholder="你们在哪里，周围能看到、听到什么？" onChange={event => setDraft({ ...draft, description: event.target.value })} /></label>
-      </div>
-
-      <form className="prompt-row" onSubmit={resolveSong}>
-        <input value={share} onChange={event => setShare(event.target.value)} placeholder="粘贴网易云歌曲分享文字或链接" aria-label="网易云歌曲分享" maxLength={4000} />
-        <button className="outline" disabled={!!task || !share.trim()}>{task === "song" ? "解析中…" : "解析"}</button>
+    </WorkshopSheet>}
+    {panel && panel !== "song" && panel !== "imageId" && <WorkshopSheet title={fieldLabels[panel]} dismiss={dismiss}>
+      <form className="work-edit" onSubmit={event => { event.preventDefault(); change({ action: "field", field: panel, value: editValue }); }}>
+        <textarea aria-label={fieldLabels[panel]} value={editValue} onChange={event => setEditValue(event.target.value)}
+          maxLength={limits[panel]} rows={panel === "name" ? 1 : 3} />
+        {error && <p className="work-error" role="alert">{error}</p>}
+        <button type="submit" className="solid" disabled={locked}>保存</button>
       </form>
-      {draft.song && <div className="song-card"><Icon name="note" /><div><strong>{draft.song.name}</strong><p>{draft.song.artists} · 背景音乐</p></div></div>}
-
-      <div className="generator">
-        <h2>一起生成世界背景</h2>
-        <div className="preview-card">
-          <SceneArt imageId={imageId} />
-          <p role="status">{task === "image" ? imageStatus(progress) : candidate ? "看看这一张" : imageId ? "已选作贴纸和场景背景" : "默认电车场景"}</p>
-        </div>
-        {prompt && <details className="image-prompt" key={imageId}>
-          <summary>查看这张图的提示词</summary>
-          <p>{prompt}</p>
-        </details>}
-        <div className="preview-controls">
-          <button className="outline" disabled={!!task || !complete} onClick={generate}>{candidate || draft.imageId ? "换一张" : "生成背景"}</button>
-          {candidate && <button className="solid" disabled={!!task} onClick={() => { setDraft(current => ({ ...current, imageId: candidate })); setCandidate(""); }}>就用这张</button>}
-          <Link href="/settings#lehui-images">生图设置</Link>
-        </div>
-      </div>
-
-      <div className="work-conversation">
-        <h2>一起商量细节</h2>
-        {messages.length > 0 && <div className="chat" ref={conversation} aria-label="唱片工坊对话">
-          {messages.map((message, index) => <p key={index} className={`bubble ${message.role === "user" ? "me" : "him"}`}>{message.text}</p>)}
-          {task === "chat" && <p className="bubble him">{incoming || "他正在想…"}</p>}
-        </div>}
-        <Entry value={input} onChange={setInput} submit={discuss} placeholder="跟他商量下一处细节" disabled={!!task} />
-      </div>
-    </div>
-
-    {error && <p className="feedback work-feedback" role="alert">{error}</p>}
-    {complete && !canPublish && <p className="feedback work-feedback">解析一首网易云歌曲，就可以放上唱片架。</p>}
-    <div className="work-foot">
-      <button className="outline" disabled={!!task || !complete} onClick={() => preview(draft, train)}>试听约会</button>
-      <button className="solid" disabled={!!task || !canPublish} onClick={() =>
-        void work("save", async () => publish(await lehuiApi.save(editing?.id, draft)))}>{task === "save" ? "正在保存…" : "放上唱片架"}</button>
-    </div>
+    </WorkshopSheet>}
   </section>;
 }

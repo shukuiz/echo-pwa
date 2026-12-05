@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.27.1";
+export const APP_VERSION = "0.27.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-05", title: "乐会会先写词，再画世界",
+    version: APP_VERSION, date: "2026-12-05", title: "唱片工坊，一进去就能聊",
+    items: [
+      { t: "和 Echo 做唱片", d: "打开「乐会 → 唱片工坊」就能和 Echo 聊。点唱针分享网易云歌曲，展开唱片清单可以查看进度或手动改。对话跟着草稿保存，回到工坊能接着聊，工坊对话不进记忆。" },
+      { t: "看背景显影", d: "定好场景后，Echo 会在对话里画背景。选好背景、五项都打勾后，就能试听或放上唱片架。需要新版 Echo 后端和已接通的聊天模型。歌曲沿用音乐 App 的网易云连接，画图通道在「设置 → 乐会 · 生图」。" },
+    ],
+  },
+  {
+    version: "0.27.1", date: "2026-12-05", title: "乐会会先写词，再画世界",
     items: [
       { t: "自动写词", d: "在「乐会 → 唱片工坊」生成世界背景，Echo 会根据歌曲、场景和工坊聊天写词，默认画成像素童话风。「换一张」会沿用同一个地方，图下可以展开看这次的提示词。" },
       { t: "画风和通道", d: "在「设置 → 乐会 · 生图」可修改或恢复默认写词规则，也能切换生图通道。需要新版 Echo 后端和已接通的聊天模型。默认用后端同机登录的 Codex，OpenAI 兼容接口需要配置生图 Key。" },
