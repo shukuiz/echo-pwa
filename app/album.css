@@ -72,3 +72,7 @@ html .ec-page .shot-white {
   --ec-bubble-r: 22px; --ec-bubble-py: 10px; --ec-bubble-px: 16px; --ec-bubble-fs: 15px; --ec-bubble-lh: 22px;
   --ec-bubble-gap: 12px; --ec-bubble-gap-in: 6px; --ec-avatar-size: 36px; --ec-avatar-r: 9999;
 }
+.album-selection {
+  position: sticky; bottom: 0; z-index: 2; padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ios-separator); background: var(--ios-bg);
+}

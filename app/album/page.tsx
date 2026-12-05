@@ -5,7 +5,7 @@ import Link from "next/link";
 import { NativeEmpty, NativeIconButton, NativePage, NativeSegments, NativeSheet } from "@/components/NativePage";
 import PhotoViewer from "@/components/album/PhotoViewer";
 import AlbumThumb from "@/components/album/AlbumThumb";
-import { albumDay, albumSource, resizeAlbumUpload } from "@/lib/album";
+import { albumDay, albumSource, downloadPhonePhoto, loadPhonePhoto, resizeAlbumUpload, savePhonePhotos } from "@/lib/album";
 import { ECHO_AUTH_ENABLED, albumDelete, albumFileUrl, albumList, albumSave, albumShare, albumUpdate,
   type AlbumItem, type AlbumList, type AlbumWho } from "@/lib/api";
 import { peekRead } from "@/lib/read-cache";
@@ -18,6 +18,7 @@ const filters = [
 ] as const;
 type Filter = (typeof filters)[number]["value"];
 const empty: AlbumList = { items: [] };
+const MAX_SHARE_PRELOAD = 12;
 
 export default function AlbumPage() {
   const { chatWindowId } = useStore();
@@ -26,6 +27,10 @@ export default function AlbumPage() {
   const [data, setData] = useState(() => peekRead<AlbumList>("/api/album/list?who=all") || empty);
   const [loading, setLoading] = useState(!data.items.length);
   const [pickId, setPick] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
+  const [confirmBulk, setConfirmBulk] = useState(false);
   const [editing, setEditing] = useState<"note" | "delete" | null>(null);
   const [note, setNote] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -37,6 +42,22 @@ export default function AlbumPage() {
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setBulkFiles([]);
+    if (!selected.length || selected.length > MAX_SHARE_PRELOAD) return;
+    const preload = async () => {
+      const files: File[] = [];
+      for (const id of selected) {
+        const title = data.items.find(item => item.id === id)?.title || "相册图片";
+        files.push(await loadPhonePhoto(albumFileUrl(id), title, controller.signal));
+      }
+      if (!controller.signal.aborted) setBulkFiles(files);
+    };
+    preload().catch(() => { if (!controller.signal.aborted) setFeedback("有图片暂时无法导出"); });
+    return () => controller.abort();
+  }, [selected, data.items]);
+  const clearSelection = () => { setSelecting(false); setSelected([]); };
   const total = data.total ?? data.items.length;
   const limit = data.limit ?? 1000;
   const change = async (action: () => Promise<void>) => {
@@ -68,18 +89,42 @@ export default function AlbumPage() {
     setData(value => ({ ...value, items: value.items.map(row => row.id === id ? item : row) }));
     setEditing(null);
   });
-  const remove = (id: string, original = false) => change(async () => {
+  const deleteItem = async (id: string, original: boolean) => {
     await albumDelete(id, original);
     setData(value => ({ ...value, total: Math.max(0, (value.total ?? value.items.length) - 1), items: value.items.filter(row => row.id !== id) }));
+    setSelected(ids => ids.filter(selectedId => selectedId !== id));
+  };
+  const remove = (id: string, original = false) => change(async () => {
+    await deleteItem(id, original);
     setEditing(null); setPick("");
     setFeedback("已删除");
   });
-  return <NativePage title="相册" className="album-page" right={
+  const removeSelected = (original: boolean) => change(async () => {
+    for (const id of selected) await deleteItem(id, original);
+    setConfirmBulk(false);
+    clearSelection();
+    setFeedback(`已删除 ${selected.length} 张`);
+  });
+  const largeSelection = selected.length > MAX_SHARE_PRELOAD;
+  const exportSelected = () => change(async () => {
+    if (largeSelection) {
+      for (const id of selected) {
+        const title = data.items.find(item => item.id === id)?.title || "相册图片";
+        downloadPhonePhoto(await loadPhonePhoto(albumFileUrl(id), title));
+      }
+    } else {
+      try { await savePhonePhotos(bulkFiles); }
+      catch (error) { if ((error as Error).name !== "AbortError") throw error; }
+    }
+  });
+  const includesLehui = data.items.some(item => selected.includes(item.id) && item.source === "lehui");
+  return <NativePage title="相册" className="album-page" right={<>
+    <button className="ios-text-button" onClick={() => selecting ? clearSelection() : setSelecting(true)}>{selecting ? "完成" : "选择"}</button>
     <NativeIconButton icon="plus" label="添加图片" onClick={() => {
       if (total >= limit) { setFeedback("相册已满，请先腾出一些空间"); return; }
       input.current?.click();
     }} />
-  }>
+  </>}>
     <input ref={input} type="file" accept="image/*" hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
@@ -88,22 +133,38 @@ export default function AlbumPage() {
         const dataUrl = await resizeAlbumUpload(file);
         const item = await albumSave({ who: "mine", dataUrl, title: file.name.replace(/\.[^.]+$/, "") });
         setData(value => ({ ...value, total: (value.total ?? value.items.length) + 1, items: [item, ...value.items] }));
-        setWho("mine"); setFilter("all"); setFeedback("已添加到我的相册");
+        setWho("mine"); setFilter("all"); clearSelection(); setFeedback("已添加到我的相册");
       });
     }} />
     <NativeSegments label="相册" value={who} options={[{ value: "mine", label: "我的" }, { value: "echo", label: "祂的" }]}
-      onChange={value => { setWho(value); setFilter("all"); }} />
+      onChange={value => { setWho(value); setFilter("all"); clearSelection(); }} />
     <div className="album-filters" role="group" aria-label="筛选">
-      {filters.map(option => <button key={option.value} aria-pressed={option.value === filter} onClick={() => setFilter(option.value)}>{option.label}</button>)}
+      {filters.map(option => <button key={option.value} aria-pressed={option.value === filter} onClick={() => { setFilter(option.value); setSelected([]); }}>{option.label}</button>)}
     </div>
     {(feedback || total >= limit) && <p className="album-status" role="status">{feedback || "相册已满，请先腾出一些空间"}</p>}
     {loading ? <p className="album-status">正在翻开相册…</p> : !items.length ?
       <NativeEmpty icon="image" title="还没有图片">{filter === "all" && (who === "mine" ? "可以在聊天里截图，或从手机里添加。" : "祂存下的聊天截图会出现在这里。")}</NativeEmpty> :
       Array.from(groups, ([day, rows]) => <section key={day} className="album-day">
-        <h2>{day}</h2><div className="album-grid">{rows.map(item => <button key={item.id} onClick={() => setPick(item.id)}>
+        <h2>{day}</h2><div className="album-grid">{rows.map(item => <button key={item.id} aria-pressed={selecting ? selected.includes(item.id) : undefined}
+          onClick={() => selecting ? setSelected(ids => ids.includes(item.id) ? ids.filter(id => id !== item.id) : [...ids, item.id]) : setPick(item.id)}>
           <AlbumThumb item={item} />{item.favorite && <span aria-label="已收藏" className="album-favorite">收藏</span>}
         </button>)}</div>
       </section>)}
+    {selecting && selected.length > 0 && <div className="album-actions album-selection">
+      <button disabled={busy || (!largeSelection && bulkFiles.length !== selected.length)}
+        onClick={exportSelected}>存到手机（{selected.length} 张）</button>
+      <button disabled={busy} className="album-destructive" onClick={() => setConfirmBulk(true)}>删除</button>
+    </div>}
+    {confirmBulk && <NativeSheet title={`删除 ${selected.length} 张图片`} onClose={() => setConfirmBulk(false)}>
+      <div className="album-sheet-body">
+        {includesLehui ? <>
+          <p>可以保留选中的乐会原图。选中的其他图片会从相册删除。</p>
+          <button disabled={busy} onClick={() => removeSelected(false)}>保留乐会原图</button>
+          <button disabled={busy} className="album-destructive" onClick={() => removeSelected(true)}>连乐会原图一起删除</button>
+        </> : <button disabled={busy} className="album-destructive" onClick={() => removeSelected(false)}>确认删除</button>}
+        {feedback && <p role="status">{feedback}</p>}
+      </div>
+    </NativeSheet>}
     {pick && <PhotoViewer key={pick.id} src={albumFileUrl(pick.id)} label={pick.title || "相册图片"} onClose={() => setPick("")}
       previous={position > 0 ? () => setPick(items[position - 1].id) : undefined}
       next={position >= 0 && position < items.length - 1 ? () => setPick(items[position + 1].id) : undefined}

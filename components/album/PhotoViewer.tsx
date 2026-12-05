@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { loadPhonePhoto, savePhonePhoto } from "@/lib/album";
+import { loadPhonePhoto, savePhonePhotos } from "@/lib/album";
 
 export default function PhotoViewer({ src, label, detail, onClose, previous, next, children }: {
   src: string; label: string; detail?: ReactNode; onClose: () => void;
@@ -64,7 +64,7 @@ export default function PhotoViewer({ src, label, detail, onClose, previous, nex
       <div className="album-actions">
         {previous && <button onClick={previous}>上一张</button>}
         {next && <button onClick={next}>下一张</button>}
-        <button disabled={!file} onClick={() => file && savePhonePhoto(file).catch(err => {
+        <button disabled={!file} onClick={() => file && savePhonePhotos([file]).catch(err => {
           if (err?.name !== "AbortError") setError("存到手机失败，请再试一次");
         })}>存到手机</button>
         {children}

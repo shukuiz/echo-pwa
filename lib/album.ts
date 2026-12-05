@@ -34,19 +34,23 @@ export async function resizeAlbumUpload(file: File) {
   }
 }
 
-export async function loadPhonePhoto(src: string, title: string) {
-  const res = await fetch(src);
+export async function loadPhonePhoto(src: string, title: string, signal?: AbortSignal) {
+  const res = await fetch(src, { signal });
   if (!res.ok) throw new Error("图片暂时不可用");
   const blob = await res.blob();
   const ext = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
   return new File([blob], `${title.replace(/[/\\]/g, "-") || "相册图片"}.${ext}`, { type: blob.type });
 }
 
-export async function savePhonePhoto(file: File) {
-  if (navigator.canShare?.({ files: [file] })) {
-    await navigator.share({ files: [file] });
+export async function savePhonePhotos(files: File[]) {
+  if (navigator.canShare?.({ files })) {
+    await navigator.share({ files });
     return;
   }
+  files.forEach(downloadPhonePhoto);
+}
+
+export function downloadPhonePhoto(file: File) {
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
