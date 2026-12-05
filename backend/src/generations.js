@@ -95,6 +95,7 @@ class Generation {
       status: this.status, text: this.text, reasoning: this.reasoning, note: this.note,
       ...(this.steps.length ? { steps: this.steps } : {}),
       ...(this.room ? { room: this.room } : {}),
+      ...(this.album ? { album: this.album } : {}),
       ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),
       ...(this.error ? { errorKind: this.error.kind, errorMessage: this.error.message, actions: this.error.actions } : {}),

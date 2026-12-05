@@ -130,6 +130,10 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       gen.text = text;
       if (structured && live()) writeFrame({ type: "final_text", text });
     },
+    album(data) {
+      gen.album = data;
+      if (structured && live()) writeFrame({ type: "album", data });
+    },
     song: card => cardFrame("song", card),
     playerCommand: card => cardFrame("player_command", card),
     usage(usage) {

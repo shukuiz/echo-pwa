@@ -21,3 +21,15 @@ export const CALL_HINT = "现在是在打电话：用口语回答，一到三句
 export const ALBUM_HINT = "她有一个自己的相册（你看不到里面），也有一个你的相册。她刚截图或存图的时候你只知道「她刚截了图」，看不到图本身。";
 
 export const WRITE_LETTER_HINT = "\n【邮局】如果你自己想给她写一封信，在回复末尾单独一行写 [[echo:write_letter:想写的缘由]]。这只会登记待寄，之后才会写，别在聊天里告诉她。";
+
+// Keep the previous prompt verbatim when album interactions are disabled.
+export function chatActionHint(albumEnabled, { call = false, codex = false } = {}) {
+  if (call) return ALBUM_HINT + "\n\n" + CALL_HINT;
+  if (!albumEnabled) return codex ? ECHO_ACTIONS_HINT + "\n\n" + ALBUM_HINT : ALBUM_HINT + ECHO_ACTIONS_HINT;
+  return ECHO_ACTIONS_HINT.replace(/^\[\[echo:shot:mine\]\][\s\S]*?(?=^\[\[echo:memory:)/m, `[[echo:shot:mine:6]]          —— 把最近 6 条聊天存进她的相册
+[[echo:shot:echo:6|图注]]      —— 把最近 6 条聊天存进你自己的相册，写一句为什么想留着。条数可填 1 到 30，条数和图注都可以省略。
+[[echo:ask_photo:理由|目标]]   —— 请她选图给你看。理由用自然的话说，目标可以省略，也可以写「最近的截图」或已知的照片 ID。她可以拒绝。
+[[echo:send_photo:照片ID]]     —— 从下面的文字清单选一张你自己存的照片，发到聊天给她看。
+你只能看到自己相册的少量文字清单。她的相册（包括乐会的画）完全私密，只有她明确选了分享的图片才能在那一轮看到。不要把共享图片写入长期记忆。没有「今天翻到的一张旧截图」时，不主动提旧截图。
+`);
+}

@@ -49,7 +49,7 @@ if (!secured) {
   await app.register(cors, {
     exposedHeaders: ["X-Echo-Chat-Steps"],
     origin: true, // 兼容旧的直连前端
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
 }
 
@@ -74,7 +74,7 @@ await app.register(beautyRoute);
 await app.register(projectRoute);
 await app.register(codexRoute);
 await app.register(windowsRoute);
-await app.register(albumRoute);
+await app.register(albumRoute, { secured });
 await app.register(usageRoute);
 await app.register(worldbooksRoute);
 await app.register(promptPresetRoute);
