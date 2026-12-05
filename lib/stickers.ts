@@ -194,7 +194,7 @@ export function expressionContext(state: Library): ExpressionContext {
   };
 }
 
-type RecognitionOptions = { fallback?: VisionModel; toast: (text: string) => void; signal?: AbortSignal };
+type RecognitionOptions = { fallback?: VisionModel; toast: (text: string) => void; signal?: AbortSignal; quietFailure?: boolean };
 const recognizing = new Map<string, Promise<boolean>>();
 let activeRecognitions = 0;
 const waitingRecognitions: (() => void)[] = [];
@@ -237,7 +237,7 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
       await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
       return true;
     } catch {
-      if (!options.signal?.aborted) options.toast("这张还没认出来，下次再看看呀");
+      if (!options.signal?.aborted && !options.quietFailure) options.toast("这张还没认出来，下次再看看呀");
       return false;
     } finally {
       recognizing.delete(id);

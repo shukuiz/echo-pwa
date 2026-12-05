@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { NativePage } from "@/components/NativePage";
 import { changeStickers, downloadFile, exportStickers, libraryBytes, restoreStickers, useStickers, type StickerPreferences } from "@/lib/stickers";
+import StickerNameManager from "./StickerNameManager";
 import { useStore } from "@/lib/store";
 
 const rates = [["off", "不用"], ["sometimes", "偶尔"], ["often", "常用"]] as const;
@@ -39,6 +40,7 @@ export default function StickerSettings() {
         </div>)}
       <p className="ep-muted">echo 可以从开启「echo 可用」的分组里挑表情。</p>
     </section>
+    <StickerNameManager />
     <a className="ep-item" href="/settings#vision">识图用的接口和模型</a>
   </NativePage>;
 }
