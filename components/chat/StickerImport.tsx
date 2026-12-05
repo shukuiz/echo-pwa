@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { addStickers, useStickers } from "@/lib/stickers";
-import { fileSources, linkSources, prepareCandidates, type Candidate } from "@/lib/sticker-import";
+import { addStickers, restoreStickers, useStickers } from "@/lib/stickers";
+import { filesSources, linkSources, prepareCandidates, type Candidate } from "@/lib/sticker-import";
 import { ExpressionIcon } from "./ExpressionIcons";
 import { StickerImage } from "./StickerImage";
 
 export default function StickerImport({ onBack, onDone }: { onBack: () => void; onDone: (id: string) => void }) {
   const library = useStickers();
   const file = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
   const album = useRef<HTMLInputElement>(null);
   const [paste, setPaste] = useState(false);
   const [links, setLinks] = useState("");
@@ -24,7 +25,15 @@ export default function StickerImport({ onBack, onDone }: { onBack: () => void; 
     if (busy) return;
     setBusy(true); setError("");
     try {
-      const sources = files ? (await Promise.all(files.map(fileSources))).flat() : linkSources(links);
+      const inputs = [];
+      let restored: string | undefined;
+      for (const file of files || []) {
+        if (/\.json$/i.test(file.name) && /"format"\s*:\s*"echo-stickers"/.test(await file.slice(0, 8192).text())) {
+          restored = await restoreStickers(file) || restored;
+        } else inputs.push(file);
+      }
+      const sources = files ? await filesSources(inputs) : linkSources(links);
+      if (!sources.length && restored) { if (alive.current) onDone(restored); return; }
       if (!sources.length) throw Error("没有找到图片或图片链接");
       const list = await prepareCandidates(sources, library.stickers);
       if (!alive.current) return;
@@ -46,10 +55,12 @@ export default function StickerImport({ onBack, onDone }: { onBack: () => void; 
     <div className="ep-scroll ep-import">
       <div className="ep-actions">
         <button type="button" onClick={() => file.current?.click()} disabled={busy}><ExpressionIcon name="file" />选文件</button>
+        <button type="button" onClick={() => folder.current?.click()} disabled={busy}><ExpressionIcon name="file" />选文件夹</button>
         <button type="button" onClick={() => album.current?.click()} disabled={busy}><ExpressionIcon name="image" />从相册</button>
         <button type="button" onClick={() => setPaste(!paste)} aria-expanded={paste}><ExpressionIcon name="plus" />粘贴链接/文字</button>
       </div>
       <input hidden ref={file} type="file" multiple accept=".txt,.md,.markdown,.json,.csv,.htm,.html,.zip,image/*" onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ""; if (files.length) void prepare(files); }} />
+      <input hidden ref={folder} type="file" multiple {...{ webkitdirectory: "" }} onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ""; if (files.length) void prepare(files); }} />
       <input hidden ref={album} type="file" multiple accept="image/*" onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ""; if (files.length) void prepare(files); }} />
       {paste && <div className="ep-field-row"><textarea className="ep-field" aria-label="图片链接或文字" placeholder="粘贴图片链接或包含链接的文字" value={links} onChange={(e) => setLinks(e.target.value)} /><button type="button" onClick={() => void prepare()} disabled={busy || !links.trim()}>读取</button></div>}
       {items.length > 0 && <>

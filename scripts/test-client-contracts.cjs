@@ -2511,3 +2511,41 @@ test("图片恢复依次验证本机、原始链接、云端并在成功后停�
   assert.deepEqual(seen, ["local", "bad bytes", "cloud", "good bytes"]);
   assert.equal(await recoverStickerImage(local, download, async () => undefined, display, () => true), false);
 });
+
+test("乱码文件名可识别，日常中英文名字和手动命名保留", () => {
+  const { isUnnamedSticker, stickerMetadata } = loadModule("sticker-metadata");
+  for (const name of ["", "IMG_5247", "DSC-0867", "3245", "aImZuNGBAqe B3Pa IMG 5247", "2F0A8CF1-341B-4188-B141-FA0A4E08793B", "sWb6Gt0mf10faH"]) {
+    assert.equal(isUnnamedSticker(name), true, name);
+  }
+  for (const name of ["开心的猫", "Happy Birthday", "party-2024", "joy-1", "HappyBirthday", "HappyBirthdayParty"]) {
+    assert.equal(isUnnamedSticker(name), false, name);
+  }
+  assert.equal(stickerMetadata({ name: "IMG_5247", manualName: true }).name, "IMG_5247");
+  assert.equal(stickerMetadata({ name: "aImZuNGBAqe B3Pa IMG 5247" }).name, "");
+});
+
+test("表情导入保留 Echo 字段、清单、文件夹和 SillyTavern 精灵图元数据", async () => {
+  const { stickerMetadata } = loadModule("sticker-metadata");
+  const { filesSources, linkSources } = loadModule("sticker-import");
+  const url = "https://img.example/IMG_0025.gif";
+  const echo = stickerMetadata({ name: "笑到打滚|笑, 开心", tags: ["开心", "猫"], keywords: ["大笑"], description: "在地上打滚" });
+  assert.deepEqual([echo.name, echo.tags], ["笑到打滚", ["笑", "开心", "猫", "大笑", "在地上打滚"]]);
+  const examples = [
+    [`笑到打滚|笑,开心 ${url}`, undefined],
+    [`![笑到打滚|笑,开心](${url})`, "md"],
+    [`name,url,tags\n笑到打滚,${url},"笑,开心"`, "csv"],
+    [`<img src="${url}" alt="笑到打滚" data-tags="笑,开心">`, "html"],
+    [JSON.stringify({ entries: [{ url, name: "笑到打滚", keywords: ["笑"], description: "开心" }] }), "json"],
+    [JSON.stringify({ "笑到打滚|笑,开心": url }), "json"],
+  ];
+  for (const [text, format] of examples) {
+    const [item] = linkSources(text, format);
+    assert.deepEqual([item.name, item.tags, item.url], ["笑到打滚", ["笑", "开心"], url], text);
+  }
+  const file = (filename, body) => Object.assign(new Blob([body]), { name: filename.split("/").at(-1), webkitRelativePath: filename });
+  const items = await filesSources([
+    file("pack/joy-1.png", "pic1"), file("pack/IMG_0025.gif", "pic2"),
+    file("pack/manifest.json", JSON.stringify({ sprites: [{ label: "笑到打滚", path: "IMG_0025.gif", tags: ["笑", "开心"] }] })),
+  ]);
+  assert.deepEqual(items.map(({ name, tags }) => [name, tags]), [["joy-1", []], ["笑到打滚", ["笑", "开心"]]]);
+});

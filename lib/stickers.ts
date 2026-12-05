@@ -4,8 +4,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, ECHO_AUTH_ENABLED } from "./api";
 import { uid } from "./model";
 import { applyRecognition, isKaomoji, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
-import { blobDataUrl, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
+import { blobDataUrl, decodeStickerImage, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
 
+import { stickerMetadata } from "./sticker-metadata";
 import { imageInfo, readImageBytes, readStickerBlob, readStickerState, writeStickerState, type ImageWrite, type StickerMedia } from "./sticker-storage";
 
 export type Sticker = Recognizable & StickerMedia & { groupId: string; url?: string; hash?: string; favorite?: boolean; usedAt?: number; backedUp?: boolean };
@@ -130,7 +131,9 @@ export async function addStickers(name: string, items: Candidate[]) {
       const id = existing?.id || uid();
       save({ id, ...images });
       return [{ ...item, ...existing, id, groupId: existing?.groupId || groupId,
-        name: existing?.name || item.name, tags: existing?.tags || [], ...mediaInfo(images, existing) }];
+        name: existing?.name || item.name,
+        manualName: existing?.manualName || item.manualName, manualTags: existing?.manualTags || item.manualTags,
+        tags: [...new Set([...(existing?.tags || []), ...item.tags])].slice(0, 12), ...mediaInfo(images, existing) }];
     });
     if (!stickers.length) throw new Error("这些表情已经在表情包里");
     const repaired = new Set(stickers.map((s) => s.id));
@@ -210,14 +213,6 @@ export async function exportStickers(state: Library) {
   return new Blob([JSON.stringify({ format: "echo-stickers", version: 1, catalogConfigured: true, groups: state.groups, stickers, preferences: state.preferences, favoriteKaomoji: state.favoriteKaomoji, customKaomoji: state.customKaomoji })], { type: "application/json" });
 }
 
-function decodeImage(value: unknown) {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.length > 23_000_000) throw new Error("表情文件损坏");
-  const matched = /^data:(image\/(?:png|jpeg|gif|webp|avif));base64,([a-z0-9+/=]+)$/i.exec(value);
-  if (!matched) throw new Error("表情文件里的图片格式不支持");
-  return new Blob([Uint8Array.from(atob(matched[2]), (c) => c.charCodeAt(0))], { type: matched[1] });
-}
-
 export async function restoreStickers(file: File) {
   if (file.size > 160 * 1024 * 1024) throw new Error("表情包文件太大");
   const value = JSON.parse(await file.text());
@@ -233,14 +228,14 @@ export async function restoreStickers(file: File) {
   }
   const stickers: ImportedSticker[] = value.stickers.map((s: Record<string, unknown>) => {
     const groupId = s?.groupId;
-    if (typeof groupId !== "string" || !groupIds.has(groupId) || typeof s.name !== "string" || !Array.isArray(s.tags)) throw new Error("表情数据损坏");
-    const blob = decodeImage(s.image);
+    if (typeof groupId !== "string" || !groupIds.has(groupId) || (s.name !== undefined && typeof s.name !== "string")) throw new Error("表情数据损坏");
+    const blob = decodeStickerImage(s.image);
     return {
-      id: typeof s.id === "string" && /^[a-z0-9]{1,40}$/i.test(s.id) ? s.id : uid(), groupId, name: s.name.slice(0, 50), tags: s.tags.filter((t): t is string => typeof t === "string").slice(0, 12).map((t) => t.slice(0, 40)),
+      id: typeof s.id === "string" && /^[a-z0-9]{1,40}$/i.test(s.id) ? s.id : uid(), groupId, ...stickerMetadata(s, "", s.recognized === true),
       url: typeof s.url === "string" && /^https?:\/\//i.test(s.url) ? s.url.slice(0, 2048) : undefined,
       hash: typeof s.hash === "string" && /^[a-f0-9]{64}$/i.test(s.hash) ? s.hash : undefined,
-      blob, still: decodeImage(s.preview), error: blob ? undefined : "加载失败",
-      favorite: s.favorite === true, manualName: s.manualName === true, manualTags: s.manualTags === true, recognized: s.recognized === true,
+      blob, still: decodeStickerImage(s.preview), error: blob ? undefined : "加载失败",
+      favorite: s.favorite === true, recognized: s.recognized === true,
       suggestedGroup: typeof s.suggestedGroup === "string" ? s.suggestedGroup.slice(0, 40) : undefined,
       usedAt: typeof s.usedAt === "number" && Number.isFinite(s.usedAt) ? s.usedAt : undefined,
     };
@@ -281,6 +276,7 @@ export async function restoreStickers(file: File) {
     };
   }, true);
   queueStickerBackups();
+  return groups[0]?.id;
 }
 
 type BackupEntry = { group: StickerGroup; sticker: Sticker; original: string; still?: string };
