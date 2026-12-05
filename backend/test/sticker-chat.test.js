@@ -48,7 +48,7 @@ test("普通 API 与 Codex 收发表情，纯文本回退且图片不落盘", as
       assert.deepEqual(content[1], responses ? { type: "input_image", image_url: image } : { type: "image_url", image_url: { url: image } });
       assert.match(earlier[0].text, /小猫 \/ 偷笑/);
       assert.equal(JSON.stringify(earlier).includes(historyImage), true);
-      if (!responses) return Response.json({ error: "this model does not support image_url" }, { status: 400 });
+      if (!responses) return Response.json({ error: "invalid request" }, { status: 400 });
     } else {
       assert.equal(responses, false);
       assert.equal(earlier, "[表情：小猫 / 偷笑]");

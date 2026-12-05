@@ -436,13 +436,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
               upstream = await send(messages, true, signal);
             }
           }
-          if (includeStickers && [400, 415, 422].includes(upstream.status)) {
-            const detail = await upstream.clone().text().catch(() => "");
-            if (unsupportedImages.test(detail)) {
-              upstream.body?.cancel().catch(() => {});
-              includeStickers = false;
-              upstream = await send(messages, true, signal);
-            }
+          // Some text-only endpoints reject image content with a generic validation error.
+          if (includeStickers && [400, 413, 415, 422].includes(upstream.status)) {
+            upstream.body?.cancel().catch(() => {});
+            includeStickers = false;
+            upstream = await send(messages, true, signal);
           }
           // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
           if (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)) {
