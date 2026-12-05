@@ -65,12 +65,13 @@ export function cleanStickerLabel(item) {
   const name = cleanLabel(item.name) || "未命名表情";
   const tags = Array.isArray(item.tags) ? item.tags.slice(0, 3).map((tag) => cleanLabel(tag, 30)).filter(Boolean) : [];
   const id = typeof item.id === "string" && /^[a-z0-9]{1,40}$/i.test(item.id) ? item.id : undefined;
-  return { ...(id ? { id } : {}), name, tags };
+  const sight = cleanLabel(item.sight, 120);
+  return { ...(id ? { id } : {}), name, tags, ...(sight ? { sight } : {}) };
 }
 
 export function userStickerContext(message) {
   const item = cleanStickerLabel(message?.sticker);
-  return item ? `[表情：${[item.name, ...item.tags].join(" / ")}]` : null;
+  return item ? `[表情：${[item.name, ...item.tags].join(" / ")}${item.sight ? `｜画面：${item.sight}` : ""}]` : null;
 }
 
 export function stickerImageContext(messages) {
@@ -79,7 +80,7 @@ export function stickerImageContext(messages) {
   for (const message of [...messages].reverse()) {
     if (message?.role !== "user" || !Array.isArray(message.stickerImages)) continue;
     const images = message.stickerImages.filter((value) => typeof value === "string" &&
-      value.length <= 560_032 && /^data:image\/(?:png|webp);base64,[a-z\d+/]+=*$/i.test(value)).slice(-available);
+      value.length <= 560_032 && /^data:image\/(?:png|webp|jpeg);base64,[a-z\d+/]+=*$/i.test(value)).slice(-available);
     if (!images.length) continue;
     pictures.set(message, images);
     available -= images.length;
@@ -96,7 +97,8 @@ export function cleanRecognition(text) {
   const tags = Array.isArray(value.tags) ? [...new Set(value.tags.map((tag) => cleanLabel(tag, 12)).filter(Boolean))].slice(0, 3) : [];
   const group = cleanLabel(value.group, 24);
   if (!/^\p{Script=Han}{2,6}$/u.test(name) || tags.length < 2 || !group) throw Error("识图结果格式不对");
-  return { name, tags, group };
+  const sight = cleanLabel(value.sight, 120);
+  return { name, tags, group, ...(sight ? { sight } : {}) };
 }
 
 export function extractOnlineKaomoji(html) {

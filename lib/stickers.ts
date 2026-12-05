@@ -216,6 +216,25 @@ export function saveVision(vision: VisionModel) {
   return changeStickers((state) => ({ ...state, vision: migrateVision(vision) }));
 }
 
+/** 读出一张表情的图（本机 → 原链接 → 云备份），转成 jpeg data URL，给识图和聊天模型看 */
+export async function stickerImageData(item: Sticker, signal?: AbortSignal) {
+  let image: string | undefined;
+  const convert = async (blob: Blob) => {
+    image = await forRecognition(blob, signal);
+    return true;
+  };
+  const preview = await readStickerBlob(item.id, "still").catch(() => undefined);
+  if (preview) await convert(preview).catch(() => false);
+  if (!image) await recoverStickerImage(
+    () => readStickerBlob(item.id),
+    async () => item.url ? downloadSticker(item.url, signal) : undefined,
+    async () => { const backup = await readStickerBackup(item, signal); return backup?.still || backup?.blob; },
+    (blob) => convert(blob).catch(() => false),
+    () => !signal?.aborted,
+  );
+  return image;
+}
+
 export function recognizeOnSend(id: string, options: RecognitionOptions) {
   const running = recognizing.get(id);
   if (running) return running;
@@ -238,27 +257,13 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
       const { signal } = options;
       let image: string | undefined;
       const result = await requestVision(async () => {
-        if (!image) {
-          const convert = async (blob: Blob) => {
-            image = await forRecognition(blob, signal);
-            return true;
-          };
-          const preview = await readStickerBlob(id, "still").catch(() => undefined);
-          if (preview) await convert(preview).catch(() => false);
-          if (!image) await recoverStickerImage(
-            () => readStickerBlob(id),
-            async () => item.url ? downloadSticker(item.url, signal) : undefined,
-            async () => { const backup = await readStickerBackup(item, signal); return backup?.still || backup?.blob; },
-            (blob) => convert(blob).catch(() => false),
-            () => !signal?.aborted,
-          );
-        }
+        image ||= await stickerImageData(item, signal);
         signal?.throwIfAborted();
         if (!image) throw new Error("没有可读取的表情图片");
         return api.recognizeVisionSticker(vision.connection, vision.model, image, signal);
       }, signal);
       options.signal?.throwIfAborted();
-      await editSticker(id, (latest) => latest.recognized ? latest : applyRecognition(latest, result));
+      await editSticker(id, (latest) => needsStickerRecognition(latest) ? applyRecognition(latest, result) : latest);
       return true;
     } catch {
       if (!options.signal?.aborted && !options.quietFailure) options.toast("这张还没认出来，下次再看看呀");
@@ -323,6 +328,7 @@ export async function restoreStickers(file: File) {
       blob, still: decodeStickerImage(s.preview), error: blob ? undefined : "加载失败",
       favorite: s.favorite === true, recognized: s.recognized === true,
       suggestedGroup: typeof s.suggestedGroup === "string" ? s.suggestedGroup.slice(0, 40) : undefined,
+      sight: typeof s.sight === "string" && s.sight.trim() ? s.sight.trim().slice(0, 120) : undefined,
       usedAt: typeof s.usedAt === "number" && Number.isFinite(s.usedAt) ? s.usedAt : undefined,
     };
   });
@@ -388,9 +394,9 @@ export async function readStickerBackup(item: Pick<Sticker, "id" | "hash">, sign
 }
 
 function backupMetadata(item: Sticker) {
-  const { id, groupId, name, tags, url, hash, suggestedGroup } = item;
+  const { id, groupId, name, tags, url, hash, suggestedGroup, sight } = item;
   return {
-    id, groupId, name, tags, url, hash, suggestedGroup,
+    id, groupId, name, tags, url, hash, suggestedGroup, sight,
     manualName: Boolean(item.manualName), manualTags: Boolean(item.manualTags),
     recognized: Boolean(item.recognized), favorite: Boolean(item.favorite),
   };

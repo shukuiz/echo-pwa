@@ -2576,8 +2576,15 @@ test("保留已有表情名称和导入标签，只识别缺失字段并标记�
   const recognized = applyRecognition(tagged, result);
   assert.equal(recognized.name, "偷偷乐");
   assert.deepEqual(recognized.tags, tagged.tags);
-  assert.equal(needsStickerRecognition(recognized), false);
-  assert.equal(needsStickerRecognition({ name: "开心", tags: ["笑"] }), false);
+  // 没存画面描述 = 还没亲眼看过，下次发出时仍要看图
+  assert.equal(needsStickerRecognition(recognized), true);
+  assert.equal(needsStickerRecognition({ name: "开心", tags: ["笑"] }), true);
+  const seen = applyRecognition({ name: "开心", tags: ["笑"] }, { ...result, sight: "一只橘猫捂嘴偷笑" });
+  assert.equal(seen.name, "开心");
+  assert.deepEqual(seen.tags, ["笑"]);
+  assert.equal(seen.sight, "一只橘猫捂嘴偷笑");
+  assert.equal(needsStickerRecognition(seen), false);
+  assert.equal(applyRecognition(seen, result).sight, "一只橘猫捂嘴偷笑");
 });
 
 test("旧的表情识图偏好迁移到独立配置，清空后不会恢复旧设置", () => {

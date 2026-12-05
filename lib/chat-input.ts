@@ -1,5 +1,6 @@
 import { fileKey, loadFileText } from "./chat-files";
-import { readyStickerLibrary, stickerLabel } from "./stickers";
+import { readyStickerLibrary, stickerImageData, stickerLabel } from "./stickers";
+import { needsStickerSight } from "./sticker-contract";
 import type { Msg } from "./model";
 
 export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boolean, library: Awaited<ReturnType<typeof readyStickerLibrary>>) {
@@ -14,12 +15,13 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
   const stickerOf = (m: Msg) => library.stickers.find((s) => s.id === (library.messages[m.id] || m.stickerLabel?.id || m.expression));
   const stickerRefOf = (m: Msg) => {
     const item = stickerOf(m);
-    return item ? { id: item.id, name: stickerLabel(item), tags: item.tags || [] } : m.stickerLabel;
+    return item ? { id: item.id, name: stickerLabel(item), tags: item.tags || [], ...(item.sight ? { sight: item.sight } : {}) } : m.stickerLabel;
   };
   const stickerText = (m: Msg) => {
     const item = stickerRefOf(m);
     const clean = (value: string) => value.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50);
-    return `[表情：${[clean(item?.name || "未命名表情"), ...(item?.tags || []).slice(0, 3).map(clean)].filter(Boolean).join(" / ")}]`;
+    const sight = item?.sight?.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 120);
+    return `[表情：${[clean(item?.name || "未命名表情"), ...(item?.tags || []).slice(0, 3).map(clean)].filter(Boolean).join(" / ")}${sight ? `｜画面：${sight}` : ""}]`;
   };
   const textOf = (m: Msg, i: number) => {
     if (m.card?.type === "player_command") return [m.text, m.card.label].filter(Boolean).join("\n");
@@ -41,10 +43,23 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
         text: m.text, files: m.files.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
       } } : {}),
       ...(m.sticker ? { sticker: stickerRefOf(m) || { name: "", tags: [] } } : {}),
+      ...(pictures.has(m.id) ? { stickerImages: [pictures.get(m.id)!] } : {}),
       ...(m.expression || (m.role === "echo" && library.messages[m.id]) ? { usedSticker: true } : {}),
       ...(i === lastUser && !replyOnly && m.images?.length ? { images: m.images } : {}),
     };
   };
+  // 还没「看过」的表情（没存画面描述）：把图直接给聊天模型看，最多 3 张，最新的优先
+  const pictures = new Map<string, string>();
+  const looked = new Set<string>();
+  for (const message of [...recent, ...pending].reverse()) {
+    if (!message.sticker || message.role !== "user") continue;
+    const item = stickerOf(message);
+    if (!item || looked.has(item.id) || !needsStickerSight(item)) continue;
+    looked.add(item.id);
+    const image = await stickerImageData(item).catch(() => undefined);
+    if (image) pictures.set(message.id, image);
+    if (looked.size >= 3) break;
+  }
   const input = recent.map(inputFor);
   if (pending.length) {
     const text = (await Promise.all(pending.map(async m => {
@@ -55,7 +70,8 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
     }))).join("\n\n");
     const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
     const letterIds = pending.flatMap(m => m.letterIds ?? []).slice(-5);
-    input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(letterIds.length ? { letterIds } : {}) });
+    const stickerImages = pending.flatMap(m => pictures.get(m.id) || []);
+    input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(stickerImages.length ? { stickerImages } : {}), ...(letterIds.length ? { letterIds } : {}) });
   }
   return input;
 }
