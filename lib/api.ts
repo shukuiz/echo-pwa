@@ -1,3 +1,4 @@
+import type { PresetPreview, PromptPresetState } from "./prompt-preset";
 import type { LehuiTurn } from "./lehui-types";
 import type { ChatStep } from "./chat-steps";
 import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
@@ -561,6 +562,18 @@ export const api = {
   // tokens 日志 / Codex 额度
   getUsage: (days = 7) => jsonFetch<{ rows: UsageRow[] }>(`/api/usage?days=${days}`, { cache: "no-store" }),
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
+
+  getPromptPresets: () => jsonFetch<PromptPresetState>("/api/prompt-presets", { cache: "no-store" }),
+  savePromptPresets: (state: PromptPresetState) =>
+    jsonFetch<PromptPresetState>("/api/prompt-presets", { method: "PUT", body: JSON.stringify(state) }),
+  importPromptPreset: (revision: number, text: string) =>
+    jsonFetch<PromptPresetState>("/api/prompt-presets/import", { method: "POST", body: JSON.stringify({ revision, text }) }),
+  exportPromptPreset: (id: string) =>
+    jsonFetch<object>(`/api/prompt-presets/${encodeURIComponent(id)}/export`, { cache: "no-store" }),
+  previewPromptPreset: (body: { model?: string; modelConnection?: string; messages: object[]; expressions?: ExpressionContext }) =>
+    jsonFetch<PresetPreview>("/api/prompt-presets/preview", {
+      method: "POST", body: JSON.stringify({ ...body, streamFormat: "ndjson" }),
+    }),
 
   // 世界书（导入 / 删除走 addFile / deleteFile，kind = worldbook）
   getWorldbooks: () => readJson<{ books: Worldbook[]; active: string[]; tokenLimit?: number; defaultTokenLimit?: number; injection?: WorldbookInjection[] }>("/api/worldbooks"),
