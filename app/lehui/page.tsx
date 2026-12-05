@@ -50,8 +50,10 @@ export default function LehuiPage() {
       style?.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
       if (document.documentElement.clientHeight - viewport.height > 120 && viewport.scale === 1) {
         style?.setProperty("--work-safe-bottom", "0px");
+        shell.current?.setAttribute("data-kb", "");
       } else {
         style?.removeProperty("--work-safe-bottom");
+        shell.current?.removeAttribute("data-kb");
       }
     };
     viewport.addEventListener("resize", resize);
