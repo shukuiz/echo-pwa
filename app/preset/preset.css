@@ -48,17 +48,16 @@
 .preset-page .ios-switch span { height: 25px; }
 .preset-page .ios-switch span::after { width: 19px; height: 19px; top: 3px; left: 3px; }
 .preset-page .ios-switch[aria-checked="true"] span::after { transform: translateX(17px); }
-.preset-page:has(.ios-sheet-wrap) .ios-main { pointer-events: none; }
-/* 面板在 .ios-main 里面，要单独放开，不然滑不动也关不掉 */
-.preset-page .ios-sheet-wrap { pointer-events: auto; }
-.preset-page .ios-sheet { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* 面板在 .ios-main 里面：不能给 .ios-main 关点击，iOS 会连面板一起滑不动。背后由遮罩挡住，背景页锁住不跟着滚 */
+html:has(.preset-page .ios-sheet-wrap), body:has(.preset-page .ios-sheet-wrap) { overflow: hidden; }
+.preset-page .ios-sheet { overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .preset-page .ios-sheet {
   width: min(100%, 430px); max-height: calc(100dvh - max(44px, env(safe-area-inset-top)));
   padding: 8px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0;
   background: var(--ios-bg);
 }
 .preset-page .ios-sheet:has(.preset-manage-actions, .preset-textbox) { min-height: min(680px, calc(100dvh - 44px)); }
-.preset-page .ios-sheet > header { min-height: 44px; }
+.preset-page .ios-sheet-top > header { min-height: 44px; }
 .preset-page .ios-sheet h2 { font-size: 1.06rem; }
 .preset-help, .preset-warning { font-size: .78rem; line-height: 1.46; margin: 6px 3px; }
 .preset-help { color: var(--ios-secondary); }
@@ -105,3 +104,5 @@
   .preset-page { --ios-switch-on: #82828b; }
   .preset-page .preset-danger { color: #ff827b; }
 }
+/* 往下翻时顶部的把手和叉号一直留着，随时能关；按住顶部往下一拉也能关 */
+.preset-page .ios-sheet-top { position: sticky; top: -8px; z-index: 2; margin: -8px -16px 0; padding: 8px 16px 0; background: var(--ios-bg); }

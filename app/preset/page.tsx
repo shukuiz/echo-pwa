@@ -102,7 +102,14 @@ export default function PresetPage() {
     return () => { alive = false; };
   }, [online, summaryKey, previewModel, previewConnection]);
 
+  const closedAt = useRef(0);
+  const fromManage = useRef(false);
   function open(next: Screen | null) {
+    // 刚关上面板的那一下点击不再打开新面板，免得叉号正下方的「新条目」被连带点到
+    if (next && !screen && Date.now() - closedAt.current < 450) return;
+    if (!next) closedAt.current = Date.now();
+    // 只有从「我的预设」里点进来的面板，关上才回到「我的预设」；其他直接关掉
+    fromManage.current = !!next && screen?.kind === "manage" && next.kind !== "manage";
     setError("");
     setMenu(null);
     setScreen(next);
@@ -161,7 +168,7 @@ export default function PresetPage() {
   const backToManage = () => open({ kind: "manage" });
   const close = () => {
     if (busy) return;
-    if (screen && !["manage", "edit", "preview", "builtin"].includes(screen.kind)) backToManage();
+    if (screen && fromManage.current && !["manage", "edit", "preview", "builtin"].includes(screen.kind)) backToManage();
     else open(null);
   };
   const [previewText, setPreviewText] = useState("");
