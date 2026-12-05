@@ -3,8 +3,8 @@ import { finishMusicReply, musicQuery, searchMusicPrompt } from "../music-action
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
 import { getConfig, authHeaders, configForChatModel } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
-import { choosePromptPreset, presetConnection, promptPresets, usesPromptPreset } from "../prompt-presets.js";
-import { codexPresetText, composePresetMessages, renderPresetEntries } from "../preset-prompt.js";
+import { activePromptPreset } from "../prompt-presets.js";
+import { codexPresetText, composePresetMessages, presetClock, renderPresetEntries } from "../preset-prompt.js";
 import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
@@ -264,8 +264,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
     const musicTurn = !scene && secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
     const musicHint = musicTurn.hint;
-    const selected = scene ? null : choosePromptPreset(await promptPresets.get(), presetConnection(cfg));
-    const preset = usesPromptPreset(selected) ? selected : null;
+    const preset = await activePromptPreset(cfg);
     if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview);
     if (!preview && !cfg.apiKey) {
       reply.code(400);
@@ -282,10 +281,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const pickedSkills = selectedSkillsHint(skills, body.skillIds);
     const album = scene ? { items: [] } : await readJSON(paths.albumIndex(DATA_DIR), { items: [] });
     const recentMine = (album.items || []).filter((item) => item.who === "mine" && Date.now() - item.at < 24 * 3600 * 1000).slice(0, 3);
-    const skillText = scene ? "\n\n" + scene.prompt : "\n\n" + availableSkillsHint(skills, { bullet: "· " }) +
-      `\n${ALBUM_HINT}` +
+    const skillBlock = scene ? scene.prompt : availableSkillsHint(skills, { bullet: "· " });
+    const actionBlock = scene ? "" : ALBUM_HINT +
       (body.call === true ? `\n\n${CALL_HINT}` : ECHO_ACTIONS_HINT) +
       (searchEnabled ? WEBSEARCH_HINT : "") + await mailActionHint(secured && body.streamFormat === "ndjson" && body.call !== true);
+    const skillText = "\n\n" + skillBlock + (scene ? "" : "\n" + actionBlock);
     const albumNote = recentMine.length ? `她刚往相册里存了 ${recentMine.length} 张截图。` : "";
     const structured = body.streamFormat === "ndjson";
     // 前端带上自己的消息 id，删除 / 重新生成时前后端才对得上；regenerate = 重新生成本轮，用户消息已在记录里
@@ -336,12 +336,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
     const innerVoice = !scene && plan.mode === "innerVoice";
-    const promptParts = await buildSystemPromptParts({ moveToday: !!preset });
-    const sections = preset ? renderPresetEntries(preset, promptParts) : null;
-    let baseSystem = preset ? (promptParts.memory ? "\n\n" + promptParts.memory : "") : promptParts.text;
+    const promptParts = await buildSystemPromptParts();
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
     const carried = !scene && !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
-    baseSystem += carried;
+    const baseSystem = promptParts.text + carried;
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
     const historyText = history.map((m) => m.content).join("\n");
     const recentText = history.slice(-6).map((m) => m.content).join("\n");
@@ -349,16 +347,27 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 缓存：上游按「开头一模一样」计缓存。不变的放系统提示（说明书、记忆、常驻世界书），
     // 每轮会变的（关键词触发的世界书、这轮选的技能）贴到最后一条她的消息前面
     const worldbooks = await worldbookContext(win, recentText, {
-      limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0,
+      limit: cfg.worldbookTokenLimit, split: lastUserIndex >= 0, sources: !!preset || preview,
       musicMemory: !scene && secured && body.call !== true, inMusicRoom: room === "music",
       musicQuery: plainText(lastUserMsg?.attachmentMeta?.text ?? lastUserMsg?.text ?? lastUserMsg?.content),
     });
     const { constant: wbConst, triggered: wbHit } = worldbooks;
-    const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (plan.systemAppend && !(scene && plan.mode === "innerVoice") ? `\n\n${plan.systemAppend}` : "");
-    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressionPrompt(body), !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : ""].filter(Boolean).join("\n\n");
+    const cot = plan.systemAppend && !(scene && plan.mode === "innerVoice") ? plan.systemAppend : "";
+    const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (cot ? `\n\n${cot}` : "");
+    const expressions = expressionPrompt(body);
+    const letter = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : "";
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
-    if (tail && lastUserIndex >= 0) {
+    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressions, letter].filter(Boolean).join("\n\n");
+    const blocks = {
+      ...promptParts.blocks, continuity: carried.trimStart(),
+      constantBooks: worldbooks.regularConstant ?? wbConst, skills: skillBlock, actions: actionBlock, cot,
+      triggeredBooks: worldbooks.regularTriggered ?? wbHit,
+      selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
+      expressions, letter, now: preset ? presetClock() : "",
+    };
+    const sections = preset || preview ? renderPresetEntries(preset, blocks) : null;
+    if (!preset && tail && lastUserIndex >= 0) {
       const message = history[lastUserIndex];
       history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
     }
@@ -370,10 +379,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
       history: historyText,
     };
     let realUsage = null;
-    const { messages, openingCount } = composePresetMessages(system, history, lastUserIndex, sections);
-    if (sections) usageParts.system += [...sections.opening, ...sections.tail].map(entry => entry.content).join("\n\n");
+    const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex)
+      : { messages: [{ role: "system", content: system }, ...history], openingCount: 1 };
+    if (preset) usageParts.system += [...sections.opening, ...sections.tail].filter(entry => entry.enabled && entry.name).map(entry => entry.content).join("\n\n");
     if (preview) return {
-      channel: "api", openingCount,
+      channel: "api", openingCount, sections, builtins: blocks,
       messages: withImages(messages, images, useResponses, true),
     };
 
@@ -655,12 +665,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
           const searchText = round.musicSearch ? results : formatResults(round.searchQuery, results);
           const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
           usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
+          const searchInsert = preset ? Math.max(openingCount, messages.map(message => message.role).lastIndexOf("user")) : 1;
           round = await runRound({
             messages: [
-              ...messages.slice(0, sections ? Math.max(openingCount, messages.map(message => message.role).lastIndexOf("user")) : 1),
+              ...messages.slice(0, searchInsert),
               { role: "system", content: searchText },
               { role: "system", content: searchHint },
-              ...messages.slice(sections ? Math.max(openingCount, messages.map(message => message.role).lastIndexOf("user")) : 1),
+              ...messages.slice(searchInsert),
             ],
             intercept: false,
           });
@@ -784,7 +795,8 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const text = (userStickerContext(lastUser) ?? String(lastUser?.text ?? lastUser?.content ?? "")).slice(0, 64_000);
   const pickedSkills = scene ? "" : selectedSkillsHint(await getEnabledSkills(), body.skillIds);
-  const skillText = [pickedSkills, musicHint, expressionPrompt(body)].filter(Boolean).map((value) => value + "\n\n").join("");
+  const expressions = expressionPrompt(body);
+  const skillText = [pickedSkills, musicHint, expressions].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   const recent = incoming.slice(-MAX_HISTORY);
   const picturesByMessage = stickerImageContext(recent);
@@ -813,26 +825,41 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const call = body.call === true;
   const readContext = async win => {
     const worldbooks = await worldbookContext(win, text, {
-      limit: cfg.worldbookTokenLimit, musicMemory: !scene && secured && !call, inMusicRoom: room === "music",
+      limit: cfg.worldbookTokenLimit, split: !!preset, sources: !!preset || preview,
+      musicMemory: !scene && secured && !call, inMusicRoom: room === "music",
       musicQuery: plainText(lastUser?.attachmentMeta?.text ?? lastUser?.text ?? lastUser?.content),
     });
     const wb = worldbooks.text;
     const mailHint = await mailActionHint(!scene && secured && structured && !call);
     const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
-    const prefix = (call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】\n` : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
-    const sections = preset ? renderPresetEntries(preset, await buildSystemPromptParts({ moveToday: true })) : null;
-    const opening = sections ? codexPresetText(sections.opening) : "";
-    const tail = sections ? codexPresetText(sections.tail) : "";
-    const input = (hint, latest) => prefix + hint + (tail ? tail + "\n\n【她说】\n" : "") + latest;
+    const callHint = call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】` : "";
+    const prefix = (callHint ? callHint + "\n" : "") + skillText + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
+    let blocks, sections;
+    if (preset || preview) {
+      const persona = await buildSystemPromptParts();
+      const available = scene ? scene.prompt : availableSkillsHint(await getEnabledSkills());
+      blocks = {
+        ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
+        skills: available, actions: [ECHO_ACTIONS_HINT, ALBUM_HINT, callHint, mailHint].filter(Boolean).join("\n\n"),
+        cot: paperPrompt, triggeredBooks: worldbooks.regularTriggered || (!preset ? worldbooks.regularConstant : ""),
+        selectedSkills: pickedSkills, album: "", music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
+        expressions, letter: quotedLetter, now: preset ? presetClock() : "",
+      };
+      if (!preset) for (const id of ["persona", "memory", "today", "summary"]) blocks[id] = "";
+      sections = renderPresetEntries(preset, blocks);
+    }
+    const opening = preset ? codexPresetText(sections.opening) : "";
+    const tail = preset ? codexPresetText(sections.tail) : "";
+    const input = (hint, latest) => (preset ? "" : prefix) + hint + (tail ? tail + "\n\n【她说】\n" : "") + latest;
     const items = () => codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), scene ? "" : win?.context);
-    return { worldbooks, wb, input, items, opening };
+    return { worldbooks, wb, input, items, opening, sections, blocks };
   };
 
   if (preview) {
-    const { input, items, opening } = await readContext(await activeWindow().catch(() => null));
-    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset }), opening, paperPrompt].filter(Boolean).join("\n\n");
+    const { input, items, opening, sections, blocks } = await readContext(await activeWindow().catch(() => null));
+    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
     return {
-      channel: "codex", openingCount: 1,
+      channel: "codex", openingCount: 1, sections, builtins: blocks,
       messages: [{ role: "system", content: instructions },
         ...(preset || paperPrompt ? items().map(item => ({ role: item.role === "developer" ? "system" : item.role, content: item.content[0].text })) : []),
         { role: "user", content: input(picturesHint, text) }],
@@ -856,7 +883,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       const run = (input, first, withStickers = true) => bridge.runTurn({
         text: input, images: first ? [...(withStickers ? stickerImages : []), ...images] : [], regenerate: first && regenerate && withStickers,
         ...((scene || paperPrompt || preset) ? {
-          paper: { prompt: scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop ? { textOnly: true, usePersona: true } : {}), items: items() },
+          paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },

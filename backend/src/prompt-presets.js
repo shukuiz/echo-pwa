@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { paths, DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
+import { builtinById, builtinEntries } from "./preset-catalog.js";
 import { defaultEntries } from "./prompt-preset-default.js";
 
 const FORMAT = "echo-prompt-preset";
 const VERSION = 1;
-const manual = { id: "manual", section: "opening", enabled: true };
-const today = { id: "today", section: "tail", enabled: true };
+const [manual, ...otherBuiltins] = builtinEntries;
+const defaultOpening = defaultEntries.filter(entry => entry.section === "opening");
+const defaultTail = defaultEntries.filter(entry => entry.section === "tail");
 const initial = { revision: 0, selectedId: null, presets: [
-  { id: "living-v2", name: "活人感 v2", connections: [], entries: [manual, ...defaultEntries, today] },
+  { id: "living-v2", name: "活人感 v2", connections: [], entries: [manual, ...defaultOpening, ...otherBuiltins.filter(entry => entry.section === "opening"), ...defaultTail, ...otherBuiltins.filter(entry => entry.section === "tail")] },
 ] };
 
 const badRequest = message => Object.assign(new Error(message), { statusCode: 400 });
@@ -16,13 +18,13 @@ const validName = name => typeof name === "string" && !!name.trim() && name.trim
 const validConnection = id => typeof id === "string" && /^(codex|official:[\w-]+|custom:[\w-]+)$/.test(id) && id.length <= 120;
 
 function normalizeEntries(value) {
-  if (!Array.isArray(value) || value.length > 102) throw badRequest("一套最多有 100 个自定义条目");
+  if (!Array.isArray(value) || value.length > 100 + builtinEntries.length) throw badRequest("一套最多有 100 个自定义条目");
   const seen = new Set();
   const entries = value.map(entry => {
     if (!validId(entry?.id) || seen.has(entry.id) || typeof entry.enabled !== "boolean")
       throw badRequest("预设里有无效或重复的条目");
     seen.add(entry.id);
-    const builtin = entry.id === manual.id ? manual : entry.id === today.id ? today : null;
+    const builtin = builtinById.get(entry.id);
     if (builtin) return { ...builtin, enabled: entry.enabled };
     if (!validName(entry.name) || typeof entry.content !== "string" || entry.content.length > 32_000 ||
         !["opening", "tail"].includes(entry.section) || !["system", "user", "assistant"].includes(entry.role))
@@ -30,9 +32,14 @@ function normalizeEntries(value) {
     return { id: entry.id, name: entry.name.trim(), content: entry.content, section: entry.section, role: entry.role, enabled: entry.enabled };
   });
   if (entries.filter(entry => entry.name).length > 100) throw badRequest("一套最多有 100 个自定义条目");
-  if (!seen.has(manual.id)) entries.unshift({ ...manual });
-  if (!seen.has(today.id)) entries.push({ ...today });
-  return entries;
+  return ["opening", "tail"].flatMap(section => {
+    const group = entries.filter(entry => entry.section === section);
+    for (const entry of builtinEntries.filter(item => item.section === section && !seen.has(item.id))) {
+      if (entry.id === "manual") group.unshift({ ...entry });
+      else group.push({ ...entry });
+    }
+    return group;
+  });
 }
 
 export function uniquePresetName(name, presets) {
@@ -122,5 +129,13 @@ export function choosePromptPreset(state, connection) {
 }
 
 export function usesPromptPreset(preset) {
-  return !!preset?.entries.some(entry => entry.name ? entry.enabled && entry.content.trim() : !entry.enabled);
+  if (!preset) return false;
+  const builtins = preset.entries.filter(entry => !entry.name);
+  return preset.entries.some(entry => entry.name ? entry.enabled && entry.content.trim() : !entry.enabled)
+    || builtins.some((entry, index) => entry.id !== builtinEntries[index]?.id);
+}
+
+export async function activePromptPreset(cfg) {
+  const selected = choosePromptPreset(await promptPresets.get(), presetConnection(cfg));
+  return usesPromptPreset(selected) ? selected : null;
 }

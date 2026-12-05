@@ -66,6 +66,7 @@ export async function codexDeveloperInstructions(dir = DATA_DIR, { explicitManua
     "这是日常聊天，不是编程任务：不要读写文件、不要运行命令，除非用户明确要求。回复像聊天消息一样自然，不用 Markdown 标题和长列表。",
     "如果有 serein 记忆工具：聊到过去的事、她的喜好或约定时，可以先用 recall_memory 查一查；遇到值得长期记住的事，用 write_scene 记下来。不要把工具的原始结果念给她听。",
   ];
+  if (explicitManual) return parts.join("\n\n");
   const aboutYou = meaningful(await readText(paths.aboutYou(dir)));
   const aboutUs = meaningful(await readText(paths.aboutUs(dir)));
   parts.push(availableSkillsHint(await getEnabledSkills(dir)));

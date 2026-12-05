@@ -1,3 +1,4 @@
+import { taskPreset } from "../task-preset.js";
 import { readFileSync } from "node:fs";
 import { getConfig, configForModelPreset, authHeaders } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
@@ -73,7 +74,7 @@ async function recall(query) {
     [row.date || row.created_at, row.source || row.kind, row.title, cut(row.body_md, 380)].filter(Boolean).join(" · ")).join("\n");
 }
 
-async function ask(cfg, prompt) {
+async function ask(cfg, prompt, opening) {
   if (cfg.apiMode === "codex") {
     const bridge = codexBridge();
     if (bridge.busy) throw mailError(409, "角色正在回复，稍后再写信");
@@ -86,7 +87,7 @@ async function ask(cfg, prompt) {
     try {
       const result = await bridge.runTurn({
         text: prompt, cfg: { ...cfg.codex, showThinking: false },
-        paper: { prompt: "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。", items: [] },
+        paper: { prompt: "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。", items: [], ...(opening ? { presetOpening: opening.codex } : {}) },
         shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
       });
       if (expired || !["completed", "done", "success", "succeeded"].includes(result?.status)) throw mailError(502, "Codex 没有写完这封信");
@@ -98,7 +99,7 @@ async function ask(cfg, prompt) {
   if (!cfg.apiKey || !cfg.proxyUrl) throw mailError(400, "请先在 Echo 设置里配置写信模型");
   const responses = cfg.provider === "openai" && /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(cfg.model) &&
     !/-(?:chat|codex)(?:-|$)/i.test(cfg.model);
-  const messages = [{ role: "user", content: prompt }];
+  const messages = [...(opening?.messages ?? []), { role: "user", content: prompt }];
   const win = await activeWindow();
   const response = await fetch(`${cfg.proxyUrl}${responses ? "/responses" : "/chat/completions"}`, {
     method: "POST",
@@ -125,6 +126,7 @@ export async function generateLetter(settings, job, letters, now) {
     readChat(), buildSystemPromptParts(), readText(paths.aboutUs(DATA_DIR)),
     music.history.list({ limit: 5 }).catch(() => []),
   ]);
+  const opening = await taskPreset(cfg, { persona, at: now });
   const recent = messages.filter(row => chatText(row)).slice(-10);
   const { date, time, weekday, timeOfDay } = calendar(now);
   const weather = "";
@@ -137,12 +139,12 @@ export async function generateLetter(settings, job, letters, now) {
     "日期、星期、当地时间、天气；天气可空": [date, weekday, time, weather].filter(Boolean).join(" · "),
     "近期对话摘要，每条不超过30字，最多10条": recent.map(row => `${row.role === "user" ? "她" : character}：${cut(chatText(row).replace(/\s+/g, " "), 30)}`).join("\n"),
     "Serein召回，最多5条，保留原有时间与来源": await recall([job.letter_request, job.note, ...recent.slice(-3).map(chatText)].filter(Boolean).join("\n")),
-    "about-us片段": cut(about.split("\n").filter(line => line.trim() && !line.trimStart().startsWith("#")).join("\n"), 3500),
+    "about-us片段": opening ? "" : cut(about.split("\n").filter(line => line.trim() && !line.trimStart().startsWith("#")).join("\n"), 3500),
     "歌曲、收听时间、谁在听、是否确认一起听": listening.map(row => {
       const at = calendar(row.startedAt);
       return `《${row.name}》 ${at.date} ${at.time} · 她在听 · 未确认一起听`;
     }).join("\n"),
-    "人设／说明书": cut(persona.manual + "\n" + (persona.memory.split(/(?=【)/).find(s => s.startsWith("【人设记忆】")) || ""), 9000),
+    "人设／说明书": opening ? "" : cut(persona.manual + "\n" + (persona.memory.split(/(?=【)/).find(s => s.startsWith("【人设记忆】")) || ""), 9000),
     "近期3–5条角色聊天原句": messages.filter(row => row.role === "echo" && chatText(row)).slice(-5).map(row => cut(chatText(row), 500)).join("\n"),
     "最近3封的标题、开头一句、正文最后一句、用过的意象": letters.slice(0, 3).map(row => {
       const { paragraphs } = letterParts(row.body, row.character || character);
@@ -153,7 +155,7 @@ export async function generateLetter(settings, job, letters, now) {
     "长度": lengths[job.length],
   };
   const prompt = (settings.prompt || defaultPrompt).replace(/\{([^{}]+)\}/g, (whole, key) => Object.hasOwn(variable, key) ? variable[key] : whole);
-  return writeLetterDraft(input => ask(cfg, input), prompt, { character, weekday, timeOfDay, weather });
+  return writeLetterDraft(input => ask(cfg, input, opening), prompt, { character, weekday, timeOfDay, weather });
 }
 
 export async function writeLetterDraft(request, prompt, { character, weekday, timeOfDay, weather }) {

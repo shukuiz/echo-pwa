@@ -112,10 +112,12 @@ export function activeBookIds(window) {
 }
 
 /** 按勾选顺序装入完整条目。普通 API 可把常驻条目留在系统提示的缓存前缀里。 */
-export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false, inMusicRoom = false, musicQuery = "" } = {}) {
+export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_TOKEN_LIMIT, split = false, inMusicRoom = false, musicQuery = "", sources = false } = {}) {
   const byId = new Map(books.map((book) => [book.id, book]));
   const hay = String(recent || "").toLowerCase();
   const groups = [[], []];
+  const regular = [[], []];
+  const music = [[], []];
   const details = [];
   let used = 0;
   let full = false;
@@ -149,14 +151,20 @@ export function packWorldbooks(books, ids, recent, { limit = DEFAULT_WORLDBOOK_T
       used = next;
     }
     lines.forEach((entries, group) => {
-      if (entries.length) groups[group].push(header + entries.join("\n"));
+      if (entries.length) {
+        const block = header + entries.join("\n");
+        groups[group].push(block);
+        if (sources) (musicMemory ? music : regular)[group].push(block);
+      }
     });
     const total = wanted[0] + wanted[1];
     const status = total === 0 ? "no_match" : sent === total ? "all" : sent ? "partial" : "over_limit";
     details.push({ id, title: book.title, status, injectedTokens: Math.ceil(sent), totalTokens: Math.ceil(total) });
   }
   const [constant, triggered] = groups.map((group) => group.length ? INTRO + group.join("\n\n") : "");
-  return { constant, triggered, text: [constant, triggered].filter(Boolean).join("\n\n"), details };
+  const sourceText = groups => groups.filter(group => group.length).map(group => INTRO + group.join("\n\n")).join("\n\n");
+  return { constant, triggered, text: [constant, triggered].filter(Boolean).join("\n\n"), details,
+    ...(sources ? { regularConstant: sourceText([regular[0]]), regularTriggered: sourceText([regular[1]]), music: sourceText(music) } : {}) };
 }
 
 export async function worldbookContext(window, recent, options) {

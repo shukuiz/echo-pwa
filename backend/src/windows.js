@@ -1,3 +1,4 @@
+import { taskPreset } from "./task-preset.js";
 // 换窗：写窗影 → 归档旧窗口 → 开新窗口（新的 X-Serein-Window-ID）→ 接上连续性
 // - Serein 网关：新窗口第一条消息前面带 /resume，Serein 按「设置 → 开窗续接」的选择把资料接进来
 // - Codex：开一条新线程，先用 thread/inject_items 预装续接资料（docs/codex-continuity-packet.md）
@@ -6,7 +7,7 @@
 import { isSereinGateway, normalizeBaseUrl } from "./connection.js";
 import { getConfig, authHeaders } from "./config.js";
 import { buildSystemPrompt } from "./prompt.js";
-import { codexBridge } from "./codex.js";
+import { codexHistoryItems, codexBridge } from "./codex.js";
 import { generations } from "./generations.js";
 import { readChat, withChatLock } from "./chat-store.js";
 import { stripThink } from "./thinking.js";
@@ -88,9 +89,10 @@ async function draftShadowViaApi(cfg, win, messages) {
   const serein = isSereinGateway(cfg);
   // 写窗影的请求放在 <attachment> 里：Serein 把它当作客户端附带的上下文，不会当成她说的话归档进原话
   const ask = serein ? `<attachment type="echo-window-shadow-request">\n${SHADOW_PROMPT}\n</attachment>` : SHADOW_PROMPT;
+  const opening = await taskPreset(cfg, { win });
   const body = {
     model: cfg.model, stream: false,
-    messages: [{ role: "system", content: await buildSystemPrompt() }, ...windowTranscript(messages), { role: "user", content: ask }],
+    messages: [...(opening?.messages ?? [{ role: "system", content: await buildSystemPrompt() }]), ...windowTranscript(messages), { role: "user", content: ask }],
     ...(serein ? { serein: { memory: false } } : {}),
   };
   const res = await fetch(`${base}/chat/completions`, {
@@ -106,11 +108,12 @@ async function draftShadowViaApi(cfg, win, messages) {
   return parseShadow(Array.isArray(content) ? content.map((p) => p?.text || "").join("") : content);
 }
 
-async function draftShadowViaCodex(cfg) {
+async function draftShadowViaCodex(cfg, win, messages) {
+  const opening = await taskPreset(cfg, { win });
   const bridge = codexBridge();
   let out = "";
   const r = await bridge.runTurn({
-    text: SHADOW_PROMPT, cfg: { model: cfg.codex?.model, effort: "low", showThinking: false },
+    text: SHADOW_PROMPT, ...(opening ? { paper: { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } } : {}), cfg: { model: cfg.codex?.model, effort: "low", showThinking: false },
     handlers: { onContent: (t) => { out += t; } },
   });
   if (r.status === "failed") throw new Error(r.error || "Codex 没写出来");
@@ -120,7 +123,7 @@ async function draftShadowViaCodex(cfg) {
 /** 让当前主模型写这一窗的窗影（还没存） */
 export async function draftShadow(cfg, win, messages) {
   if (!messages.some((m) => m.text)) throw new Error("这一窗还没有聊过，不用写窗影");
-  return cfg.apiMode === "codex" ? draftShadowViaCodex(cfg) : draftShadowViaApi(cfg, win, messages);
+  return cfg.apiMode === "codex" ? draftShadowViaCodex(cfg, win, messages) : draftShadowViaApi(cfg, win, messages);
 }
 
 let switching = false;
