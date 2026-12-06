@@ -1,10 +1,9 @@
-.lehui .workshop .work-top,
-.lehui .workshop .work-composer { touch-action: none; }
-.lehui .workshop .work-composer input { touch-action: manipulation; }
+.lehui .workshop .work-top { touch-action: none; }
+.lehui[data-view="workshop"] { --paper: #fafafa; }
 .lehui .workshop {
   display: flex;
   flex-direction: column;
-  background: repeating-radial-gradient(circle at 50% 51%, #00000009 0 1px, transparent 1px 7px), #fafafa;
+  background: var(--paper);
   color: #111;
 }
 .lehui .work-top {
@@ -222,23 +221,28 @@
 .lehui .work-error button, .lehui .work-retry button { margin-left: 4px; border: 0; background: none; text-decoration: underline; }
 .lehui .work-bottom {
   flex: none;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  padding: 4px 12px max(5px, var(--lehui-safe-bottom));
-  border-top: 1px solid #0000000f;
-  background: #fafafab8;
-  backdrop-filter: blur(28px);
+  min-width: 0;
+  padding: 4px 14px var(--lehui-safe-bottom);
 }
 .lehui .work-composer {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 8px;
 }
+.lehui .work-composer input {
+  flex: 1 1 0;
+  width: 0;
+}
 .lehui .work-round {
+  position: relative;
   display: grid;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border: 0;
   border-radius: 50%;
@@ -248,7 +252,6 @@
 .lehui .work-send { background: #111; color: #fff; }
 .lehui .work-send:disabled { opacity: 1; }
 .lehui .work-composer input, .lehui .work-paste input {
-  flex: 1;
   min-width: 0;
   height: 40px;
   padding: 0 14px;
@@ -258,6 +261,8 @@
   color: #111;
   font-size: 16px;
 }
+.lehui .work-composer input { height: 44px; border-radius: 22px; }
+.lehui .work-paste input { flex: 1; }
 .lehui .work-composer input::placeholder, .lehui .work-paste input::placeholder { color: #74747a; }
 .lehui .work-finish { display: flex; gap: 8px; }
 .lehui .work-finish button { flex: 1; min-height: 44px; border-radius: 22px; padding: 0 8px; font-size: 14px; }
@@ -307,11 +312,9 @@
 
 /* 0.30.6：返回键 44×44、发送键不能按时变灰、放歌入口带字、从歌单选歌 */
 .lehui .work-back { flex-basis: 44px; width: 44px; margin-left: -8px; }
-.lehui .work-round { position: relative; width: 44px; height: 44px; }
 .lehui .work-round.labeled { display: inline-flex; width: auto; gap: 4px; padding: 0 12px 0 10px; border-radius: 22px; font-size: 15px; font-weight: 600; white-space: nowrap; }
 .lehui .work-round.labeled .icon { width: 20px; height: 20px; }
 .lehui .work-send:disabled { background: #d9d9de; color: #fff; }
-.lehui .work-composer input { height: 44px; border-radius: 22px; }
 .lehui .work-round:active:not(:disabled) { opacity: .55; }
 .lehui .work-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 16px 0 6px; padding: 2px; border-radius: 10px; background: #7676801f; }
 .lehui .work-tabs button { min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: #111; font-size: 15px; font-weight: 500; }
@@ -364,7 +367,6 @@
 
 /* 深色模式 */
 html.dark .lehui .workshop {
-  background: repeating-radial-gradient(circle at 50% 51%, #ffffff08 0 1px, transparent 1px 7px), #111;
   color: #f2f2f2;
 }
 html.dark .lehui .workshop :is(.work-title span, .work-memory, .work-who, .work-side, .work-image-label, .work-optional,
@@ -380,7 +382,6 @@ html.dark .lehui :is(.work-bubble, .work-typing) { background: #2c2c2e; color: #
 html.dark .lehui .user .work-bubble { background: rgb(var(--accent)); color: var(--accent-ink, #fff); }
 html.dark .lehui :is(.work-sleeve, .work-image) { background: #1c1c1e; border-color: #2c2c2e; }
 html.dark .lehui .work-spots strong { color: #f2f2f2; }
-html.dark .lehui .work-bottom { background: #111111b8; border-top-color: #ffffff14; }
 html.dark .lehui .work-round { background: #2c2c2e; color: #f2f2f2; }
 html.dark .lehui .work-send { background: #f2f2f2; color: #111; }
 html.dark .lehui .work-send:disabled { background: #3a3a3c; color: #8e8e93; }
