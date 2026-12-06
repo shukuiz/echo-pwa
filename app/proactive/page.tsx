@@ -11,6 +11,7 @@ import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
 import { disablePush, enablePush, getPushState, type PushState } from "@/lib/push";
 import { useStore } from "@/lib/store";
 import { Skeleton } from "@/components/ui/skeleton";
+import "./proactive.css";
 
 const outcomes = {
   sent: "发了",

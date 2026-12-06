@@ -466,8 +466,9 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   const html = '<script src="/_next/static/chunks/main-abc.js"></script>';
   const worker = loadWorker({
     async fetch(input) {
-      const url = typeof input === "string" ? input : input.url;
+      const url = typeof input === "string" ? input : input.href ?? input.url;
       fetched.push(url);
+      if (url.startsWith("https://echo.example/eapi/")) { forwarded.push(url); return response; }
       if (url === "/tokens") throw new TypeError("offline"); // 单个页面失败不影响安装
       if (url.startsWith("/_next/static/")) return new Response("js", { headers: { "content-type": "text/javascript" } });
       return new Response(html, { headers: { "content-type": "text/html" } });
@@ -499,17 +500,19 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
   for (const [method, pathname] of [
-    ["GET", "/api/chat/history"], ["GET", "/api/lehui/worlds"], ["GET", "/api/prompt-presets"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
+    ["GET", "/api/chat/history?since=w1.e.2"], ["GET", "/api/lehui/worlds"], ["GET", "/api/prompt-presets"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
     ["GET", "/eapi/chat/history"], ["GET", "/eapi/mail?summary=1"], ["GET", "/eapi/music/user/playlist"],
   ]) {
     let responded;
     await worker.dispatch("fetch", {
-      request: { url: "https://echo.example" + pathname, method, mode: "cors", headers: new Headers() },
+      request: new Request("https://echo.example" + pathname, { method }),
       respondWith(promise) { responded = promise; },
     });
     // /api/* 只改道到 /eapi/*，/eapi/* 直接放行：都不碰缓存
     if (pathname.startsWith("/eapi/")) assert.equal(responded, undefined, pathname);
+    else assert.equal(await responded, response, pathname);
   }
+  assert.equal(forwarded[0], "https://echo.example/eapi/chat/history?since=w1.e.2");
   assert.ok(![...stored.keys()].some(key => /^\/(?:e)?api\//.test(key)), "接口响应不进缓存");
 });
 
@@ -1626,7 +1629,7 @@ test("音乐主色立即通知界面，设置页使用本页主色，重新打�
   const close = reopened.bindCloudAudio(audio, () => {});
   assert.equal(reopened.useCloudPlayer().color, "#4a6380");
   close();
-  const css = require("postcss").parse(fs.readFileSync(path.join(__dirname, "../app/cloud-music.css"), "utf8"));
+  const css = require("postcss").parse(["../app/cloud-music.css", "../app/music/music.css"].map(file => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
   const theme = css.nodes.find(rule => rule.selector === ".cm-app");
   for (const prop of ["--ios-action", "--ios-icon-fg"]) {
     assert.equal(theme.nodes.find(decl => decl.prop === prop).value, "var(--music-ac)");
@@ -2163,6 +2166,95 @@ test("读取缓存复用并发请求，变更后重新读取，切换账号不�
   resolve(3);
   await assert.rejects(old, { name: "AbortError" });
   assert.equal(peekRead("/api/files"), undefined);
+});
+
+test("聊天记录内存里有一份时只拉新增并合并，合不上或换账号就拉全量", async () => {
+  const cache = loadModule("read-cache");
+  const { readHistory, applyHistoryReply, historyMirror } = loadTypeScript(path.join(__dirname, "..", "lib", "history-delta.ts"), {},
+    (specifier) => { assert.equal(specifier, "./read-cache"); return cache; });
+  const urls = [];
+  let replies = [];
+  const fetchJson = async (url) => { urls.push(url); return replies.shift(); };
+  const read = () => readHistory("/api/chat/history", fetchJson, 0);
+  const m = (id, text = id) => ({ id, role: "user", text });
+
+  // 冷启动：内存里没有 → 全量（不带 since）
+  replies = [{ windowId: "w1", version: "w1.e.3", messages: [m("a"), m("b"), m("c")] }];
+  assert.deepEqual((await read()).messages.map(x => x.id), ["a", "b", "c"]);
+  assert.deepEqual(urls, ["/api/chat/history"]);
+
+  // 没变：带 since，返回同一份
+  const before = historyMirror();
+  replies = [{ windowId: "w1", version: "w1.e.3", unchanged: true }];
+  const same = await read();
+  assert.equal(urls.at(-1), "/api/chat/history?since=w1.e.3");
+  assert.equal(same.messages, before.messages);
+
+  // 增量：删 b、改 a、加 d（附件信息跟着消息走）、生成中不出现，写完才作为新消息
+  replies = [{ windowId: "w1", version: "w1.e.5", delta: true, deleted: ["b"], count: 3, lastId: "d",
+    messages: [m("a", "改过"), { ...m("d"), files: [{ name: "a.txt", chars: 1 }] }] }];
+  const merged = await read();
+  assert.deepEqual(merged.messages.map(x => [x.id, x.text]), [["a", "改过"], ["c", "c"], ["d", "d"]]);
+  assert.deepEqual(merged.messages[2].files, [{ name: "a.txt", chars: 1 }]);
+  assert.deepEqual(before.messages.map(x => x.id), ["a", "b", "c"], "不改动之前给出去的数组");
+  assert.equal(historyMirror().version, "w1.e.5");
+
+  // 重新生成：删掉旧回复、同 id 重新加回来，排到最后
+  replies = [{ windowId: "w1", version: "w1.e.6", delta: true, deleted: ["c"], count: 3, lastId: "c", messages: [m("c", "第二版")] }];
+  assert.deepEqual((await read()).messages.map(x => [x.id, x.text]), [["a", "改过"], ["d", "d"], ["c", "第二版"]]);
+
+  // 合并后条数对不上：马上补拉全量
+  urls.length = 0;
+  replies = [
+    { windowId: "w1", version: "w1.e.7", delta: true, deleted: [], count: 9, lastId: "x", messages: [m("x")] },
+    { windowId: "w1", version: "w1.e.7", messages: [m("a"), m("x")] },
+  ];
+  assert.deepEqual((await read()).messages.map(x => x.id), ["a", "x"]);
+  assert.deepEqual(urls, ["/api/chat/history?since=w1.e.6", "/api/chat/history"]);
+
+  // 切窗口：服务器回 full，整份替换
+  replies = [{ windowId: "w2", version: "w2.f.0", full: true, messages: [] }];
+  const switched = await read();
+  assert.deepEqual([switched.windowId, switched.messages], ["w2", []]);
+  // 窗口对不上的增量不能合并（补拉全量）
+  replies = [
+    { windowId: "w3", version: "w3.g.1", delta: true, deleted: [], count: 1, lastId: "z", messages: [m("z")] },
+    { windowId: "w3", version: "w3.g.1", messages: [m("q"), m("z")] },
+  ];
+  assert.deepEqual((await read()).messages.map(x => x.id), ["q", "z"]);
+
+  // 旧后端：不认 since，回的全量也没有 version → 下次照样拉全量
+  replies = [{ windowId: "w3", messages: [m("old")] }];
+  assert.deepEqual((await read()).messages.map(x => x.id), ["old"]);
+  replies = [{ windowId: "w3", messages: [m("old")] }];
+  await read();
+  assert.equal(urls.at(-1), "/api/chat/history");
+
+  // 换账号 / 登录失效：内存那份清掉，下次冷启动一样拉全量
+  replies = [{ windowId: "w3", version: "w3.g.2", messages: [m("q")] }];
+  await read();
+  cache.resetReads();
+  assert.equal(historyMirror(), null);
+  replies = [{ windowId: "w3", version: "w3.g.2", messages: [m("q")] }];
+  await read();
+  assert.equal(urls.at(-1), "/api/chat/history");
+
+  assert.equal(applyHistoryReply(null, { windowId: "w1", unchanged: true, version: "w1.e.1" }), null, "没有底本时 unchanged 不能用");
+
+  // 写入作废一个在途请求后，即使旧窗口的读最后才回来，也不能取代已经确认的新窗口。
+  let finishOld;
+  const oldRead = readHistory("/api/chat/history", async url => {
+    urls.push(url);
+    if (!finishOld) return new Promise(resolve => { finishOld = resolve; });
+    return { windowId: "w4", version: "w4.h.0", unchanged: true };
+  }, 0);
+  cache.invalidateReads("/api/chat/history");
+  replies = [{ windowId: "w4", version: "w4.h.0", full: true, messages: [] }];
+  await read();
+  finishOld({ windowId: "w3", version: "w3.g.2", unchanged: true });
+  assert.deepEqual((await oldRead).messages, []);
+  assert.equal(urls.at(-1), "/api/chat/history?since=w4.h.0");
+  assert.equal(historyMirror().windowId, "w4");
 });
 
 test("网易云封面只缓存可验证的图片，并限制为 120 张", async () => {

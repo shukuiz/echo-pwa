@@ -1,0 +1,9 @@
+.proactive-log { display:grid; gap:10px; }
+.proactive-log li { padding:8px 14px; border-radius:16px; background:var(--ios-card,white); color:var(--tk-ink); }
+.proactive-log li.sent { padding:14px 16px 10px; border-radius:20px; box-shadow:0 1px 2px #0001; }
+html.dark .proactive-log li { background:#252525; }
+.proactive-card-heading { display:flex; gap:10px; align-items:center; font-size:15px; }
+.proactive-card-heading img { width:34px; height:34px; border-radius:50%; object-fit:cover; }
+.proactive-card-heading time { margin-left:auto; font-size:12px; color:var(--tk-sub); }
+.proactive-card-message { margin:10px 0 0; line-height:1.48; font-size:15.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.proactive-log-details { color:var(--tk-sub); font-size:12px; margin-top:8px; text-decoration:underline; text-underline-offset:3px; }

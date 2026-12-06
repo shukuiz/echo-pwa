@@ -18,6 +18,7 @@ import NowPlaying, { Quality } from "./NowPlaying";
 import TogetherRoom from "./TogetherRoom";
 import MusicPerspective from "./MusicPerspective";
 import { Skeleton } from "@/components/ui/skeleton";
+import "./music.css";
 
 const href = (view: string) => "/music?view=" + view;
 const listHref = (list: SongList, from = "home") => href("list") + "&from=" + from + "&id=" + list.id + "&title=" + encodeURIComponent(list.name);

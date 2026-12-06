@@ -31,7 +31,10 @@ test("legacy chat is adopted by window one and concurrent writes keep both messa
   ]);
   const updated = await readChat();
   assert.deepEqual(updated.messages.map((message) => message.id), ["old", "new1", "new2"]);
-  assert.equal(await fs.readFile(chat, "utf8"), JSON.stringify(updated, null, 2));
+  // 文件里多一份增量读取用的 sync（readChat 不带出来），其余和读到的一样
+  const { sync, ...onDisk } = JSON.parse(await fs.readFile(chat, "utf8"));
+  assert.deepEqual(onDisk, updated);
+  assert.deepEqual([sync.rev, sync.revs], [2, { "m:new1": 1, "m:new2": 2 }]);
 
   const url = "https://model.example/v1/embeddings";
   await saveMemoryModel("embedding", { url, model: "one", apiKey: "fixture-key" }, {});

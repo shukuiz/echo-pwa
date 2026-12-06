@@ -1,15 +1,11 @@
-.album-page, .album-viewer, .album-sheet-body { color: #1c1c1e; }
-.album-filters { display: flex; gap: 6px; padding: 14px 0; overflow: auto; scrollbar-width: none; }
+.album-viewer, .album-sheet-body { color: #1c1c1e; }
 .album-filters button, .album-actions button, .album-actions a, .album-sheet-body button {
   border-radius: 10px; padding: 8px 12px; min-height: 40px; background: #efeff0; color: #202022; white-space: nowrap;
 }
 .album-filters button[aria-pressed="true"], .album-button-primary { background: #222; color: #fff; }
-.album-day { margin-block: 14px 22px; }
-.album-day h2 { font-size: 17px; font-weight: 650; margin-bottom: 9px; }
 .album-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
 .album-grid button { position: relative; aspect-ratio: 1; overflow: hidden; background: #e5e5e7; }
 .album-grid img { width: 100%; height: 100%; object-fit: cover; }
-.album-favorite { position: absolute; left: 4px; bottom: 4px; border-radius: 4px; background: #252527; color: #fff; font-size: 10px; padding: 2px 4px; }
 .album-status { margin-block: 10px; font-size: 14px; color: #646468; }
 .album-viewer { position: fixed; z-index: 95; inset: 0; display: flex; flex-direction: column; background: #111; color: #fff; }
 .album-viewer header { display: flex; justify-content: flex-end; padding: calc(env(safe-area-inset-top) + 8px) 16px 8px; }
@@ -24,18 +20,14 @@
 .album-destructive { color: #b22222 !important; }
 .album-sheet-body { display: grid; gap: 10px; padding: 12px 16px; }
 .album-sheet-body textarea { border: 1px solid #d1d1d6; border-radius: 10px; padding: 10px; background: #fff; }
-.album-settings { padding: 12px 16px; }
-.album-settings > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; }
-.album-settings small { display: block; color: #737378; }
 .album-request { margin-top: 6px; background: #f0f0f1; color: #222; border-radius: 14px; padding: 10px 12px; overflow-wrap: anywhere; }
 .album-request .album-actions { justify-content: flex-start; margin-top: 7px; }
 .album-request .album-actions button { background: #fff; min-height: 36px; }
 .album-grid button[aria-pressed="true"] { outline: 3px solid #222; outline-offset: -3px; }
 .album-grid button[aria-pressed="true"]::after { content: "已选"; position: absolute; right: 4px; bottom: 4px; color: #fff; background: #222; padding: 2px 5px; border-radius: 4px; font-size: 11px; }
-html.dark .album-page { color: #f5f5f7; }
 html.dark .album-sheet-body { color: #f5f5f7; }
 html.dark .album-sheet-body textarea { background: #232325; }
-.album-page .ios-sheet-wrap, .album-request .ios-sheet-wrap { z-index: 100; }
+.album-request .ios-sheet-wrap { z-index: 100; }
 .album-sheet-body .album-grid button { border-radius: 0; padding: 0; min-height: 0; }
 
 .shot-panel { display: grid; gap: 10px; padding: 8px 14px 14px; color: var(--ios-text); }
@@ -71,8 +63,4 @@ html .ec-page .shot-white .g::before, html .ec-page .shot-white .g::after { disp
 html .ec-page .shot-white {
   --ec-bubble-r: 22px; --ec-bubble-py: 10px; --ec-bubble-px: 16px; --ec-bubble-fs: 15px; --ec-bubble-lh: 22px;
   --ec-bubble-gap: 12px; --ec-bubble-gap-in: 6px; --ec-avatar-size: 36px; --ec-avatar-r: 9999;
-}
-.album-selection {
-  position: sticky; bottom: 0; z-index: 2; padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--ios-separator); background: var(--ios-bg);
 }

@@ -4,7 +4,7 @@
 // - A result is reused for REUSE_MS (default 5s), which absorbs the store, widgets and the page all
 //   requesting the same endpoint at once. After that it is gone: no stale copies are shown.
 // - Writes invalidate the related reads immediately (see jsonFetch in lib/api.ts).
-const VERSION = "0.31.2";
+const VERSION = "0.32.0";
 const LIMIT = 40;
 export const REUSE_MS = 5_000;
 type Snapshot = { at: number; value: unknown };
@@ -30,7 +30,7 @@ export function peekRead<T>(path: string) {
  * Join an in-flight request or reuse a result younger than `maxAge`; otherwise fetch.
  * `maxAge: 0` still joins an in-flight request but never reuses a finished one.
  */
-export function refreshRead<T>(path: string, fetcher: () => Promise<T>, maxAge = REUSE_MS): Promise<T> {
+export function refreshRead<T>(path: string, fetcher: () => Promise<T>, maxAge = REUSE_MS, accept?: (result: T) => void): Promise<T> {
   const key = keyOf(path);
   const existing = inFlight.get(key);
   if (existing) return existing as Promise<T>;
@@ -39,7 +39,8 @@ export function refreshRead<T>(path: string, fetcher: () => Promise<T>, maxAge =
   const epoch = session;
   const work = fetcher().then(result => {
     if (epoch !== session) throw new DOMException("登录状态已变化", "AbortError");
-    if (inFlight.get(key) !== work) return refreshRead(path, fetcher, 0);
+    if (inFlight.get(key) !== work) return refreshRead(path, fetcher, 0, accept);
+    accept?.(result);
     snapshots.delete(key);
     snapshots.set(key, { at: Date.now(), value: result });
     if (snapshots.size > LIMIT) snapshots.delete(snapshots.keys().next().value!);
@@ -56,10 +57,18 @@ export function invalidateReads(prefix: string) {
   for (const key of inFlight.keys()) if (key.startsWith(keyOf(prefix))) inFlight.delete(key);
 }
 
+const resetListeners = new Set<() => void>();
+/** 登录状态变化时要一起清掉的内存数据（比如聊天记录增量合并用的那份） */
+export function onReadsReset(fn: () => void) {
+  resetListeners.add(fn);
+  return () => { resetListeners.delete(fn); };
+}
+
 export function resetReads() {
   session++;
   snapshots.clear();
   inFlight.clear();
+  resetListeners.forEach(fn => fn());
 }
 
 export function resetSessionReads() {

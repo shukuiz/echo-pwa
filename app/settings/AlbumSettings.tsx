@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { NativeSwitch } from "@/components/NativePage";
 import { albumSettings, albumSetSettings, type AlbumSettings as Settings } from "@/lib/api";
+import "./album-settings.css";
 
 export default function AlbumSettings() {
   const [settings, setSettings] = useState<Settings>();

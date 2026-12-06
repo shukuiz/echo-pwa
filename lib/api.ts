@@ -2,6 +2,7 @@ import type { PresetPreview, PromptPresetState } from "./prompt-preset";
 import type { LehuiSceneState, LehuiTurn } from "./lehui-types";
 import type { ChatStep } from "./chat-steps";
 import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
+import { readHistory } from "./history-delta";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
 import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
 import type { ExpressionContext, Recognition, StickerRef } from "./sticker-contract";
@@ -474,8 +475,11 @@ export const api = {
     }),
   }),
   // 聊天历史
-  /** 聊天记录：store、桌面小组件、聊天页共用一份请求（同时发起的合并，maxAge 内复用）。 */
-  getHistory: (signal?: AbortSignal, maxAge?: number) => readJson<{ windowId?: string; messages: HistoryMessage[] }>(HISTORY_PATH, { signal, maxAge }),
+  /** store、桌面小组件、聊天页共用一份请求。冷启动拉全量，之后按版本拉增量。 */
+  getHistory: (signal?: AbortSignal, maxAge?: number) => {
+    const shared = readHistory<HistoryMessage>(HISTORY_PATH, path => jsonFetch(path, { cache: "no-store" }), maxAge);
+    return signal ? detachable(shared, signal) : shared;
+  },
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,

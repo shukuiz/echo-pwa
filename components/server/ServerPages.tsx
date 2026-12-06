@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { duration, megabytes, percent, rate, storageSize, type ServerService } from "@/lib/server-data";
 import { ServerRing, Sparkline, StatusDot } from "./ServerVisuals";
 import { useServerPoll } from "./useServerPoll";
+import "./server-page.css";
 
 const SERVICES = "/server/services";
 

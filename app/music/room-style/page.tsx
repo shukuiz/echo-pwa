@@ -13,6 +13,7 @@ import { activePreset, addPreset, builtins, cssLimit, deletePreset, isBuiltin, r
 import { sendThemeFile, themeJson } from "@/lib/room-style-archive";
 import { scopedCss } from "@/lib/scoped-css";
 import { useStore } from "@/lib/store";
+import "../music.css";
 import "./style.css";
 
 const home = "/music/room-style";
