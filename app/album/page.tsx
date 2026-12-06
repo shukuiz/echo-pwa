@@ -11,6 +11,7 @@ import { ECHO_AUTH_ENABLED, albumDelete, albumFileUrl, albumList, albumSave, alb
 import { peekRead } from "@/lib/read-cache";
 import { useStore } from "@/lib/store";
 import { Skeleton } from "@/components/ui/skeleton";
+import "./album-page.css";
 
 const filters = [
   { value: "all", label: "全部" }, { value: "chat-shot", label: "聊天截图" },

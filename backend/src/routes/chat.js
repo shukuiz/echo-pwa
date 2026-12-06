@@ -8,7 +8,7 @@ import { codexPresetText, composePresetMessages, presetClock, renderPresetEntrie
 import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
-import { readChat, mutateChat } from "../chat-store.js";
+import { readChat, mutateChat, chatHistory } from "../chat-store.js";
 import { generations, cleanGenId, isolatedGeneration } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
@@ -139,8 +139,13 @@ function finishUnexpectedReply(req, stream, gen, cause) {
 }
 
 export default async function chatRoute(app, { secured = false, musicService = music, lehuiService = lehui } = {}) {
-  // 读取历史聊天记录（供前端初始化）
-  app.get("/api/chat/history", async () => readChat());
+  // 读取历史聊天记录（供前端初始化）；带 ?since=<上次的 version> 只拿之后的改动（见 chat-store.js）
+  app.get("/api/chat/history", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const raw = req.query?.since;
+    const since = raw === undefined ? undefined : typeof raw === "string" && raw.length <= 200 ? raw : "";
+    return chatHistory(since);
+  });
 
   app.post("/api/chat/action-step", { bodyLimit: 4096 }, async (req, reply) => {
     const { genId, id, kind, status, startedAt, endedAt, name, error } = req.body || {};

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 const COOKIE = "__Host-echo-session";
-const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const SESSION_SECONDS = 365 * 24 * 60 * 60; // 登录一次记 1 年（cookie Max-Age 和服务端会话同一个数）
 const LOGIN_WINDOW_MS = 60_000;
 const MAX_LOGIN_ATTEMPTS = 12;
 const MAX_SESSIONS = 16;
