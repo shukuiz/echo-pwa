@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.31.2";
+export const APP_VERSION = "0.31.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "打开更快，切 App 秒开 ⚡",
+    version: APP_VERSION, date: "2026-12-07", title: "唱片架更跟手，约会台词点哪句读哪句",
+    items: [
+      { t: "唱片架跟着手指走", d: "在「乐会」首页，左右拨唱片会跟着手指移动，松手自动停在一张唱片上，拨到两端会轻轻回弹。轻点仍然可以放大。" },
+      { t: "约会声音自己调", d: "进入「约会」后，台词等你点了才念，再点同一句就停。点播放器旁的「声音」，可以分别调背景音乐和人声，音量会记在这台设备上。听台词需要在「设置 → 语音」接通 MiniMax，网易云歌曲继续使用现有乐会后端。" },
+      { t: "乐会也有悬浮球", d: "在唱片架、约会和工坊都可以使用悬浮球。它默认停在右侧偏下，也可以拖去另一侧。" },
+    ],
+  },
+  {
+    version: "0.31.2", date: "2026-12-06", title: "打开更快，切 App 秒开 ⚡",
     items: [
       { t: "打开 Echo 更快", d: "以前每次打开都要先停在「正在连接 Echo…」，等服务器确认你登录过才放行。现在手机会记住你登录过（从这次登录算起 1 年），点开直接进桌面，登录确认放到后台悄悄做；万一确认发现登录失效，会自动切回登录页。App 本身的页面和代码也存在手机里了，不用每次重新下载。" },
       { t: "数据永远是最新的", d: "聊天、邮局、音乐、记忆这些内容不会先给你看上次的旧版本，每次都是从服务器拿最新的。只是拿得更快：同一时间要同一份东西只要一次，后台服务也改到离你更近的香港机房。" },
