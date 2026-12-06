@@ -1,5 +1,5 @@
 // echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v73"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v74"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const COVERS = CACHE + "-music-covers";
 const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/lehui", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
 
@@ -47,7 +47,12 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(musicCover(e));
     return;
   }
-  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  // 同源 /api/* 一律改走 /eapi/*（Vercel 域名上 /api/* 被卡住），图片、音频、旧链接也能通
+  if (url.origin === location.origin && url.pathname.startsWith("/api/")) {
+    e.respondWith(eapi(req, url));
+    return;
+  }
+  if (req.method !== "GET" || url.origin !== location.origin) return;
   if (req.mode === "navigate") {
     e.respondWith(
       fetchAndCache(e).catch(() => caches.match(req).then((r) => r || caches.match("/")))
@@ -150,3 +155,10 @@ self.addEventListener("pushsubscriptionchange", (event) => {
     }
   })());
 });
+
+async function eapi(req, url) {
+  const target = new URL(url.pathname.replace(/^\/api\//, "/eapi/") + url.search, url.origin);
+  const init = { method: req.method, headers: req.headers, credentials: req.credentials, cache: req.cache, redirect: req.redirect, signal: req.signal, keepalive: req.keepalive };
+  if (req.method !== "GET" && req.method !== "HEAD") init.body = await req.arrayBuffer();
+  return fetch(target, init);
+}

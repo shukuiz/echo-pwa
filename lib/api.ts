@@ -17,7 +17,9 @@ export const ECHO_AUTH_VERIFIED_KEY = "echo-auth-verified";
 export const ECHO_AUTH_REQUIRED_EVENT = "echo-auth-required";
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
 
-export const apiUrl = (path: string) => API_BASE + path;
+// 同源部署（Vercel）时 /api/* 改走 /eapi/*：echo-pwa-eight 域名上 /api/* 被 Vercel 卡成外部转发（502 DNS_HOSTNAME_NOT_FOUND）
+export const wirePath = (path: string) => ECHO_AUTH_ENABLED ? path.replace(/^\/api\//, "/eapi/") : path;
+export const apiUrl = (path: string) => API_BASE + wirePath(path);
 
 export type ProactiveSettings = {
   enabled: boolean;
@@ -180,7 +182,7 @@ export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): 
   }
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+    res = await fetch(apiUrl(path), { ...opts, headers });
   } catch (e) {
     if ((e as Error)?.name === "AbortError") throw e;
     throw new ApiError("连不上 echo 后端", 0, "offline");
@@ -234,7 +236,7 @@ async function requestError(res: Response) {
 export async function blobFetch(path: string, opts: RequestInit = {}, format: "mp3" | "audio" = "mp3"): Promise<Blob> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, opts);
+    res = await fetch(apiUrl(path), opts);
   } catch {
     throw new ApiError("连不上 echo 后端", 0, "offline");
   }
@@ -614,8 +616,8 @@ export const albumSaveBatch = (items: AlbumUpload[]) => jsonFetch<{ items: Album
 export const albumDelete = (id: string, original = false) => jsonFetch(`/api/album/${encodeURIComponent(id)}${original ? "?original=1" : ""}`, { method: "DELETE" });
 export const albumUpdate = (id: string, change: { note?: string; favorite?: boolean }) =>
   jsonFetch<AlbumItem>(`/api/album/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(change) });
-export const albumFileUrl = (id: string) => `${API_BASE}/api/album/file/${encodeURIComponent(id)}`;
-export const albumThumbUrl = (id: string) => `${API_BASE}/api/album/thumb/${encodeURIComponent(id)}`;
+export const albumFileUrl = (id: string) => apiUrl(`/api/album/file/${encodeURIComponent(id)}`);
+export const albumThumbUrl = (id: string) => apiUrl(`/api/album/thumb/${encodeURIComponent(id)}`);
 export const albumSettings = () => jsonFetch<AlbumSettings>("/api/album/chat-settings");
 export const albumSetSettings = (change: Partial<AlbumSettings>) => jsonFetch<AlbumSettings>("/api/album/chat-settings", { method: "PUT", body: JSON.stringify(change) });
 export const albumDecision = (id: string) => jsonFetch<{ status: AlbumDecision | null }>(`/api/album/decision/${encodeURIComponent(id)}`);
