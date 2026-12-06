@@ -365,14 +365,14 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
               {turn.reply ? <Dialogue text={turn.reply} entryId={`${turn.at}-${index}`} streaming={turn === pending}
                 audio={audio} unavailable={showVoiceHint} /> : <p role="status">{who}正在想…</p>}
             </div>)}
+            {error && <div className="date-error" role="alert">
+              <p>{error}</p>
+              {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
+            </div>}
           </div>
         </div>
         <div className="date-composer">
           {voiceHint && !audio.voiceReady && <small className="voice-hint" role="status">到「设置 → 语音」接通 MiniMax 后，就能听台词</small>}
-          {error && <div className={`date-error${failed ? " retry" : ""}`} role="alert">
-            <p>{error}</p>
-            {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
-          </div>}
           {options.length > 0 ? <div className="date-options" role="group" aria-label="可选行动">{options.map(option =>
             <button key={option} type="button" disabled={busy} onClick={() => void send(option, optionSpot)}>{option}</button>)}</div>
             : choice && !restoring && !loadingOptions && <p className="action-status">可以先自己写个动作。</p>}

@@ -7,12 +7,12 @@ import type { DateAudio } from "./useDateAudio";
 
 type Props = { world: WorldDraft; train: boolean; audio: DateAudio };
 
-function Volume({ label, value, change }: { label: string; value: number; change: (value: number) => void }) {
+function Volume({ label, value, change, unlock }: { label: string; value: number; change: (value: number) => void; unlock: () => void }) {
   return <label className="date-volume">
     <span>{label}</span><output aria-hidden="true">{value}%</output>
     <input type="range" min={0} max={100} value={value} aria-label={label}
       style={{ "--date-volume": `${value}%` } as CSSProperties}
-      onChange={event => change(event.target.valueAsNumber)} />
+      onPointerUp={unlock} onChange={event => change(event.target.valueAsNumber)} />
   </label>;
 }
 
@@ -23,7 +23,7 @@ function MusicControls({ world, train, audio }: Props) {
     : audio.fallback ? "网易云暂不可播，正在使用内置氛围音乐"
     : !audio.song && !world.song ? "内置氛围音乐" : "";
 
-  return <div className="date-music" onPointerDown={audio.unlock}>
+  return <div className="date-music">
     <div className="date-music-track">
       <div className="date-music-art"><RecordArt world={world} /></div>
       <div className="date-music-title"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>单曲循环</small></div>
@@ -31,8 +31,8 @@ function MusicControls({ world, train, audio }: Props) {
         onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
     </div>
     {playbackNote && <small className="date-music-note" role="status">{playbackNote}</small>}
-    <Volume label="背景音乐" value={audio.musicVolume} change={audio.setMusicVolume} />
-    <Volume label="人声" value={audio.voiceVolume} change={audio.setVoiceVolume} />
+    <Volume label="背景音乐" value={audio.musicVolume} change={audio.setMusicVolume} unlock={audio.unlock} />
+    <Volume label="人声" value={audio.voiceVolume} change={audio.setVoiceVolume} unlock={audio.unlock} />
   </div>;
 }
 

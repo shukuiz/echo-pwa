@@ -62,13 +62,14 @@ export async function lehuiSceneOptions(context: Pick<DateTurn, "worldId" | "dra
 export function cleanDateText(text: string) {
   return text
     .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
-    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*(?:\n|$)/gm, "")
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[ \t]*(?:[\w+-]+)?[ \t]*(?:\r?\n|$)/gm, "")
     .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, "")
-    .replace(/^[ \t]*(?:(?:[-+*]|\d+[.)])(?:[ \t]+|$))+/gm, "")
     .replace(/^[ \t]*#+[ \t]*/gm, "")
     .replace(/!?\[([^\]\n]*)\]\([^\n)]*(?:\)|$)/gm, "$1")
     .replace(/\\([*_#`>~])/g, "$1")
     .replace(/[*_#`>~]/g, "")
+    .replace(/^[ \t]*(?:(?:[-+]|\d+[.)])(?:[ \t]+|$))+/gm, "")
+    .replace(/^[ \t]+|[ \t]+$/gm, "")
     .trim();
 }
 
