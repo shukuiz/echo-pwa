@@ -275,6 +275,16 @@ export default function ChatConnectionSettings() {
     setTestStatus(null);
   }
 
+  async function saveSereinHook(enabled: boolean) {
+    setSettingsStatus({ kind: "working", message: "正在保存记忆设置…" });
+    try {
+      setConfig(await api.saveSettings({ sereinHookEnabled: enabled }));
+      setSettingsStatus({ kind: "success", message: "记忆设置已保存。" });
+    } catch (error) {
+      setSettingsStatus({ kind: "error", message: errorMessage(error, "保存记忆设置失败") });
+    }
+  }
+
   async function makeCurrent(connection: Connection) {
     if (connection.kind === "codex") {
       openEditor(connection, true);
@@ -376,6 +386,13 @@ export default function ChatConnectionSettings() {
                 )}
               </div>
               <InlineStatus value={testStatus} />
+              {typeof config.sereinHookEnabled === "boolean" && (
+                <label className="flex min-h-11 items-center gap-2 text-[14px]">
+                  <input type="checkbox" checked={config.sereinHookEnabled} disabled={pending}
+                    onChange={(event) => void saveSereinHook(event.target.checked)} />
+                  所有模型都接 Serein 记忆
+                </label>
+              )}
               {editor?.connection.kind === "codex" && (
                 <CodexEditor config={config} activate={editor.activate} onClose={() => setEditor(null)}
                   onSaved={(next, message) => applyConfig(next, message)} />

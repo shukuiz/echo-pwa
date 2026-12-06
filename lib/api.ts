@@ -100,6 +100,7 @@ export type VoiceSettings = {
 
 export type EchoSettings = Omit<Settings, "apiKey"> & {
   worldbookTokenLimit?: number;
+  sereinHookEnabled?: boolean;
   codex?: CodexSettings;
   voice?: VoiceSettings;
   thoughtTranslationReady?: boolean;
@@ -309,6 +310,7 @@ export interface ChatMsgInput {
   stickerImages?: string[];
   letterIds?: string[];
   usedSticker?: boolean;
+  originals?: { id: string; text: string; at: number }[];
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];

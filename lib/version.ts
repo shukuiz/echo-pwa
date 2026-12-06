@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.32.1";
+export const APP_VERSION = "0.32.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-07", title: "约会的画露出来了，长剧情也能整屏读",
+    version: APP_VERSION, date: "2026-12-06", title: "换个模型聊天，也能接上 Serein 记忆",
+    items: [
+      { t: "换中转也能带上前情", d: "在「设置 → 聊天连接」可以开关「所有模型都接 Serein 记忆」，默认开着。主聊天用 sixoner、token神或其他直连接口时，也会按当前窗口找前情；Serein 一时连不上，聊天照常。" },
+      { t: "这轮带了什么记忆", d: "需要新版 Echo 后端接通 Serein。完整回复后，可以在 Serein 的「召回观察」看交付记录，在原话档案里看双方说过的话。" },
+    ],
+  },
+  {
+    version: "0.32.1", date: "2026-12-07", title: "约会的画露出来了，长剧情也能整屏读",
     items: [
       { t: "边看画，边读剧情", d: "在「乐会」打开一张唱片进入约会，剧情铺在画面的下半部，往上滑可以翻前文。顶上的亮点还能点，有可选行动时，点一下底部的小胶囊就发出去，也可以自己打字。" },
       { t: "长剧情可以放大读", d: "点正文右上角的放大按钮，就能整屏看剧情，画还留在后面。行动和输入框都在底下，点右上角就能收回半屏。台词用粗字单独显示，点哪句才读哪句。" },

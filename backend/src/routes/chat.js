@@ -13,6 +13,7 @@ import { generations, cleanGenId, isolatedGeneration } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "../connection.js";
+import { prepareSereinTurn } from "../serein-hook.js";
 import { isSwitching } from "../windows.js";
 import { planThinking, ThinkSplitter, stripThink, shouldRetryWithoutThinking } from "../thinking.js";
 import { codexBridge, codexDeveloperInstructions, codexHistoryItems, gentleCodexError } from "../codex.js";
@@ -612,21 +613,33 @@ export default async function chatRoute(app, { secured = false, musicService = m
           held = "";
         };
 
+        const jsonResponse = upstream.headers.get("content-type")?.includes("application/json");
         const pushDelta = (data) => {
           // data 为单个 SSE 的 data: 载荷
-          if (data === "[DONE]" || result.streamError || signal.aborted) return;
+          if (result.streamError || signal.aborted) return;
+          if (data === "[DONE]") { result.completed = true; return; }
           let json;
           try {
             json = JSON.parse(data);
           } catch {
-            return; // 非 JSON 行忽略
+            result.incomplete = true;
+            return; // 非 JSON 行仍不影响原有显示
           }
           // 网关在流中途下发的错误事件（如上游过载、额度用尽）
-          if (json?.error || json?.type === "response.failed") {
+          if (json?.error || json?.type === "error" || json?.type === "response.failed") {
             result.streamError = upstreamErrorMessage(JSON.stringify(json.response ?? json)) || "模型接口在生成中途出错";
             return;
           }
           if (!json || typeof json !== "object") return;
+          // 部分中转会把半截 SSE 直接关掉。只有结束标记或完整 JSON 回复才能确认交付。
+          const finishReason = json.choices?.[0]?.finish_reason ?? json.candidates?.[0]?.finishReason ?? json.delta?.stop_reason;
+          if (finishReason) {
+            if (["stop", "STOP", "end_turn", "stop_sequence"].includes(finishReason)) result.completed = true;
+            else result.incomplete = true;
+          }
+          if (json.type === "response.completed" || json.type === "message_stop") result.completed = true;
+          if (json.type === "response.incomplete" || ["incomplete", "failed", "cancelled"].includes(json.response?.status ?? json.status)) result.incomplete = true;
+          if (jsonResponse && (json.choices?.[0]?.message || json.status === "completed")) result.completed = true;
           const u = usageFromPayload(json);
           if (u) realUsage = u;
           gen.touch();
@@ -655,7 +668,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
         };
 
         try {
-          const jsonResponse = upstream.headers.get("content-type")?.includes("application/json");
           while (!result.streamError && !signal.aborted) {
             const { done, value } = await reader.read();
             if (done || signal.aborted) break;
@@ -723,6 +735,19 @@ export default async function chatRoute(app, { secured = false, musicService = m
     };
 
     try {
+      let hook;
+      if (cfg.sereinHookEnabled !== false && !serein && !scene && !room && body.call !== true && incoming.at(-1)?.role === "user") {
+        const activeBlocks = sections && [...sections.opening, ...sections.tail].filter(entry => entry.enabled).map(entry => entry.id);
+        const excludeIds = Object.entries(promptParts.memoryIds)
+          .filter(([block]) => !activeBlocks || activeBlocks.includes(block)).flatMap(([, ids]) => ids);
+        hook = await prepareSereinTurn({ message: incoming.at(-1), windowId: win?.sereinWindowId || win?.id,
+          userId, gen, excludeIds, signal: upstreamAbort.signal });
+        if (hook?.prefix) {
+          const current = messages.at(-1);
+          current.content = hook.prefix + current.content;
+          usageParts.memory += hook.prefix;
+        }
+      }
       let round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
       let lastMessages = messages;
       let searched = false;
@@ -778,6 +803,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       }
       stream.finishInnerVoice();
 
+      const hasModelReply = !!gen.text.trim();
       const stopped = gen.stopRequested;
 
       let error = null;
@@ -814,6 +840,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
         notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
       }
 
+      if (hook && status === "done" && round.completed && !round.incomplete && !round.aborted &&
+          !gen.stopRequested && !gen.timeout && !upstreamAbort.signal.aborted && hasModelReply) {
+        await hook.recordSuccess();
+      }
       stream.finish(error);
     } catch (cause) {
       finishUnexpectedReply(req, stream, gen, cause);

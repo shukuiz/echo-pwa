@@ -12,7 +12,8 @@ export function isSereinGateway(cfg, env = process.env) {
   const url = normalizeBaseUrl(cfg.proxyUrl);
   const trusted = normalizeBaseUrl(env.ECHO_SEREIN_API_BASE);
   const local = normalizeBaseUrl(env.ECHO_SEREIN_GATEWAY_URL || LOCAL_SEREIN_GATEWAY);
-  return url === local || (!!trusted && url === trusted);
+  const hook = normalizeBaseUrl(env.ECHO_SEREIN_HOOK_URL);
+  return url === local || (!!trusted && url === trusted) || (!!hook && url === hook + "/v1");
 }
 /** 记忆管理页只交给显式命名的受信任连接。 */
 export function sereinMemorySettings(upstream, env = process.env) {

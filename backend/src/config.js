@@ -24,6 +24,7 @@ const DEFAULT_CONFIG = {
   voice: { ...DEFAULT_VOICE }, // 语音：{ enabled, baseUrl, apiKey, groupId, ttsModel, asrModel, voiceId, speed }
   timeouts: { ...DEFAULT_TIMEOUTS }, // 回复等待（秒）：{ firstToken, codexFirstToken, stall, total }
   worldbookTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
+  sereinHookEnabled: true,
   provider: "openai", // 官方模式下的厂商：openai | deepseek | anthropic
   officialKeys: {}, // { openai: "sk-…", deepseek: "…", anthropic: "…" } 各官方 Key 分开保存，切换不丢
   officialModels: {},
@@ -225,6 +226,10 @@ export async function applySettingsPatch(body) {
     if (body.codex !== undefined) next.codex = normCodex(body.codex, next.codex);
     if (body.voice !== undefined) next.voice = normVoice(body.voice, next.voice);
     if (body.timeouts !== undefined) next.timeouts = normTimeouts(body.timeouts, next.timeouts);
+    if (body.sereinHookEnabled !== undefined) {
+      if (typeof body.sereinHookEnabled !== "boolean") throw new Error("请选择是否接入 Serein 记忆");
+      next.sereinHookEnabled = body.sereinHookEnabled;
+    }
     if (body.worldbookTokenLimit !== undefined) {
       if (!isWorldbookTokenLimit(body.worldbookTokenLimit)) throw new Error("世界书每轮上限要填非负整数");
       next.worldbookTokenLimit = body.worldbookTokenLimit;

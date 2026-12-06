@@ -1,6 +1,7 @@
 import { fileKey, loadFileText } from "./chat-files";
 import { readyStickerLibrary, stickerImageData, stickerLabel } from "./stickers";
 import { needsStickerSight } from "./sticker-contract";
+import type { ChatMsgInput } from "./api";
 import type { Msg } from "./model";
 
 export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boolean, library: Awaited<ReturnType<typeof readyStickerLibrary>>) {
@@ -60,7 +61,7 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
     if (image) pictures.set(message.id, image);
     if (looked.size >= 3) break;
   }
-  const input = recent.map(inputFor);
+  const input: ChatMsgInput[] = recent.map(inputFor);
   if (pending.length) {
     const text = (await Promise.all(pending.map(async m => {
       const files = m.files && await Promise.all(m.files.map(async (file, i) => ({
@@ -71,7 +72,8 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
     const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
     const letterIds = pending.flatMap(m => m.letterIds ?? []).slice(-5);
     const stickerImages = pending.flatMap(m => pictures.get(m.id) || []);
-    input.push({ role: "user", text, ...(images.length ? { images } : {}), ...(stickerImages.length ? { stickerImages } : {}), ...(letterIds.length ? { letterIds } : {}) });
+    const originals = pending.map(({ id, text, at, sticker }) => ({ id, text: sticker ? "" : text, at }));
+    input.push({ role: "user", text, originals, ...(images.length ? { images } : {}), ...(stickerImages.length ? { stickerImages } : {}), ...(letterIds.length ? { letterIds } : {}) });
   }
   return input;
 }
