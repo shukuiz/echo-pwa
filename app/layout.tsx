@@ -25,6 +25,7 @@ import GlassMount from "@/components/glass/GlassMount";
 import UpdateNotes from "@/components/UpdateNotes";
 import { MusicProvider } from "@/components/music/MusicProvider";
 import FloatingBall from "@/components/ball/FloatingBall";
+import { BallMusicProvider } from "@/components/ball/BallMusicSlot";
 
 export const metadata: Metadata = {
   title: "echo",
@@ -53,7 +54,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <BeautyProvider>
           <GlassMount />
-          <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync />{children}<ShotExportHost /><UpdateNotes /><FloatingBall /></MusicProvider></StoreProvider></AuthGate>
+          <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync /><BallMusicProvider>
+            {children}<ShotExportHost /><UpdateNotes /><FloatingBall />
+          </BallMusicProvider></MusicProvider></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />
         <PushPresence />
