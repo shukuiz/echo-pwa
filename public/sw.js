@@ -1,10 +1,42 @@
-// echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v80"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+// echo Service Worker
+// - App 本身的壳（页面 HTML、RSC、/_next/static 代码、图标壁纸字体）：缓存优先，后台再更新。
+// - 所有数据接口（/api、/eapi）：一律直连网络，绝不进缓存。
+// - 后台发现页面换了新版（引用的代码文件变了）就告诉页面，页面在桌面空闲时无感刷新一次。
+const CACHE = "echo-v81"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const COVERS = CACHE + "-music-covers";
-const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/lehui", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
+const PAGES = ["/", "/chat", "/chat/windows", "/music", "/mail", "/mail/write", "/keychain", "/tokens", "/server", "/lehui",
+  "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive"];
+const ASSETS = ["/manifest.webmanifest", "/icon-192.png", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
+
+const isApiPath = (path) => path === "/api" || path === "/eapi" || path.startsWith("/api/") || path.startsWith("/eapi/");
+const pageKey = (url) => new Request(new URL(url.pathname, url.origin).href);
+const codeRefs = (html) => [...new Set(html.match(/\/_next\/static\/[^"'\s)\\]+/g) || [])].sort();
+
+async function putPage(cache, key, response) {
+  // 页面和它引用的代码一起存：缓存里的旧页面不会指向已被删掉的代码文件
+  const html = await response.clone().text();
+  await cache.put(key, response);
+  await Promise.all(codeRefs(html).map(async (ref) => {
+    if (await cache.match(ref)) return;
+    const res = await fetch(ref).catch(() => null);
+    if (res?.ok) await cache.put(ref, res).catch(() => {});
+  }));
+  return html;
+}
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // 逐个存，单个失败（路由不存在、断网）跳过，不让整个安装失败
+    await Promise.all(PAGES.map(async (path) => {
+      try {
+        const res = await fetch(path, { cache: "no-cache" });
+        if (storable(res)) await putPage(cache, pageKey(new URL(path, location.origin)), res);
+      } catch {}
+    }));
+    await Promise.all(ASSETS.map((path) => cache.add(path).catch(() => {})));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(
@@ -12,15 +44,66 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-const isApiPath = (path) => path.startsWith("/api/") || path.startsWith("/eapi/") || path === "/api" || path === "/eapi";
+async function notifyUpdate() {
+  const windows = await self.clients.matchAll({ type: "window" });
+  windows.forEach((client) => client.postMessage({ type: "echo-update" }));
+}
 
-async function fetchAndCache(event) {
-  const response = await fetch(event.request);
-  if (response.ok && !isApiPath(new URL(event.request.url).pathname)) {
-    const copy = response.clone();
-    event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {}));
+const pageChecks = new Map();
+const storable = (res) => res.ok && !res.redirected && (res.type === "basic" || res.type === "default") && !!res.headers.get("content-type")?.includes("text/html");
+
+// 后台取页面新版：存起来；引用的代码文件变了就通知页面（同一页面同时只取一次）
+function revalidate(cache, key, hit) {
+  const running = pageChecks.get(key.url);
+  if (running) return running;
+  const work = (async () => {
+    const res = await fetch(key.url, { cache: "no-cache", credentials: "same-origin" });
+    if (!storable(res)) return;
+    const before = codeRefs(await hit.clone().text()).join();
+    const html = await putPage(cache, key, res);
+    if (codeRefs(html).join() !== before) await notifyUpdate();
+  })().catch(() => {}).finally(() => pageChecks.delete(key.url));
+  pageChecks.set(key.url, work);
+  return work;
+}
+
+// 缓存优先：有缓存立刻给，同时后台取新版；没有缓存才等网络，断网退回首页壳
+async function page(event, url) {
+  const cache = await caches.open(CACHE);
+  const key = pageKey(url);
+  const hit = await cache.match(key);
+  if (hit) {
+    event.waitUntil(revalidate(cache, key, hit));
+    return hit;
   }
-  return response;
+  try {
+    const res = await fetch(event.request);
+    if (storable(res)) event.waitUntil(putPage(cache, key, res.clone()).catch(() => {}));
+    return res;
+  } catch {
+    return (await cache.match(pageKey(new URL("/", url.origin)))) || Response.error();
+  }
+}
+
+// 页面切换时 Next 取的 RSC 数据（页面结构，不是聊天等数据）：同页面 HTML 一样缓存优先 + 后台更新
+const isRsc = (req, url) => url.searchParams.has("_rsc") || req.headers?.get?.("RSC") === "1";
+
+// 其余壳资源（/_next/static 带哈希的代码、图标、壁纸、字体）：缓存优先；
+// 它们只随发版变，换版本时整份缓存重建，所以命中就不再取
+async function shell(event, url) {
+  const hit = await caches.match(event.request);
+  const refresh = () => fetch(event.request).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {}));
+    }
+    return res;
+  });
+  if (hit) {
+    if (isRsc(event.request, url)) event.waitUntil(refresh().catch(() => {}));
+    return hit;
+  }
+  return refresh();
 }
 
 let coverWrites = Promise.resolve();
@@ -55,17 +138,14 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (req.method !== "GET" || url.origin !== location.origin) return;
-  // 接口响应一律不进缓存：/eapi/* 直接放行给网络（以前落到下面的缓存优先，聊天记录会一直读旧的）
+  // 数据接口一律直连网络，绝不缓存
   if (isApiPath(url.pathname)) return;
+  if (url.pathname === "/sw.js") return;
   if (req.mode === "navigate") {
-    e.respondWith(
-      fetchAndCache(e).catch(() => caches.match(req).then((r) => r || caches.match("/")))
-    );
+    e.respondWith(page(e, url));
     return;
   }
-  e.respondWith(
-    caches.match(req).then((hit) => hit || fetchAndCache(e))
-  );
+  e.respondWith(shell(e, url));
 });
 
 function localPath(value) {

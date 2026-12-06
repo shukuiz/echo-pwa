@@ -40,6 +40,7 @@ export default function KeychainPage() {
   const [localError, setLocalError] = useState(false);
   const [pulled, setPulled] = useState(false);
   const inFlight = useRef<Promise<void>>();
+  const [refreshedFrom, setRefreshedFrom] = useState(0); // 这次刷新开始的时间：早于它的余额是旧的，不显示
   const touch = useRef<{ x: number; y: number }>();
   const mounted = useRef(false);
   const entry = local?.find((item) => item.id === id);
@@ -51,6 +52,7 @@ export default function KeychainPage() {
   const refresh = useCallback(() => {
     if (inFlight.current) return inFlight.current;
     setRefreshing(true);
+    setRefreshedFrom(Date.now());
     const task = (async () => {
       if (!navigator.onLine) {
         if (mounted.current) setNotice("当前离线，联网后可刷新余额");
@@ -58,7 +60,9 @@ export default function KeychainPage() {
       }
       const syncError = await syncKeychain().then(() => "", (error) => keychainErrorMessage(error, "同步失败"));
       if (mounted.current) setNotice(syncError ? `同步失败 · ${syncError}` : "");
-      await refreshKeychainBalances();
+      // 余额最慢（要去各家中转站查），等列表画完、同步结束后再查，不挡首屏
+      await new Promise(resolve => window.setTimeout(resolve, 400));
+      if (mounted.current) await refreshKeychainBalances();
     })().catch(() => {
       if (mounted.current) setLocalError(true);
     }).finally(() => {
@@ -214,7 +218,7 @@ export default function KeychainPage() {
           </button>
           <button type="button" className={`kc-station-more ${item.balance?.supported ? "kc-station-amount" : "kc-station-query"}`}
             onClick={() => { setNotice(""); navigate(item.id); }}>
-            <span>{item.pending ? "待同步" : refreshing && !item.balance ? "查询中…" : balanceLabel(item.balance)}</span>
+            <span>{item.pending ? "待同步" : refreshing && (item.balance?.checkedAt ?? 0) < refreshedFrom ? "查询中…" : balanceLabel(item.balance)}</span>
             <NativeChevron />
           </button>
         </div>)}

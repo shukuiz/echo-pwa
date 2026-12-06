@@ -10,6 +10,7 @@ import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
 import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
 import { disablePush, enablePush, getPushState, type PushState } from "@/lib/push";
 import { useStore } from "@/lib/store";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const outcomes = {
   sent: "发了",
@@ -385,7 +386,7 @@ export default function ProactivePage() {
               </button>
             </fieldset>
           ) : (
-            <p className="text-sm text-mute" role={loadError ? "alert" : "status"}>{loadError || "正在读取…"}</p>
+            loadError ? <p className="text-sm text-mute" role="alert">{loadError}</p> : <Skeleton rows={2} />
           )}
         </Panel>
 
@@ -402,7 +403,7 @@ export default function ProactivePage() {
               </button>
             </>
           )}
-          {!status && <p className="text-sm text-mute">{loadError ? "状态暂不可用" : "正在读取…"}</p>}
+          {!status && (loadError ? <p className="text-sm text-mute">状态暂不可用</p> : <Skeleton rows={2} />)}
         </Panel>
 
         <section>
@@ -432,7 +433,7 @@ export default function ProactivePage() {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-mute">{status ? "还没有记录" : loadError ? "记录暂不可用" : "正在读取…"}</p>
+            status || loadError ? <p className="text-sm text-mute">{status ? "还没有记录" : "记录暂不可用"}</p> : <Skeleton rows={3} />
           )}
         </section>
       </div>

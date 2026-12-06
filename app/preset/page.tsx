@@ -82,10 +82,7 @@ export default function PresetPage() {
   }
 
   useEffect(() => {
-    try {
-      const cached = JSON.parse(localStorage.getItem(presetCacheKey) ?? "null");
-      if (cached && Number.isInteger(cached.revision) && Array.isArray(cached.presets) && Array.isArray(cached.catalog)) setData(cached);
-    } catch {}
+    // 不先显示本机存的旧预设：等服务器的最新一份（加载时是骨架屏）
     let alive = true;
     api.getPromptPresets().then(snapshot => {
       if (alive) { sync(snapshot); setOnline(true); }
@@ -97,9 +94,11 @@ export default function PresetPage() {
   useEffect(() => {
     if (!online) return;
     let alive = true;
-    api.previewPromptPreset({ model: previewModel, modelConnection: previewConnection, messages: [{ role: "user", text: "你现在在做什么？" }] })
+    // 本轮预览只用来算字数，延后到首屏画完、空闲时再取，不和预设列表抢网络
+    const run = () => api.previewPromptPreset({ model: previewModel, modelConnection: previewConnection, messages: [{ role: "user", text: "你现在在做什么？" }] })
       .then(value => { if (alive) setSummary({ key: summaryKey, preview: value }); }).catch(() => {});
-    return () => { alive = false; };
+    const timer = window.setTimeout(() => { if (alive) void run(); }, 800);
+    return () => { alive = false; window.clearTimeout(timer); };
   }, [online, summaryKey, previewModel, previewConnection]);
 
   const closedAt = useRef(0);

@@ -34,6 +34,8 @@ export function useLiveGen() {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => live, () => null);
 }
 const liveGen = () => live;
+/** 有回复正在生成（自动刷新新版本时要避开）。 */
+export const isGenerating = () => !!live;
 const newGenId = () => "g" + uid() + uid();
 
 // 只有本页签发起且尚未消费的生成可以控制播放器。刷新能接续，重读历史不执行。

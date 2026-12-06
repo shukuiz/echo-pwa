@@ -1,5 +1,7 @@
 "use client";
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { isGenerating } from "@/lib/generation";
 
 const WORKER_VERSION_QUERY = "?v=4";
 const WORKER_URL = `/sw.js${WORKER_VERSION_QUERY}`;
@@ -28,11 +30,92 @@ export async function waitForPrivateWorker() {
   });
 }
 
+const DESKTOP_EVENT = "echo-back-on-desktop";
+const RELOAD_GUARD = "echo-update-reloaded-at";
+const QUIET_MS = 2_500;
+const VISIBLE_WINDOW_MS = 20_000;
+
+/** 现在刷新她察觉不到：在桌面、没在输入、没在放歌、没在等回复、刚刚没动过屏幕。 */
+function quietOnDesktop(lastTouch: number) {
+  if (location.pathname !== "/" || document.hidden) return false;
+  if (Date.now() - lastTouch < QUIET_MS) return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return false;
+  if ([...document.querySelectorAll("audio, video")].some(media => !(media as HTMLMediaElement).paused)) return false;
+  if (document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")) return false;
+  if (document.querySelector(".home.editing")) return false; // 桌面编辑模式
+  return !isGenerating();
+}
+
 export default function PWARegister() {
+  const path = usePathname();
   useEffect(() => {
-    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-      navigator.serviceWorker.register(WORKER_URL).catch(() => {});
-    }
+    // 尽量让 iOS 别回收本机数据（美化、贴纸、钥匙串等），失败无所谓
+    void navigator.storage?.persist?.().catch(() => {});
+    if (!("serviceWorker" in navigator) || process.env.NODE_ENV !== "production") return;
+    const workers = navigator.serviceWorker;
+    const hadController = !!workers.controller;
+    workers.register(WORKER_URL).catch(() => {});
+
+    // 发现新版本：桌面空闲时无感刷新一次；不满足条件就等下次回到前台，或者下次打开自然生效
+    let pending = false;
+    let lastTouch = Date.now();
+    let visibleSince = Date.now();
+    let timer: number | undefined;
+    const touched = () => { lastTouch = Date.now(); };
+    const tryReload = () => {
+      if (!pending || timer !== undefined) return;
+      timer = window.setInterval(() => {
+        if (document.hidden || Date.now() - visibleSince > VISIBLE_WINDOW_MS) { stop(); return; }
+        if (!quietOnDesktop(lastTouch)) return;
+        let last = 0;
+        try { last = Number(sessionStorage.getItem(RELOAD_GUARD)) || 0; } catch {}
+        if (Date.now() - last < 60_000) { stop(); return; } // 一分钟内只刷一次，防止来回刷
+        try { sessionStorage.setItem(RELOAD_GUARD, String(Date.now())); } catch {}
+        stop();
+        location.reload();
+      }, 500);
+    };
+    const stop = () => { if (timer !== undefined) window.clearInterval(timer); timer = undefined; };
+    const ready = () => { pending = true; visibleSince = Date.now(); tryReload(); };
+    const onMessage = (event: MessageEvent) => { if (event.data?.type === "echo-update") ready(); };
+    const onController = () => { if (hadController) ready(); };
+    const onVisible = () => {
+      if (document.hidden) { stop(); return; }
+      visibleSince = Date.now();
+      tryReload();
+    };
+    // 旧页面引用的代码文件已经下线：自动重开一次（一分钟内最多一次）
+    const onChunkError = (event: ErrorEvent | PromiseRejectionEvent) => {
+      const reason = "reason" in event ? event.reason : event.error;
+      if (!/ChunkLoadError|Loading chunk [\w-]+ failed|Loading CSS chunk/i.test(String(reason?.name) + " " + String(reason?.message ?? reason))) return;
+      let last = 0;
+      try { last = Number(sessionStorage.getItem(RELOAD_GUARD)) || 0; } catch {}
+      if (Date.now() - last < 60_000) return;
+      try { sessionStorage.setItem(RELOAD_GUARD, String(Date.now())); } catch {}
+      location.reload();
+    };
+    workers.addEventListener("message", onMessage);
+    workers.addEventListener("controllerchange", onController);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener(DESKTOP_EVENT, onVisible);
+    window.addEventListener("pointerdown", touched, { capture: true, passive: true });
+    window.addEventListener("keydown", touched, { capture: true });
+    window.addEventListener("error", onChunkError);
+    window.addEventListener("unhandledrejection", onChunkError);
+    return () => {
+      stop();
+      workers.removeEventListener("message", onMessage);
+      workers.removeEventListener("controllerchange", onController);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(DESKTOP_EVENT, onVisible);
+      window.removeEventListener("pointerdown", touched, { capture: true });
+      window.removeEventListener("keydown", touched, { capture: true });
+      window.removeEventListener("error", onChunkError);
+      window.removeEventListener("unhandledrejection", onChunkError);
+    };
   }, []);
+  // 回到桌面时如果有待生效的新版，也试一次
+  useEffect(() => { if (path === "/") window.dispatchEvent(new Event(DESKTOP_EVENT)); }, [path]);
   return null;
 }

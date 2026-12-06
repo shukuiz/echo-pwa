@@ -9,7 +9,7 @@ import { Art, PlayButton } from "@/components/music/CloudControls";
 import { colors, songTime, type ListenRecord, type MusicAccount, type Song, type SongList } from "@/lib/cloud-music";
 import { configureCloud, playList, primeCloudAudio, resetCloud, useCloudPlayer } from "@/lib/cloud-player";
 import { peekRead } from "@/lib/read-cache";
-import { musicGet, musicPath, musicPost, readMusic } from "@/lib/music-api";
+import { musicGet, musicPath, musicPost, prefetchMusicHome, readMusic } from "@/lib/music-api";
 import { useStore } from "@/lib/store";
 import Connect from "./Connect";
 import { LyricSettings } from "@/components/music/LyricSettings";
@@ -17,6 +17,7 @@ import { Playlist } from "@/components/music/Playlist";
 import NowPlaying, { Quality } from "./NowPlaying";
 import TogetherRoom from "./TogetherRoom";
 import MusicPerspective from "./MusicPerspective";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const href = (view: string) => "/music?view=" + view;
 const listHref = (list: SongList, from = "home") => href("list") + "&from=" + from + "&id=" + list.id + "&title=" + encodeURIComponent(list.name);
@@ -59,7 +60,10 @@ function MusicPage() {
   useEffect(() => { const t = setTimeout(() => setSearch(query.trim()), 320); return () => clearTimeout(t); }, [query]);
   const source = view === "list" ? "playlist/track/all" : view === "daily" ? "recommend/songs" : view === "fm" ? "personal_fm" : view === "search" && search ? "cloudsearch" : "";
   const tracks = useResource<Song[]>(active ? source : "", view === "list" ? "id=" + id : view === "search" ? "keywords=" + encodeURIComponent(search) : "", revision, user?.accountId);
+  // 登录状态和歌单同时取（以前要等登录状态回来才取歌单）；下面的 useResource 会接上这两个请求
+  useEffect(() => { if (["home", "mine"].includes(view)) prefetchMusicHome(); }, [view]);
   const p = useCloudPlayer(), current = p.queue[p.index];
+
   const { toast } = useStore();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -107,7 +111,7 @@ function MusicPage() {
     backLabel={!active || home || accountPage ? "桌面" : parent === "mine" ? "我的" : parent === "charts" ? "排行榜" : "音乐"}
     right={active && view !== "search" && <Link href={href("search")} aria-label="搜索音乐"><GIcon n="search" s={24} /></Link>} footer={active && tabbar}>
     {showError}
-    {!user && !error && <p className="cm-empty">正在连接…</p>}
+    {!user && !error && <Skeleton rows={4} className="cm-empty" />}
     {user && !active && <Connect connected={reload} />}
     {(home || accountPage) && <NativeSegments label="音乐分段" value={view} options={[{ value: "home", label: "发现" }, { value: "mine", label: "我的" }]} onChange={go} />}
     {home && <>
@@ -119,7 +123,7 @@ function MusicPage() {
       <Link key={l.id} href={listHref(l, view)}><Art src={l.cover} size={300} /><b>{l.name}</b><small>{l.count} 首</small></Link>)}</div>{lists?.data?.length === 0 && <p className="cm-empty">还没有歌单</p>}</>}
     {active && view === "charts" && <div className="cm-group">{charts?.data?.map(l => <Link key={l.id} className="cm-row" href={listHref(l, view)}><Art src={l.cover} /><span>{l.name}</span><NativeChevron /></Link>)}</div>}
     {active && view === "search" && <NativeSearch value={query} onChange={setQuery} label="搜索歌曲" placeholder="歌名、歌手或专辑" />}
-    {active && source && (!tracks ? <p className="cm-empty">正在取歌…</p> : tracks.data && <div className="cm-group">
+    {active && source && (!tracks ? <Skeleton rows={6} className="cm-empty" /> : tracks.data && <div className="cm-group">
       {!tracks.data.length && <p className="cm-empty">没有找到歌曲</p>}
       {tracks.data.map((s, i) => <button key={s.id + "-" + i} className="cm-row" onClick={() => { playList(tracks.data!, i, view === "fm"); go("player"); }}>
         <Art src={s.cover} /><span>{s.name}<small>{s.artists}</small></span><small>{songTime(s.durationMs)}</small></button>)}</div>)}

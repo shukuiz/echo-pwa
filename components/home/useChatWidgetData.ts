@@ -9,7 +9,9 @@ import { whilePageVisible } from "@/lib/page-visibility";
 import { useStore } from "@/lib/store";
 
 const EMPTY_MESSAGES: readonly ChatWidgetMessage[] = [];
-const POLL_MS = 3_000;
+// 平时 20 秒看一次；周屿正在回复时 3 秒一次。页面藏到后台就停（whilePageVisible）。
+const POLL_MS = 20_000;
+const LIVE_POLL_MS = 3_000;
 const REQUEST_MS = 8_000;
 
 export type ChatWidgetConversation = {
@@ -22,6 +24,7 @@ export type ChatWidgetConversation = {
 export function useChatWidgetData(items: readonly HomeItem[], enabled: boolean) {
   const { ready, messages, chatWindowId } = useStore();
   const live = useLiveGen();
+  const liveId = live?.genId;
   const [list, setList] = useState<WindowList>();
   const [history, setHistory] = useState<{ windowId: string | null; messages: ChatWidgetMessage[] }>();
   const [streamingWindows, setStreamingWindows] = useState<string[]>([]);
@@ -37,38 +40,44 @@ export function useChatWidgetData(items: readonly HomeItem[], enabled: boolean) 
     return whilePageVisible(() => {
       let request: AbortController | undefined;
       let deadline: number | undefined;
+      let timer: number | undefined;
+      let stopped = false;
       const refresh = async () => {
-        if (request) return;
+        if (request || stopped) return;
+        clearTimeout(timer);
         const current = new AbortController();
         request = current;
         const timeout = deadline = window.setTimeout(() => current.abort(), REQUEST_MS);
+        let streaming = !!liveId;
         await Promise.allSettled([
-          api.getHistory(current.signal).then((data) => {
+          // 和 store、聊天页共用同一份聊天记录请求；回复进行中不复用（maxAge 0），只合并同时发起的
+          api.getHistory(current.signal, streaming ? 0 : undefined).then((data) => {
             if (!current.signal.aborted) setHistory({ windowId: data.windowId ?? null, messages: widgetHistory(data.messages) });
           }),
           api.chatActive(current.signal).then(({ generations }) => {
-            if (!current.signal.aborted) setStreamingWindows(generations.flatMap(({ windowId, status }) =>
-              windowId && status === "streaming" ? [windowId] : []
-            ));
+            const windows = generations.flatMap(({ windowId, status }) => windowId && status === "streaming" ? [windowId] : []);
+            if (generations.some(({ status }) => status === "streaming")) streaming = true;
+            if (!current.signal.aborted) setStreamingWindows(windows);
           }).catch(() => { if (!current.signal.aborted) setStreamingWindows([]); }),
         ]);
         clearTimeout(timeout);
         if (request === current) { request = undefined; deadline = undefined; }
+        if (!stopped) timer = window.setTimeout(refresh, streaming ? LIVE_POLL_MS : POLL_MS);
       };
       void refresh();
-      const timer = window.setInterval(refresh, POLL_MS);
       const offline = () => setStreamingWindows([]);
       window.addEventListener("online", refresh);
       window.addEventListener("offline", offline);
       return () => {
+        stopped = true;
         request?.abort();
         clearTimeout(deadline);
-        clearInterval(timer);
+        clearTimeout(timer);
         window.removeEventListener("online", refresh);
         window.removeEventListener("offline", offline);
       };
     });
-  }, [enabled, ready, live?.genId]);
+  }, [enabled, ready, liveId]);
 
   useEffect(() => {
     if (!enabled || !ready) return;

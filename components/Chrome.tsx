@@ -203,13 +203,15 @@ export function Segmented<T extends string>({
 }
 
 export function SettingsDrawer({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+  // 折叠着的区块不挂载内容：第一次展开才渲染、才发请求；之后收起也保留，不重复取
+  const [seen, setSeen] = useState(!!open);
   return (
-    <details open={open} className="settings-drawer ios-group">
+    <details open={open} className="settings-drawer ios-group" onToggle={(e) => { if (e.currentTarget.open) setSeen(true); }}>
       <summary className="ios-row cursor-pointer list-none font-semibold">
         {title}
         <IconChevron size={18} className="drawer-chevron ml-auto shrink-0 text-mute" />
       </summary>
-      <div className="border-t border-line p-4">{children}</div>
+      <div className="border-t border-line p-4">{seen && children}</div>
     </details>
   );
 }

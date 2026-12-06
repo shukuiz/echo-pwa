@@ -78,3 +78,11 @@ input:is([type="time"], [type="date"], [type="datetime-local"])::-webkit-date-an
   overscroll-behavior-y: auto;
   touch-action: pan-y;
 }
+
+/* 加载骨架屏：黑白灰，用当前文字颜色的低透明度，明暗模式都合适 */
+.echo-skel { display: flex; flex-direction: column; gap: 12px; padding: 6px 0; width: 100%; }
+.echo-skel-row { display: block; height: 14px; border-radius: 7px; background: currentColor; opacity: .08; }
+@media (prefers-reduced-motion: no-preference) {
+  .echo-skel-row { animation: echo-skel-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes echo-skel-pulse { 50% { opacity: .14; } }

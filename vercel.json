@@ -1,4 +1,5 @@
 {
+  "regions": ["hkg1"],
   "build": {
     "env": {
       "NEXT_PUBLIC_ECHO_AUTH": "1",

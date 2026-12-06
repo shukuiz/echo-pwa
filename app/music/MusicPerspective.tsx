@@ -5,6 +5,7 @@ import { Art } from "@/components/music/CloudControls";
 import { RoomAvatar } from "@/components/music/RoomAvatar";
 import { RoomHeader } from "@/components/music/RoomHeader";
 import type { ListenRecord, MusicAccount, SongList } from "@/lib/cloud-music";
+import { Skeleton } from "@/components/ui/skeleton";
 
 type Resource<T> = { data?: T; error?: string };
 
@@ -34,7 +35,7 @@ export default function MusicPerspective({ account, from, playlists, listening, 
   more?: () => void;
 }) {
   const groups = timeline(listening?.data ?? [], account.timeZone || "Asia/Shanghai");
-  const loading = (state: Resource<unknown> | undefined, empty: string) =>
+  const loading = (state: Resource<unknown> | undefined, empty: string) => !state ? <Skeleton rows={3} className="cm-empty" /> :
     <p className="cm-empty" role={state?.error ? "alert" : undefined}>{state?.error || (state ? empty : "正在读取…")}
       {state?.error && <> <button onClick={retry}>重试</button></>}</p>;
   return <div className="ios-page cm-perspective">

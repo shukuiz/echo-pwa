@@ -7,6 +7,7 @@ import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
 import { useStore } from "@/lib/store";
 import { type Favorite, type FavSource, favoriteSnapshot, listFavorites, removeFavorite } from "@/lib/favorites";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const fmt = (t: number) => {
   const d = new Date(t), now = new Date();
@@ -87,7 +88,7 @@ export default function FavoritesPage() {
   return <NativePage title="收藏本" sub={list && `${total} 条${source === "local" ? " · 本机" : ""}`} footer={undo.notice}>
     <NativeSearch value={q} onChange={setQ} placeholder="搜收藏的聊天" label="搜索收藏" />
     {error && <p className="ios-caption mt-4" role="alert">{error}</p>}
-    {list === null && !error && <p className="ios-caption mt-4" role="status">正在翻收藏本…</p>}
+    {list === null && !error && <Skeleton rows={4} className="mt-4" />}
     {list && !shown.length && !error && <NativeEmpty icon="heart" title={q ? "没有找到收藏" : "还没有收藏"}>
       {!q && <>在聊天里长按一条消息，点「收藏」<br />多选后也能一起收藏</>}
     </NativeEmpty>}
