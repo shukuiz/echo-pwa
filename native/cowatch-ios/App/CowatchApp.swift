@@ -62,7 +62,7 @@ private struct CowatchView: View {
                     }
                 }
 
-                Text("\(groupDefaults == nil ? "App Group 不可用" : "App Group 可用") · \(CowatchConfig.bundleID)")
+                Text("\(groupDefaults == nil ? "App Group 不可用" : "App Group 可用（\(CowatchConfig.groupID ?? "")）") · \(CowatchConfig.bundleID)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

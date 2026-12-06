@@ -32,7 +32,7 @@ export default async function cowatchRoute(app, {
   const token = env.ECHO_COWATCH_TOKEN;
   const expectedToken = token ? hash(token) : null;
   const imagePath = join(frameDir, "last.jpg");
-  const stats = { total: 0, firstAt: null, lastAt: null, lastStart: null, lastStop: null, recent: [] };
+  const stats = { total: 0, firstAt: null, lastAt: null, lastStart: null, lastStop: null, recent: [], rejected: 0, lastRejected: null };
   let pending = Promise.resolve();
 
   async function checkFrameDir() {
@@ -63,6 +63,8 @@ export default async function cowatchRoute(app, {
       if (!expectedToken) return reply.code(503).send({ message: "共看令牌未配置" });
       const input = req.headers["x-cowatch-token"];
       if (typeof input !== "string" || !timingSafeEqual(hash(input), expectedToken)) {
+        stats.rejected++;
+        stats.lastRejected = { at: Date.now(), tokenSent: typeof input === "string" && input.length > 0 };
         return reply.code(401).send({ message: "共看令牌无效" });
       }
     },

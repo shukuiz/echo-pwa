@@ -2,7 +2,39 @@ import Darwin
 import Foundation
 
 struct CowatchConfig {
-    private static let groupID = "group.com.shukuiz.echo.cowatch"
+    private static let defaultGroupID = "group.com.shukuiz.echo.cowatch"
+    /// 重签后 App Group 的 id 会变成签名证书里的那个，所以先从描述文件里读真实的组，再退回默认值
+    static let groupID: String? = {
+        let candidates = provisionedGroupIDs() + [defaultGroupID]
+        return candidates.first {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
+        }
+    }()
+
+    private static func provisionedGroupIDs() -> [String] {
+        let here = Bundle.main.bundleURL
+        // 插件在 xxx.app/PlugIns/yyy.appex 里，也看一下主 App 的描述文件
+        let urls = [
+            here.appendingPathComponent("embedded.mobileprovision"),
+            here.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("embedded.mobileprovision"),
+        ]
+        for url in urls {
+            guard let data = try? Data(contentsOf: url),
+                  let start = data.range(of: Data("<?xml".utf8)),
+                  let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex)
+            else { continue }
+            let plistData = data.subdata(in: start.lowerBound..<end.upperBound)
+            guard let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil)
+                    as? [String: Any],
+                  let entitlements = plist["Entitlements"] as? [String: Any],
+                  let groups = entitlements["com.apple.security.application-groups"] as? [String]
+            else { continue }
+            let usable = groups.filter { !$0.contains("*") }
+            if !usable.isEmpty { return usable }
+        }
+        return []
+    }
     private static let serverKey = "CowatchServerURL"
     private static let tokenKey = "CowatchToken"
 
@@ -10,9 +42,7 @@ struct CowatchConfig {
     var token: String
 
     static var groupDefaults: UserDefaults? {
-        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil else {
-            return nil
-        }
+        guard let groupID else { return nil }
         return UserDefaults(suiteName: groupID)
     }
 
