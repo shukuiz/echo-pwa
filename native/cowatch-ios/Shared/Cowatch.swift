@@ -1,0 +1,107 @@
+import Darwin
+import Foundation
+
+struct CowatchConfig {
+    private static let groupID = "group.com.shukuiz.echo.cowatch"
+    private static let serverKey = "CowatchServerURL"
+    private static let tokenKey = "CowatchToken"
+
+    var server: String
+    var token: String
+
+    static var groupDefaults: UserDefaults? {
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil else {
+            return nil
+        }
+        return UserDefaults(suiteName: groupID)
+    }
+
+    static var bundleID: String { Bundle.main.bundleIdentifier ?? "" }
+
+    static func load(from defaults: UserDefaults?) -> Self {
+        Self(
+            server: defaults?.string(forKey: serverKey)
+                ?? (Bundle.main.object(forInfoDictionaryKey: serverKey) as? String) ?? "",
+            token: defaults?.string(forKey: tokenKey)
+                ?? (Bundle.main.object(forInfoDictionaryKey: tokenKey) as? String) ?? ""
+        )
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(server, forKey: Self.serverKey)
+        defaults.set(token, forKey: Self.tokenKey)
+    }
+
+    func request(for heartbeat: Heartbeat) throws -> URLRequest {
+        guard let url = URL(string: server), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, !token.isEmpty else {
+            throw CowatchError.missingConfiguration
+        }
+
+        let endpoint = url.appendingPathComponent("api").appendingPathComponent("cowatch")
+            .appendingPathComponent("heartbeat")
+        var request = URLRequest(url: endpoint, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "X-Cowatch-Token")
+        request.httpBody = try JSONEncoder().encode(heartbeat)
+        return request
+    }
+}
+
+enum CowatchError: LocalizedError {
+    case missingConfiguration
+
+    var errorDescription: String? { "请填写 HTTPS 服务器地址和令牌" }
+}
+
+struct Heartbeat: Encodable {
+    let seq: Int
+    let ts: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
+    let w: Int
+    let h: Int
+    let bytes: Int
+    let changed: Double
+    let memMB: Double = physicalFootprintMB()
+    let appGroupOK: Bool
+    let bundleId: String = CowatchConfig.bundleID
+    let event: String?
+    let frame: String?
+}
+
+enum CowatchHTTP {
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 10
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+}
+
+private func physicalFootprintMB() -> Double {
+    var info = task_vm_info_data_t()
+    let capacity = MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride
+    var count = mach_msg_type_number_t(capacity)
+    let result = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard result == KERN_SUCCESS else { return -1 }
+    return Double(info.phys_footprint) / (1024 * 1024)
+}
