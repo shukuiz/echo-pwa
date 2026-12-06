@@ -175,8 +175,8 @@ test("鉴权保护邮局，Key 只落盘在后端并在接口脱敏", async t =>
 test("邮件使用安全转义、表格信纸和纯文本，链接按部署配置提供", () => {
   const letter = { ...generated, id: "mail-id", created_at: at("2026-12-03T00:04"), ps: "<不执行>" };
   const result = formatEmail(letter, { ECHO_AUTH_ORIGIN: "https://echo.example.com" });
-  assert.match(result.html, /<table[^>]+#F4F1EA/);
-  assert.match(result.html, /max-width:560px;background:#FAF7F0/);
+  assert.match(result.html, /<table role="presentation"[^>]+bgcolor="#/);
+  assert.match(result.html, /max-width:560px/);
   assert.match(result.html, /&lt;不执行&gt;/);
   assert.match(result.html, /https:\/\/echo.example.com\/mail\/mail-id/);
   assert.match(result.text, /P\.S\. <不执行>/);

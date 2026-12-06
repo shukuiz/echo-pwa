@@ -1,4 +1,4 @@
-// 信纸、信封、邮票的编号：样子全在前端（纯 CSS / SVG），后端只认编号
+// 信纸、信封、邮票的编号：App 里的样子在前端（纯 CSS / SVG），邮件里的样子见 email-html.js
 export const stationerySets = {
   wenyi: { papers: ["wenyi-ivory", "wenyi-petal"], envelope: "wenyi", stamps: ["wenyi-daisy", "wenyi-moon"] },
   kraft: { papers: ["kraft-lined", "kraft-twine"], envelope: "kraft", stamps: ["kraft-horn", "kraft-lighthouse"] },
@@ -28,4 +28,28 @@ export function cleanStationery(input) {
     envelope: envelopes.has(value.envelope) ? value.envelope : kit.envelope,
     stamp: stamps.has(value.stamp) ? value.stamp : kit.stamps[0],
   };
+}
+
+function hash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+const setOf = id => (sets.includes(String(id).split("-")[0]) ? String(id).split("-")[0] : "wenyi");
+
+/** 和前端 lib/stationery.ts 的 stationeryOf 一致：存了就用存的，老信按 id 稳定哈希 */
+export function stationeryOf(letter) {
+  const saved = letter?.stationery;
+  if (saved?.paper && papers.has(saved.paper)) {
+    const set = sets.includes(saved.set) ? saved.set : setOf(saved.paper);
+    return {
+      set, paper: saved.paper,
+      envelope: envelopes.has(saved.envelope) ? saved.envelope : stationerySets[set].envelope,
+      stamp: stamps.has(saved.stamp) ? saved.stamp : stationerySets[set].stamps[0],
+    };
+  }
+  const h = hash(String(letter?.id ?? ""));
+  const set = sets[h % sets.length];
+  const kit = stationerySets[set];
+  return { set, paper: kit.papers[(h >>> 3) % kit.papers.length], envelope: kit.envelope, stamp: kit.stamps[(h >>> 5) % kit.stamps.length] };
 }
