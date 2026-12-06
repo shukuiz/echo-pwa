@@ -8,7 +8,7 @@ import { PageShell } from "@/components/Chrome";
 import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
-import { PARTS, dayKey, fmtK, fmtMs, totalOf, worldbookInjectionLabel } from "@/lib/tokens";
+import { PARTS, avgCacheRate, cacheRate, dayKey, fmtK, fmtMs, fmtRate, totalOf, worldbookInjectionLabel } from "@/lib/tokens";
 
 export default function TokensPage() {
   return <Suspense><Tokens /></Suspense>;
@@ -55,6 +55,7 @@ function Tokens() {
   }, [inRange, range]);
 
   const total = inRange.reduce((s, r) => s + totalOf(r), 0);
+  const hit = avgCacheRate(inRange);
   const parts = PARTS.map((p) => ({ ...p, v: inRange.reduce((s, r) => s + (r.parts?.[p.key] || 0), 0) }));
   const partMax = Math.max(1, ...parts.map((p) => p.v));
   const models = useMemo(() => {
@@ -82,7 +83,7 @@ function Tokens() {
           <div>
             <p className="tk-sub">{range === 1 ? "今天" : `近 ${range} 天`}</p>
             <p className="tk-big">{fmtK(total)}</p>
-            <p className="tk-sub">{inRange.length} 轮{range === 1 ? "" : ` · 日均 ${fmtK(total / range)}`}</p>
+            <p className="tk-sub">{inRange.length} 轮{range === 1 ? "" : ` · 日均 ${fmtK(total / range)}`}{hit === undefined ? "" : ` · 缓存命中 ${fmtRate(hit)}`}</p>
           </div>
           <div className="tk-legend"><span><i style={{ background: "#6e88ae" }} />输入</span><span><i style={{ background: "#70aab2" }} />输出</span></div>
         </div>
@@ -130,7 +131,7 @@ function Tokens() {
               <button type="button" className="tk-row-head" onClick={() => setOpenAt(open ? null : r.at)}>
                 <span className="t">
                   <span>{r.preview || (r.call ? "（通话）" : "（没有正文）")}</span>
-                  <small>{new Date(r.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {r.model || r.via} · ↑{fmtK(r.in)} ↓{fmtK(r.out)}{r.real ? "" : " · 估算"}</small>
+                  <small>{new Date(r.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {r.model || r.via} · ↑{fmtK(r.in)} ↓{fmtK(r.out)}{r.real ? ` · 缓存 ${fmtRate(cacheRate(r))}` : " · 估算"}</small>
                 </span>
                 <i className="tk-chev" />
               </button>
@@ -199,7 +200,7 @@ function TurnDetail({ u, text, at, who }: { u?: Usage; text: string; at?: number
           </svg>
         </div>
         <p className="mt-3 text-[14px]">{text.slice(0, 80) || `（${who} 的回复）`}</p>
-        <p className="tk-sub mt-1">↑ {fmtK(u.in)} 输入　↓ {fmtK(u.out)} 输出{u.cached ? `　缓存命中 ${fmtK(u.cached)}` : ""}</p>
+        <p className="tk-sub mt-1">↑ {fmtK(u.in)} 输入　↓ {fmtK(u.out)} 输出{u.real ? `　缓存命中 ${fmtK(u.cached || 0)}（${fmtRate(cacheRate(u))}）` : ""}</p>
       </div>
       <div className="tk-card">
         <h3>点开每一块看是什么</h3>

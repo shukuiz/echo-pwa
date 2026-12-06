@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.30.1";
+export const APP_VERSION = "0.30.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "长按和多选都按一句一句来",
+    version: APP_VERSION, date: "2026-12-06", title: "能看到缓存命中率了",
+    items: [
+      { t: "悬浮球日志", d: "每条对话后面多了「缓存 xx%」，顶上是这一窗的整体命中率。命中越高，越省钱、首字越快。" },
+      { t: "tokens 日志", d: "总览、每一轮和明细页都会显示缓存命中率。整体命中率按输入量算，不是几轮简单平均。" },
+      { t: "估算的不算", d: "接口没报真实用量的轮次显示「估算」，不计入命中率。有的中转站不回报缓存，会一直显示 0%。" },
+    ],
+  },
+  {
+    version: "0.30.1", date: "2026-12-06", title: "长按和多选都按一句一句来",
     items: [
       { t: "长按只管按住的那一句", d: "一条回复拆成好几个气泡时，长按哪个气泡，弹出来的就只有这一句。复制、收藏、记住、删除也只对这一句生效，其余几句留着。" },
       { t: "多选可以一句一句勾", d: "多选时点哪个气泡就勾哪一句，选中的气泡会描一圈边。点左边的圆圈可以整条勾上或取消，「从这句以前 / 以后」也从这一句算起。截图仍按整条截。" },

@@ -13,6 +13,17 @@ export const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_0
 export const fmtMs = (ms?: number) => (!ms ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s` : `${Math.round(ms)} ms`);
 export const totalOf = (u: Usage) => (u.in || 0) + (u.out || 0);
 
+/** 缓存命中率 = 命中缓存的输入 / 全部输入。只算接口真实报了用量的轮次，估算的不算 */
+type CacheLike = { in: number; cached?: number; real?: boolean };
+export const cacheRate = (u: CacheLike) => (u.real && u.in > 0 ? Math.min(1, (u.cached || 0) / u.in) : undefined);
+/** 多轮合起来的命中率（按输入量加权，不是简单平均） */
+export function avgCacheRate(list: CacheLike[]) {
+  let input = 0, hit = 0;
+  for (const u of list) if (u.real && u.in > 0) { input += u.in; hit += Math.min(u.in, u.cached || 0); }
+  return input > 0 ? hit / input : undefined;
+}
+export const fmtRate = (r?: number) => (r === undefined ? "" : `${Math.round(r * 100)}%`);
+
 export function worldbookInjectionLabel(book: WorldbookInjection) {
   switch (book.status) {
     case "all": return `全部（${book.injectedTokens} token）`;
