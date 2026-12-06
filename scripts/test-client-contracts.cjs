@@ -456,6 +456,8 @@ function loadWorker(overrides = {}) {
 
 test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async () => {
   const keysRemoved = [];
+  const forwarded = [];
+  const response = new Response(null, { status: 204 });
   let current;
   const stored = new Map();
   const fetched = [];
@@ -1325,8 +1327,8 @@ test("钥匙串用同源 JSON POST 取得余额并按记录版本写入本机，
       assert.equal(init.headers.get("Content-Type"), "application/json");
       assert.equal(init.body, "{}");
       assert.ok(init.signal instanceof AbortSignal);
-      if (url === "/api/keychain/relay/balance") return accountResponse();
-      assert.equal(url, "/api/keychain/token/balance");
+      if (url === "/eapi/keychain/relay/balance") return accountResponse();
+      assert.equal(url, "/eapi/keychain/token/balance");
       return Response.json(token);
     },
   });

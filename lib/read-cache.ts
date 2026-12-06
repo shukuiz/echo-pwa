@@ -4,7 +4,7 @@
 // - A result is reused for REUSE_MS (default 5s), which absorbs the store, widgets and the page all
 //   requesting the same endpoint at once. After that it is gone: no stale copies are shown.
 // - Writes invalidate the related reads immediately (see jsonFetch in lib/api.ts).
-const VERSION = "0.31.1";
+const VERSION = "0.31.2";
 const LIMIT = 40;
 export const REUSE_MS = 5_000;
 type Snapshot = { at: number; value: unknown };
