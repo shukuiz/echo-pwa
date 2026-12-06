@@ -15,6 +15,8 @@ const trainSpots = [
   { name: "耳机", x: 75, y: 79 },
 ];
 type Spark = { id: number; x: number; y: number };
+type Attempt = { text: string; hotspot: string };
+const spotHintKey = "echo-lehui-spot-hint-v1";
 
 function Notes({ spark }: { spark: Spark }) {
   return <div className="particles" aria-hidden="true">
@@ -50,6 +52,11 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState(!!worldId);
+  // 回复中途断线（比如切后台）时，后端照样会写完存好；先去接回，接不回才报错。
+  const [reconnecting, setReconnecting] = useState(false);
+  const [failed, setFailed] = useState<Attempt>();
+  const [spotHint, setSpotHint] = useState(false);
+  const check = useRef<Attempt & { count: number; message: string }>();
   const story = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
   const stickToEnd = useRef(true);
@@ -61,6 +68,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
 
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => { selectedModel.current = model; }, [model]);
+  useEffect(() => {
+    try { setSpotHint(!localStorage.getItem(spotHintKey)); } catch {}
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,6 +87,17 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
           if (busy) {
             timer = setTimeout(refresh, 1200);
             return;
+          }
+          const attempt = check.current;
+          if (attempt) {
+            check.current = undefined;
+            setReconnecting(false);
+            setPending(undefined);
+            const last = turns.at(-1);
+            if (!(turns.length > attempt.count && last?.text === attempt.text && last.reply)) {
+              setError(attempt.message);
+              setFailed({ text: attempt.text, hotspot: attempt.hotspot });
+            }
           }
         }
         if (saved?.spotOptions || attemptedOptions.current || (!train && !world.imageId)) return;
@@ -97,6 +118,15 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
           return;
         }
         setRestoring(false);
+        const attempt = check.current;
+        if (attempt) {
+          check.current = undefined;
+          setReconnecting(false);
+          setPending(undefined);
+          setError(attempt.message);
+          setFailed({ text: attempt.text, hotspot: attempt.hotspot });
+          return;
+        }
         setError(lehuiErrorMessage(cause, "暂时拿不到行动选项，可以先自己写个动作。"));
       } finally {
         if (!controller.signal.aborted) setLoadingOptions(false);
@@ -120,7 +150,16 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
 
   useLayoutEffect(() => {
     if (story.current && stickToEnd.current) story.current.scrollTop = story.current.scrollHeight;
-  }, [turns, pending, restoring]);
+  }, [turns, pending, restoring, reconnecting, error]);
+
+  // 键盘弹起、剧情区变矮时，原来在底部就继续贴着最新一句。
+  useEffect(() => {
+    const node = story.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => { if (stickToEnd.current) node.scrollTop = node.scrollHeight; });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   function sceneContext(): Pick<DateTurn, "worldId" | "draft" | "recent"> {
     if (worldId) return { worldId };
@@ -140,9 +179,13 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       y: (event.detail ? event.clientY : button.top + button.height / 2) - bounds.top,
     });
     setChoice(current => current === name ? undefined : name);
+    if (spotHint) {
+      setSpotHint(false);
+      try { localStorage.setItem(spotHintKey, "1"); } catch {}
+    }
   }
 
-  const busy = !!pending || restoring || loadingOptions;
+  const busy = !!pending || restoring || loadingOptions || reconnecting;
 
   async function send(text: string, hotspot = choice || "", fromInput = false) {
     const value = text.trim();
@@ -155,6 +198,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     const turn = { text: value, hotspot, reply: "", at: Date.now() };
     if (fromInput) setInput("");
     setError("");
+    setFailed(undefined);
     stickToEnd.current = true;
     setPending(turn);
     try {
@@ -167,11 +211,18 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       void audio.say(speech);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(lehuiErrorMessage(cause, "这句没发出去"));
-      if (worldId) setRecovery(attempt => attempt + 1);
-      if (fromInput) setInput(current => current || value);
+      const message = lehuiErrorMessage(cause, "这句没发出去");
+      if (worldId) {
+        check.current = { text: value, hotspot, count: turns.length, message };
+        setReconnecting(true);
+        setRecovery(attempt => attempt + 1);
+      } else {
+        setError(message);
+        setFailed({ text: value, hotspot });
+      }
     } finally {
-      if (!controller.signal.aborted) setPending(undefined);
+      // 接回期间保留已经收到的半句，等确认存好再换成正式的剧情。
+      if (!controller.signal.aborted && !check.current) setPending(undefined);
       if (request.current === controller) request.current = undefined;
     }
   }
@@ -215,7 +266,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       const node = event.currentTarget;
       stickToEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
     }} aria-label="约会剧情">
-      {restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
+      {reconnecting ? <p className="feedback" role="status">连接晃了一下，正在接回…</p>
+        : restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
+      {spotHint && spots.length > 0 && !restoring && <p className="spot-hint">点画面里的亮点，看看能做什么</p>}
       {loadingOptions && <p className="feedback" role="status">正在想可以做些什么…</p>}
       {!restoring && !turns.length && <div className="story-entry">
         {train ? <Dialogue text={"他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」"} /> : <p>{world.intro || world.description}</p>}
@@ -226,7 +279,10 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       </div>)}
     </div>
     <div className="date-controls">
-      {error && <p className="feedback" role="alert">{error}</p>}
+      {error && <div className={`date-error${failed ? " retry" : ""}`} role="alert">
+        <p>{error}</p>
+        {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
+      </div>}
       <div className="date-dock">
         <div className="player">
           <div className="player-art"><RecordArt world={world} /></div>
@@ -239,8 +295,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       </div>
       {sound && <div className="sound">
         <h2>声音</h2>
-        <label><span>背景音乐</span><input type="range" min="0" max="100" value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
-        <label><span>人声</span><input type="range" min="0" max="100" value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
+        <label><span>背景音乐</span><input type="range" min="0" max="100" disabled={audio.volumeLocked} value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
+        <label><span>人声</span><input type="range" min="0" max="100" disabled={audio.volumeLocked} value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
+        {audio.volumeLocked && <small>iPhone 不让网页单独调音量，用手机侧边的音量键调整就好</small>}
         {!audio.voiceReady && <small>到「设置 → 语音」接通 MiniMax 后，就能听到{who}的台词</small>}
       </div>}
     </div>

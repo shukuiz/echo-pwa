@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { lehuiApi, type WorldSong } from "@/lib/lehui";
-import { musicGet } from "@/lib/music-api";
-import type { ListenRecord } from "@/lib/cloud-music";
+import Link from "next/link";
+import { musicGet, readMusic } from "@/lib/music-api";
+import type { ListenRecord, MusicAccount, Song, SongList } from "@/lib/cloud-music";
 import type { PlotSpot, WorkshopImage } from "@/lib/lehui-types";
 import { Icon } from "./Parts";
 
@@ -80,14 +81,19 @@ export function WorkshopSheet({ title, dismiss, children }: { title: string; dis
   </dialog>;
 }
 
-export function MusicSheet({ who, dismiss, shareSong, locked, error }: {
-  who: string; dismiss: () => void; shareSong: (song: { share: string } | { songId: number }) => void; locked: boolean; error: string;
-}) {
+type Pick = (song: { share: string } | { songId: number }) => void;
+
+function SongRow({ name, sub, cover, locked, pick }: { name: string; sub?: string; cover?: string; locked: boolean; pick: () => void }) {
+  return <button type="button" className="work-recent work-pick" disabled={locked} onClick={pick}>
+    <Vinyl sticker={cover} />
+    <div><strong>{name}</strong>{sub && <span>{sub}</span>}</div>
+    <span className="work-pick-tag">选这首</span>
+  </button>;
+}
+
+function RecentSongs({ locked, pick }: { locked: boolean; pick: Pick }) {
   const [recent, setRecent] = useState<ListenRecord[]>();
   const [historyError, setHistoryError] = useState(false);
-  const [share, setShare] = useState("");
-  const field = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
     const controller = new AbortController();
     musicGet<ListenRecord[]>("history", { limit: 30 }, controller.signal).then(rows => {
@@ -95,6 +101,82 @@ export function MusicSheet({ who, dismiss, shareSong, locked, error }: {
     }).catch(() => { if (!controller.signal.aborted) setHistoryError(true); });
     return () => controller.abort();
   }, []);
+  return <>
+    {historyError && <p className="work-sheet-note">暂时读不到收听记录</p>}
+    {!historyError && !recent && <p className="work-sheet-note" role="status">正在读取收听记录…</p>}
+    {recent?.length === 0 && <p className="work-sheet-note">还没有收听记录</p>}
+    {recent?.map(song => <SongRow key={song.id} name={song.name} sub={song.artist} cover={song.cover} locked={locked}
+      pick={() => pick({ songId: song.id })} />)}
+  </>;
+}
+
+const shownTracks = 400;
+
+/** 复用音乐 App 的歌单接口：先列出网易云歌单，点进去点一首就直接放进这张唱片。 */
+function PlaylistSongs({ locked, pick }: { locked: boolean; pick: Pick }) {
+  const [lists, setLists] = useState<SongList[]>();
+  const [state, setState] = useState<"loading" | "ready" | "offline" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const [open, setOpen] = useState<SongList>();
+  const [tracks, setTracks] = useState<Song[]>();
+  const [trackError, setTrackError] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setState("loading");
+    readMusic<MusicAccount>("login/status").then(async account => {
+      if (!live) return;
+      if (!account.loggedIn) { setState("offline"); return; }
+      const rows = await readMusic<SongList[]>("user/playlist");
+      if (live) { setLists(rows); setState("ready"); }
+    }).catch(() => { if (live) setState("error"); });
+    return () => { live = false; };
+  }, [attempt]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setTracks(undefined);
+    setTrackError(false);
+    musicGet<Song[]>("playlist/track/all", { id: open.id }, controller.signal).then(rows => {
+      if (!controller.signal.aborted) setTracks(rows);
+    }).catch(() => { if (!controller.signal.aborted) setTrackError(true); });
+    return () => controller.abort();
+  }, [open]);
+
+  if (state === "loading") return <p className="work-sheet-note" role="status">正在翻歌单…</p>;
+  if (state === "offline") return <div className="work-sheet-note">
+    还没连上网易云哦，先去「音乐」扫码登录，回来就能从歌单里挑。
+    <Link className="work-inline-link" href="/music">去连接网易云</Link>
+  </div>;
+  if (state === "error") return <div className="work-sheet-note">
+    歌单暂时打不开
+    <button type="button" className="work-inline-link" onClick={() => setAttempt(value => value + 1)}>再试一次</button>
+  </div>;
+  if (open) return <>
+    <button type="button" className="work-list-back" onClick={() => setOpen(undefined)}><Icon name="back" /><span>全部歌单</span></button>
+    <p className="work-recent-label">{open.name}</p>
+    {trackError && <p className="work-sheet-note">这个歌单暂时打不开，换一个试试</p>}
+    {!trackError && !tracks && <p className="work-sheet-note" role="status">正在取歌…</p>}
+    {tracks?.length === 0 && <p className="work-sheet-note">歌单里还没有歌</p>}
+    {tracks?.slice(0, shownTracks).map((song, index) => <SongRow key={`${song.id}-${index}`} name={song.name} sub={song.artists}
+      cover={song.cover} locked={locked} pick={() => pick({ songId: song.id })} />)}
+    {tracks && tracks.length > shownTracks && <p className="work-sheet-note">只列出前 {shownTracks} 首，其余的可以复制链接粘贴</p>}
+  </>;
+  if (!lists?.length) return <p className="work-sheet-note">还没有歌单</p>;
+  return <>{lists.map(list => <button key={list.id} type="button" className="work-recent work-pick" onClick={() => setOpen(list)}>
+    <span className="work-list-cover" aria-hidden="true" style={list.cover ? { backgroundImage: `url("${list.cover}")` } : undefined} />
+    <div><strong>{list.name}</strong><span>{list.count} 首</span></div>
+    <Icon name="down" className="work-chevron" />
+  </button>)}</>;
+}
+
+export function MusicSheet({ who, dismiss, shareSong, locked, error }: {
+  who: string; dismiss: () => void; shareSong: Pick; locked: boolean; error: string;
+}) {
+  const [share, setShare] = useState("");
+  const [tab, setTab] = useState<"recent" | "lists">("recent");
+  const field = useRef<HTMLInputElement>(null);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -119,14 +201,12 @@ export function MusicSheet({ who, dismiss, shareSong, locked, error }: {
         : <button type="button" onClick={() => void paste()} disabled={locked}>粘贴</button>}
     </form>
     {error && <p className="work-error" role="alert">{error}</p>}
-    <p className="work-recent-label">最近听的</p>
-    {historyError && <p className="work-sheet-note">暂时读不到收听记录</p>}
-    {!historyError && !recent && <p className="work-sheet-note" role="status">正在读取收听记录…</p>}
-    {recent?.length === 0 && <p className="work-sheet-note">还没有收听记录</p>}
-    {recent?.map(song => <div key={song.id} className="work-recent">
-      <Vinyl sticker={song.cover} />
-      <div><strong>{song.name}</strong>{song.artist && <span>{song.artist}</span>}</div>
-      <button type="button" className="outline" disabled={locked} onClick={() => shareSong({ songId: song.id })}>分享</button>
-    </div>)}
+    <div className="work-tabs" role="tablist" aria-label="选歌方式">
+      <button type="button" role="tab" aria-selected={tab === "recent"} onClick={() => setTab("recent")}>最近听的</button>
+      <button type="button" role="tab" aria-selected={tab === "lists"} onClick={() => setTab("lists")}>从歌单选</button>
+    </div>
+    <div className="work-song-pane" role="tabpanel" aria-live="polite">
+      {tab === "recent" ? <RecentSongs locked={locked} pick={shareSong} /> : <PlaylistSongs locked={locked} pick={shareSong} />}
+    </div>
   </WorkshopSheet>;
 }

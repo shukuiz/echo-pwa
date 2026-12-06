@@ -304,3 +304,29 @@
   .lehui .work-top { gap: 8px; padding-inline: 10px; }
   .lehui .work-header-disc { width: 42px; height: 42px; }
 }
+
+/* 0.30.6：返回键 44×44、发送键不能按时变灰、放歌入口带字、从歌单选歌 */
+.lehui .work-back { flex-basis: 44px; width: 44px; margin-left: -8px; }
+.lehui .work-round { position: relative; width: 44px; height: 44px; }
+.lehui .work-round.labeled { display: inline-flex; width: auto; gap: 4px; padding: 0 12px 0 10px; border-radius: 22px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.lehui .work-round.labeled .icon { width: 20px; height: 20px; }
+.lehui .work-send:disabled { background: #d9d9de; color: #fff; }
+.lehui .work-composer input { height: 44px; border-radius: 22px; }
+.lehui .work-round:active:not(:disabled) { opacity: .55; }
+.lehui .work-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 16px 0 6px; padding: 2px; border-radius: 10px; background: #7676801f; }
+.lehui .work-tabs button { min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: #111; font-size: 15px; font-weight: 500; }
+.lehui .work-tabs button[aria-selected=true] { background: #fff; font-weight: 650; box-shadow: 0 1px 4px #0000001f; }
+.lehui .work-song-pane { min-height: 132px; }
+.lehui .work-pick { width: 100%; min-height: 60px; border: 0; border-bottom: 1px solid #e8e8eb; background: transparent; color: inherit; text-align: left; }
+.lehui .work-pick:disabled { opacity: .55; }
+.lehui .work-pick:active:not(:disabled) { background: #0000000a; }
+.lehui .work-pick-tag { flex: none; padding: 6px 12px; border: 1px solid #d4d4d8; border-radius: 16px; font-size: 14px; font-weight: 600; }
+.lehui .work-list-cover { width: 46px; height: 46px; flex: none; border-radius: 8px; background: linear-gradient(145deg, #b1b1b5, #58585e) center / cover; }
+.lehui .work-chevron { width: 16px; height: 16px; color: #8e8e93; transform: rotate(-90deg); }
+.lehui .work-list-back { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin-left: -8px; padding: 0 8px; border: 0; background: none; color: #111; font-size: 16px; }
+.lehui .work-list-back .icon { width: 20px; height: 20px; }
+.lehui .work-inline-link { display: inline-flex; align-items: center; min-height: 44px; margin-left: 6px; padding: 0 4px; border: 0; background: none; color: #111; font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.lehui .work-sheet-note { font-size: 15px; line-height: 1.5; }
+.lehui .work-recent strong { font-size: 16px; }
+.lehui .work-recent div > span { font-size: 13px; }
+.lehui .work-recent-label { font-size: 13px; }

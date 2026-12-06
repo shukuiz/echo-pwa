@@ -232,3 +232,41 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 }
 
 .lehui .shelf-workshop-link{margin-top:8px;padding:4px;font-size:12px;border:0;background:none;text-decoration:underline;text-underline-offset:3px}
+
+/* 0.30.6 手感打磨：正文字号、点击区 ≥44、出错醒目、新手提示 */
+.lehui .story-entry p { font-size: 16px; line-height: 1.6; }
+.lehui .story-entry .dialogue { font-size: 18px; }
+.lehui .story-entry .self { font-size: 16px; }
+.lehui .topbar { grid-template-columns: 44px 1fr 44px; }
+.lehui .topbar .circle { width: 44px; height: 44px; }
+.lehui .pill { min-height: 44px; padding: 0 16px; font-size: 14px; }
+.lehui .pill .icon { width: 16px; height: 16px; }
+/* 视觉大小不变，能按到的范围外扩到 44×44 */
+.lehui .player .circle, .lehui .entry .circle { position: relative; }
+.lehui .player .circle::before, .lehui .entry .circle::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.lehui .player .circle + .circle { margin-left: 4px; }
+.lehui .actions-head button { display: grid; place-items: center; width: 44px; height: 44px; margin: -9px -9px -9px 0; padding: 0; }
+.lehui .shelf-workshop-link { min-height: 44px; padding: 0 16px; font-size: 14px; }
+.lehui .entry input::placeholder { font-size: 15px; }
+.lehui .date-error {
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px;
+  border: 1px solid #ff8e7a66; border-radius: 12px; background: #3a1f1b; color: #ffd6cc;
+  font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; animation: lehui-appear .2s both;
+}
+.lehui .date-error p { flex: 1; min-width: 0; }
+.lehui .date-error button {
+  flex: none; min-height: 44px; padding: 0 14px; border: 0; border-radius: 22px;
+  background: #ffd6cc; color: #3a1f1b; font-size: 15px; font-weight: 650;
+}
+.lehui .date-error button:active, .lehui .shelf-error button:active { opacity: .55; }
+.lehui .spot-hint {
+  margin: 8px auto 4px; width: fit-content; max-width: 100%; padding: 6px 14px; border-radius: 20px;
+  background: #ffffff14; color: #f4f0ec; font-size: 15px; text-align: center; animation: lehui-appear .4s .3s both;
+}
+.lehui .shelf-error { display: grid; justify-items: center; gap: 12px; margin-top: 6px; }
+.lehui .shelf-error p { color: #8a2f20; font-size: 15px; line-height: 1.45; }
+.lehui .shelf-error div { display: flex; gap: 8px; }
+.lehui .shelf-error button { min-width: 112px; border-radius: 22px; font-size: 15px; }
+.lehui .sound input[type=range]:disabled { opacity: .4; cursor: default; }
+.lehui .sound small { font-size: 13px; line-height: 1.45; }
+.lehui .story .feedback { padding: 6px 1px 2px; color: #c8c4bf; font-size: 15px; }
