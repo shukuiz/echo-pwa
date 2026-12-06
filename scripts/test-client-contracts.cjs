@@ -456,11 +456,14 @@ function loadWorker(overrides = {}) {
 
 test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async () => {
   const keysRemoved = [];
+  const forwarded = [];
+  const response = new Response(null, { status: 204 });
   let current;
   let shell;
   let claimed = 0;
   let skipped = 0;
   const worker = loadWorker({
+    async fetch(url, init) { forwarded.push({ url, init }); return response; },
     caches: {
       async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
       async keys() { return ["echo-v1", "echo-v41", current]; },
@@ -479,8 +482,22 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   for (const [method, pathname] of [
     ["GET", "/api/chat/history"], ["GET", "/api/lehui/worlds"], ["GET", "/api/prompt-presets"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
   ]) {
+    const origin = "https://echo.example";
+    const body = method === "POST" ? "{}" : undefined;
+    const request = new Request(origin + pathname + "?detail=1", { method, body, cache: "no-store" });
+    let result;
     await worker.dispatch("fetch", {
-      request: { url: "https://echo.example" + pathname, method, mode: "cors" },
+      request,
+      respondWith(promise) { result = promise; },
+    });
+    assert.equal(await result, response);
+    const { url, init } = forwarded.at(-1);
+    assert.equal(url.href, origin + "/eapi" + pathname.slice(4) + "?detail=1");
+    assert.equal(init.method, method);
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.body && Buffer.from(init.body).toString(), body);
+    await worker.dispatch("fetch", {
+      request: new Request(url, { method, body }),
       respondWith() { assert.fail("私有 API 不应进入缓存"); },
     });
   }
@@ -1300,8 +1317,8 @@ test("钥匙串用同源 JSON POST 取得余额并按记录版本写入本机，
       assert.equal(init.headers.get("Content-Type"), "application/json");
       assert.equal(init.body, "{}");
       assert.ok(init.signal instanceof AbortSignal);
-      if (url === "/api/keychain/relay/balance") return accountResponse();
-      assert.equal(url, "/api/keychain/token/balance");
+      if (url === "/eapi/keychain/relay/balance") return accountResponse();
+      assert.equal(url, "/eapi/keychain/token/balance");
       return Response.json(token);
     },
   });
