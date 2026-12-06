@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   ipa:
@@ -60,3 +60,12 @@ jobs:
           path: native/cowatch-ios/echo-cowatch-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+      - name: Publish test IPA as prerelease (direct download for 全能签)
+        if: github.ref == 'refs/heads/feat/cowatch-test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete cowatch-test --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create cowatch-test echo-cowatch-unsigned.ipa -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "echo 共看测试包" \
+            --notes "录屏共看测试小包（未签名，用全能签安装）。commit $GITHUB_SHA"
