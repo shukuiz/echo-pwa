@@ -465,8 +465,12 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   let skipped = 0;
   const html = '<script src="/_next/static/chunks/main-abc.js"></script>';
   const worker = loadWorker({
-    async fetch(input) {
-      const url = typeof input === "string" ? input : input.url;
+    async fetch(input, init) {
+      const url = typeof input === "string" ? input : input.href || input.url;
+      if (url.startsWith("https://echo.example/eapi/")) {
+        forwarded.push({ url, method: init.method, body: init.body && new TextDecoder().decode(init.body) });
+        return response;
+      }
       fetched.push(url);
       if (url === "/tokens") throw new TypeError("offline"); // 单个页面失败不影响安装
       if (url.startsWith("/_next/static/")) return new Response("js", { headers: { "content-type": "text/javascript" } });
@@ -503,12 +507,18 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
     ["GET", "/eapi/chat/history"], ["GET", "/eapi/mail?summary=1"], ["GET", "/eapi/music/user/playlist"],
   ]) {
     let responded;
+    const url = "https://echo.example" + pathname;
+    const body = method === "POST" ? '{"fixture":true}' : undefined;
     await worker.dispatch("fetch", {
-      request: { url: "https://echo.example" + pathname, method, mode: "cors", headers: new Headers() },
+      request: new Request(url, { method, mode: "cors", body }),
       respondWith(promise) { responded = promise; },
     });
-    // /api/* 只改道到 /eapi/*，/eapi/* 直接放行：都不碰缓存
-    if (pathname.startsWith("/eapi/")) assert.equal(responded, undefined, pathname);
+    if (pathname.startsWith("/eapi/")) {
+      assert.equal(responded, undefined, pathname);
+    } else {
+      assert.equal(await responded, response, pathname);
+      assert.deepEqual(forwarded.pop(), { url: url.replace("/api/", "/eapi/"), method, body });
+    }
   }
   assert.ok(![...stored.keys()].some(key => /^\/(?:e)?api\//.test(key)), "接口响应不进缓存");
 });
@@ -2561,6 +2571,39 @@ test("乐会使用已有音频代理取得 Blob，隐藏页面时原生音乐从
   assert.equal(playing.at(-1), graphElements[0]);
 });
 
+test("约会悬浮球音乐面板使用当前约会的播放器和两路音量", () => {
+  let registered;
+  const actions = [];
+  const { default: DateMusic } = loadTypeScript(path.join(__dirname, "../app/lehui/DateMusic.tsx"), {}, specifier => {
+    if (specifier === "react") return { useMemo: render => render() };
+    if (specifier === "@/components/ball/BallMusicSlot") return { useRegisterBallMusic: content => { registered = content; } };
+    if (specifier === "./Parts") return { Icon: "icon" };
+    if (specifier === "./SceneArt") return { RecordArt: "record-art" };
+    return require(specifier);
+  });
+  const world = { name: "雨夜" };
+  const audio = {
+    status: "song", song: { name: "下一站" }, musicVolume: 28, voiceVolume: 76,
+    toggle: (record, train) => actions.push([record, train]),
+    unlock: () => actions.push("unlock"),
+    setMusicVolume: value => actions.push(["music", value]),
+    setVoiceVolume: value => actions.push(["voice", value]),
+  };
+  assert.equal(DateMusic({ world, train: true, audio }), null);
+  const [track, , ...volumes] = registered.type(registered.props).props.children;
+  const [, title, play] = track.props.children;
+  assert.equal(title.props.children[0].props.children, "下一站");
+  assert.equal(play.props["aria-label"], "暂停背景音乐");
+  play.props.onClick();
+  for (const volume of volumes) {
+    const range = volume.type(volume.props).props.children.at(-1).props;
+    assert.equal(range.value, volume.props.value);
+    range.onChange({ target: { valueAsNumber: range.value + 1 } });
+    range.onPointerUp();
+  }
+  assert.deepEqual(actions, [[world, true], ["music", 29], "unlock", ["voice", 77], "unlock"]);
+});
+
 test("乐会代理取不到跨域音频且音频图不可用时，仍通过原生元素播放氛围音乐", async () => {
   const playing = [];
   class BrokenGraph extends EventTarget {
@@ -2868,6 +2911,7 @@ test("约会清洗旧剧情、台词和行动里的 Markdown，保留正文和�
   assert.equal(cleanDateText("  + **把 `耳机` 递给他**  "), "把 耳机 递给他");
   assert.equal(cleanDateText("```md\n# 靠近一点\n---\n```"), "靠近一点");
   assert.equal(cleanDateText("[车窗](https://example.com) · 2-3 分钟"), "车窗 · 2-3 分钟");
+  assert.equal(cleanDateText("**1.** 等等\n**- 起身**\n```他笑了。```"), "等等\n起身\n他笑了。");
 });
 
 test("约会流式正文每一截都去掉标记，没说完的台词仍单独分段", () => {
@@ -2948,7 +2992,8 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
     if (specifier === "@/lib/lehui") return helpers;
     if (specifier === "@/lib/api") return { ApiError: Error };
     if (specifier === "next/image") return "img";
-    if (specifier.startsWith("./")) return { default: "date-music", Entry: "entry", Icon: "icon", Topbar: "header", SceneArt: "scene" };
+    if (specifier === "./DateMusic") return "date-music";
+    if (specifier.startsWith("./")) return { Entry: "entry", Icon: "icon", Topbar: "header", SceneArt: "scene" };
     return require(specifier);
   });
   const world = { name: "末班电车", imageId: "" };
@@ -2970,6 +3015,13 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
   assert.equal(restoreCalls, 1);
   const tap = { detail: 0, currentTarget: { getBoundingClientRect: () => element } };
   let tree = render();
+  find(tree, props => props["aria-label"] === "放大正文").onClick();
+  tree = render();
+  assert.equal(tree.props["data-reading"], true);
+  assert.ok(find(tree, props => props.children === "画只水气兔子"));
+  assert.ok(find(tree, props => props.placeholder === "或者自己说…"));
+  find(tree, props => props["aria-label"] === "收起整屏阅读").onClick();
+  tree = render();
   find(tree, props => props.children === "画只水气兔子").onClick();
   assert.deepEqual(sent, { worldId: "last-train", mode: "date", text: "画只水气兔子", hotspot: "车窗" });
   tree = render();
