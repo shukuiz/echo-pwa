@@ -220,6 +220,13 @@ function parseQuota(response, source) {
   if (typeof quota === "number" && Number.isFinite(quota)) return { supported: true, source, amount: quota / 500_000 };
 }
 
+/** Sub2API：GET /api/v1/auth/me → { code: 0, data: { balance: 美元 } } */
+export function parseSub2Api(response) {
+  if (response?.code !== 0) return;
+  const balance = response?.data?.balance;
+  if (typeof balance === "number" && Number.isFinite(balance)) return { supported: true, source: "account", amount: balance };
+}
+
 export async function queryBalance(base, apiKey, { account, read = readBilling, now = new Date(), signal = AbortSignal.timeout(queryTimeout) } = {}) {
   const site = base.replace(/\/v1$/i, "");
   const bases = site === base ? [base] : [base, site];
@@ -255,8 +262,14 @@ export async function queryBalance(base, apiKey, { account, read = readBilling, 
   }
 
   if (account) {
-    const result = await attempt(3000, async (phase) =>
-      parseQuota(await get(site + "/api/user/self", account.accessToken, phase, account.userId), "account"));
+    // New API（/api/user/self + New-Api-User）和 Sub2API（/api/v1/auth/me，只认令牌）同时试，谁先认出来用谁
+    const result = await attempt(3000, async (phase) => {
+      const [newApi, sub2api] = await Promise.all([
+        get(site + "/api/user/self", account.accessToken, phase, account.userId),
+        get(site + "/api/v1/auth/me", account.accessToken, phase, account.userId),
+      ]);
+      return parseQuota(newApi, "account") ?? parseSub2Api(sub2api);
+    });
     if (result) return result;
     accountReason ??= reasons.unsupported;
   }
