@@ -4,7 +4,10 @@ import path from "node:path";
 import { DATA_DIR, readJSON, readText, writeJSONAtomic } from "./storage.js";
 import { music } from "./music.js";
 import { readLehuiResource } from "./lehui-network.js";
-import { cleanImagePrompt, imageStyles, imageSystemPrompt, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
+import { imageSpotsInstruction, imageStyles, imageSystemPrompt, parseImagePlan, reviseImage, writeImagePrompt } from "./lehui-prompt.js";
+import { normalizeSpots, readModelJSON, sightPrompt, spotCoordinates } from "./lehui-spots.js";
+import { dateReplyOptions, fallbackOptions, optionInstruction, optionState, sceneSpots, validSpotOptions, visibleDateReply } from "./lehui-options.js";
+import { recognizeImage } from "./vision.js";
 import { drawWithCodex } from "./lehui-codex-image.js";
 import { lehuiGallery } from "./lehui-gallery.js";
 import { createWorkshop } from "./lehui-workshop.js";
@@ -24,6 +27,7 @@ const train = {
   description: "深夜的末班电车，雨点打在车窗上，远处灯光沿着铁轨后退。车厢里空着几排座位，窗边放着一副有线耳机。",
   song: null, imageId: "", builtin: true,
 };
+const trainTrack = { name: "末班车", artists: "萧煌奇" };
 const defaults = {
   baseUrl: "https://api.siliconflow.cn/v1",
   model: "Kwai-Kolors/Kolors",
@@ -58,9 +62,11 @@ function worldInput(body) {
     ...(/^https:\/\//i.test(body.song.cover) ? { cover: clean(body.song.cover, 500) } : {}),
     ...(Number.isSafeInteger(body.song.durationMs) && body.song.durationMs > 0 ? { durationMs: body.song.durationMs } : {}),
   } : null;
+  const imageId = idPattern.test(body?.imageId) ? body.imageId : "";
+  const spots = imageId && normalizeSpots(body.spots);
   return {
     name: clean(body?.name, 60), intro: clean(body?.intro, 600), description: clean(body?.description, 2500),
-    song, imageId: idPattern.test(body?.imageId) ? body.imageId : "",
+    song, imageId, ...(spots ? { spots } : {}),
   };
 }
 
@@ -78,7 +84,7 @@ function imageType(buffer) {
 
 export function createLehui({
   dir = DATA_DIR, request = readLehuiResource, musicService = music,
-  writePrompt = writeImagePrompt, draw = drawWithCodex,
+  writePrompt = writeImagePrompt, draw = drawWithCodex, seeImage = recognizeImage,
 } = {}) {
   const root = path.join(dir, "lehui");
   const gallery = lehuiGallery(dir);
@@ -87,6 +93,7 @@ export function createLehui({
   const images = path.join(root, "images");
   const imagePath = id => path.join(images, id);
   const promptPath = id => imagePath(id) + ".prompt.txt";
+  const spotsPath = id => imagePath(id) + ".spots.json";
   const storyPath = id => path.join(root, "stories", id + ".json");
   let writes = Promise.resolve();
   let codexQueue = Promise.resolve();
@@ -130,6 +137,32 @@ export function createLehui({
     return { prompt: await readText(promptPath(id)) };
   }
 
+  async function locateSpots({ buffer, type }, plan, selection) {
+    let answer;
+    const signal = AbortSignal.timeout(30_000);
+    try {
+      answer = await seeImage({
+        image: `data:${type};base64,${buffer.toString("base64")}`,
+        prompt: sightPrompt(plan), selection, signal,
+      });
+      signal.throwIfAborted();
+    } catch { /* Generated images can use the writer's placement. */ answer = undefined; }
+    return spotCoordinates(answer, plan);
+  }
+
+  const readImageSpots = async id => normalizeSpots(await readJSON(spotsPath(id), null));
+
+  async function reviseSpots(id, plan, selection, previous) {
+    if (previous && plan) {
+      const byName = new Map(previous.map(spot => [spot.name, spot]));
+      if (plan.every(spot => byName.has(spot.name))) {
+        return plan.map(({ name, beat }) => ({ ...byName.get(name), beat }));
+      }
+    }
+    const image = await readImage(id).catch(() => undefined);
+    if (image) return locateSpots(image, plan, selection);
+  }
+
   async function drawCompatible(settings, prompt) {
     const endpoint = new URL(settings.baseUrl + "/images/generations");
     const siliconFlow = ["api.siliconflow.cn", "api.siliconflow.com"].includes(endpoint.hostname);
@@ -158,23 +191,24 @@ export function createLehui({
     job.result = { status: "writing" };
     const system = imageSystemPrompt(settings.rules, world, input?.recent);
     const previous = input?.previousImageId ? (await readPrompt(input.previousImageId)).prompt : "";
-    const user = input?.previousImageId
+    const user = imageSpotsInstruction + "\n\n" + (input?.previousImageId
       ? `换一张。${reviseImage}。${previous ? "\n\n上一次的提示词：\n" + previous : ""}`
-      : "请按写词规则，只输出这张背景图的八行提示词。";
-    let prompt;
+      : "请为这张背景图写提示词并给出三个剧情点。");
+    let planned;
     const signal = AbortSignal.timeout(75_000);
     try {
       const answer = await writePrompt({
         system, user, selection: { connection: input?.modelConnection, model: input?.model }, signal,
       });
       signal.throwIfAborted();
-      prompt = cleanImagePrompt(answer, settings.rules === imageStyles[0].rules);
+      planned = parseImagePlan(answer, settings.rules === imageStyles[0].rules);
     } catch (error) {
       const timedOut = signal.aborted || error?.name === "TimeoutError";
       throw new LehuiError(502, timedOut ? "写提示词等得太久了，点一次生成重试吧。"
         : "这次没能写出提示词，检查聊天模型连接后再试一次吧。");
     }
-    if (!prompt) throw new LehuiError(502, "写出的提示词格式不完整，点一次生成再试吧。");
+    if (!planned) throw new LehuiError(502, "写出的提示词或剧情点格式不完整，点一次生成再试吧。");
+    const { prompt } = planned;
 
     job.result = { status: "drawing", channel: settings.channel };
     let buffer;
@@ -188,20 +222,46 @@ export function createLehui({
       throw new LehuiError(502, "这张背景没画出来，请再试一次。");
     }
     if (!buffer?.length || buffer.length > 10 * 1024 * 1024) throw new LehuiError(502, "生图接口没有返回可用的图片");
-    imageType(buffer);
+    const type = imageType(buffer);
+    const spots = await locateSpots({ buffer, type }, planned.spots, {
+      model: input?.model, modelConnection: input?.modelConnection,
+    });
     const imageId = randomUUID();
     const temporary = imagePath(imageId) + ".tmp";
     await fs.mkdir(images, { recursive: true });
     try {
       await fs.writeFile(promptPath(imageId), prompt, { flag: "wx", mode: 0o600 });
+      await writeJSONAtomic(spotsPath(imageId), spots, { mode: 0o600 });
       await fs.writeFile(temporary, buffer, { flag: "wx", mode: 0o600 });
       await fs.rename(temporary, imagePath(imageId));
     } catch (error) {
-      await Promise.allSettled([fs.rm(temporary, { force: true }), fs.rm(promptPath(imageId), { force: true })]);
+      await Promise.allSettled([temporary, promptPath(imageId), spotsPath(imageId)].map(file => fs.rm(file, { force: true })));
       throw error;
     }
     await gallery.track(imageId, world).catch(error => console.error("乐会相册资料未保存", error.message));
-    return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt };
+    return { status: "done", imageId, url: "/api/lehui/images/" + imageId, prompt, spots };
+  }
+
+  function sameBackground(left, right) {
+    return left?.imageId === right.imageId && JSON.stringify(normalizeSpots(left?.spots)) === JSON.stringify(normalizeSpots(right.spots));
+  }
+
+  function updateScene(world, fields) {
+    return serialize(async () => {
+      const rows = await list();
+      const current = rows.find(item => item.id === world.id);
+      if (!current || !sameBackground(current, world)) return world;
+      const updated = { ...current, ...fields };
+      await writeJSONAtomic(worldsPath, rows.map(item => item.id === updated.id ? updated : item));
+      return updated;
+    });
+  }
+
+  async function prepareScene(world, selection) {
+    if (sceneSpots(world).length || !world.imageId) return world;
+    const spots = await readImageSpots(world.imageId) || await reviseSpots(world.imageId, undefined, selection);
+    if (!spots) return world;
+    return world.id ? updateScene(world, { spots }) : { ...world, spots };
   }
 
   const service = {
@@ -214,29 +274,45 @@ export function createLehui({
         const rows = await list();
         const current = rows.find(item => item.id === (id || newId));
         if (id && !current) throw new LehuiError(404, "找不到这张唱片");
-        const saved = { ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}) };
+        if (world.imageId && !world.spots) {
+          const spots = (current?.imageId === world.imageId && normalizeSpots(current.spots)) || await readImageSpots(world.imageId);
+          if (spots) world.spots = spots;
+        }
+        const saved = {
+          ...(sameBackground(current, world) ? optionState(current) : {}),
+          ...world, id: current?.id || newId || randomUUID(), ...(current?.builtin ? { builtin: true } : {}),
+        };
         await writeJSONAtomic(worldsPath, current ? rows.map(item => item.id === current.id ? saved : item) : [...rows, saved]);
         return saved;
       });
     },
     async history(id) {
-      await getWorld(id);
-      return { turns: await readJSON(storyPath(id), []), busy: busyWorlds.has(id) };
+      const busy = busyWorlds.has(id);
+      const world = await getWorld(id);
+      return { turns: await readJSON(storyPath(id), []), busy: busy || busyWorlds.has(id), ...optionState(world) };
     },
-    async turn(input, run, selection) {
+    async turn(input, run, selection = {}) {
       if (input?.mode === "workshop") return workshop.turn(input, run, selection);
       const mode = input?.mode;
-      if (!["date", "preview", "options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
-      const world = input?.worldId ? await getWorld(input.worldId) : worldInput(input?.draft);
+      if (!["date", "preview", "options", "spot-options"].includes(mode)) throw new LehuiError(400, "未知的乐会对话");
+      const initial = mode === "spot-options";
+      const legacyOptions = mode === "options";
+      const worldId = input?.worldId;
       const text = clean(input?.text, 2500);
       const hotspot = clean(input?.hotspot, 80);
-      if ((mode === "date" && !world.id) || (mode !== "options" && !text) || (mode === "options" && !hotspot)) {
-        throw new LehuiError(400, "请先选一张唱片或输入内容");
-      }
-      const persistent = mode === "date";
-      if (persistent && busyWorlds.has(world.id)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
-      if (persistent) busyWorlds.add(world.id);
+      const persistent = !!worldId && (mode === "date" || initial);
+      if (persistent && busyWorlds.has(worldId)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
+      if (persistent) busyWorlds.add(worldId);
       try {
+        let world = worldId ? await getWorld(worldId) : worldInput(input?.draft);
+        if ((mode === "date" && !world.id) || (!legacyOptions && !initial && !text) || (legacyOptions && !hotspot)) {
+          throw new LehuiError(400, "请先选一张唱片或输入内容");
+        }
+        if (initial) world = await prepareScene(world, selection);
+        const spots = sceneSpots(world);
+        const state = optionState(world);
+        if (initial && (state.spotOptions || !spots.length)) return await run({ mode, cached: state });
+
         const history = world.id ? await readJSON(storyPath(world.id), []) : [];
         const recent = !world.id
           ? (Array.isArray(input?.recent) ? input.recent.slice(-12).map(row => ({ role: row?.role === "user" ? "user" : "echo", text: clean(row?.text, 2500) })).filter(row => row.text) : [])
@@ -244,20 +320,49 @@ export function createLehui({
             { role: "user", text: turn.hotspot ? `（热点：${turn.hotspot}）${turn.text}` : turn.text },
             { role: "echo", text: turn.reply },
           ]);
-        const instruction = mode === "options"
-          ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
-          : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。";
-        const context = `【乐会 · 线下场景】\n世界名：${world.name || "未命名世界"}\n引言：${world.intro}\n场景描述：${world.description}\n歌曲：${world.song?.name || ""}\n当前热点：${hotspot || "无"}\n${instruction}\n这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出 Echo 动作暗号。`;
+        const refresh = !legacyOptions && !initial && spots.length > 0;
+        const song = world.song || (world.id === train.id ? trainTrack : undefined);
+        const instructions = [
+          legacyOptions
+            ? '只输出 2 到 3 个简短且不同的、她可以立刻做的动作选项，格式为 JSON 字符串数组。不要输出说明或 Markdown。'
+            : initial ? "" : "以当前场景继续约会，只写他做了什么、说了什么，不替她说话或决定她下一步。先写简短旁白，随后另起一行把他的台词写在「」里。",
+          initial || refresh ? optionInstruction(spots, initial) : "",
+        ].filter(Boolean).join("\n");
+        const context = `【乐会 · 线下场景】
+世界名：${world.name || "未命名世界"}
+引言：${world.intro}
+场景描述：${world.description}
+歌曲：${song?.name || ""}${song?.artists ? " · " + song.artists : ""}
+当前热点：${hotspot || "无"}
+${instructions}
+这是独立的虚构剧情或设计讨论。不要调用工具、写入记忆或输出动作暗号。`;
         return await run({
           mode, scope: `lehui-${world.id || "draft"}`, prompt: context,
-          messages: [...recent, { role: "user", text: mode === "options" ? "给我这里的行动选项。" : text }],
-          async complete(reply) {
-            if (!persistent || !reply.trim()) return;
-            await writeJSONAtomic(storyPath(world.id), [...history, { text, hotspot, reply, at: Date.now() }]);
+          ...(refresh ? { projectReply: visibleDateReply } : {}),
+          messages: [...recent, { role: "user", text: initial ? "给我这段剧情的全部行动选项。" : legacyOptions ? "给我这里的行动选项。" : text }],
+          async complete(raw, reply) {
+            if (legacyOptions) return;
+            if (initial) {
+              const options = validSpotOptions(readModelJSON(raw), spots) || fallbackOptions(spots);
+              const fields = { spotOptions: options, spotOptionsStoryCount: history.length };
+              return world.id ? optionState(await updateScene(world, fields)) : { ...state, ...fields };
+            }
+            if (!reply) return;
+            if (persistent) await writeJSONAtomic(storyPath(world.id), [...history, { text, hotspot, reply, at: Date.now() }]);
+            const options = refresh && dateReplyOptions(raw, spots);
+            if (!options) return;
+            const fields = { spotOptions: options, spotOptionsStoryCount: (world.id ? history.length : Math.floor(recent.length / 2)) + 1 };
+            if (!persistent) return fields;
+            try {
+              return optionState(await updateScene(world, fields));
+            } catch (error) {
+              // The story already advanced. Keep the last usable cache if its refresh could not be saved.
+              console.error("乐会行动选项未保存", error.message);
+            }
           },
         });
       } finally {
-        if (persistent) busyWorlds.delete(world.id);
+        if (persistent) busyWorlds.delete(worldId);
       }
     },
     async song(share) {
@@ -270,7 +375,7 @@ export function createLehui({
       return musicService.detail(result.id);
     },
     async trainSong() {
-      const tracks = await musicService.search("末班车 萧煌奇");
+      const tracks = await musicService.search(`${trainTrack.name} ${trainTrack.artists}`);
       const song = tracks.find(track => /^末班[车車]$/.test(track.name) && /[萧蕭]煌奇/.test(track.artists));
       return song || null;
     },
@@ -357,7 +462,7 @@ export function createLehui({
   const workshop = createWorkshop({
     root, ErrorType: LehuiError, getWorld, saveWorld: service.save, normalizeWorld: worldInput,
     imageJob: service.imageJob, startImage: service.startImage, resolveSong: service.song,
-    songDetail: id => musicService.detail(id),
+    songDetail: id => musicService.detail(id), reviseSpots,
   });
   return { ...service, workshop };
 }

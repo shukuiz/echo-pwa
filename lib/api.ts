@@ -1,5 +1,5 @@
 import type { PresetPreview, PromptPresetState } from "./prompt-preset";
-import type { LehuiTurn } from "./lehui-types";
+import type { LehuiSceneState, LehuiTurn } from "./lehui-types";
 import type { ChatStep } from "./chat-steps";
 import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
@@ -290,6 +290,7 @@ async function chatStream(
     regenerate?: boolean;
     /** 这次生成的请求 ID：断开连接后端也不取消，回来按它接上；只更新带这个 ID 的消息 */
     genId?: string; skillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
+    onLehuiScene?: (state: LehuiSceneState) => void;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
     call?: boolean; replyOnly?: boolean; windowId?: string; lehui?: LehuiTurn;
   }
@@ -321,6 +322,7 @@ async function chatStream(
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
+    if (event.type === "lehui_scene" && event.data) opts.onLehuiScene?.(event.data);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "step") opts.onStep?.(event);
     if (event.type === "note") opts.onNote?.(event.text);

@@ -1,23 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { actionOptions, lehuiApi, lehuiReply, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
+import Image from "next/image";
+import { ApiError } from "@/lib/api";
+import type { LehuiSceneState } from "@/lib/lehui-types";
+import { lehuiApi, lehuiErrorMessage, lehuiReply, lehuiSceneOptions, pictureFrame, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
 import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
 import { RecordArt, SceneArt } from "./SceneArt";
 import type { DateAudio } from "./useDateAudio";
 
 const trainSpots = [
-  { name: "车窗", x: 29, y: 34, fallback: ["在玻璃上画个圈", "听一会儿雨声"] },
-  { name: "窗外灯光", x: 75, y: 48, fallback: ["一起数还亮着的窗", "指给他看最亮的一盏"] },
-  { name: "座位", x: 24, y: 76, fallback: ["挨着他坐下", "把外套放在中间"] },
-  { name: "耳机", x: 75, y: 79, fallback: ["分他一只耳机", "把耳机线绕好"] },
+  { name: "车窗", x: 29, y: 34 },
+  { name: "窗外灯光", x: 75, y: 48 },
+  { name: "座位", x: 24, y: 76 },
+  { name: "耳机", x: 75, y: 79 },
 ];
-const customSpots = [
-  { name: "远处", x: 30, y: 36, fallback: ["问他刚才在看什么", "一起看一会儿"] },
-  { name: "身边", x: 72, y: 68, fallback: ["往他身边靠一点", "问他想不想换个地方坐"] },
-  { name: "此刻的声音", x: 30, y: 73, fallback: ["安静听一会儿", "聊聊正在听的歌"] },
-];
-type Spot = typeof trainSpots[number];
-type Choice = { spot: Spot; options: readonly string[] | null };
 type Spark = { id: number; x: number; y: number };
 
 function Notes({ spark }: { spark: Spark }) {
@@ -39,12 +35,16 @@ function Dialogue({ text }: { text: string }) {
     <p key={index} className={part.spoken ? "dialogue" : undefined}>{part.text}</p>)}</>;
 }
 
-export default function DateScene({ world, worldId, train, model, audio, back }: {
-  world: WorldDraft; worldId?: string; train: boolean; model?: WindowModel; audio: DateAudio; back: () => void;
+export default function DateScene({ world, worldId, train, model, who, audio, back }: {
+  world: WorldDraft; worldId?: string; train: boolean; model?: WindowModel; who: string; audio: DateAudio; back: () => void;
 }) {
   const [turns, setTurns] = useState<StoryTurn[]>([]);
   const [pending, setPending] = useState<StoryTurn>();
-  const [choice, setChoice] = useState<Choice>();
+  const [choice, setChoice] = useState<string>();
+  const [sceneState, setSceneState] = useState<LehuiSceneState>({ spots: world.spots });
+  const [loadingOptions, setLoadingOptions] = useState(false);
+  const [aspect, setAspect] = useState(0);
+  const [sceneSize, setSceneSize] = useState({ width: 0, height: 0 });
   const [spark, setSpark] = useState<Spark>();
   const [sound, setSound] = useState(false);
   const [input, setInput] = useState("");
@@ -54,34 +54,69 @@ export default function DateScene({ world, worldId, train, model, audio, back }:
   const scene = useRef<HTMLDivElement>(null);
   const stickToEnd = useRef(true);
   const request = useRef<AbortController>();
-  const optionsRequest = useRef<AbortController>();
+  const attemptedOptions = useRef(false);
+  const selectedModel = useRef(model);
   const [recovery, setRecovery] = useState(0);
   const sparkId = useRef(0);
 
-  useEffect(() => () => { request.current?.abort(); optionsRequest.current?.abort(); }, []);
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => { selectedModel.current = model; }, [model]);
 
   useEffect(() => {
-    if (!worldId) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       try {
-        const saved = await lehuiApi.story(worldId, controller.signal);
-        if (controller.signal.aborted) return;
-        if (!request.current) {
-          setTurns(saved.turns);
-          setRestoring(saved.busy);
+        const saved = worldId ? await lehuiApi.story(worldId, controller.signal) : undefined;
+        if (controller.signal.aborted || request.current) return;
+        if (saved) {
+          const { turns, busy, ...state } = saved;
+          setTurns(turns);
+          setSceneState(state);
+          setRestoring(busy);
+          if (busy) {
+            timer = setTimeout(refresh, 1200);
+            return;
+          }
         }
-        if (saved.busy) timer = setTimeout(refresh, 1200);
+        if (saved?.spotOptions || attemptedOptions.current || (!train && !world.imageId)) return;
+        attemptedOptions.current = true;
+        setLoadingOptions(true);
+        const initial = await lehuiSceneOptions(worldId ? { worldId } : { draft: world },
+          selectedModel.current, controller.signal);
+        if (controller.signal.aborted) return;
+        setSceneState(initial);
+        if (!initial.spots?.length && !train && world.imageId) {
+          setError("暂时没能从背景找到剧情点，可以先自己写个动作。");
+        }
       } catch (cause) {
         if (controller.signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : "读取上次剧情失败");
+        if (worldId && cause instanceof ApiError && cause.status === 409) {
+          setRestoring(true);
+          timer = setTimeout(refresh, 1200);
+          return;
+        }
         setRestoring(false);
+        setError(lehuiErrorMessage(cause, "暂时拿不到行动选项，可以先自己写个动作。"));
+      } finally {
+        if (!controller.signal.aborted) setLoadingOptions(false);
       }
     };
-    void refresh();
+    // Running after the effect is installed also avoids starting duplicate
+    // preview requests if React cleans up the effect during mounting.
+    void Promise.resolve().then(() => { if (!controller.signal.aborted) void refresh(); });
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [worldId, recovery]);
+  }, [worldId, world, train, recovery]);
+
+  useLayoutEffect(() => {
+    const node = scene.current;
+    if (!node || !world.imageId) return;
+    const resize = () => setSceneSize({ width: node.clientWidth, height: node.clientHeight });
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [world.imageId]);
 
   useLayoutEffect(() => {
     if (story.current && stickToEnd.current) story.current.scrollTop = story.current.scrollHeight;
@@ -93,48 +128,26 @@ export default function DateScene({ world, worldId, train, model, audio, back }:
       { role: "user", text: turn.hotspot ? `（热点：${turn.hotspot}）${turn.text}` : turn.text },
       { role: "echo", text: turn.reply },
     ]);
-    return { draft: world, recent };
+    return { draft: { ...world, spots: sceneState.spots }, recent };
   }
 
-  function closeChoice() {
-    optionsRequest.current?.abort();
-    optionsRequest.current = undefined;
-    setChoice(undefined);
-  }
-
-  async function pickSpot(event: MouseEvent<HTMLButtonElement>, spot: Spot) {
-    if (pending || restoring) return;
+  function pickSpot(event: MouseEvent<HTMLButtonElement>, name: string) {
     const bounds = scene.current?.getBoundingClientRect();
+    const button = event.currentTarget.getBoundingClientRect();
     if (bounds) setSpark({
       id: ++sparkId.current,
-      x: event.detail ? event.clientX - bounds.left : bounds.width * spot.x / 100,
-      y: event.detail ? event.clientY - bounds.top : bounds.height * spot.y / 100,
+      x: (event.detail ? event.clientX : button.left + button.width / 2) - bounds.left,
+      y: (event.detail ? event.clientY : button.top + button.height / 2) - bounds.top,
     });
-    closeChoice();
-    const controller = new AbortController();
-    optionsRequest.current = controller;
-    setChoice({ spot, options: null });
-    const timeout = setTimeout(() => {
-      if (optionsRequest.current !== controller) return;
-      controller.abort();
-      optionsRequest.current = undefined;
-      setChoice({ spot, options: spot.fallback });
-    }, 9000);
-    try {
-      const output = await lehuiReply({ ...sceneContext(), mode: "options", hotspot: spot.name }, model, controller.signal, () => {});
-      if (optionsRequest.current === controller) setChoice({ spot, options: actionOptions(output, spot.fallback) });
-    } catch {
-      if (optionsRequest.current === controller) setChoice({ spot, options: spot.fallback });
-    } finally {
-      clearTimeout(timeout);
-      if (optionsRequest.current === controller) optionsRequest.current = undefined;
-    }
+    setChoice(current => current === name ? undefined : name);
   }
 
-  async function send(text: string, hotspot = choice?.spot.name || "", fromInput = false) {
+  const busy = !!pending || restoring || loadingOptions;
+
+  async function send(text: string, hotspot = choice || "", fromInput = false) {
     const value = text.trim();
-    if (!value || request.current || restoring) return;
-    closeChoice();
+    if (!value || request.current || busy) return;
+    setChoice(undefined);
     audio.unlock();
     audio.stopVoice();
     const controller = new AbortController();
@@ -146,14 +159,15 @@ export default function DateScene({ world, worldId, train, model, audio, back }:
     setPending(turn);
     try {
       const reply = await lehuiReply({ ...sceneContext(), mode: worldId ? "date" : "preview", text: value, hotspot }, model, controller.signal,
-        reply => setPending({ ...turn, reply }));
+        reply => setPending({ ...turn, reply }),
+        state => { if (!controller.signal.aborted) setSceneState(current => ({ ...current, ...state })); });
       if (controller.signal.aborted) return;
       setTurns(history => [...history, { ...turn, reply }]);
       const speech = sceneReply(reply).filter(part => part.spoken).map(part => part.text.replace(/^[「“]|[」”]$/g, "")).join("\n");
       void audio.say(speech);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setError(cause instanceof Error ? cause.message : "这句没发出去");
+      setError(lehuiErrorMessage(cause, "这句没发出去"));
       if (worldId) setRecovery(attempt => attempt + 1);
       if (fromInput) setInput(current => current || value);
     } finally {
@@ -169,53 +183,66 @@ export default function DateScene({ world, worldId, train, model, audio, back }:
   else if (!audio.song) musicNote = "内置氛围音乐 · 单曲循环";
   else if (audio.status === "paused") musicNote = "已暂停 · 单曲循环";
 
+  const spots = train && !world.imageId ? trainSpots : sceneState.spots || [];
+  const frame = world.imageId && aspect ? pictureFrame(sceneSize.width, sceneSize.height, aspect) : undefined;
+  const options = choice ? sceneState.spotOptions?.[choice] : undefined;
+
   return <section className="screen date" aria-label="约会现场">
     <Topbar title={world.name} back={back} dark right={!worldId && <span className="preview-tag">试听</span>} />
     <div className="scene" ref={scene}>
-      <SceneArt imageId={world.imageId} animated /><div className="scene-shade" />
-      <div className="hotspots">{(train && !world.imageId ? trainSpots : customSpots).map((spot, index) =>
-        <button key={spot.name} className="hotspot" type="button" disabled={!!pending || restoring}
+      {world.imageId ? <Image className="date-picture" alt="" src={lehuiApi.image(world.imageId)} fill unoptimized
+        onLoad={event => {
+          const { naturalWidth, naturalHeight } = event.currentTarget;
+          if (naturalHeight) setAspect(naturalWidth / naturalHeight);
+        }} /> : <SceneArt animated />}
+      <div className="scene-shade" />
+      {(!world.imageId || frame) && <div className="hotspots" style={frame ? { ...frame, right: "auto", bottom: "auto" } : undefined}>
+        {spots.map((spot, index) => <button key={spot.name} className="hotspot" type="button"
           style={{ left: `${spot.x}%`, top: `${spot.y}%`, "--delay": `${index * .29}s` } as CSSProperties}
-          aria-label={spot.name} aria-expanded={choice?.spot.name === spot.name}
-          onClick={event => void pickSpot(event, spot)} />)}</div>
-      {spark && <Notes key={spark.id} spark={spark} />}
-      {choice && <div className="actions">
-        <div className="actions-head"><strong>{choice.spot.name}</strong><button aria-label="收起行动选项" onClick={closeChoice}><Icon name="close" /></button></div>
-        {choice.options ? <div className="action-list">{choice.options.map(option =>
-          <button key={option} onClick={() => void send(option, choice.spot.name)}>{option}</button>)}</div> :
-          <p className="action-status" role="status">正在想可以做些什么…</p>}
+          aria-label={spot.name} aria-expanded={choice === spot.name}
+          onClick={event => pickSpot(event, spot.name)} />)}
       </div>}
+      {spark && <Notes key={spark.id} spark={spark} />}
     </div>
+    {choice && <div className="actions">
+      <div className="actions-head"><strong>{choice}</strong><button aria-label="收起行动选项" onClick={() => setChoice(undefined)}><Icon name="close" /></button></div>
+      {options ? <div className="action-list">{options.map(option =>
+        <button key={option} disabled={busy} onClick={() => void send(option, choice)}>{option}</button>)}</div> :
+        !loadingOptions && !restoring && <p className="action-status">可以先自己写个动作。</p>}
+    </div>}
 
     <div className="story" ref={story} onScroll={event => {
       const node = event.currentTarget;
       stickToEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
     }} aria-label="约会剧情">
       {restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
+      {loadingOptions && <p className="feedback" role="status">正在想可以做些什么…</p>}
       {!restoring && !turns.length && <div className="story-entry">
         {train ? <Dialogue text={"他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」"} /> : <p>{world.intro || world.description}</p>}
       </div>}
       {(pending ? [...turns, pending] : turns).map((turn, index) => <div key={`${turn.at}-${index}`} className="story-entry">
         <p className="self">{turn.text}</p>
-        {turn.reply ? <Dialogue text={turn.reply} /> : <p role="status">他正在想…</p>}
+        {turn.reply ? <Dialogue text={turn.reply} /> : <p role="status">{who}正在想…</p>}
       </div>)}
     </div>
     <div className="date-controls">
       {error && <p className="feedback" role="alert">{error}</p>}
-      <div className="player">
-        <div className="player-art"><RecordArt world={world} /></div>
-        <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
-        <Icon className="loop" name="loop" />
-        <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => setSound(!sound)}><Icon name="sliders" /></button>
-        <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
+      <div className="date-dock">
+        <div className="player">
+          <div className="player-art"><RecordArt world={world} /></div>
+          <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
+          <Icon className="loop" name="loop" />
+          <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => setSound(!sound)}><Icon name="sliders" /></button>
+          <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
+        </div>
+        <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder={`和${who}说句话，或做个动作`} disabled={busy} />
       </div>
       {sound && <div className="sound">
         <h2>声音</h2>
         <label><span>背景音乐</span><input type="range" min="0" max="100" value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
         <label><span>人声</span><input type="range" min="0" max="100" value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
-        {!audio.voiceReady && <small>在 Echo 设置 → 语音接通 MiniMax 后朗读他的台词</small>}
+        {!audio.voiceReady && <small>到「设置 → 语音」接通 MiniMax 后，就能听到{who}的台词</small>}
       </div>}
-      <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder="说句话，或做个动作" disabled={!!pending || restoring} />
     </div>
   </section>;
 }

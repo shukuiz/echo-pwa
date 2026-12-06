@@ -249,7 +249,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
   app.post("/api/lehui/reply", { bodyLimit: 64 * 1024 }, async (req, reply) => {
     if (!secured) return reply.code(401).send({ message: "乐会需要后端启用 Echo 登录" });
     try {
-      return await lehuiService.turn(req.body?.lehui, scene => handleChat(req, reply, scene), {
+      return await lehuiService.turn(req.body?.lehui, scene => scene.cached
+        ? reply.type("application/x-ndjson; charset=utf-8").header("Cache-Control", "no-store").send(JSON.stringify({ type: "lehui_scene", data: scene.cached }) + "\n")
+        : handleChat(req, reply, scene), {
         model: req.body?.model, modelConnection: req.body?.modelConnection,
       });
     } catch (error) {
@@ -306,7 +308,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const replyId = clientId(ids.echo);
     const genId = cleanGenId(body.genId);
     const workshop = scene?.mode === "workshop";
-    const detached = workshop || scene?.mode === "date" || !!genId;
+    const initialOptions = scene?.mode === "spot-options";
+    const detached = workshop || initialOptions || scene?.mode === "date" || !!genId;
     const regenerate = body.regenerate === true;
     const incoming = Array.isArray(body.messages) ? body.messages : [];
     // 模型在发送这一刻就定下：生成中途换模型，这条照样用旧模型写完
@@ -374,7 +377,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const now = Date.now();
     const blocks = {
       ...promptParts.blocks, continuity: carried.trimStart(),
-      constantBooks: worldbooks.regularConstant ?? wbConst, skills: skillBlock, actions: actionBlock, cot,
+      constantBooks: worldbooks.regularConstant ?? wbConst, skills: scene ? "" : skillBlock, actions: actionBlock, cot,
       triggeredBooks: worldbooks.regularTriggered ?? wbHit,
       selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
       expressions, letter, now: preset ? presetClock(now) : "",
@@ -395,6 +398,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const sources = preview ? [] : undefined;
     const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex, sources)
       : { messages: [{ role: "system", content: system }, ...history], openingCount: 1 };
+    if (scene && preset) messages.splice(openingCount, 0, { role: "system", content: scene.prompt });
     if (preset) usageParts.system += [...sections.opening, ...sections.tail].filter(entry => entry.enabled && entry.name).map(entry => entry.content).join("\n\n");
     if (preview) {
       if (!preset) {
@@ -416,8 +420,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
     try {
       gen = startGeneration({
         genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: scene?.scope || win?.id, room,
-        timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(),
-      }, workshop);
+        timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(), projectReply: scene?.projectReply,
+      }, workshop || initialOptions);
     } catch (e) {
       reply.code(409);
       return { error: "busy", message: "这条已经在回复中了", kind: "busy", actions: ["retry"] };
@@ -432,7 +436,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
     // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
-      structured, detached, innerVoice, finalContentOnly: workshop, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, finalContentOnly: workshop || initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
@@ -718,9 +722,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
 
       stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
       if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-      if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
-      else if (scene) stream.finalText(cleanSceneReply(gen.text));
-      else await finishChatActions(gen, stream, body, {
+      const generated = scene ? await finishLehuiReply(scene, stream, gen.text, !stopped && !error) : "";
+      if (!scene) await finishChatActions(gen, stream, body, {
         mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
       });
       const status = stopped ? "stopped" : error ? "error" : "done";
@@ -729,9 +732,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
         await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
       }
       // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
-      if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
+      if (status !== "error" && (generated || gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
         gen.usage = buildUsage({
-          parts: { ...usageParts, output: gen.reasoning + gen.text + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
+          parts: { ...usageParts, output: gen.reasoning + (generated || gen.text) + (gen.innerVoice || "") }, real: realUsage, model, via: "api",
           firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
         });
         gen.usage.worldbooks = worldbooks.details;
@@ -739,7 +742,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
         logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-      if (scene && !workshop && status === "done") await scene.complete(gen.text);
       if (!scene && body.call !== true) await saveEchoMessage(gen, { status, error });
       gen.finish(status, error);
       if (!scene && body.call !== true && status === "done" && gen.text) {
@@ -756,6 +758,20 @@ export default async function chatRoute(app, { secured = false, musicService = m
 const startGeneration = (options, isolated) => isolated ? isolatedGeneration(options) : generations().start(options);
 
 const cleanSceneReply = text => text.replace(/\[\[echo:[^\]\n]+\]\]/g, "").trim();
+
+async function finishLehuiReply(scene, stream, raw, succeeded) {
+  if (scene.mode === "workshop") {
+    stream.finalText(succeeded ? await scene.complete(raw) : "");
+    return "";
+  }
+  const initial = scene.mode === "spot-options";
+  const text = initial ? "" : cleanSceneReply(scene.projectReply ? scene.projectReply(raw) : raw);
+  const state = succeeded && await scene.complete(raw, text);
+  stream.finalText(text);
+  if (state) stream.sceneState(state);
+  return initial || scene.projectReply ? raw : "";
+}
+
 
 /** 存一条用户消息（和普通接口同一套规则：重新生成 / 已存在的 id 不重复存） */
 async function saveUserMessage({ incoming, userId, regenerate, room }) {
@@ -820,7 +836,8 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const replyId = clientId(ids.echo);
   const genId = cleanGenId(body.genId);
   const workshop = scene?.mode === "workshop";
-  const detached = workshop || scene?.mode === "date" || !!genId;
+  const initialOptions = scene?.mode === "spot-options";
+  const detached = workshop || initialOptions || scene?.mode === "date" || !!genId;
   const regenerate = body.regenerate === true;
   const incoming = Array.isArray(body.messages) ? body.messages : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
@@ -870,7 +887,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     let blocks, sections;
     if (preset || preview) {
       const persona = await buildSystemPromptParts();
-      const available = scene ? scene.prompt : availableSkillsHint(await getEnabledSkills());
+      const available = scene ? "" : availableSkillsHint(await getEnabledSkills());
       const now = Date.now();
       blocks = {
         ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
@@ -908,10 +925,11 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const win = await activeWindow().catch(() => null);
   const gen = startGeneration({
     genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: scene?.scope || win?.id, room,
-    timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, abort: () => { bridge.abortTurn().catch(() => {}); },
-  }, workshop);
+    timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, projectReply: scene?.projectReply,
+    abort: () => { bridge.abortTurn().catch(() => {}); },
+  }, workshop || initialOptions);
   const stream = createChatReply(reply, gen, {
-    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: workshop, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: workshop || initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
   try {
@@ -926,7 +944,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       const run = (input, first, withStickers = true) => bridge.runTurn({
         text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
         ...((scene || paperPrompt || preset || isolated) ? {
-          paper: { prompt: preset ? "" : scene?.prompt || paperPrompt, ...(preset ? { presetOpening: opening } : {}), ...(workshop || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
+          paper: { prompt: scene?.prompt || (preset ? "" : paperPrompt), ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -977,16 +995,15 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (note && !error) stream.delta("note", note);
 
     if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
-    if (workshop) stream.finalText(!stopped && !error ? await scene.complete(gen.text) : "");
-    else if (scene) stream.finalText(cleanSceneReply(gen.text));
-    else await finishChatActions(gen, stream, body, {
+    const generated = scene ? await finishLehuiReply(scene, stream, gen.text, !stopped && !error) : "";
+    if (!scene) await finishChatActions(gen, stream, body, {
         mail: secured && body.call !== true && !stopped && !error, album: albumEnabled && !stopped && !error, privatePhoto: albumShare.images.length > 0,
       });
     const status = stopped ? "stopped" : error ? "error" : "done";
-    if (status !== "error" && (gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
+    if (status !== "error" && (generated || gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
       const u = result.usage;
       gen.usage = buildUsage({
-        parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + gen.text + (gen.innerVoice || "") },
+        parts: { system: skillText + paperPrompt, memory: "", worldbook: wb, history: text, output: gen.reasoning + (generated || gen.text) + (gen.innerVoice || "") },
         real: u ? { input: u.inputTokens, output: (u.outputTokens || 0) + (u.reasoningOutputTokens || 0), cached: u.cachedInputTokens } : null,
         model: settings.model || "Codex", via: "codex",
         firstMs: gen.firstAt ? gen.firstAt - gen.startedAt : 0, ms: Date.now() - gen.startedAt,
@@ -996,7 +1013,6 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: call || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (scene && !workshop && status === "done") await scene.complete(gen.text);
     if (!scene && !call) await saveEchoMessage(gen, { status, error });
     gen.finish(status, error);
     if (!scene && !call && status === "done" && gen.text) {

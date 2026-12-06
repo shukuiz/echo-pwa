@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { lehuiApi, type World, type WorldDraft } from "@/lib/lehui";
-import { useStore } from "@/lib/store";
+import { lehuiApi, lehuiErrorMessage, type World, type WorldDraft } from "@/lib/lehui";
+import { charNameOf, useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 import DateScene from "./DateScene";
 import { Prelude, Shelf, Zoom, type ZoomOrigin } from "./Shelf";
@@ -36,7 +36,7 @@ export default function LehuiPage() {
   useEffect(() => {
     let live = true;
     lehuiApi.worlds().then(result => { if (live) setWorlds(result); }, cause => {
-      if (live) setError(cause instanceof Error ? cause.message : "唱片架暂时打不开");
+      if (live) setError(lehuiErrorMessage(cause, "唱片架暂时打不开"));
     });
     return () => { live = false; clearTimeout(timer.current); };
   }, []);
@@ -44,24 +44,37 @@ export default function LehuiPage() {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    let focusFrame = 0;
     const resize = () => {
-      const style = shell.current?.style;
-      style?.setProperty("--lehui-height", `${viewport.height}px`);
-      style?.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
-      if (document.documentElement.clientHeight - viewport.height > 120 && viewport.scale === 1) {
-        style?.setProperty("--work-safe-bottom", "0px");
-        shell.current?.setAttribute("data-kb", "");
+      const node = shell.current;
+      if (!node) return;
+      const input = document.activeElement;
+      const keyboard = node.contains(input) && input?.matches("input:not([type=range]):not([readonly]), textarea, [contenteditable=true]")
+        && viewport.scale === 1 && document.documentElement.clientHeight - viewport.height > 120;
+      if (keyboard) {
+        node.style.setProperty("--lehui-height", `${viewport.height}px`);
+        node.style.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
       } else {
-        style?.removeProperty("--work-safe-bottom");
-        shell.current?.removeAttribute("data-kb");
+        node.style.removeProperty("--lehui-height");
+        node.style.removeProperty("--lehui-offset");
       }
+      node.toggleAttribute("data-kb", !!keyboard);
+    };
+    const focus = () => {
+      cancelAnimationFrame(focusFrame);
+      focusFrame = requestAnimationFrame(resize);
     };
     viewport.addEventListener("resize", resize);
     viewport.addEventListener("scroll", resize);
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", focus);
     resize();
     return () => {
       viewport.removeEventListener("resize", resize);
       viewport.removeEventListener("scroll", resize);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", focus);
+      cancelAnimationFrame(focusFrame);
     };
   }, []);
 
@@ -117,13 +130,14 @@ export default function LehuiPage() {
   }
 
   const showShelf = view === "shelf" || view === "zoom" || view === "flip";
-  return <main ref={shell} className="lehui" aria-label="乐会">
+  return <main ref={shell} className="lehui" data-view={view} aria-label="乐会">
     {showShelf && <Shelf worlds={worlds} selected={selected} obscured={view !== "shelf"} back={back} error={error}
       workshop={() => openWorkshop()}
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}
     {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)} />}
     {view === "prelude" && session && <Prelude world={session.world} back={back} enter={() => setView("date")} />}
-    {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model} audio={audio} back={back} />}
+    {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model}
+      who={charNameOf(settings)} audio={audio} back={back} />}
     {workshopId && <Workshop key={workshopId} worldId={workshopId} model={model} hidden={view !== "workshop"} back={back} preview={preview} publish={publish} />}
   </main>;
 }

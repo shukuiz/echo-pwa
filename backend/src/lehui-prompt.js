@@ -3,6 +3,7 @@ import { authHeaders, configForChatModel, getConfig } from "./config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
 import { codexBridge } from "./codex.js";
 import { stripThink } from "./thinking.js";
+import { readModelJSON, spotPlan } from "./lehui-spots.js";
 
 export const imageStyles = [{
   id: "pixel", label: "像素",
@@ -27,6 +28,26 @@ export function imageSystemPrompt(rules, world, recent) {
 }
 
 export const reviseImage = "保留同一个地方，换一个角度或几个小细节";
+
+export const imageSpotsInstruction = `定三个互不相同、可以互动的具体物体作为剧情点。每个物体用 2～6 个字命名，配一句这里可能发生的事。
+把三个物体及其大致方位都写进原八行的「场景」行，放在画面不同区域，避开顶部四分之一的留白。保留像素风和原有八行格式。
+输出八行后另起一行，附上 <image-spots>[{"name":"路灯","beat":"可以一起找找灯柱上的刻痕。","position":"左中"},另外两项]</image-spots>。
+position 从左上、上中、右上、左中、中、右中、左下、下中、右下中选择三个不同的位置。除此之外不输出说明。`;
+
+export function parseImagePlan(answer, fixedPixel) {
+  const raw = stripThink(answer);
+  const block = raw.match(/<image-spots>([\s\S]*?)<\/image-spots>/);
+  if (!block || block[1].length > 1800) return;
+  const spots = spotPlan(readModelJSON(block[1]));
+  if (!spots || new Set(spots.map(spot => spot.position)).size !== 3) return;
+  const prompt = cleanImagePrompt(raw.slice(0, block.index), fixedPixel);
+  if (!prompt) return;
+  // Keep placement explicit even when the model omitted it in the scene line.
+  const lines = prompt.split("\n");
+  lines[1] += "。剧情点必须清晰可见并避开顶部四分之一：" +
+    spots.map(spot => `${spot.position}有${spot.name}`).join("，") + "。";
+  return { prompt: lines.join("\n"), spots };
+}
 
 export function cleanImagePrompt(answer, fixedPixel = false) {
   const text = stripThink(answer).replace(/\r\n?/g, "\n").trim();

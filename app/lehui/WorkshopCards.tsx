@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { lehuiApi, type WorldSong } from "@/lib/lehui";
 import { musicGet } from "@/lib/music-api";
 import type { ListenRecord } from "@/lib/cloud-music";
-import type { WorkshopImage } from "@/lib/lehui-types";
+import type { PlotSpot, WorkshopImage } from "@/lib/lehui-types";
 import { Icon } from "./Parts";
 
 export function Vinyl({ sticker, className = "" }: { sticker?: string; className?: string }) {
@@ -36,6 +36,13 @@ function imageStatus(image: WorkshopImage) {
   return "";
 }
 
+export function PlotSpots({ spots }: { spots?: PlotSpot[] }) {
+  if (!spots?.length) return null;
+  return <ul className="work-spots" aria-label="剧情点">
+    {spots.map(spot => <li key={spot.name}><strong>{spot.name}</strong> {spot.beat}</li>)}
+  </ul>;
+}
+
 export function ImageCard({ image, active, selected, locked, draw, accept, cardRef }: {
   image: WorkshopImage; active: boolean; selected: boolean; locked: boolean;
   draw: () => void; accept: () => void; cardRef?: (node: HTMLElement | null) => void;
@@ -47,6 +54,7 @@ export function ImageCard({ image, active, selected, locked, draw, accept, cardR
       {!done && <span role="status">{imageStatus(image)}</span>}
     </div>
     <p className="work-image-label" title={image.scene}>{image.label} · {image.scene}</p>
+    {done && <PlotSpots spots={image.spots} />}
     {active && <div className="work-image-actions">
       <button type="button" className="outline" onClick={draw} disabled={locked || developing(image)}>换一张</button>
       <button type="button" className="solid" onClick={accept} disabled={locked || !done || selected}>{selected ? "已选" : "就用这张"}</button>
