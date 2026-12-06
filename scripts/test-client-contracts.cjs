@@ -2910,7 +2910,7 @@ test("约会首组选项和回复更新用同一个流协议，保存后的选�
   assert.deepEqual(requests.map(({ turn }) => turn?.mode), ["spot-options", "date", undefined]);
 });
 
-test("约会点热点只读现有选项，回复进行中也可切点", async () => {
+test("约会默认显示一组行动，点选即发送净文本，回复中也可切点", async () => {
   const effects = [], hooks = [];
   let index = 0;
   const element = { left: 0, top: 0, width: 400, height: 300 };
@@ -2929,15 +2929,17 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
   };
   let mounted = false;
   let restoreCalls = 0, optionRequests = 0, replyRequests = 0;
-  let finish, signal;
-  const spotOptions = { 车窗: ["画只水气兔子"], 耳机: ["把一只耳机递给他"] };
+  let finish, signal, sent;
+  const spotOptions = { 车窗: ["**画只水气兔子**"], 耳机: ["把一只耳机递给他"] };
   const helpers = {
     lehuiApi: { story: async () => { restoreCalls++; return { turns: [], busy: false, spotOptions }; } },
     sceneReply: () => [],
+    cleanDateText: loadModule("lehui").cleanDateText,
     lehuiSceneOptions: async () => { optionRequests++; return { spotOptions }; },
-    lehuiReply: (_turn, _model, requestSignal) => {
+    lehuiReply: (turn, _model, requestSignal) => {
       replyRequests++;
       signal = requestSignal;
+      sent = turn;
       return new Promise(resolve => { finish = resolve; });
     },
   };
@@ -2968,9 +2970,8 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
   assert.equal(restoreCalls, 1);
   const tap = { detail: 0, currentTarget: { getBoundingClientRect: () => element } };
   let tree = render();
-  find(tree, props => props["aria-label"] === "车窗").onClick(tap);
-  tree = render();
-  find(tree, props => props.children === spotOptions.车窗[0]).onClick();
+  find(tree, props => props.children === "画只水气兔子").onClick();
+  assert.deepEqual(sent, { worldId: "last-train", mode: "date", text: "画只水气兔子", hotspot: "车窗" });
   tree = render();
   find(tree, props => props["aria-label"] === "耳机").onClick(tap);
   tree = render();
@@ -2992,7 +2993,7 @@ test("乐会各页默认按动态屏高铺满，约会和工坊各自只用一�
   assert.match(css, /\.lehui \{[^}]*height: 100dvh;/);
   assert.match(css, /\.lehui\[data-kb\] \{[^}]*height: var\(--lehui-height\);[^}]*--lehui-safe-bottom: 0px;/);
   assert.match(css, /body:has\(\.lehui:is\(\[data-view="prelude"\], \[data-view="date"\]\)\) \{ background: #171717; \}/);
-  assert.match(css, /\.date-controls\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
+  assert.match(css, /\.date-composer\s*\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-bottom \{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-finish button \{[^}]*min-height: 44px/);
 });
