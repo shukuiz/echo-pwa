@@ -40,5 +40,8 @@ export async function buildSystemPromptParts() {
   };
   const { manual, ...recall } = blocks;
   const memory = Object.values(recall).filter(Boolean).join("\n\n");
-  return { text: [manual, memory].filter(Boolean).join("\n\n"), manual, memory, blocks };
+  const memoryIds = Object.fromEntries(["persona", "text", "summary"].map(tab => [
+    tab === "text" ? "memory" : tab, byTab(tab).map(item => item.id).filter(Boolean),
+  ]));
+  return { memoryIds, text: [manual, memory].filter(Boolean).join("\n\n"), manual, memory, blocks };
 }

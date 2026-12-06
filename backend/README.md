@@ -162,6 +162,7 @@ NEXT_PUBLIC_ECHO_API=http://<altare-ip>:8787
   - `ECHO_SEREIN_CORE_URL`（默认 `http://127.0.0.1:18218`）
   - `ECHO_SEREIN_TOKEN_FILE`（默认用 `ECHO_CODEX_SEREIN_TOKEN_FILE`，即 Serein 的 Gateway Key 文件）
   - `ECHO_SEREIN_GATEWAY_URL`（默认 `http://127.0.0.1:18217/v1`）：聊天连接地址等于它（或 `ECHO_SEREIN_API_BASE`）时，按 Serein 网关处理：带 `X-Serein-Window-ID`，新窗口第一条带 `/resume`。
+  - `ECHO_SEREIN_HOOK_URL` 是主聊天 Hook 的实例根地址，默认 `http://127.0.0.1:18217`，填写时去掉末尾的 `/v1`。普通模型沿用所选连接，后端从上述 token 文件读取 Gateway Key。可在「设置 → 聊天连接 → 所有模型都接 Serein 记忆」关闭直连模型的召回和原话归档。
 - 回复等待：`settings.timeouts = { firstToken, codexFirstToken, stall, total }`（秒），设置 → 回复等待 里改。
 
 

@@ -10,11 +10,15 @@ import { normalizeBaseUrl } from "./connection.js";
 
 export const MAX_RESUME_CHARS = 160_000; // 和 Serein /resume 的上限一致：超了就不发，不截断
 
+export function sereinFileToken(env = process.env) {
+  const file = env.ECHO_SEREIN_TOKEN_FILE || env.ECHO_CODEX_SEREIN_TOKEN_FILE;
+  if (file) { try { return readFileSync(file, "utf8").trim(); } catch {} }
+  return "";
+}
+
 export function sereinCore(env = process.env) {
   const base = normalizeBaseUrl(env.ECHO_SEREIN_CORE_URL || "http://127.0.0.1:18218");
-  let token = env.ECHO_SEREIN_TOKEN || "";
-  const file = env.ECHO_SEREIN_TOKEN_FILE || env.ECHO_CODEX_SEREIN_TOKEN_FILE;
-  if (!token && file) { try { token = readFileSync(file, "utf8").trim(); } catch {} }
+  const token = env.ECHO_SEREIN_TOKEN || sereinFileToken(env);
   return { base, token, configured: !!token };
 }
 
