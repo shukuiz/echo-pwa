@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://echo.heimao030.top/api/:path*"
+      "destination": "https://echo-api.heimao030.top/api/:path*"
     }
   ]
 }
