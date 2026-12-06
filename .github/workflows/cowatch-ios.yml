@@ -33,7 +33,7 @@ jobs:
 
           for path in (Path('Config/App-Info.plist'), Path('Config/Broadcast-Info.plist')):
               info = plistlib.loads(path.read_bytes())
-              info['CowatchServerURL'] = os.environ.get('COWATCH_SERVER_URL') or 'https://echo-pwa-eight.vercel.app'
+              info['CowatchServerURL'] = os.environ.get('COWATCH_SERVER_URL') or 'https://echo-api.heimao030.top'
               info['CowatchToken'] = os.environ.get('COWATCH_TOKEN', '')
               path.write_bytes(plistlib.dumps(info))
           PY
