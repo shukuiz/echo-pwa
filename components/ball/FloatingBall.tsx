@@ -12,7 +12,7 @@ import { useBeauty } from "@/lib/beauty";
 import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
 import { sourceLabel, speedText } from "@/lib/presets";
 import { charNameOf, useStore } from "@/lib/store";
-import { fmtK } from "@/lib/tokens";
+import { avgCacheRate, cacheRate, fmtK, fmtRate } from "@/lib/tokens";
 import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import BallFace from "./BallFace";
 import { FloatingLyrics, VinylProgress, useOverlayViewport } from "./FloatingLyrics";
@@ -201,6 +201,7 @@ function LogTab({ onClose }: { onClose: () => void }) {
     }
     return out.reverse().slice(0, 40);
   }, [messages]);
+  const avgHit = avgCacheRate(rows.map(({ m }) => m.usage!));
 
   function jump(id: string) {
     onClose();
@@ -211,7 +212,7 @@ function LogTab({ onClose }: { onClose: () => void }) {
   return (
     <>
       {codex && <QuotaStrip lim={lim} err={err} />}
-      <div className="ball-sec">这一窗的对话<small>{rows.length} 条有记录</small></div>
+      <div className="ball-sec">这一窗的对话<small>{rows.length} 条有记录{avgHit === undefined ? "" : ` · 缓存命中 ${fmtRate(avgHit)}`}</small></div>
       {rows.length === 0 && <p className="tk-empty">还没有记录。更新后发的消息会在这里显示每条花了多少 tokens</p>}
       {rows.map(({ m }) => {
         const u = m.usage!;
@@ -222,7 +223,7 @@ function LogTab({ onClose }: { onClose: () => void }) {
               <span className="tk-who">{cn.slice(0, 1)}</span>
               <span className="t">
                 <span>{m.text.replace(/\s+/g, " ").slice(0, 40) || "（没有正文）"}</span>
-                <small>↑{fmtK(u.in)}　↓{fmtK(u.out)}{u.real ? "" : "　估算"}</small>
+                <small>↑{fmtK(u.in)}　↓{fmtK(u.out)}{u.real ? `　缓存 ${fmtRate(cacheRate(u))}` : "　估算"}</small>
               </span>
               <i className="tk-chev" />
             </button>
