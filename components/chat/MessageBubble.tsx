@@ -54,7 +54,7 @@ export function Avatar({ mine = false, hidden = false, override }: { mine?: bool
 const voicePeaks = new Map<string, number[]>();
 const fallbackPeaks = (id: string) => Array.from({ length: 28 }, (_, i) => 5 + ((id.charCodeAt(i % id.length) * 17 + i * 29) % 15));
 
-function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticView }: { m: Msg; text: string; part?: number; onRegen: (m: Msg) => void; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean }) {
+function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticView, picked }: { m: Msg; text: string; part?: number; onRegen: (m: Msg) => void; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean; picked?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [peaks, setPeaks] = useState(() => voicePeaks.get(`${m.id}:${part}`) || fallbackPeaks(`${m.id}:${part}`));
@@ -101,11 +101,12 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticVi
     setProgress(0); setPlaying(true);
     void playBlob(blob).catch((e) => toast((e as Error).message || "播放失败")).finally(() => setPlaying(false));
   };
-  const width = Math.max(120, Math.min(260, 120 + Math.round(dur) * 8));
-  const bars = Math.max(10, Math.round((width - 100) / 5));
+  // 宽度 = 播放键 + 波纹 + 时长；波纹条数按剩下的空间算，不再压到「0:01」上
+  const width = Math.max(150, Math.min(260, 140 + Math.round(dur) * 8));
+  const bars = Math.max(6, Math.floor((width - 108) / 5));
   const shown = Array.from({ length: bars }, (_, i) => peaks[Math.floor(i * peaks.length / bars)] || 6);
   return (
-    <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md" style={{ width }}>
+    <div {...press} data-cssg data-who="ai" className={`g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md${picked ? " part-picked" : ""}`} style={{ width }}>
       <div className="voice-bar">
         <button type="button" aria-label={playing ? "暂停" : "播放"} onClick={toggle} className="voice-play press">
           <span className="voice-dot">{playing ? <IconStop size={12} /> : <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z" /></svg>}</span>
@@ -212,7 +213,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 }
 
 type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
-export default function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
+export default function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = messageSide(m.role) === "me";
   const liveExpression = useMessageExpression(m, stickerChatModel, !!capture);
   const expression = capture ? { ...capture.media.expression, unavailable: !!capture.media.expression.name && !capture.media.expression.sticker }
@@ -299,14 +300,14 @@ export default function MessageBubble({ capture, stickerChatModel, voiceTextOpen
         {<div className={`ec-bubbles${multi ? ` flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}` : ""}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
             <Fragment key={i}>
-            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} /> : <div
+            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : <div
               {...press}
               data-part={i}
               data-cssg
               data-who={mine ? "me" : "ai"}
               data-hue={mine ? "me" : undefined}
               data-tint={mine ? "0.22" : undefined}
-              className={bubbleClass}
+              className={`${bubbleClass}${pickedParts?.includes(i) ? " part-picked" : ""}`}
               style={bubbleStyle(i)}
             >
               {splitTr(p).text}

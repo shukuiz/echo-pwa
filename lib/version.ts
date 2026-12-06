@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.30.0";
+export const APP_VERSION = "0.30.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "约会里的剧情点跟着画走",
+    version: APP_VERSION, date: "2026-12-06", title: "长按和多选都按一句一句来",
+    items: [
+      { t: "长按只管按住的那一句", d: "一条回复拆成好几个气泡时，长按哪个气泡，弹出来的就只有这一句。复制、收藏、记住、删除也只对这一句生效，其余几句留着。" },
+      { t: "多选可以一句一句勾", d: "多选时点哪个气泡就勾哪一句，选中的气泡会描一圈边。点左边的圆圈可以整条勾上或取消，「从这句以前 / 以后」也从这一句算起。截图仍按整条截。" },
+      { t: "语音条不再挤在一起", d: "短语音的波纹不会压到时长上了。" },
+      { t: "需要新版后端", d: "只删一条里的某几句需要新版后端。" },
+    ],
+  },
+  {
+    version: "0.30.0", date: "2026-12-06", title: "约会里的剧情点跟着画走",
     items: [
       { t: "每张图都有自己的剧情点", d: "在「乐会 → 唱片工坊」，每张新背景的图卡下面会列出三个剧情点。选哪张图就带走哪一组，也可以在工坊里继续聊天换点。旧唱片第一次进约会时，会尝试从选好的背景里补上剧情点。" },
       { t: "点开就能选，回来能接着聊", d: "约会第一次把所有点的选项一起存好。每个点都可以选靠近、推进剧情或来点意外。回复时会顺手更新选项，切换剧情点可以边看边等，重新进入唱片时接着上次的剧情。" },

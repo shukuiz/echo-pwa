@@ -436,6 +436,9 @@ export const api = {
   /** 思考翻译（免费）：展开思考框时才调用；不需要翻 / 失败时 text 为空 */
   translateThought: (text: string) => jsonFetch<{ text?: string; skipped?: string }>("/api/thought/translate", { method: "POST", body: JSON.stringify({ text }) }),
   /** 批量删除聊天记录（多选删除、重新生成前删旧回复） */
+  /** 删掉一条消息里的几个气泡：把剩下的原文写回去 */
+  editMessageText: (id: string, text: string) =>
+    jsonFetch<{ ok: true }>(`/api/chat/messages/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ text }) }),
   deleteMessages: (ids: string[]) =>
     jsonFetch<{ ok: true; deleted: number }>("/api/chat/messages", { method: "DELETE", body: JSON.stringify({ ids }) }),
 

@@ -9,7 +9,7 @@ import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { chatGroup, fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
+import { chatGroup, fmtDur, removeBubbleParts, splitTextIntoBubbles } from "@/lib/chat-presentation";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
@@ -27,7 +27,7 @@ import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
 import { useChatRecords } from "@/components/chat/useChatRecords";
 import { GIcon } from "@/components/glass/Wall";
-import { blobDuration, cacheVoice, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
+import { blobDuration, cacheVoice, getVoiceBlob, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { saveChatShot } from "@/lib/shot";
 import { chatPhotoKey, keepChatPhotos } from "@/lib/chat-photos";
 import ChatShotPanel, { type ShotSelection } from "@/components/chat/ChatShot";
@@ -87,7 +87,7 @@ function Chat() {
   const streamingId = live?.echoId ?? null;
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  // 多选：sel 不为 null 就是多选模式；anchor = 最后点的那句，「从这句以后 / 以前」以它为准
+  // 多选：sel 不为 null 就是多选模式，里面是「消息id#第几个气泡」；anchor = 最后点的那句，「从这句以后 / 以前」以它为准
   const [sel, setSel] = useState<string[] | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [askDel, setAskDel] = useState<string[] | null>(null);
@@ -536,12 +536,36 @@ function Chat() {
 
   /** 和气泡显示一致的拆分（没开拆气泡时整条算一个） */
   const bubbleParts = (t: string) => (settings.splitBubbles ? splitTextIntoBubbles(t) : [t]);
+  /** 一条消息有几个可单独选的气泡（没字的表情、图片、通话算一个） */
+  const partCount = (m: Msg) => (m.text?.trim() && !m.call ? bubbleParts(m.text).length : 1);
+  const keyOf = (id: string, part = 0) => `${id}#${part}`;
+  const keysOf = (m: Msg, from = 0) => Array.from({ length: partCount(m) }, (_, i) => keyOf(m.id, i)).slice(from);
+  const parseKey = (key: string) => { const at = key.lastIndexOf("#"); return at < 0 ? { id: key, part: -1 } : { id: key.slice(0, at), part: Number(key.slice(at + 1)) }; };
+  /** 把选中的气泡按消息归好：whole = 整条都选了；parts = 选了哪几个气泡 */
+  function groupKeys(keys: string[]) {
+    const byId = new Map<string, Set<number>>();
+    for (const key of keys) {
+      const { id, part } = parseKey(key);
+      const set = byId.get(id) ?? new Set<number>();
+      if (part < 0) set.add(-1); else set.add(part);
+      byId.set(id, set);
+    }
+    return messagesRef.current.filter((m) => byId.has(m.id)).map((m) => {
+      const set = byId.get(m.id)!;
+      const n = partCount(m);
+      const parts = set.has(-1) ? Array.from({ length: n }, (_, i) => i) : [...set].filter((i) => i < n).sort((a, b) => a - b);
+      const whole = parts.length >= n;
+      const text = whole ? m.text : (() => { const all = bubbleParts(m.text); return parts.map((i) => all[i]).join("\n"); })();
+      return { m, parts, whole, text };
+    });
+  }
 
   /** 长按（或桌面右键）气泡：弹出玻璃菜单 */
   function openMenu(el: HTMLElement, m: Msg, part = 0) {
     if (m.status === "streaming" || sel) return;
     const r = el.getBoundingClientRect();
-    setMenu({ id: m.id, part, mine: m.role === "user", rect: { top: r.top, left: r.left, width: r.width, height: r.height }, text: m.text, cls: el.className });
+    const shown = partCount(m) > 1 ? stripTr(bubbleParts(m.text)[part] ?? m.text) : m.text;
+    setMenu({ id: m.id, part, mine: m.role === "user", rect: { top: r.top, left: r.left, width: r.width, height: r.height }, text: shown, cls: el.className });
   }
 
   const byIds = (ids: string[]) => messagesRef.current.filter((m) => ids.includes(m.id));
@@ -552,39 +576,65 @@ function Chat() {
     return !busy && u >= 0 && i >= u;
   }
 
-  async function copyMsg(id: string) {
+  async function copyMsg(id: string, part = 0) {
     const m = messages.find((x) => x.id === id);
-    try { await navigator.clipboard.writeText(inlineTr(m?.text ?? "")); toast("已复制"); } catch { toast("复制失败了 (；´д｀)"); }
+    const text = m ? (bubbleParts(m.text)[part] ?? m.text) : "";
+    try { await navigator.clipboard.writeText(inlineTr(text)); toast("已复制"); } catch { toast("复制失败了 (；´д｀)"); }
     setMenu(null);
   }
 
-  /** 删除（单条或多选）：先删后端 chat.json，成功再删本地；没开登录且连不上后端时只删本机 */
-  async function removeMessages(ids: string[]) {
+  /** 删除（单个气泡、单条或多选）：整条都选了就删消息，只选了几个气泡就把剩下的字写回去；先改后端 chat.json，成功再改本地；没开登录且连不上后端时只改本机 */
+  async function removeMessages(keys: string[]) {
     setAskDel(null);
+    const groups = groupKeys(keys);
+    const ids = groups.filter((g) => g.whole).map((g) => g.m.id);
+    const edits = groups.filter((g) => !g.whole).map((g) => ({ m: g.m, parts: g.parts, text: removeBubbleParts(g.m.text, g.parts) }));
+    const offline = (e: unknown) => !ECHO_AUTH_ENABLED && e instanceof ApiError && e.status === 0;
     try {
-      await api.deleteMessages(ids);
+      if (ids.length) await api.deleteMessages(ids);
     } catch (e) {
-      if (ECHO_AUTH_ENABLED || !(e instanceof ApiError && e.status === 0)) { toast((e as Error).message || "删除失败"); return; }
+      if (!offline(e)) { toast((e as Error).message || "删除失败"); return; }
+    }
+    for (const edit of edits) {
+      try { await api.editMessageText(edit.m.id, edit.text); } catch (e) {
+        if (!offline(e)) { toast((e as Error).message || "删除失败"); return; }
+      }
     }
     void delBlobs(byIds(ids).flatMap(m => [
       ...(m.files?.flatMap((_file, index) => { const key = fileKey(m.id, index); return [key, fileBlobKey(key)]; }) ?? []),
       ...Array.from({ length: m.images?.length ?? m.imageCount ?? 0 }, (_, index) => chatPhotoKey(m.id, index)),
     ]));
-    set("messages", (ms) => ms.filter((m) => !ids.includes(m.id)));
+    const edited = new Map(edits.map((edit) => {
+      const v = edit.m.voice;
+      let voice = v;
+      if (v) {
+        const at = v.part ?? 0;
+        if (edit.parts.includes(at)) voice = undefined;
+        else {
+          const next = at - edit.parts.filter((i) => i < at).length;
+          const blob = getVoiceBlob(edit.m.id, at);
+          if (blob && next !== at) cacheVoice(edit.m.id, blob, next);
+          voice = { ...v, part: next };
+        }
+      }
+      return [edit.m.id, { text: edit.text, voice }];
+    }));
+    set("messages", (ms) => ms.filter((m) => !ids.includes(m.id)).map((m) => { const e = edited.get(m.id); return e ? { ...m, text: e.text, voice: e.voice } : m; }));
     setSel(null); setAnchor(null);
-    toast(ids.length > 1 ? `已删除 ${ids.length} 条` : "已删除");
+    const n = groups.reduce((sum, g) => sum + g.parts.length, 0);
+    toast(n > 1 ? `已删除 ${n} 句` : "已删除");
   }
 
   /** 记住：存成记忆本里的一条「场景」 */
-  async function remember(ids: string[]) {
+  async function remember(keys: string[]) {
     setMenu(null);
-    const picked = byIds(ids).filter((m) => m.text.trim());
+    const picked = groupKeys(keys).filter((g) => g.text.trim());
     if (!picked.length) return;
-    const text = picked.length === 1 ? picked[0].text.trim() : picked.map((m) => `${m.role === "user" ? "我" : cn}：${m.text.trim()}`).join("\n");
+    const text = picked.length === 1 ? picked[0].text.trim() : picked.map((g) => `${g.m.role === "user" ? "我" : cn}：${g.text.trim()}`).join("\n");
     try {
       const { item, mode } = await createMemory({
-        kind: "scene", title: picked[0].text.replace(/\s+/g, " ").trim().slice(0, 14), text,
-        source: { type: "chat", messageIds: picked.map((m) => m.id) },
+        kind: "scene", title: stripTr(picked[0].text).replace(/\s+/g, " ").trim().slice(0, 14), text,
+        source: { type: "chat", messageIds: picked.map((g) => g.m.id) },
       });
       set("memory", (ms) => [item, ...ms]);
       toast(mode === "local" ? "记住啦（先存在本机）" : "记住啦，在记忆本里 ✓");
@@ -595,12 +645,12 @@ function Chat() {
   }
 
   /** 收藏：单条或多选都存成收藏本里的一个条目 */
-  async function favorite(ids: string[]) {
+  async function favorite(keys: string[]) {
     setMenu(null);
-    const picked = byIds(ids).filter((m) => m.text.trim());
+    const picked = groupKeys(keys).filter((g) => g.text.trim());
     if (!picked.length) return;
     try {
-      const { source } = await addFavorite(picked.map((m) => ({ id: m.id, role: m.role, text: m.text, at: m.at })));
+      const { source } = await addFavorite(picked.map((g) => ({ id: g.m.id, role: g.m.role, text: g.text, at: g.m.at })));
       toast(source === "local" ? "收藏好啦（先存在本机）" : "收藏好啦 ♡");
       setSel(null); setAnchor(null);
     } catch (e) {
@@ -627,34 +677,48 @@ function Chat() {
 
   // ---------- 多选 ----------
   const selectable = (m: Msg) => m.status !== "streaming";
-  function startSelect(id: string, range?: "after" | "before") {
+  /** 进多选：key 是「消息id#气泡」；带 range 时把这一句以后 / 以前全勾上 */
+  function startSelect(key: string, range?: "after" | "before") {
     setMenu(null);
-    setSel(range ? rangeIds(id, range) : [id]);
-    setAnchor(id);
+    setSel(range ? rangeKeys(key, range) : [key]);
+    setAnchor(key);
   }
-  function rangeIds(id: string, dir: "after" | "before") {
+  function rangeKeys(key: string, dir: "after" | "before") {
+    const { id, part } = parseKey(key);
+    const at = Math.max(0, part);
     const i = messages.findIndex((m) => m.id === id);
-    const part = dir === "after" ? messages.slice(Math.max(0, i)) : messages.slice(0, i + 1);
-    return part.filter(selectable).map((m) => m.id);
+    if (i < 0) return [];
+    const self = messages[i];
+    const mine = selectable(self) ? (dir === "after" ? keysOf(self, at) : keysOf(self).slice(0, at + 1)) : [];
+    const rest = (dir === "after" ? messages.slice(i + 1) : messages.slice(0, i)).filter(selectable).flatMap((m) => keysOf(m));
+    return dir === "after" ? [...mine, ...rest] : [...rest, ...mine];
   }
-  function toggle(id: string) {
-    setAnchor(id);
-    setSel((cur) => (cur ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
+  /** 点气泡只勾这一句；点空白处勾 / 取消整条 */
+  function toggle(m: Msg, part?: number) {
+    const keys = part === undefined ? keysOf(m) : [keyOf(m.id, part)];
+    setAnchor(keys[0]);
+    setSel((cur) => {
+      const now = cur ?? [];
+      const all = keys.every((x) => now.includes(x));
+      return all ? now.filter((x) => !keys.includes(x)) : Array.from(new Set([...now, ...keys]));
+    });
   }
   /** 从这句以后 / 以前：把这一段全部勾上（已经全勾上了就全部取消） */
   function selectRange(dir: "after" | "before") {
     if (!anchor) return;
-    const ids = rangeIds(anchor, dir);
+    const keys = rangeKeys(anchor, dir);
     setSel((cur) => {
       const now = cur ?? [];
-      const all = ids.every((x) => now.includes(x));
-      return all ? now.filter((x) => !ids.includes(x)) : Array.from(new Set([...now, ...ids]));
+      const all = keys.every((x) => now.includes(x));
+      return all ? now.filter((x) => !keys.includes(x)) : Array.from(new Set([...now, ...keys]));
     });
   }
-  const allIds = messages.filter(selectable).map((m) => m.id);
-  const allOn = !!sel && allIds.length > 0 && allIds.every((x) => sel.includes(x));
-  /** 按聊天顺序排好的已选 id */
-  const picked = sel ? messages.filter((m) => sel.includes(m.id)).map((m) => m.id) : [];
+  const allKeys = messages.filter(selectable).flatMap((m) => keysOf(m));
+  const allOn = !!sel && allKeys.length > 0 && allKeys.every((x) => sel.includes(x));
+  /** 按聊天顺序排好的已选气泡 */
+  const picked = sel ? allKeys.filter((x) => sel.includes(x)) : [];
+  const pickedIds = Array.from(new Set(picked.map((x) => parseKey(x).id)));
+  const pickedParts = (m: Msg) => (sel ? keysOf(m).map((k, i) => (sel.includes(k) ? i : -1)).filter((i) => i >= 0) : []);
 
   // 从收藏本跳回来：/chat?focus=消息id
   useEffect(() => {
@@ -677,8 +741,8 @@ function Chat() {
     <div className="relative z-30 shrink-0 px-3">
       <div className="g cbar selbar" data-cssg data-tint="0.08" style={{ "--r": "26px" } as React.CSSProperties}>
         <div className="selhead">
-          <b>已选 {picked.length} 条</b>
-          <button className="chip selchip selall" onClick={() => setSel(allOn ? [] : allIds)}>{allOn ? "全不选" : "全选"}</button>
+          <b>已选 {picked.length} 句</b>
+          <button className="chip selchip selall" onClick={() => setSel(allOn ? [] : allKeys)}>{allOn ? "全不选" : "全选"}</button>
           <button className="selx" aria-label="退出多选" onClick={() => { setSel(null); setAnchor(null); }}><GIcon n="x" s={18} w={2.2} /></button>
           <div className="selrange">
             <button className="chip selchip" disabled={!anchor} onClick={() => selectRange("before")} aria-label="从这句以前全部勾选"><GIcon n="up" s={14} w={2.2} />从这句以前</button>
@@ -689,7 +753,7 @@ function Chat() {
           <button disabled={!picked.length} onClick={() => setAskDel(picked)} className="danger"><GIcon n="trash" s={20} />删除</button>
           <button disabled={!picked.length} onClick={() => favorite(picked)}><GIcon n="heart" s={20} />收藏</button>
           <button disabled={!picked.length} onClick={() => remember(picked)}><GIcon n="brain" s={20} />记住</button>
-          <button disabled={!picked.length} onClick={() => shotFromIds(picked)}><GIcon n="image" s={20} />截成图</button>
+          <button disabled={!picked.length} onClick={() => shotFromIds(pickedIds)}><GIcon n="image" s={20} />截成图</button>
         </div>
       </div>
     </div>
@@ -899,11 +963,11 @@ function Chat() {
           const group = chatGroup(messages[index - 1], m);
           return (
           <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
-            className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel?.includes(m.id) ? "picked" : ""}`}
-            onClick={sel && selectable(m) ? () => toggle(m.id) : undefined}>
+            className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel && pickedParts(m).length === partCount(m) ? "picked" : sel && pickedParts(m).length ? "picked-some" : ""}`}
+            onClick={sel && selectable(m) ? (e) => { const el = (e.target as HTMLElement).closest<HTMLElement>("[data-part]"); toggle(m, el && partCount(m) > 1 && !(e.target as HTMLElement).closest(".selbox") ? Number(el.dataset.part || 0) : undefined); } : undefined}>
             {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
             {sel && selectable(m) && (
-              <span className="selbox" role="checkbox" aria-checked={sel.includes(m.id)} aria-label={sel.includes(m.id) ? "取消勾选" : "勾选这条"}>
+              <span className="selbox" role="checkbox" aria-checked={pickedParts(m).length === partCount(m) ? true : pickedParts(m).length ? "mixed" : false} aria-label={pickedParts(m).length === partCount(m) ? "取消勾选这条" : "勾选整条"}>
                 <GIcon n="check" s={14} w={3} />
               </span>
             )}
@@ -913,7 +977,7 @@ function Chat() {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);
               }} />
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={group.first} />}
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={group.first} />}
           </MessageScrollerItem>
           );
         })}
@@ -965,7 +1029,7 @@ function Chat() {
         const below = bubbleTop + menu.rect.height + 10;
         const menuW = 292, left = Math.max(10, Math.min(menu.mine ? menu.rect.left + menu.rect.width - menuW : menu.rect.left, vw - menuW - 10));
         const acts: [string, string, () => void, string?][] = [
-          ["copy", "复制", () => copyMsg(menu.id)],
+          ["copy", "复制", () => copyMsg(menu.id, menu.part)],
           ...(() => {
             const mm = messages.find((x) => x.id === menu.id);
             if (!mm || mm.role === "user" || !mm.text || mm.status === "streaming") return [];
@@ -980,14 +1044,14 @@ function Chat() {
             }
             return out;
           })(),
-          ["brain", "记住", () => remember([menu.id])],
-          ["heart", "收藏", () => favorite([menu.id])],
-          ["select", "多选", () => startSelect(menu.id)],
-          ["chev", "从这句以后", () => startSelect(menu.id, "after")],
+          ["brain", "记住", () => remember([keyOf(menu.id, menu.part)])],
+          ["heart", "收藏", () => favorite([keyOf(menu.id, menu.part)])],
+          ["select", "多选", () => startSelect(keyOf(menu.id, menu.part))],
+          ["chev", "从这句以后", () => startSelect(keyOf(menu.id, menu.part), "after")],
           ["download", "存成文件", () => saveAsFile(menu.id)],
           ["image", "截成图片", () => { setMenu(null); setShot({ id: menu.id }); }],
           ...(regen ? [["retry", "重新生成本轮", regenerate] as [string, string, () => void]] : []),
-          ["trash", "删除", () => { setMenu(null); setAskDel([menu.id]); }, "danger"],
+          ["trash", "删除", () => { setMenu(null); setAskDel([keyOf(menu.id, menu.part)]); }, "danger"],
         ];
         return (
           <div className="msgmenu fixed inset-0 z-50" onClick={() => setMenu(null)} onContextMenu={(e) => e.preventDefault()}>
@@ -1052,7 +1116,7 @@ function Chat() {
           <div className="gmask" onClick={() => setAskDel(null)} />
           <div className="gsheet on" role="alertdialog" aria-label="确认删除">
             <div className="grab" />
-            <div className="sh-h"><b>删除 {askDel.length} 条消息？</b></div>
+            <div className="sh-h"><b>{askDel.length > 1 ? `删除这 ${askDel.length} 句？` : "删除这一句？"}</b></div>
             <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>聊天记录里也会删掉，删了就找不回来了（收藏和记住过的不受影响）</p>
             <div className="addl">
               <button className="gbtn red" onClick={() => removeMessages(askDel)}>删除</button>
