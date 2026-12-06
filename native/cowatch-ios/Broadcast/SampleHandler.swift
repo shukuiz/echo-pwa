@@ -1,0 +1,123 @@
+import CoreImage
+import CoreMedia
+import Dispatch
+import Foundation
+import ImageIO
+import ReplayKit
+
+final class SampleHandler: RPBroadcastSampleHandler {
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let rgb = CGColorSpaceCreateDeviceRGB()
+    private let gray = CGColorSpaceCreateDeviceGray()
+    private let uploadSlot = DispatchSemaphore(value: 1)
+    private var activeUpload: URLSessionDataTask?
+    private var previousThumbnail: [UInt8]?
+    private var config = CowatchConfig(server: "", token: "")
+    private var appGroupOK = false
+    private var broadcasting = false
+    private var nextFrameAt: TimeInterval = 0
+    private var seq = 0
+
+    override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        let defaults = CowatchConfig.groupDefaults
+        config = CowatchConfig.load(from: defaults)
+        appGroupOK = defaults != nil
+        previousThumbnail = nil
+        nextFrameAt = 0
+        seq = 0
+        broadcasting = true
+
+        if uploadSlot.wait(timeout: .now()) == .success {
+            activeUpload = upload(heartbeat(event: "start")) { [uploadSlot] in uploadSlot.signal() }
+        }
+    }
+
+    override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+        guard broadcasting, sampleBufferType == .video, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextFrameAt, uploadSlot.wait(timeout: .now()) == .success else { return }
+        nextFrameAt = now + 3
+
+        autoreleasepool {
+            var image = CIImage(cvPixelBuffer: buffer)
+            if let value = CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString,
+                                           attachmentModeOut: nil) as? NSNumber,
+               let orientation = CGImagePropertyOrientation(rawValue: value.uint32Value) {
+                image = image.oriented(orientation)
+            }
+            let extent = image.extent
+            let scale = min(1, 384 / max(extent.width, extent.height))
+            let width = max(1, Int((extent.width * scale).rounded()))
+            let height = max(1, Int((extent.height * scale).rounded()))
+            let resized = image
+                .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+                .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / extent.width,
+                                                   y: CGFloat(height) / extent.height))
+                .cropped(to: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+            guard let jpeg = context.jpegRepresentation(of: resized, colorSpace: rgb, options: [quality: 0.6]) else {
+                uploadSlot.signal()
+                return
+            }
+
+            let changed = frameDifference(resized)
+            activeUpload = upload(heartbeat(width: width, height: height, jpeg: jpeg, changed: changed)) {
+                [uploadSlot] in uploadSlot.signal()
+            }
+        }
+    }
+
+    override func broadcastFinished() {
+        broadcasting = false
+        if uploadSlot.wait(timeout: .now() + .milliseconds(500)) == .success {
+            uploadSlot.signal()
+        } else {
+            activeUpload?.cancel()
+        }
+        activeUpload = nil
+        // ReplayKit may end the extension soon after this callback returns.
+        let stopped = DispatchSemaphore(value: 0)
+        _ = upload(heartbeat(event: "stop")) { stopped.signal() }
+        _ = stopped.wait(timeout: .now() + 2)
+    }
+
+    private func frameDifference(_ image: CIImage) -> Double {
+        let thumbnail = image.transformed(by: CGAffineTransform(
+            scaleX: 16 / image.extent.width, y: 16 / image.extent.height
+        ))
+        var pixels = [UInt8](repeating: 0, count: 16 * 16)
+        pixels.withUnsafeMutableBytes { bytes in
+            if let base = bytes.baseAddress {
+                context.render(thumbnail, toBitmap: base, rowBytes: 16,
+                               bounds: CGRect(x: 0, y: 0, width: 16, height: 16), format: .L8, colorSpace: gray)
+            }
+        }
+        defer { previousThumbnail = pixels }
+        guard let previousThumbnail else { return 0 }
+        let total = zip(pixels, previousThumbnail).reduce(0) { sum, pair in
+            sum + abs(Int(pair.0) - Int(pair.1))
+        }
+        return Double(total) / Double(pixels.count * 255)
+    }
+
+    private func heartbeat(width: Int = 0, height: Int = 0, jpeg: Data? = nil, changed: Double = 0,
+                           event: String? = nil) -> Heartbeat {
+        defer { seq += 1 }
+        return Heartbeat(
+            seq: seq, w: width, h: height, bytes: jpeg?.count ?? 0, changed: changed,
+            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString()
+        )
+    }
+
+    private func upload(_ heartbeat: Heartbeat, completion: @escaping () -> Void) -> URLSessionDataTask? {
+        guard let request = try? config.request(for: heartbeat) else {
+            completion()
+            return nil
+        }
+        let task = CowatchHTTP.session.dataTask(with: request) { _, _, _ in completion() }
+        task.resume()
+        return task
+    }
+}
