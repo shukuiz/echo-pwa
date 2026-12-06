@@ -24,8 +24,8 @@
 .lehui .shelf-head{display:flex;justify-content:space-between;align-items:center;padding:15px 23px 0;gap:8px}
 .lehui .shelf-head{padding-top:35px}
 .lehui .shelf-head h1{font-size:33px;letter-spacing:.035em;line-height:1.2;font-weight:750}
-.lehui .carousel{position:absolute;inset:20% 0 auto;height:47%;overflow:hidden;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
-.lehui .record-slot{position:absolute;top:50%;left:50%;width:var(--disc-size);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;transform:translate(-50%,-50%) translateX(var(--x,0px)) scale(var(--s,1));opacity:var(--alpha,1);will-change:transform}
+.lehui .carousel{position:absolute;inset:20% 0 auto;height:47%;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.lehui .record-slot{position:absolute;top:50%;left:50%;width:var(--disc-size);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;visibility:hidden;touch-action:none;transition:none;will-change:transform,opacity}
 .lehui .record-slot:focus-visible{outline-offset:1px}
 .lehui .record{position:relative;display:block;aspect-ratio:1;border-radius:50%;overflow:hidden;background:#111;box-shadow:0 12px 18px #15141230,0 2px 5px #1514124a;isolation:isolate}
 .lehui .record-slot .record,.lehui .flip-disc .record{width:100%;height:100%}
@@ -35,7 +35,7 @@
 .lehui .label{position:absolute;inset:29.3%;overflow:hidden;border-radius:50%;background:#333;box-shadow:0 0 0 1px #0009}
 .lehui .label::after{content:"";width:6%;aspect-ratio:1;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#171717;border-radius:50%;box-shadow:0 0 0 1px #fff8}
 .lehui .art,.lehui .art>svg,.lehui .label>svg{width:100%;height:100%;display:block}
-.lehui .record-slot.active .record,.lehui .zoom-button .surface{animation:lehui-spin 38s linear infinite}
+.lehui .record-slot.active .surface,.lehui .zoom-button .surface{animation:lehui-spin 38s linear infinite}
 @keyframes lehui-spin{to{transform:rotate(360deg)}}
 .lehui .shelf-meta{position:absolute;inset:65% 20px auto;text-align:center}
 .lehui .dots{height:30px;display:flex;gap:0;justify-content:center;align-items:center;margin-bottom:12px}
@@ -216,8 +216,11 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui .dark-top .circle { background: #232323; }
 .lehui .pill { background: #fff; }
 .lehui .shelf.deemphasized { filter: blur(9px); }
-.lehui .carousel { inset-inline: 15px; overflow: visible; overscroll-behavior-x: none; }
-.lehui .carousel button { touch-action: pan-y; }
+.lehui .carousel { overflow: visible; overscroll-behavior-x: none; }
+.lehui .carousel[data-dragging] { cursor: grabbing; }
+.lehui .carousel[data-dragging] .surface { animation-play-state: paused; }
+.lehui .record-slot::before { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 12px 18px #15141230, 0 2px 5px #1514124a; pointer-events: none; }
+.lehui .record-slot .record { box-shadow: none; }
 .lehui .record-slot { -webkit-touch-callout: none; }
 .lehui .record-slot:active { filter: none; }
 .lehui .dots { overflow-x: auto; margin-inline: auto; width: max-content; max-width: 100%; }
@@ -360,6 +363,8 @@ html.dark .lehui .confirm .solid.danger { background: #e5534b; border-color: #e5
 html.dark .lehui .dot::before { background: #5c5c60; }
 html.dark .lehui .dot[aria-current=true]::before { background: #f2f2f2; }
 html.dark .lehui .record { box-shadow: 0 12px 22px #0008, 0 0 0 1px #ffffff14; }
+html.dark .lehui .record-slot .record { box-shadow: none; }
+html.dark .lehui .record-slot::before { box-shadow: 0 12px 22px #0008, 0 0 0 1px #ffffff14; }
 html.dark .lehui .shelf-error p { color: #ffb4a8; }
 html.dark .lehui .zoom-more .danger { color: #ff8a80; }
 html.dark .lehui button:focus-visible, html.dark .lehui input:focus-visible { outline-color: #a1a1a6; }

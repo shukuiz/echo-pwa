@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { clamp, draggedPosition, opensRecord, snapRecord, swipeIntent } from "@/lib/lehui-gesture";
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { clamp, draggedPosition, opensRecord, releaseVelocity, settlePosition, snapRecord, swipeIntent, type SwipeIntent } from "@/lib/lehui-gesture";
 import type { World, WorldDraft } from "@/lib/lehui";
 import { NavBar } from "@/components/Chrome";
 import { Icon, Topbar } from "./Parts";
@@ -7,7 +7,7 @@ import { RecordArt, SceneArt } from "./SceneArt";
 
 type Drag = {
   id: number; x: number; y: number; previousX: number; time: number; origin: number; velocity: number;
-  intent: ReturnType<typeof swipeIntent>;
+  intent: SwipeIntent;
 };
 export type ZoomOrigin = { x: number; y: number; scale: number };
 
@@ -17,98 +17,141 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
 }) {
   const shelf = useRef<HTMLElement>(null);
   const carousel = useRef<HTMLDivElement>(null);
+  const records = useRef<Array<HTMLButtonElement | null>>([]);
   const drag = useRef<Drag>();
-  const clickIntent = useRef<Drag["intent"]>("tap");
+  const clickIntent = useRef<SwipeIntent>("tap");
   const frame = useRef(0);
   const offset = useRef(selected);
-  const [position, setPosition] = useState(selected);
-  const [step, setStep] = useState(190);
-  const center = clamp(Math.round(position), 0, Math.max(worlds.length - 1, 0));
+  const destination = useRef(selected);
+  const step = useRef(190);
+  const pending = useRef(selected);
+  const [center, setCenter] = useState(selected);
 
-  const moveTo = useCallback((value: number) => {
-    offset.current = value;
-    setPosition(value);
+  const paint = useCallback((position: number) => {
+    offset.current = position;
+    records.current.forEach((record, index) => {
+      if (!record) return;
+      const delta = index - position, distance = Math.abs(delta);
+      if (distance >= 1.7) {
+        if (record.style.visibility !== "hidden") record.style.visibility = "hidden";
+        return;
+      }
+      const scale = 1 - Math.min(distance, 1.5) * .17;
+      const opacity = (1 - Math.min(distance, 1) * .24) * (1 - clamp((distance - 1.22) / .48, 0, 1));
+      record.style.transform = `translate3d(calc(-50% + ${delta * step.current}px), -50%, 0) scale(${scale})`;
+      record.style.opacity = String(opacity);
+      record.style.zIndex = String(Math.round(40 - distance * 10));
+      if (record.style.visibility !== "visible") record.style.visibility = "visible";
+    });
   }, []);
 
-  useEffect(() => {
-    if (!carousel.current) return;
+  useLayoutEffect(() => {
     const node = carousel.current;
-    let start: Touch | undefined;
-    function touchStart(event: TouchEvent) { start = event.touches.length === 1 ? event.touches[0] : undefined; }
-    function touchMove(event: TouchEvent) {
-      if (!start || event.touches.length !== 1 || !event.cancelable) return;
-      const finger = event.touches[0];
-      if (swipeIntent(finger.clientX - start.clientX, finger.clientY - start.clientY) === "horizontal") event.preventDefault();
-    }
-    node.addEventListener("touchstart", touchStart, { passive: true });
-    node.addEventListener("touchmove", touchMove, { passive: false });
-    const observer = new ResizeObserver(() => setStep(Math.max(110, node.clientWidth * .52)));
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      node.removeEventListener("touchstart", touchStart);
-      node.removeEventListener("touchmove", touchMove);
-      cancelAnimationFrame(frame.current);
+    if (!node) return;
+    const resize = () => {
+      step.current = Math.max(110, node.clientWidth * .48);
+      paint(offset.current);
     };
-  }, []);
+    const observer = new ResizeObserver(resize);
+    resize();
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [paint]);
 
-  useEffect(() => {
+  function cancelFrame() {
     cancelAnimationFrame(frame.current);
-    moveTo(selected);
-  }, [selected, moveTo]);
+    frame.current = 0;
+  }
 
-  useEffect(() => { if (shelf.current) shelf.current.inert = obscured; }, [obscured]);
+  useLayoutEffect(() => {
+    const node = carousel.current;
+    const target = clamp(selected, 0, Math.max(0, worlds.length - 1));
+    destination.current = target;
+    paint(target);
+    setCenter(target);
+    return () => {
+      drag.current = undefined;
+      node?.removeAttribute("data-dragging");
+      cancelFrame();
+    };
+  }, [selected, worlds, paint]);
+
+  useLayoutEffect(() => { if (shelf.current) shelf.current.inert = obscured; }, [obscured]);
 
   function settle(target: number) {
-    cancelAnimationFrame(frame.current);
+    cancelFrame();
+    destination.current = target;
     const start = offset.current;
-    const distance = target - start;
-    if (Math.abs(distance) < .002 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      moveTo(target);
+    function finish() {
+      paint(target);
+      setCenter(target);
+      frame.current = 0;
+    }
+    if (Math.abs(start - target) < .002 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finish();
       return;
     }
-    const began = performance.now(), duration = 320 + Math.min(200, Math.abs(distance) * 110);
+    const began = performance.now();
     function tick(now: number) {
-      const progress = clamp((now - began) / duration, 0, 1);
-      moveTo(start + distance * (1 - (1 - progress) ** 3));
-      if (progress < 1) frame.current = requestAnimationFrame(tick);
+      const position = settlePosition(start, target, now - began);
+      if (position === target) finish();
+      else {
+        paint(position);
+        frame.current = requestAnimationFrame(tick);
+      }
     }
     frame.current = requestAnimationFrame(tick);
   }
 
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || (event.pointerType === "touch" && (event.clientX < 15 || event.clientX > window.innerWidth - 15))) return;
+    if (!event.isPrimary || event.button !== 0 || drag.current || !worlds.length) return;
     clickIntent.current = "tap";
-    cancelAnimationFrame(frame.current);
+    cancelFrame();
+    pending.current = offset.current;
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, previousX: event.clientX,
       time: event.timeStamp, origin: offset.current, velocity: 0, intent: "tap" };
+    // Capture on the pressed button so a stationary pointer still produces its normal click.
+    const target = (event.target as Element).closest(".record-slot") ?? event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    event.currentTarget.setAttribute("data-dragging", "");
+  }
+
+  function updateDrag(current: Drag, x: number, y: number, time: number) {
+    const dx = x - current.x, dy = y - current.y;
+    current.intent = swipeIntent(dx, dy, current.intent);
+    if (x !== current.previousX) {
+      const elapsed = Math.max(1, time - current.time);
+      const velocity = (x - current.previousX) / elapsed;
+      current.velocity = releaseVelocity(current.velocity, elapsed) * .25 + velocity * .75;
+      current.previousX = x;
+      current.time = time;
+    }
+    // A tentative horizontal move follows from the first pixel. A vertical move never opens a record.
+    const follows = current.intent === "horizontal" || (current.intent === "tap" && Math.abs(dx) >= Math.abs(dy));
+    pending.current = follows ? draggedPosition(current.origin, dx, step.current, worlds.length) : current.origin;
   }
 
   function move(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.id !== event.pointerId) return;
-    const dx = event.clientX - current.x, dy = event.clientY - current.y;
-    if (current.intent === "tap") {
-      current.intent = swipeIntent(dx, dy);
-      if (current.intent === "horizontal") event.currentTarget.setPointerCapture(event.pointerId);
-    }
-    if (current.intent !== "horizontal") return;
-    if (event.cancelable) event.preventDefault();
-    const velocity = (event.clientX - current.previousX) / Math.max(8, event.timeStamp - current.time);
-    current.velocity = current.velocity * .28 + velocity * .72;
-    current.previousX = event.clientX;
-    current.time = event.timeStamp;
-    moveTo(draggedPosition(current.origin, dx, step, worlds.length));
+    updateDrag(current, event.clientX, event.clientY, event.timeStamp);
+    if (!frame.current) frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      paint(pending.current);
+    });
   }
 
   function end(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.id !== event.pointerId) return;
     drag.current = undefined;
-    clickIntent.current = current.intent === "tap" ? swipeIntent(event.clientX - current.x, event.clientY - current.y) : current.intent;
-    if (event.type !== "pointerup" && clickIntent.current === "tap") clickIntent.current = "vertical";
-    const velocity = event.type === "pointerup" && current.intent === "horizontal" && event.timeStamp - current.time < 85 ? current.velocity : 0;
-    settle(snapRecord(offset.current, velocity, step, worlds.length));
+    event.currentTarget.removeAttribute("data-dragging");
+    const released = event.type === "pointerup";
+    if (released) updateDrag(current, event.clientX, event.clientY, event.timeStamp);
+    clickIntent.current = released ? current.intent : "vertical";
+    const velocity = released && current.intent === "horizontal" ? releaseVelocity(current.velocity, event.timeStamp - current.time) : 0;
+    const position = released ? pending.current : offset.current;
+    settle(snapRecord(position, velocity, step.current, worlds.length, current.origin));
   }
 
   return <section ref={shelf} className={`screen shelf ${obscured ? "deemphasized" : ""}`} aria-hidden={obscured || undefined} aria-label="唱片架">
@@ -117,22 +160,16 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
         <Icon name="workshop" />工坊</button>} />
     </div></div>
     <div className="carousel" ref={carousel} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
-      onLostPointerCapture={end} onPointerLeave={event => { if (event.pointerType === "mouse" && drag.current?.intent !== "horizontal") end(event); }}
+      onLostPointerCapture={end}
       onKeyDown={event => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        settle(clamp(center + (event.key === "ArrowLeft" ? -1 : 1), 0, worlds.length - 1));
+        settle(clamp(destination.current + (event.key === "ArrowLeft" ? -1 : 1), 0, Math.max(0, worlds.length - 1)));
         event.currentTarget.focus({ preventScroll: true });
       }} tabIndex={obscured ? -1 : 0} aria-label="左右拖动选择唱片">
-      {worlds.map((world, index) => {
-        const delta = index - position, distance = Math.abs(delta);
-        if (distance > 1.55) return null;
-        const style = {
-          "--x": `${delta * step}px`, "--s": 1 - clamp(distance, 0, 1.5) * .17,
-          "--alpha": 1 - clamp(distance, 0, 1) * .24 - clamp((distance - 1.22) / .33, 0, 1) * .76,
-          zIndex: Math.round(40 - distance * 10),
-        } as CSSProperties;
-        return <button key={world.id} className={`record-slot ${index === center && !obscured ? "active" : ""}`} style={style}
+      {worlds.map((world, index) => (
+        <button key={world.id} ref={node => { records.current[index] = node; }}
+          className={`record-slot ${index === center && !obscured ? "active" : ""}`}
           tabIndex={!obscured && index === center ? 0 : -1} aria-label={world.name}
           onClick={event => {
             if (!opensRecord(clickIntent.current, event.detail)) return;
@@ -143,8 +180,8 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
               y: box.top + box.height / 2 - shell.top - shell.height * .48,
               scale: box.width / Math.min(shell.width * .83, 338, window.innerHeight * .44),
             });
-          }}><RecordArt world={world} /></button>;
-      })}
+          }}><RecordArt world={world} /></button>
+      ))}
     </div>
     <div className="shelf-meta">
       <div className="dots" aria-label="唱片位置">{worlds.map((world, index) =>

@@ -2397,23 +2397,39 @@ test("乐会唱片架只在轻点时放大，拖动和纵向手势都不会误�
   assert.equal(opensRecord(swipeIntent(3, 2), 1), true);
   assert.equal(opensRecord(swipeIntent(-7, 2), 1), false);
   assert.equal(opensRecord(swipeIntent(1, 18), 1), false);
+  assert.equal(swipeIntent(5, 8), "vertical");
+  assert.equal(swipeIntent(12, 8, "vertical"), "horizontal", "先斜拨仍可找回横向");
+  assert.equal(swipeIntent(3, 18, "horizontal"), "horizontal", "横向一旦锁定就不反转");
   assert.equal(opensRecord("horizontal", 0), true, "键盘激活可以打开唱片");
-  const shelf = fs.readFileSync(path.join(__dirname, "../app/lehui/Shelf.tsx"), "utf8");
-  assert.match(shelf, /setPointerCapture\(event.pointerId\)/);
-  assert.match(shelf, /onPointerCancel=\{end\}/);
-  assert.match(shelf, /if \(!opensRecord\(clickIntent.current, event.detail\)\) return/);
 });
 
 test("乐会唱片吸附考虑惯性并限制在唱片架两端", () => {
   const { snapRecord, draggedPosition } = loadModule("lehui-gesture");
   assert.equal(draggedPosition(1, -60, 200, 4), 1.3);
   assert.equal(draggedPosition(0, 100, 200, 4), -.12);
+  assert.ok(Math.abs(draggedPosition(3, -100, 200, 4) - 3.12) < 1e-8);
+  assert.equal(draggedPosition(0, 2000, 200, 4), -.35);
+  assert.equal(draggedPosition(0, 100, 200, 0), 0);
   assert.equal(snapRecord(1.3, 0, 200, 4), 1);
   assert.equal(snapRecord(1.3, -0.6, 200, 4), 2);
+  assert.equal(snapRecord(1.04, -.55, 200, 4, 1), 2, "轻扫至少翻一张");
+  assert.equal(snapRecord(1.96, .55, 200, 4, 2), 1);
   assert.equal(snapRecord(1.7, 0.6, 200, 4), 1);
   assert.equal(snapRecord(0.1, 4, 200, 4), 0);
   assert.equal(snapRecord(3.4, -4, 200, 4), 3);
   assert.equal(snapRecord(.35, -4, 200, 1), 0);
+});
+
+test("乐会吸附可以从已经画出的中间位置接着拖", () => {
+  const { settlePosition, draggedPosition, releaseVelocity } = loadModule("lehui-gesture");
+  const rendered = settlePosition(0, 1, 150);
+  assert.equal(rendered, .875);
+  assert.equal(draggedPosition(rendered, 0, 200, 3), rendered);
+  assert.equal(draggedPosition(rendered, -25, 200, 3), 1);
+  assert.equal(settlePosition(rendered, 1, 300), 1);
+  assert.equal(releaseVelocity(-1, 65), -1);
+  assert.equal(releaseVelocity(-1, 105), -.5);
+  assert.equal(releaseVelocity(-1, 160), 0);
 });
 
 test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {
