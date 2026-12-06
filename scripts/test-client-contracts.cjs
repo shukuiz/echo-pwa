@@ -2858,6 +2858,30 @@ test("乐会自定义剧情点使用完整背景图的百分比坐标", () => {
   assert.deepEqual([portrait.left + portrait.width * spot.x / 100, portrait.top + portrait.height * spot.y / 100], [140, 225]);
 });
 
+test("约会清洗旧剧情、台词和行动里的 Markdown，保留正文和分行", () => {
+  const { cleanDateText, sceneReply } = loadModule("lehui");
+  assert.deepEqual(sceneReply("## 旁白：雨又下了。\n> - **他放下伞。**\n1. 台词：_「坐这里。」_\n> 台词：**“慢慢来。”**"), [
+    { text: "雨又下了。\n他放下伞。", spoken: false },
+    { text: "「坐这里。」", spoken: true },
+    { text: "“慢慢来。”", spoken: true },
+  ]);
+  assert.equal(cleanDateText("  + **把 `耳机` 递给他**  "), "把 耳机 递给他");
+  assert.equal(cleanDateText("```md\n# 靠近一点\n---\n```"), "靠近一点");
+  assert.equal(cleanDateText("[车窗](https://example.com) · 2-3 分钟"), "车窗 · 2-3 分钟");
+});
+
+test("约会流式正文每一截都去掉标记，没说完的台词仍单独分段", () => {
+  const { sceneReply } = loadModule("lehui");
+  for (const text of ["#", "### ", "> **", "- _", "1.", "```"]) assert.deepEqual(sceneReply(text), []);
+  assert.deepEqual(sceneReply("# 雨声\n> **「我在_"), [
+    { text: "雨声", spoken: false }, { text: "「我在", spoken: true },
+  ]);
+  assert.deepEqual(sceneReply("# 雨声\n> **「我在。」**\n- `窗外很安静。`"), [
+    { text: "雨声", spoken: false }, { text: "「我在。」", spoken: true },
+    { text: "窗外很安静。", spoken: false },
+  ]);
+});
+
 test("约会首组选项和回复更新用同一个流协议，保存后的选项随剧情一起读取", async () => {
   const options = { 车窗: ["挪过去和他共用一扇窗", "画出下一站的方向", "给玻璃上的影子画胡子"] };
   const initial = { spotOptions: options, spotOptionsStoryCount: 0 };

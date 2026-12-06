@@ -58,8 +58,22 @@ export async function lehuiSceneOptions(context: Pick<DateTurn, "worldId" | "dra
   return state;
 }
 
+/** 清洗给读者看的文字，保留存档和传输中的原文。流式回复也可能只有半个标记。 */
+export function cleanDateText(text: string) {
+  return text
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*(?:\n|$)/gm, "")
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, "")
+    .replace(/^[ \t]*(?:(?:[-+*]|\d+[.)])(?:[ \t]+|$))+/gm, "")
+    .replace(/^[ \t]*#+[ \t]*/gm, "")
+    .replace(/!?\[([^\]\n]*)\]\([^\n)]*(?:\)|$)/gm, "$1")
+    .replace(/\\([*_#`>~])/g, "$1")
+    .replace(/[*_#`>~]/g, "")
+    .trim();
+}
+
 export function sceneReply(text: string) {
-  return text.replace(/^\s*(?:旁白|台词)[:：]\s*/gm, "").split(/(「[^」]*(?:」|$)|“[^”]*(?:”|$))/g)
+  return cleanDateText(text).replace(/^[ \t]*(?:旁白|台词)[:：][ \t]*/gm, "").split(/(「[^」]*(?:」|$)|“[^”]*(?:”|$))/g)
     .map((part, index) => ({ text: part.trim(), spoken: index % 2 === 1 })).filter(part => part.text);
 }
 
