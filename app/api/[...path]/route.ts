@@ -8,8 +8,11 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+// Vercel 上 build.env 可能拿不到，这里留默认隧道地址兜底
+const VERCEL_DEFAULT_ORIGIN = "https://humanity-arrival-upcoming-raises.trycloudflare.com";
 const ORIGIN = (
   process.env.ECHO_API_ORIGIN ||
+  (process.env.ECHO_ON_VERCEL || process.env.VERCEL ? VERCEL_DEFAULT_ORIGIN : "") ||
   `http://127.0.0.1:${process.env.ECHO_BACKEND_PORT || 8787}`
 ).replace(/\/+$/, "");
 
