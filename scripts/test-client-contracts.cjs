@@ -2432,6 +2432,76 @@ test("乐会吸附可以从已经画出的中间位置接着拖", () => {
   assert.equal(releaseVelocity(-1, 160), 0);
 });
 
+function mountDateAudio({ api, globals = {}, leafModules = {} }) {
+  const hooks = [];
+  const effects = [];
+  let cursor = 0;
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in hooks)) hooks[index] = typeof initial === "function" ? initial() : initial;
+      return [hooks[index], value => { hooks[index] = typeof value === "function" ? value(hooks[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      return hooks[index] ?? (hooks[index] = { current: initial });
+    },
+    useEffect(effect) { if (!(cursor in hooks)) { hooks[cursor] = true; effects.push(effect); } cursor++; },
+    useCallback(handler) { cursor++; return handler; },
+  };
+  class AudioFixture extends EventTarget {
+    volume = 1;
+    paused = true;
+    currentTime = 0;
+    setAttribute() {}
+    getAttribute() { return this.src; }
+    removeAttribute() { this.src = ""; }
+    load() {}
+    pause() { this.paused = true; }
+    async play() { this.paused = false; }
+  }
+  const file = path.join(__dirname, "../app/lehui/useDateAudio.ts");
+  const { useDateAudio } = loadTypeScript(file, {
+    Audio: AudioFixture, navigator: {}, document: { visibilityState: "visible" }, ...globals,
+  }, specifier => ({
+    react, "@/lib/api": { api }, "@/lib/lehui": { lehuiApi: {} },
+    "@/components/music/MusicProvider": { useMusic: () => ({ position: {} }) },
+    "@/lib/cloud-player": { releaseCloudAudio() {} }, "@/lib/page-visibility": { watchPageVisibility() {} },
+    ...leafModules,
+  })[specifier]);
+  return {
+    render() {
+      cursor = 0;
+      const audio = useDateAudio();
+      effects.splice(0).forEach(effect => effect());
+      return audio;
+    },
+  };
+}
+
+test("乐会逐句朗读可以停止、切句、按文本复用并淘汰最旧音频", async () => {
+  const calls = [];
+  const date = mountDateAudio({ api: {
+    getVoice: async () => ({ enabled: true, hasKey: true }),
+    speak: async text => { calls.push(text); return new Blob([text], { type: "audio/mpeg" }); },
+  } });
+  date.render();
+  await Promise.resolve();
+  const { say } = date.render();
+  await say("first", "这一句。");
+  assert.equal(date.render().speech?.id, "first");
+  await say("first", "这一句。");
+  assert.equal(date.render().speech, undefined);
+  await say("repeat", "这一句。");
+  assert.equal(date.render().speech?.id, "repeat");
+  await say("second", "下一句。");
+  assert.equal(date.render().speech?.id, "second");
+  assert.deepEqual(calls, ["这一句。", "下一句。"]);
+  for (let i = 0; i < 29; i++) await say(`line-${i}`, `台词 ${i}`);
+  await say("first", "这一句。");
+  assert.equal(calls.filter(text => text === "这一句。").length, 2);
+});
+
 test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {
   const layout = [];
   const refs = [];

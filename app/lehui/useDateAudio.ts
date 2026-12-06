@@ -73,6 +73,7 @@ export function useDateAudio() {
   const [fallback, setFallback] = useState(false);
   const [song, setSong] = useState<WorldSong | null>(null);
   const [voiceReady, setVoiceReady] = useState(false);
+  const [speech, setSpeech] = useState<{ id: string; playing: boolean }>();
   // iPhone 的网页不能单独调 <audio> 的音量，只能用侧边音量键。
   const [volumeLocked, setVolumeLocked] = useState(false);
   const music = useRef<HTMLAudioElement>();
@@ -83,7 +84,8 @@ export function useDateAudio() {
   const meta = useRef<Meta>();
   const ownsSession = useRef(false);
   const musicRequest = useRef<AbortController>();
-  const speechRequest = useRef<AbortController>();
+  const speechRequest = useRef<{ id: string; request: AbortController }>();
+  const speechCache = useRef(new Map<string, Blob>());
   const currentMode = useRef<"song" | "ambience">("ambience");
   const volumes = useRef({ music: .35, voice: .75 });
   // 她想不想听：系统在后台把歌停了（来电、别的 App 抢声音），回到前台就接着放；她自己按的暂停不算。
@@ -108,21 +110,6 @@ export function useDateAudio() {
     return music.current;
   }, [syncStatus]);
 
-  const voiceElement = useCallback(() => {
-    if (!voice.current) {
-      const element = newElement();
-      element.addEventListener("ended", () => {
-        if (voiceUrl.current && element.src === voiceUrl.current) {
-          URL.revokeObjectURL(voiceUrl.current);
-          voiceUrl.current = undefined;
-          element.removeAttribute("src");
-        }
-      });
-      voice.current = element;
-    }
-    return voice.current;
-  }, []);
-
   const releaseSession = useCallback(() => {
     const session = navigator.mediaSession;
     if (!session || !ownsSession.current) return;
@@ -135,7 +122,9 @@ export function useDateAudio() {
   }, []);
 
   const stopVoice = useCallback(() => {
-    speechRequest.current?.abort();
+    speechRequest.current?.request.abort();
+    speechRequest.current = undefined;
+    setSpeech(undefined);
     const element = voice.current, url = voiceUrl.current;
     voiceUrl.current = undefined;
     if (element && element.src === url) {
@@ -145,6 +134,19 @@ export function useDateAudio() {
     }
     if (url) URL.revokeObjectURL(url);
   }, []);
+
+  const voiceElement = useCallback(() => {
+    if (!voice.current) {
+      const element = newElement();
+      const finish = () => {
+        if (voiceUrl.current && element.src === voiceUrl.current && (element.ended || element.error)) stopVoice();
+      };
+      element.addEventListener("ended", finish);
+      element.addEventListener("error", finish);
+      voice.current = element;
+    }
+    return voice.current;
+  }, [stopVoice]);
 
   const stop = useCallback(() => {
     musicRequest.current?.abort();
@@ -304,25 +306,38 @@ export function useDateAudio() {
     }
   }
 
-  async function say(text: string) {
-    if (!voiceReady || !text.trim()) return;
+  async function say(id: string, text: string) {
+    const line = text.trim();
+    if (!voiceReady || !line) return;
+    const alreadyActive = speechRequest.current?.id === id;
     stopVoice();
+    if (alreadyActive) return;
+    unlock();
     const request = new AbortController();
-    speechRequest.current = request;
+    speechRequest.current = { id, request };
+    setSpeech({ id, playing: false });
     try {
-      const blob = await api.speak(text, request.signal);
+      const cache = speechCache.current;
+      const cached = cache.get(line);
+      const blob = cached ?? await api.speak(line, request.signal);
       if (request.signal.aborted) return;
+      cache.delete(line);
+      cache.set(line, blob);
+      if (cache.size > 30) cache.delete(cache.keys().next().value!);
       const element = voiceElement(), url = URL.createObjectURL(blob);
       voiceUrl.current = url;
       element.loop = false;
       element.volume = volumes.current.voice;
       element.src = url;
       await element.play();
-    } catch {}
+      if (!request.signal.aborted) setSpeech({ id, playing: true });
+    } catch {
+      if (!request.signal.aborted) stopVoice();
+    }
   }
 
   return { musicVolume, setMusicVolume, voiceVolume, setVoiceVolume, voiceReady, volumeLocked,
-    status, fallback, song, blocked, start, stop, stopVoice, toggle, unlock, say };
+    status, fallback, song, blocked, start, stop, stopVoice, toggle, unlock, say, speech };
 }
 
 export type DateAudio = ReturnType<typeof useDateAudio>;

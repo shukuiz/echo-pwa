@@ -129,6 +129,10 @@
 .lehui .story-entry{padding:5px 1px 7px}
 .lehui .story-entry p{color:#eee9e4;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 .lehui .story-entry .dialogue{font:650 17px/1.55 var(--serif);color:#f3f0ed;margin-top:3px}
+.lehui .story-entry button.dialogue{display:block;max-width:100%;padding:1px 4px;border:0;border-radius:6px;background:none;text-align:left;text-shadow:inherit;overflow-wrap:anywhere}
+.lehui .story-entry button.dialogue[aria-pressed=true]{background:#ffffff20}
+.lehui .dialogue .icon{display:inline-block;width:13px;height:13px;margin-inline-start:5px;vertical-align:baseline}
+.lehui .voice-hint{color:#e4dfda;font-size:12px;line-height:1.45}
 .lehui .story-entry .self{color:#efebe6}
 .lehui .date-controls{position:relative;flex:none;padding:2px 14px var(--lehui-safe-bottom);display:grid;gap:4px}
 .lehui .date-controls{padding-inline:max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-right))}

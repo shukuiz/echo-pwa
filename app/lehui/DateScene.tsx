@@ -63,9 +63,20 @@ function Notes({ spark }: { spark: Spark }) {
   </div>;
 }
 
-function Dialogue({ text }: { text: string }) {
-  return <>{sceneReply(text).map((part, index) =>
-    <p key={index} className={part.spoken ? "dialogue" : undefined}>{part.text}</p>)}</>;
+function Dialogue({ text, entryId, audio, unavailable, streaming }: {
+  text: string; entryId: string; audio: DateAudio; unavailable: () => void; streaming?: boolean;
+}) {
+  return <>{sceneReply(text).map((part, index) => {
+    const line = part.text.replace(/^[「“]|[」”]$/g, "").trim();
+    if (!part.spoken || !line) return <p key={index}>{part.text}</p>;
+    if (streaming && !/[」”]$/.test(part.text)) return <p key={index} className="dialogue">{part.text}</p>;
+    const id = `${entryId}-${index}`;
+    const active = audio.speech?.id === id;
+    return <button key={index} type="button" className="dialogue" aria-pressed={active}
+      onClick={() => audio.voiceReady ? void audio.say(id, line) : unavailable()}>
+      {part.text}{active && audio.speech?.playing && <Icon name="note" />}
+    </button>;
+  })}</>;
 }
 
 export default function DateScene({ world, worldId, train, model, who, audio, back }: {
@@ -80,6 +91,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [geometry, setGeometry] = useState<{ canvas: DOMRect; area: DOMRect }>();
   const [spark, setSpark] = useState<Spark>();
   const [sound, setSound] = useState(false);
+  const [voiceHint, setVoiceHint] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState(!!worldId);
@@ -257,8 +269,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     const value = text.trim();
     if (!value || request.current || busy) return;
     setChoice(undefined);
-    audio.unlock();
-    audio.stopVoice();
     const controller = new AbortController();
     request.current = controller;
     const turn = { text: value, hotspot, reply: "", at: Date.now() };
@@ -282,8 +292,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       }
       if (controller.signal.aborted) return;
       setTurns(history => [...history, { ...turn, reply }]);
-      const speech = sceneReply(reply).filter(part => part.spoken).map(part => part.text.replace(/^[「“]|[」”]$/g, "")).join("\n");
-      void audio.say(speech);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const message = lehuiErrorMessage(cause, "这句没发出去");
@@ -317,6 +325,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     top: geometry.area.top - geometry.canvas.top, left: geometry.area.left - geometry.canvas.left,
   }) : undefined;
   const options = choice ? sceneState.spotOptions?.[choice] : undefined;
+  const showVoiceHint = () => setVoiceHint(true);
 
   return <section className="screen date" aria-label="约会现场">
     <div className="scene" ref={scene}>
@@ -355,14 +364,17 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
           {spotHint && spots.length > 0 && !restoring && <p className="spot-hint">点画面里的亮点，看看能做什么</p>}
           {loadingOptions && <p className="feedback" role="status">正在想可以做些什么…</p>}
           {!restoring && !turns.length && <div className="story-entry">
-            {train ? <Dialogue text={"他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」"} /> : <p>{world.intro || world.description}</p>}
+            <Dialogue text={train ? "他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」" : world.intro || world.description}
+              entryId="intro" audio={audio} unavailable={showVoiceHint} />
           </div>}
           {(pending ? [...turns, pending] : turns).map((turn, index) => <div key={`${turn.at}-${index}`} className="story-entry">
             <p className="self">{turn.text}</p>
-            {turn.reply ? <Dialogue text={turn.reply} /> : <p role="status">{who}正在想…</p>}
+            {turn.reply ? <Dialogue text={turn.reply} entryId={`${turn.at}-${index}`} streaming={turn === pending}
+              audio={audio} unavailable={showVoiceHint} /> : <p role="status">{who}正在想…</p>}
           </div>)}
         </div>
         <div className="date-controls">
+          {voiceHint && !audio.voiceReady && <small className="voice-hint" role="status">到「设置 → 语音」接通 MiniMax 后，就能听台词</small>}
           {error && <div className={`date-error${failed ? " retry" : ""}`} role="alert">
             <p>{error}</p>
             {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
@@ -382,7 +394,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
             <label><span>背景音乐</span><input type="range" min="0" max="100" disabled={audio.volumeLocked} value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
             <label><span>人声</span><input type="range" min="0" max="100" disabled={audio.volumeLocked} value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
             {audio.volumeLocked && <small>iPhone 不让网页单独调音量，用手机侧边的音量键调整就好</small>}
-            {!audio.voiceReady && <small>到「设置 → 语音」接通 MiniMax 后，就能听到{who}的台词</small>}
           </div>}
         </div>
       </div>
