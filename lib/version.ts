@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.30.2";
+export const APP_VERSION = "0.30.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "能看到缓存命中率了",
+    version: APP_VERSION, date: "2026-12-06", title: "「测试连接」不再报 415",
+    items: [
+      { t: "测试连接能用了", d: "设置里点「测试连接」不会再出现「Unsupported Media Type」，推送测试、主动消息、退出登录这类按钮也一起修好了。聊天本身之前就是通的。" },
+    ],
+  },
+  {
+    version: "0.30.2", date: "2026-12-06", title: "能看到缓存命中率了",
     items: [
       { t: "悬浮球日志", d: "每条对话后面多了「缓存 xx%」，顶上是这一窗的整体命中率。命中越高，越省钱、首字越快。" },
       { t: "tokens 日志", d: "总览、每一轮和明细页都会显示缓存命中率。整体命中率按输入量算，不是几轮简单平均。" },
