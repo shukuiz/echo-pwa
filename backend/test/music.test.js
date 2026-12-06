@@ -184,7 +184,7 @@ test("收听历史按起听时刻归日，过滤短试听，保留六十天且�
 test("普通聊天只注入一行近三天收听反常，一起听保留独立的播放与歌单授权", async t => {
   const now = Date.parse("2026-10-02T06:00:00Z");
   t.mock.method(Date, "now", () => now);
-  const row = { id: 1, name: "凌晨听的歌", artist: "测试", cover: "", startedAt: now - 12 * 3600000, listenedSec: 77 };
+  const row = { id: 1, name: "凌晨听的歌", artist: "测试", cover: "", startedAt: now - 12 * 3600000, listenedSec: 2400 };
   await post("history", row);
   await post("history", { ...row, id: 2, name: "白天听的歌", startedAt: now - 24 * 3600000 });
   await service.anomalies.scan();

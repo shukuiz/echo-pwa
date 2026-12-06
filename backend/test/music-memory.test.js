@@ -21,7 +21,8 @@ test("反常规则按 ECHO_TZ 判断午夜边界，忽略暂停和一起听", ()
   assert.equal(boundary("2026-12-03"), Date.parse("2026-12-02T21:00:00Z"));
   assert.equal(listeningClock("America/New_York").boundary("2026-03-08"), Date.parse("2026-03-08T09:00:00Z"));
   assert.match(detect([row(1, to - 6 * hour, 7200)]), /凌晨 0 点还在听《歌曲1》/);
-  assert.match(detect([row(1, to - 16 * 60000, 180)]), /凌晨 4 点/);
+  assert.equal(detect([row(1, to - 2 * hour, 180)]), "", "睡前听一首不算熬夜");
+  assert.match(detect([row(1, to - 50 * 60000, 2400)]), /凌晨 4 点.*一共听了 40 分钟/);
   assert.equal(detect([row(1, to, 60)]), "");
   assert.equal(detect([row(1, to - 60000, 99, { roomId: "room" })]), "");
   assert.equal(detect([row(1, to - 6 * hour, 90, { segments: [{ at: to - 6 * hour, seconds: 60 }, { at: to + hour, seconds: 30 }] })]), "");
@@ -63,7 +64,7 @@ test("每天只扫一次，关闭时不读取历史也不注入，恢复后只�
   let reads = 0, now = to + 1, enabled = true;
   const memory = createAnomalyMemory({ dir, timeZone, now: () => now,
     preferences: async () => ({ cookie: "test", noticeAnomalies: enabled }),
-    history: { rows: async () => { reads++; return [row(1, to - 2 * hour, 180)]; } } });
+    history: { rows: async () => { reads++; return [row(1, to - 2 * hour, 2400)]; } } });
   await Promise.all([memory.scan(), memory.scan(), memory.scan()]);
   await memory.scan();
   assert.equal(reads, 1);
