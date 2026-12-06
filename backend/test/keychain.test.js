@@ -10,7 +10,7 @@ import { test } from "node:test";
 import tls from "node:tls";
 import Fastify from "fastify";
 import { installAuth } from "../src/auth.js";
-import { balanceCache, balanceProxy, billingRedirect, parseBalance, queryBalance, readBilling, resolvePublicTarget } from "../src/keychain-balance.js";
+import { balanceCache, balanceProxy, billingRedirect, parseBalance, parseSub2Api, queryBalance, readBilling, resolvePublicTarget } from "../src/keychain-balance.js";
 
 test("subscription + usage 把美分换成美元，兼容备用额度字段和不限额", () => {
   assert.deepEqual(parseBalance({ hard_limit_usd: 50 }, { total_usage: 2520 }), { supported: true, source: "billing", amount: 24.8 });
@@ -31,7 +31,23 @@ test("New API 优先读账户，额度除以 500000，只使用账户剩余额�
     },
   });
   assert.deepEqual(result, { supported: true, source: "account", amount: 2.5 });
-  assert.deepEqual(calls, [["https://relay.example/api/user/self", "system-token", "123"]]);
+  assert.deepEqual(calls, [
+    ["https://relay.example/api/user/self", "system-token", "123"],
+    ["https://relay.example/api/v1/auth/me", "system-token", "123"],
+  ]);
+});
+
+test("Sub2API 账户用 /api/v1/auth/me 的 balance（美元）", async () => {
+  const result = await queryBalance("https://sub2.example/v1", "sk-test", {
+    account: { accessToken: "uak-token", userId: "1" },
+    read: async (url) => {
+      if (url.endsWith("/api/v1/auth/me")) return { code: 0, message: "success", data: { balance: 2.96663723 } };
+      throw new Error("404");
+    },
+  });
+  assert.deepEqual(result, { supported: true, source: "account", amount: 2.96663723 });
+  assert.equal(parseSub2Api({ code: 401, data: { balance: 5 } }), undefined);
+  assert.equal(parseSub2Api({ code: 0, data: {} }), undefined);
 });
 
 test("New API 账户失败回退令牌余额，区分有限额、零余额和不限额", async () => {
@@ -52,6 +68,7 @@ test("New API 账户失败回退令牌余额，区分有限额、零余额和不
     assert.deepEqual(result, { supported: true, source: "token", accountReason: "站点不支持余额查询", ...balance });
     assert.deepEqual(calls, [
       ["https://relay.example/prefix/api/user/self", "system-token", "123"],
+      ["https://relay.example/prefix/api/v1/auth/me", "system-token", "123"],
       ["https://relay.example/prefix/api/usage/token/", "sk-test", undefined],
     ]);
   }
