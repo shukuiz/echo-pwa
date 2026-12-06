@@ -465,8 +465,12 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
   let skipped = 0;
   const html = '<script src="/_next/static/chunks/main-abc.js"></script>';
   const worker = loadWorker({
-    async fetch(input) {
-      const url = typeof input === "string" ? input : input.url;
+    async fetch(input, init) {
+      const url = typeof input === "string" ? input : input.href || input.url;
+      if (url.startsWith("https://echo.example/eapi/")) {
+        forwarded.push({ url, method: init.method, body: init.body && new TextDecoder().decode(init.body) });
+        return response;
+      }
       fetched.push(url);
       if (url === "/tokens") throw new TypeError("offline"); // 单个页面失败不影响安装
       if (url.startsWith("/_next/static/")) return new Response("js", { headers: { "content-type": "text/javascript" } });
@@ -503,12 +507,18 @@ test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async ()
     ["GET", "/eapi/chat/history"], ["GET", "/eapi/mail?summary=1"], ["GET", "/eapi/music/user/playlist"],
   ]) {
     let responded;
+    const url = "https://echo.example" + pathname;
+    const body = method === "POST" ? '{"fixture":true}' : undefined;
     await worker.dispatch("fetch", {
-      request: { url: "https://echo.example" + pathname, method, mode: "cors", headers: new Headers() },
+      request: new Request(url, { method, mode: "cors", body }),
       respondWith(promise) { responded = promise; },
     });
-    // /api/* 只改道到 /eapi/*，/eapi/* 直接放行：都不碰缓存
-    if (pathname.startsWith("/eapi/")) assert.equal(responded, undefined, pathname);
+    if (pathname.startsWith("/eapi/")) {
+      assert.equal(responded, undefined, pathname);
+    } else {
+      assert.equal(await responded, response, pathname);
+      assert.deepEqual(forwarded.pop(), { url: url.replace("/api/", "/eapi/"), method, body });
+    }
   }
   assert.ok(![...stored.keys()].some(key => /^\/(?:e)?api\//.test(key)), "接口响应不进缓存");
 });
@@ -2561,6 +2571,39 @@ test("乐会使用已有音频代理取得 Blob，隐藏页面时原生音乐从
   assert.equal(playing.at(-1), graphElements[0]);
 });
 
+test("约会悬浮球音乐面板使用当前约会的播放器和两路音量", () => {
+  let registered;
+  const actions = [];
+  const { default: DateMusic } = loadTypeScript(path.join(__dirname, "../app/lehui/DateMusic.tsx"), {}, specifier => {
+    if (specifier === "react") return { useMemo: render => render() };
+    if (specifier === "@/components/ball/BallMusicSlot") return { useRegisterBallMusic: content => { registered = content; } };
+    if (specifier === "./Parts") return { Icon: "icon" };
+    if (specifier === "./SceneArt") return { RecordArt: "record-art" };
+    return require(specifier);
+  });
+  const world = { name: "雨夜" };
+  const audio = {
+    status: "song", song: { name: "下一站" }, musicVolume: 28, voiceVolume: 76,
+    toggle: (record, train) => actions.push([record, train]),
+    unlock: () => actions.push("unlock"),
+    setMusicVolume: value => actions.push(["music", value]),
+    setVoiceVolume: value => actions.push(["voice", value]),
+  };
+  assert.equal(DateMusic({ world, train: true, audio }), null);
+  const [track, , ...volumes] = registered.type(registered.props).props.children;
+  const [, title, play] = track.props.children;
+  assert.equal(title.props.children[0].props.children, "下一站");
+  assert.equal(play.props["aria-label"], "暂停背景音乐");
+  play.props.onClick();
+  for (const volume of volumes) {
+    const range = volume.type(volume.props).props.children.at(-1).props;
+    assert.equal(range.value, volume.props.value);
+    range.onChange({ target: { valueAsNumber: range.value + 1 } });
+    range.onPointerUp();
+  }
+  assert.deepEqual(actions, [[world, true], ["music", 29], "unlock", ["voice", 77], "unlock"]);
+});
+
 test("乐会代理取不到跨域音频且音频图不可用时，仍通过原生元素播放氛围音乐", async () => {
   const playing = [];
   class BrokenGraph extends EventTarget {
@@ -2858,6 +2901,31 @@ test("乐会自定义剧情点使用完整背景图的百分比坐标", () => {
   assert.deepEqual([portrait.left + portrait.width * spot.x / 100, portrait.top + portrait.height * spot.y / 100], [140, 225]);
 });
 
+test("约会清洗旧剧情、台词和行动里的 Markdown，保留正文和分行", () => {
+  const { cleanDateText, sceneReply } = loadModule("lehui");
+  assert.deepEqual(sceneReply("## 旁白：雨又下了。\n> - **他放下伞。**\n1. 台词：_「坐这里。」_\n> 台词：**“慢慢来。”**"), [
+    { text: "雨又下了。\n他放下伞。", spoken: false },
+    { text: "「坐这里。」", spoken: true },
+    { text: "“慢慢来。”", spoken: true },
+  ]);
+  assert.equal(cleanDateText("  + **把 `耳机` 递给他**  "), "把 耳机 递给他");
+  assert.equal(cleanDateText("```md\n# 靠近一点\n---\n```"), "靠近一点");
+  assert.equal(cleanDateText("[车窗](https://example.com) · 2-3 分钟"), "车窗 · 2-3 分钟");
+  assert.equal(cleanDateText("**1.** 等等\n**- 起身**\n```他笑了。```"), "等等\n起身\n他笑了。");
+});
+
+test("约会流式正文每一截都去掉标记，没说完的台词仍单独分段", () => {
+  const { sceneReply } = loadModule("lehui");
+  for (const text of ["#", "### ", "> **", "- _", "1.", "```"]) assert.deepEqual(sceneReply(text), []);
+  assert.deepEqual(sceneReply("# 雨声\n> **「我在_"), [
+    { text: "雨声", spoken: false }, { text: "「我在", spoken: true },
+  ]);
+  assert.deepEqual(sceneReply("# 雨声\n> **「我在。」**\n- `窗外很安静。`"), [
+    { text: "雨声", spoken: false }, { text: "「我在。」", spoken: true },
+    { text: "窗外很安静。", spoken: false },
+  ]);
+});
+
 test("约会首组选项和回复更新用同一个流协议，保存后的选项随剧情一起读取", async () => {
   const options = { 车窗: ["挪过去和他共用一扇窗", "画出下一站的方向", "给玻璃上的影子画胡子"] };
   const initial = { spotOptions: options, spotOptionsStoryCount: 0 };
@@ -2886,7 +2954,7 @@ test("约会首组选项和回复更新用同一个流协议，保存后的选�
   assert.deepEqual(requests.map(({ turn }) => turn?.mode), ["spot-options", "date", undefined]);
 });
 
-test("约会点热点只读现有选项，回复进行中也可切点", async () => {
+test("约会默认显示一组行动，点选即发送净文本，回复中也可切点", async () => {
   const effects = [], hooks = [];
   let index = 0;
   const element = { left: 0, top: 0, width: 400, height: 300 };
@@ -2905,15 +2973,17 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
   };
   let mounted = false;
   let restoreCalls = 0, optionRequests = 0, replyRequests = 0;
-  let finish, signal;
-  const spotOptions = { 车窗: ["画只水气兔子"], 耳机: ["把一只耳机递给他"] };
+  let finish, signal, sent;
+  const spotOptions = { 车窗: ["**画只水气兔子**"], 耳机: ["把一只耳机递给他"] };
   const helpers = {
     lehuiApi: { story: async () => { restoreCalls++; return { turns: [], busy: false, spotOptions }; } },
     sceneReply: () => [],
+    cleanDateText: loadModule("lehui").cleanDateText,
     lehuiSceneOptions: async () => { optionRequests++; return { spotOptions }; },
-    lehuiReply: (_turn, _model, requestSignal) => {
+    lehuiReply: (turn, _model, requestSignal) => {
       replyRequests++;
       signal = requestSignal;
+      sent = turn;
       return new Promise(resolve => { finish = resolve; });
     },
   };
@@ -2922,7 +2992,8 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
     if (specifier === "@/lib/lehui") return helpers;
     if (specifier === "@/lib/api") return { ApiError: Error };
     if (specifier === "next/image") return "img";
-    if (specifier.startsWith("./")) return { Entry: "entry", Icon: "icon", Topbar: "header", RecordArt: "record", SceneArt: "scene" };
+    if (specifier === "./DateMusic") return "date-music";
+    if (specifier.startsWith("./")) return { Entry: "entry", Icon: "icon", Topbar: "header", SceneArt: "scene" };
     return require(specifier);
   });
   const world = { name: "末班电车", imageId: "" };
@@ -2944,9 +3015,15 @@ test("约会点热点只读现有选项，回复进行中也可切点", async ()
   assert.equal(restoreCalls, 1);
   const tap = { detail: 0, currentTarget: { getBoundingClientRect: () => element } };
   let tree = render();
-  find(tree, props => props["aria-label"] === "车窗").onClick(tap);
+  find(tree, props => props["aria-label"] === "放大正文").onClick();
   tree = render();
-  find(tree, props => props.children === spotOptions.车窗[0]).onClick();
+  assert.equal(tree.props["data-reading"], true);
+  assert.ok(find(tree, props => props.children === "画只水气兔子"));
+  assert.ok(find(tree, props => props.placeholder === "或者自己说…"));
+  find(tree, props => props["aria-label"] === "收起整屏阅读").onClick();
+  tree = render();
+  find(tree, props => props.children === "画只水气兔子").onClick();
+  assert.deepEqual(sent, { worldId: "last-train", mode: "date", text: "画只水气兔子", hotspot: "车窗" });
   tree = render();
   find(tree, props => props["aria-label"] === "耳机").onClick(tap);
   tree = render();
@@ -2968,7 +3045,7 @@ test("乐会各页默认按动态屏高铺满，约会和工坊各自只用一�
   assert.match(css, /\.lehui \{[^}]*height: 100dvh;/);
   assert.match(css, /\.lehui\[data-kb\] \{[^}]*height: var\(--lehui-height\);[^}]*--lehui-safe-bottom: 0px;/);
   assert.match(css, /body:has\(\.lehui:is\(\[data-view="prelude"\], \[data-view="date"\]\)\) \{ background: #171717; \}/);
-  assert.match(css, /\.date-controls\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
+  assert.match(css, /\.date-composer\s*\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-bottom \{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-finish button \{[^}]*min-height: 44px/);
 });

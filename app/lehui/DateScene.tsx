@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import Image from "next/image";
 import { ApiError } from "@/lib/api";
 import type { LehuiSceneState } from "@/lib/lehui-types";
-import { lehuiApi, lehuiErrorMessage, lehuiReply, lehuiSceneOptions, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
+import { cleanDateText, lehuiApi, lehuiErrorMessage, lehuiReply, lehuiSceneOptions, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
 import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
-import { RecordArt, SceneArt } from "./SceneArt";
+import DateMusic from "./DateMusic";
+import { SceneArt } from "./SceneArt";
 import type { DateAudio } from "./useDateAudio";
 
 const trainSpots = [
@@ -90,7 +91,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [pictureSize, setPictureSize] = useState<Size>();
   const [geometry, setGeometry] = useState<{ canvas: DOMRect; area: DOMRect }>();
   const [spark, setSpark] = useState<Spark>();
-  const [sound, setSound] = useState(false);
+  const [reading, setReading] = useState(false);
   const [voiceHint, setVoiceHint] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
@@ -228,7 +229,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
 
   useLayoutEffect(() => {
     if (story.current && stickToEnd.current) story.current.scrollTop = story.current.scrollHeight;
-  }, [turns, pending, restoring, reconnecting, error]);
+  }, [turns, pending, restoring, reconnecting, error, reading]);
 
   // 键盘弹起、剧情区变矮时，原来在底部就继续贴着最新一句。
   useEffect(() => {
@@ -268,7 +269,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   async function send(text: string, hotspot = choice || "", fromInput = false) {
     const value = text.trim();
     if (!value || request.current || busy) return;
-    setChoice(undefined);
     const controller = new AbortController();
     request.current = controller;
     const turn = { text: value, hotspot, reply: "", at: Date.now() };
@@ -310,24 +310,18 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     }
   }
 
-  const playing = ["song", "ambience", "loading"].includes(audio.status);
-  let musicNote = "单曲循环";
-  if (audio.status === "loading") musicNote = "正在载入背景音乐…";
-  else if (audio.blocked && audio.status === "paused") musicNote = "没出声？点右边的播放键";
-  else if (audio.fallback) musicNote = "网易云暂不可播 · 内置氛围音乐";
-  else if (!audio.song) musicNote = "内置氛围音乐 · 单曲循环";
-  else if (audio.status === "paused") musicNote = "已暂停 · 单曲循环";
-
   const spots = train && !world.imageId ? trainSpots : sceneState.spots || [];
   const artSize = world.imageId ? pictureSize : trainArtSize;
   const positions = artSize && geometry ? hotspotPositions(spots, artSize, geometry.canvas, {
     width: geometry.area.width, height: geometry.area.height,
     top: geometry.area.top - geometry.canvas.top, left: geometry.area.left - geometry.canvas.left,
   }) : undefined;
-  const options = choice ? sceneState.spotOptions?.[choice] : undefined;
+  const optionSpot = choice ?? spots.find(spot => sceneState.spotOptions?.[spot.name]?.length)?.name;
+  const options = [...new Set((optionSpot ? sceneState.spotOptions?.[optionSpot] || [] : []).map(cleanDateText).filter(Boolean))];
   const showVoiceHint = () => setVoiceHint(true);
 
-  return <section className="screen date" aria-label="约会现场">
+  return <section className="screen date" aria-label="约会现场" data-reading={reading || undefined}>
+    <DateMusic world={world} train={train} audio={audio} />
     <div className="scene" ref={scene}>
       {world.imageId ? <Image className="date-picture" alt="" src={lehuiApi.image(world.imageId)} fill unoptimized
         onLoad={event => {
@@ -337,8 +331,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       {spark && <Notes key={spark.id} spark={spark} />}
     </div>
     <div className="date-view">
+      <div className="date-shade" aria-hidden="true" />
       <Topbar title={world.name} back={back} dark right={!worldId && <span className="preview-tag">试听</span>} />
-      <div className="hotspots" ref={hotspotArea}>
+      <div className="hotspots" ref={hotspotArea} hidden={reading}>
         {artSize && spots.map((spot, index) => <button key={spot.name} className="hotspot" type="button"
           style={{
             left: positions?.[index].x ?? `${spot.x}%`, top: positions?.[index].y ?? `${spot.y}%`,
@@ -347,53 +342,42 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
           aria-label={spot.name} aria-expanded={choice === spot.name}
           onClick={event => pickSpot(event, spot.name)} />)}
       </div>
+      <button className="date-reader-toggle" type="button" aria-label={reading ? "收起整屏阅读" : "放大正文"}
+        aria-expanded={reading} aria-controls="lehui-date-story" onClick={() => setReading(value => !value)}>
+        <Icon name={reading ? "shrink" : "expand"} />
+      </button>
       <div className="date-overlay">
-        {choice && <div className="actions">
-          <div className="actions-head"><strong>{choice}</strong><button aria-label="收起行动选项" onClick={() => setChoice(undefined)}><Icon name="close" /></button></div>
-          {options ? <div className="action-list">{options.map(option =>
-            <button key={option} disabled={busy} onClick={() => void send(option, choice)}>{option}</button>)}</div> :
-            !restoring && <p className="action-status">{loadingOptions ? "还在想能做什么，也可以先自己说一句。" : "可以先自己写个动作。"}</p>}
-        </div>}
-
-        <div className="story" ref={story} onScroll={event => {
+        <div className="story" id="lehui-date-story" tabIndex={0} ref={story} onScroll={event => {
           const node = event.currentTarget;
           stickToEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
         }} aria-label="约会剧情">
-          {reconnecting ? <p className="feedback" role="status">连接晃了一下，正在接回…</p>
-            : restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
-          {spotHint && spots.length > 0 && !restoring && <p className="spot-hint">点画面里的亮点，看看能做什么</p>}
-          {loadingOptions && <p className="feedback" role="status">正在想可以做些什么…</p>}
-          {!restoring && !turns.length && <div className="story-entry">
-            <Dialogue text={train ? "他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」" : world.intro || world.description}
-              entryId="intro" audio={audio} unavailable={showVoiceHint} />
-          </div>}
-          {(pending ? [...turns, pending] : turns).map((turn, index) => <div key={`${turn.at}-${index}`} className="story-entry">
-            <p className="self">{turn.text}</p>
-            {turn.reply ? <Dialogue text={turn.reply} entryId={`${turn.at}-${index}`} streaming={turn === pending}
-              audio={audio} unavailable={showVoiceHint} /> : <p role="status">{who}正在想…</p>}
-          </div>)}
-        </div>
-        <div className="date-controls">
-          {voiceHint && !audio.voiceReady && <small className="voice-hint" role="status">到「设置 → 语音」接通 MiniMax 后，就能听台词</small>}
-          {error && <div className={`date-error${failed ? " retry" : ""}`} role="alert">
-            <p>{error}</p>
-            {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
-          </div>}
-          <div className="date-dock">
-            <div className="player">
-              <div className="player-art"><RecordArt world={world} /></div>
-              <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
-              <Icon className="loop" name="loop" />
-              <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => { audio.unlock(); setSound(!sound); }}><Icon name="sliders" /></button>
-              <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
-            </div>
-            <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder={`和${who}说句话，或做个动作`} disabled={busy} />
+          <div className="story-copy">
+            {reconnecting ? <p className="feedback" role="status">连接晃了一下，正在接回…</p>
+              : restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
+            {spotHint && spots.length > 0 && !restoring && !reading && <p className="spot-hint">点画面里的亮点，看看能做什么</p>}
+            {loadingOptions && <p className="feedback" role="status">正在想可以做些什么…</p>}
+            {!restoring && !turns.length && <div className="story-entry">
+              <Dialogue text={train ? "他往窗边挪了挪，拍了拍旁边的座位。\n「这边。耳机线没那么长。」" : world.intro || world.description}
+                entryId="intro" audio={audio} unavailable={showVoiceHint} />
+            </div>}
+            {(pending ? [...turns, pending] : turns).map((turn, index) => <div key={`${turn.at}-${index}`} className="story-entry">
+              <p className="self">{cleanDateText(turn.text)}</p>
+              {turn.reply ? <Dialogue text={turn.reply} entryId={`${turn.at}-${index}`} streaming={turn === pending}
+                audio={audio} unavailable={showVoiceHint} /> : <p role="status">{who}正在想…</p>}
+            </div>)}
+            {error && <div className="date-error" role="alert">
+              <p>{error}</p>
+              {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
+            </div>}
           </div>
-          {sound && <div className="sound">
-            <h2>声音</h2>
-            <label><span>背景音乐</span><input type="range" min="0" max="100" value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
-            <label><span>人声</span><input type="range" min="0" max="100" value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
-          </div>}
+        </div>
+        <div className="date-composer">
+          {voiceHint && !audio.voiceReady && <small className="voice-hint" role="status">到「设置 → 语音」接通 MiniMax 后，就能听台词</small>}
+          {options.length > 0 ? <div className="date-options" role="group" aria-label="可选行动">{options.map(option =>
+            <button key={option} type="button" disabled={busy} onClick={() => void send(option, optionSpot)}>{option}</button>)}</div>
+            : choice && !restoring && !loadingOptions && <p className="action-status">可以先自己写个动作。</p>}
+          <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)}
+            placeholder="或者自己说…" label={`和${who}说句话，或做个动作`} disabled={busy} />
         </div>
       </div>
     </div>
