@@ -172,6 +172,9 @@ export class ApiError extends Error {
 
 export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers = new Headers(opts.headers);
+  // 空的 POST/PUT/PATCH 经 Vercel/隧道转发后没有 Content-Type，Fastify 会在路由前直接回 415
+  //（「Unsupported Media Type: undefined」），所以统一带一个空对象
+  if (opts.body == null && /^(POST|PUT|PATCH)$/i.test(opts.method || "")) opts = { ...opts, body: "{}" };
   if (opts.body != null && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }

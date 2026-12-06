@@ -142,7 +142,7 @@ test("主动消息按读过的正文或发送详情消角标，重开后只计�
   assert.equal(open().unreadProactive([sent(500), ...log]), 1);
 });
 
-test("推送和主动消息请求按是否有正文设置 JSON 请求头", async (t) => {
+test("推送和主动消息请求都带 JSON 请求头，没正文的发 {}", async (t) => {
   const { api } = loadModule("api");
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
   const subscription = { endpoint: "https://push.example/sub", keys: { p256dh: "a", auth: "b" } };
@@ -158,8 +158,9 @@ test("推送和主动消息请求按是否有正文设置 JSON 请求头", async
     const [url, options] = fetch.mock.calls.at(-1).arguments;
     assert.ok(url.endsWith(route));
     assert.equal(options.method, method);
-    assert.equal(options.headers.get("content-type"), body ? "application/json" : null);
-    assert.equal(options.body, body && JSON.stringify(body));
+    // 没正文的也带 {}：空 POST 经 Vercel/隧道后没有 Content-Type，后端会回 415
+    assert.equal(options.headers.get("content-type"), "application/json");
+    assert.equal(options.body, body ? JSON.stringify(body) : "{}");
   }
 });
 
