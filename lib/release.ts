@@ -3,7 +3,7 @@ import { CHANGELOG } from "./version";
 const [latest] = CHANGELOG;
 
 export const release = {
-  version: "2026.12.07.2",
+  version: "2026.12.07.3",
   appVersion: latest.version,
   title: latest.title,
   changes: latest.items.map(({ d }) => d),
