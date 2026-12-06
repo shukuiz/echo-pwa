@@ -2432,7 +2432,7 @@ test("乐会吸附可以从已经画出的中间位置接着拖", () => {
   assert.equal(releaseVelocity(-1, 160), 0);
 });
 
-function mountDateAudio({ api, globals = {}, leafModules = {} }) {
+function mountDateAudio({ api, globals = {}, leafModules = {}, onPlay = () => {} }) {
   const hooks = [];
   const effects = [];
   let cursor = 0;
@@ -2458,7 +2458,7 @@ function mountDateAudio({ api, globals = {}, leafModules = {} }) {
     removeAttribute() { this.src = ""; }
     load() {}
     pause() { this.paused = true; }
-    async play() { this.paused = false; }
+    async play() { this.paused = false; onPlay(this); this.dispatchEvent(new Event("playing")); }
   }
   const file = path.join(__dirname, "../app/lehui/useDateAudio.ts");
   const { useDateAudio } = loadTypeScript(file, {
@@ -2500,6 +2500,87 @@ test("乐会逐句朗读可以停止、切句、按文本复用并淘汰最旧�
   for (let i = 0; i < 29; i++) await say(`line-${i}`, `台词 ${i}`);
   await say("first", "这一句。");
   assert.equal(calls.filter(text => text === "这一句。").length, 2);
+});
+
+test("乐会背景音乐和人声分别调节增益，并在重开时恢复滑条", async () => {
+  const settings = new Map();
+  const gains = [];
+  class AudioGraph extends EventTarget {
+    state = "suspended";
+    destination = {};
+    createGain() { return { gain: { value: 1 }, connect() {} }; }
+    createMediaElementSource(element) { return { connect: node => gains.push({ element, node }) }; }
+    async resume() { this.state = "running"; this.dispatchEvent(new Event("statechange")); }
+  }
+  const globals = { AudioContext: AudioGraph, localStorage: {
+    getItem: key => settings.get(key) ?? null,
+    setItem: (key, value) => settings.set(key, value),
+  } };
+  const date = mountDateAudio({ globals, api: { getVoice: async () => ({ enabled: false }) } });
+  date.render().unlock();
+  date.render().setMusicVolume(23);
+  date.render().setVoiceVolume(61);
+  assert.deepEqual(gains.map(({ node }) => node.gain.value), [.23, .61]);
+  assert.ok(gains.every(({ element }) => element.crossOrigin === "anonymous"));
+  const reopened = mountDateAudio({ globals, api: { getVoice: async () => ({ enabled: false }) } });
+  reopened.render();
+  const { musicVolume, voiceVolume } = reopened.render();
+  assert.deepEqual([musicVolume, voiceVolume], [23, 61]);
+});
+
+test("乐会使用已有音频代理取得 Blob，隐藏页面时原生音乐从当前进度继续", async () => {
+  const graphElements = [];
+  const playing = [];
+  const tracks = [];
+  let changeVisibility;
+  class AudioGraph extends EventTarget {
+    state = "running";
+    createGain() { return { gain: {}, connect() {} }; }
+    createMediaElementSource(element) { graphElements.push(element); return { connect() {} }; }
+  }
+  const date = mountDateAudio({
+    globals: { AudioContext: AudioGraph },
+    api: { getVoice: async () => ({ enabled: false }) },
+    onPlay: element => { if (element.src?.startsWith("blob:")) playing.push(element); },
+    leafModules: {
+      "@/lib/lehui": { lehuiApi: { track: async id => { tracks.push(id); return new Blob(["proxy"]); } } },
+      "@/lib/page-visibility": { watchPageVisibility: change => { changeVisibility = change; change(true); } },
+    },
+  });
+  await date.render().start({ name: "约会", song: { id: 42, name: "远程曲目" } }, false);
+  assert.deepEqual(tracks, [42]);
+  assert.equal(playing.at(-1), graphElements[0]);
+  playing.at(-1).currentTime = 17;
+  changeVisibility(false);
+  await Promise.resolve();
+  assert.ok(!graphElements.includes(playing.at(-1)), "后台改走原生元素");
+  assert.equal(playing.at(-1).currentTime, 17);
+  assert.equal(playing.at(-1).paused, false);
+  assert.equal(graphElements[0].paused, true);
+  changeVisibility(true);
+  assert.equal(playing.at(-1), graphElements[0]);
+});
+
+test("乐会代理取不到跨域音频且音频图不可用时，仍通过原生元素播放氛围音乐", async () => {
+  const playing = [];
+  class BrokenGraph extends EventTarget {
+    state = "running";
+    createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    createMediaElementSource() { throw new DOMException("No audio graph", "NotSupportedError"); }
+  }
+  const date = mountDateAudio({
+    globals: { AudioContext: BrokenGraph },
+    api: { getVoice: async () => ({ enabled: false }) },
+    onPlay: element => { if (element.src?.startsWith("blob:")) playing.push(element); },
+    leafModules: { "@/lib/lehui": { lehuiApi: { track: async () => { throw new TypeError("CORS"); } } } },
+  });
+  date.render().setMusicVolume(22);
+  await date.render().start({ name: "约会", song: { id: 42, name: "远程曲目" } }, false);
+  assert.equal(date.render().fallback, true);
+  assert.equal(date.render().status, "ambience");
+  assert.equal(playing.length, 1);
+  assert.equal(playing[0].crossOrigin, undefined);
+  assert.equal(playing[0].volume, .22);
 });
 
 test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {

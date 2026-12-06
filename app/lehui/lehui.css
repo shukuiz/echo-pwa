@@ -296,7 +296,6 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui .shelf-error p { color: #8a2f20; font-size: 15px; line-height: 1.45; }
 .lehui .shelf-error div { display: flex; gap: 8px; }
 .lehui .shelf-error button { min-width: 112px; border-radius: 22px; font-size: 15px; }
-.lehui .sound input[type=range]:disabled { opacity: .4; cursor: default; }
 .lehui .sound small { font-size: 13px; line-height: 1.45; }
 .lehui .story .feedback { padding: 6px 1px 2px; color: #c8c4bf; font-size: 15px; }
 

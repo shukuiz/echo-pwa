@@ -9,8 +9,16 @@ type MusicStatus = "idle" | "loading" | "song" | "ambience" | "paused";
 type Meta = { title: string; artist: string; cover?: string };
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
 
-// 乐会和「一起听」一样用 <audio> 元素出声：iOS 切后台、锁屏时网页内置的发声方式（WebAudio）会被挂起，
-// <audio> 元素可以继续播放，锁屏界面也能显示歌名、暂停和继续。
+type Channel = "music" | "voice";
+type VolumeLevels = Record<Channel, number>;
+type Output = { native: HTMLAudioElement; graph?: { element: HTMLAudioElement; gain: GainNode } };
+const volumeKey = "echo-lehui-volume-v1";
+const defaultLevels: VolumeLevels = { music: 35, voice: 75 };
+const mediaEvents = ["play", "playing", "pause", "ended", "error"];
+
+function normalizedVolume(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : fallback;
+}
 const silence = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 const sessionActions = ["play", "pause", "stop", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"] as const;
 
@@ -67,15 +75,16 @@ function newElement() {
 
 export function useDateAudio() {
   const localMusic = useMusic();
-  const [musicVolume, setMusicVolume] = useState(35);
-  const [voiceVolume, setVoiceVolume] = useState(75);
+  const [levels, setLevels] = useState(defaultLevels);
+  const volumes = useRef(defaultLevels);
   const [status, setStatus] = useState<MusicStatus>("idle");
   const [fallback, setFallback] = useState(false);
   const [song, setSong] = useState<WorldSong | null>(null);
   const [voiceReady, setVoiceReady] = useState(false);
   const [speech, setSpeech] = useState<{ id: string; playing: boolean }>();
-  // iPhone 的网页不能单独调 <audio> 的音量，只能用侧边音量键。
-  const [volumeLocked, setVolumeLocked] = useState(false);
+  const context = useRef<AudioContext>();
+  const outputs = useRef<Partial<Record<Channel, Output>>>({});
+  const visible = useRef(true);
   const music = useRef<HTMLAudioElement>();
   const voice = useRef<HTMLAudioElement>();
   const musicUrl = useRef<string>();
@@ -87,7 +96,6 @@ export function useDateAudio() {
   const speechRequest = useRef<{ id: string; request: AbortController }>();
   const speechCache = useRef(new Map<string, Blob>());
   const currentMode = useRef<"song" | "ambience">("ambience");
-  const volumes = useRef({ music: .35, voice: .75 });
   // 她想不想听：系统在后台把歌停了（来电、别的 App 抢声音），回到前台就接着放；她自己按的暂停不算。
   const wanted = useRef(false);
   // 浏览器拦下了自动播放：提示她点一下播放键。
@@ -100,15 +108,6 @@ export function useDateAudio() {
     setStatus(playing ? currentMode.current : "paused");
     if (navigator.mediaSession && ownsSession.current) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
   }, []);
-
-  const musicElement = useCallback(() => {
-    if (!music.current) {
-      const element = newElement();
-      for (const event of ["play", "playing", "pause", "ended", "error"]) element.addEventListener(event, syncStatus);
-      music.current = element;
-    }
-    return music.current;
-  }, [syncStatus]);
 
   const releaseSession = useCallback(() => {
     const session = navigator.mediaSession;
@@ -135,29 +134,85 @@ export function useDateAudio() {
     if (url) URL.revokeObjectURL(url);
   }, []);
 
-  const voiceElement = useCallback(() => {
-    if (!voice.current) {
-      const element = newElement();
-      const finish = () => {
-        if (voiceUrl.current && element.src === voiceUrl.current && (element.ended || element.error)) stopVoice();
-      };
-      element.addEventListener("ended", finish);
-      element.addEventListener("error", finish);
-      voice.current = element;
-    }
-    return voice.current;
-  }, [stopVoice]);
+  const observeMusic = useCallback((element: HTMLAudioElement) => {
+    for (const event of mediaEvents) element.addEventListener(event, syncStatus);
+  }, [syncStatus]);
+
+  function observeVoice(element: HTMLAudioElement) {
+    const finish = () => {
+      if (voice.current === element && voiceUrl.current && element.src === voiceUrl.current &&
+          (element.ended || element.error || element.paused)) stopVoice();
+    };
+    for (const event of ["ended", "error", "pause"]) element.addEventListener(event, finish);
+  }
+
+  function writeVolume(channel: Channel, value: number) {
+    const output = outputs.current[channel];
+    if (!output) return;
+    output.native.volume = value / 100;
+    if (output.graph) output.graph.gain.gain.value = value / 100;
+  }
+
+  function setVolume(channel: Channel, value: number) {
+    const level = normalizedVolume(value, volumes.current[channel]);
+    const next = { ...volumes.current, [channel]: level };
+    volumes.current = next;
+    writeVolume(channel, level);
+    setLevels(next);
+    try { localStorage.setItem(volumeKey, JSON.stringify(next)); } catch {}
+  }
+
+  const playMusic = useCallback((element: HTMLAudioElement, previous?: HTMLAudioElement) => {
+    const url = musicUrl.current;
+    wanted.current = true;
+    element.play().then(() => {
+      if (url !== musicUrl.current || element !== music.current || !wanted.current) return;
+      previous?.pause();
+      setBlocked(false);
+    }, (error: unknown) => {
+      if (url !== musicUrl.current || element !== music.current || !wanted.current) return;
+      if (previous) {
+        music.current = previous;
+        if (previous.paused) {
+          void previous.play().then(() => setBlocked(false), () => { syncStatus(); setBlocked(true); });
+        } else setBlocked(false);
+        syncStatus();
+        return;
+      }
+      if ((error as Error)?.name === "NotAllowedError") setBlocked(true);
+      syncStatus();
+    });
+  }, [syncStatus]);
+
+  // WebKit can suspend AudioContext at lock screen. Keep a preloaded native element
+  // for the same track and hand off at its current time before the page goes away.
+  const routeMusic = useCallback(() => {
+    const output = outputs.current.music;
+    const from = music.current;
+    if (!output || !from || !musicUrl.current) return;
+    const next = (visible.current && context.current?.state === "running" && output.graph?.element) || output.native;
+    if (from !== next) {
+      if (next.paused) next.currentTime = from.currentTime;
+      music.current = next;
+      if (wanted.current) playMusic(next, from);
+      else from.pause();
+    } else if (wanted.current && from.paused) playMusic(from);
+    syncStatus();
+  }, [playMusic, syncStatus]);
 
   const stop = useCallback(() => {
     musicRequest.current?.abort();
     stopVoice();
-    const element = music.current, url = musicUrl.current;
+    const url = musicUrl.current;
     musicUrl.current = undefined;
-    if (element && url) {
+    const output = outputs.current.music;
+    for (const element of [output?.native, output?.graph?.element]) {
+      if (!element || !url) continue;
       element.pause();
       element.removeAttribute("src");
       element.load();
     }
+    music.current = undefined;
     if (url) URL.revokeObjectURL(url);
     releaseSession();
     wanted.current = false;
@@ -168,49 +223,74 @@ export function useDateAudio() {
   useEffect(() => {
     let live = true;
     api.getVoice().then(voice => { if (live) setVoiceReady(!!(voice.enabled && voice.hasKey)); }).catch(() => {});
-    const probe = new Audio();
-    probe.volume = .5;
-    setVolumeLocked(probe.volume !== .5);
-    return () => { live = false; stop(); };
-  }, [stop]);
+    try {
+      const saved = JSON.parse(localStorage.getItem(volumeKey) ?? "null");
+      const levels = {
+        music: normalizedVolume(saved?.music, defaultLevels.music),
+        voice: normalizedVolume(saved?.voice, defaultLevels.voice),
+      };
+      volumes.current = levels;
+      setLevels(levels);
+    } catch {}
+    return () => {
+      live = false;
+      stop();
+      const graph = context.current;
+      if (graph) {
+        graph.removeEventListener("statechange", routeMusic);
+        void graph.close().catch(() => {});
+      }
+      context.current = undefined;
+      outputs.current = {};
+    };
+  }, [routeMusic, stop]);
 
-  // 回到前台时按真实播放状态刷新按钮；切后台本身不做任何暂停。
-  // 如果是系统在后台把歌停了，而她并没有按暂停，就重新放起来。
-  useEffect(() => watchPageVisibility(visible => {
-    if (!visible) return;
-    const element = music.current;
-    if (wanted.current && element && musicUrl.current && element.src === musicUrl.current && element.paused) {
-      element.play().catch(syncStatus);
-    }
-    syncStatus();
-  }), [syncStatus]);
+  useEffect(() => watchPageVisibility(isVisible => {
+    visible.current = isVisible;
+    routeMusic();
+    const graph = context.current;
+    if (isVisible && graph && graph.state !== "running") void graph.resume().catch(() => {});
+  }), [routeMusic]);
 
-  useEffect(() => {
-    volumes.current.music = musicVolume / 100;
-    if (music.current) music.current.volume = musicVolume / 100;
-  }, [musicVolume]);
-
-  useEffect(() => {
-    volumes.current.voice = voiceVolume / 100;
-    if (voice.current) voice.current.volume = voiceVolume / 100;
-  }, [voiceVolume]);
-
-  /** 必须在点按里调用：先让两只 <audio> 在手势中出过一次声，之后异步换歌、念台词才不会被拦。 */
+  /** 在用户手势内启动 AudioContext，并预先解锁备用的原生播放器。 */
   function unlock() {
     preferPlayback();
-    for (const element of [musicElement(), voiceElement()]) {
-      if (element.getAttribute("src")) continue;
-      element.src = silence;
-      void element.play().catch(() => {});
+    if (!context.current && typeof AudioContext !== "undefined") {
+      try {
+        context.current = new AudioContext();
+        context.current.addEventListener("statechange", routeMusic);
+      } catch {}
     }
-  }
-
-  function playMusic(element: HTMLAudioElement) {
-    wanted.current = true;
-    element.play().then(() => setBlocked(false), (error: unknown) => {
-      if ((error as Error)?.name === "NotAllowedError") setBlocked(true);
-      syncStatus();
-    });
+    const graph = context.current;
+    if (graph && graph.state !== "running") void graph.resume().catch(() => {});
+    for (const channel of ["music", "voice"] as const) {
+      let output = outputs.current[channel];
+      if (!output) {
+        const observe = channel === "music" ? observeMusic : observeVoice;
+        const native = newElement();
+        observe(native);
+        output = { native };
+        outputs.current[channel] = output;
+        if (graph) {
+          const element = newElement();
+          element.crossOrigin = "anonymous";
+          let gain: GainNode | undefined;
+          try {
+            gain = graph.createGain();
+            gain.connect(graph.destination);
+            graph.createMediaElementSource(element).connect(gain);
+            output.graph = { element, gain };
+            observe(element);
+          } catch { gain?.disconnect(); }
+        }
+        writeVolume(channel, volumes.current[channel]);
+      }
+      for (const element of [output.native, output.graph?.element]) {
+        if (!element || element.getAttribute("src")) continue;
+        element.src = silence;
+        void element.play().catch(() => {});
+      }
+    }
   }
 
   function resumeMusic() {
@@ -222,7 +302,9 @@ export function useDateAudio() {
 
   function pauseMusic() {
     wanted.current = false;
-    music.current?.pause();
+    const output = outputs.current.music;
+    output?.native.pause();
+    output?.graph?.element.pause();
   }
 
   function claimSession() {
@@ -243,16 +325,23 @@ export function useDateAudio() {
   }
 
   function assign(blob: Blob, info: Meta) {
-    const element = musicElement();
+    const output = outputs.current.music;
+    if (!output) return;
     if (musicUrl.current) URL.revokeObjectURL(musicUrl.current);
+    // The existing track endpoint downloads NetEase audio server-side. Only a readable
+    // Blob from that proxy or from the local ambience generator enters the audio graph.
     const url = URL.createObjectURL(blob);
     musicUrl.current = url;
     meta.current = info;
-    element.loop = true;
-    element.volume = volumes.current.music;
-    element.src = url;
+    for (const element of [output.native, output.graph?.element]) {
+      if (!element) continue;
+      element.loop = true;
+      element.src = url;
+    }
+    const adjusted = visible.current && context.current?.state === "running" && output.graph?.element;
+    music.current = adjusted || output.native;
     claimSession();
-    playMusic(element);
+    playMusic(music.current, adjusted ? output.native : undefined);
   }
 
   async function start(world: WorldDraft, train: boolean) {
@@ -313,6 +402,8 @@ export function useDateAudio() {
     stopVoice();
     if (alreadyActive) return;
     unlock();
+    const output = outputs.current.voice;
+    if (!output) return;
     const request = new AbortController();
     speechRequest.current = { id, request };
     setSpeech({ id, playing: false });
@@ -324,20 +415,33 @@ export function useDateAudio() {
       cache.delete(line);
       cache.set(line, blob);
       if (cache.size > 30) cache.delete(cache.keys().next().value!);
-      const element = voiceElement(), url = URL.createObjectURL(blob);
+      const adjusted = visible.current && context.current?.state === "running" && output.graph?.element;
+      const element = adjusted || output.native;
+      const url = URL.createObjectURL(blob);
       voiceUrl.current = url;
-      element.loop = false;
-      element.volume = volumes.current.voice;
+      voice.current = element;
       element.src = url;
-      await element.play();
+      try {
+        await element.play();
+      } catch (error) {
+        if (!adjusted || request.signal.aborted) throw error;
+        adjusted.removeAttribute("src");
+        adjusted.load();
+        voice.current = output.native;
+        output.native.src = url;
+        await output.native.play();
+      }
       if (!request.signal.aborted) setSpeech({ id, playing: true });
     } catch {
       if (!request.signal.aborted) stopVoice();
     }
   }
 
-  return { musicVolume, setMusicVolume, voiceVolume, setVoiceVolume, voiceReady, volumeLocked,
-    status, fallback, song, blocked, start, stop, stopVoice, toggle, unlock, say, speech };
+  return {
+    musicVolume: levels.music, setMusicVolume: (value: number) => setVolume("music", value),
+    voiceVolume: levels.voice, setVoiceVolume: (value: number) => setVolume("voice", value),
+    voiceReady, status, fallback, song, blocked, start, stop, toggle, unlock, say, speech,
+  };
 }
 
 export type DateAudio = ReturnType<typeof useDateAudio>;
