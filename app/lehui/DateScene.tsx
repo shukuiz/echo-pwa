@@ -15,9 +15,39 @@ const trainSpots = [
   { name: "耳机", x: 75, y: 79 },
 ];
 const trainArtSize = { width: 420, height: 480 };
+type Size = { width: number; height: number };
+type Point = { x: number; y: number };
+const hotspotSize = 42;
 type Spark = { id: number; x: number; y: number };
 type Attempt = { text: string; hotspot: string };
 const spotHintKey = "echo-lehui-spot-hint-v1";
+
+function hotspotPositions(spots: Point[], art: Size, scene: Size, area: Size & { top: number; left: number }) {
+  const scale = Math.max(scene.width / art.width, scene.height / art.height);
+  const left = (scene.width - art.width * scale) / 2 - area.left;
+  const top = (scene.height - art.height * scale) / 2 - area.top;
+  const limit = (value: number, size: number) => {
+    const margin = Math.min(size / 2, Math.max(size * .06, hotspotSize / 2));
+    return Math.max(margin, Math.min(size - margin, value));
+  };
+  const placed: Point[] = [];
+  for (const spot of spots) {
+    const x = limit(left + art.width * scale * spot.x / 100, area.width);
+    const y = limit(top + art.height * scale * spot.y / 100, area.height);
+    const fits = (point: Point) => placed.every(other => Math.hypot(point.x - other.x, point.y - other.y) >= hotspotSize);
+    let point = { x, y };
+    if (!fits(point)) {
+      // 裁切可能让几个点落在同一位置，沿边挪开一点，让每个点都能按到。
+      const nearby = placed.flatMap(other => [
+        { x, y: limit(other.y - hotspotSize, area.height) }, { x, y: limit(other.y + hotspotSize, area.height) },
+        { x: limit(other.x - hotspotSize, area.width), y }, { x: limit(other.x + hotspotSize, area.width), y },
+      ]);
+      point = nearby.filter(fits).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0] || point;
+    }
+    placed.push(point);
+  }
+  return placed;
+}
 
 function Notes({ spark }: { spark: Spark }) {
   return <div className="particles" aria-hidden="true">
@@ -46,8 +76,8 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [choice, setChoice] = useState<string>();
   const [sceneState, setSceneState] = useState<LehuiSceneState>({ spots: world.spots });
   const [loadingOptions, setLoadingOptions] = useState(false);
-  const [pictureSize, setPictureSize] = useState<{ width: number; height: number }>();
-  const [sceneSize, setSceneSize] = useState({ width: 0, height: 0 });
+  const [pictureSize, setPictureSize] = useState<Size>();
+  const [geometry, setGeometry] = useState<{ canvas: DOMRect; area: DOMRect }>();
   const [spark, setSpark] = useState<Spark>();
   const [sound, setSound] = useState(false);
   const [input, setInput] = useState("");
@@ -60,6 +90,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const check = useRef<Attempt & { count: number; message: string }>();
   const story = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
+  const hotspotArea = useRef<HTMLDivElement>(null);
   const stickToEnd = useRef(true);
   const request = useRef<AbortController>();
   const attemptedOptions = useRef(false);
@@ -162,13 +193,25 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   }, [worldId, world, train, recovery]);
 
   useLayoutEffect(() => {
-    const node = scene.current;
-    if (!node) return;
-    const resize = () => setSceneSize({ width: node.clientWidth, height: node.clientHeight });
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(node);
-    return () => observer.disconnect();
+    const canvas = scene.current, area = hotspotArea.current;
+    if (!canvas || !area) return;
+    const measure = () => setGeometry({ canvas: canvas.getBoundingClientRect(), area: area.getBoundingClientRect() });
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    observer.observe(area);
+    const visual = window.visualViewport;
+    let frame = 0;
+    const scroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    visual?.addEventListener("scroll", scroll);
+    measure();
+    return () => {
+      observer.disconnect();
+      visual?.removeEventListener("scroll", scroll);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -269,9 +312,10 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
 
   const spots = train && !world.imageId ? trainSpots : sceneState.spots || [];
   const artSize = world.imageId ? pictureSize : trainArtSize;
-  const scale = artSize ? Math.max(sceneSize.width / artSize.width, sceneSize.height / artSize.height) : 0;
-  const renderedWidth = artSize ? artSize.width * scale : 0;
-  const renderedHeight = artSize ? artSize.height * scale : 0;
+  const positions = artSize && geometry ? hotspotPositions(spots, artSize, geometry.canvas, {
+    width: geometry.area.width, height: geometry.area.height,
+    top: geometry.area.top - geometry.canvas.top, left: geometry.area.left - geometry.canvas.left,
+  }) : undefined;
   const options = choice ? sceneState.spotOptions?.[choice] : undefined;
 
   return <section className="screen date" aria-label="约会现场">
@@ -285,11 +329,10 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     </div>
     <div className="date-view">
       <Topbar title={world.name} back={back} dark right={!worldId && <span className="preview-tag">试听</span>} />
-      <div className="hotspots">
+      <div className="hotspots" ref={hotspotArea}>
         {artSize && spots.map((spot, index) => <button key={spot.name} className="hotspot" type="button"
           style={{
-            "--spot-x": `${sceneSize.width / 2 + renderedWidth * (spot.x / 100 - .5)}px`,
-            "--spot-y": `${sceneSize.height / 2 + renderedHeight * (spot.y / 100 - .5)}px`,
+            left: positions?.[index].x ?? `${spot.x}%`, top: positions?.[index].y ?? `${spot.y}%`,
             "--delay": `${index * .29}s`,
           } as CSSProperties}
           aria-label={spot.name} aria-expanded={choice === spot.name}

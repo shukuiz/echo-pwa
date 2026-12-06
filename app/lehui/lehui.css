@@ -96,8 +96,6 @@
 .lehui .particles{pointer-events:none;z-index:5;overflow:hidden}
 .lehui .hotspot{
   display:grid;place-items:center;position:absolute;pointer-events:auto;transform:translate(-50%,-50%);
-  left:clamp(min(6%,21px),var(--spot-x),max(94%,100% - 21px));
-  top:clamp(min(6%,21px),calc(var(--spot-y) - var(--lehui-offset,0px) - var(--date-topbar-height)),max(50%,100% - 21px));
   width:42px;height:42px;border-radius:50%;padding:0;background:none;border:0;color:white;
 }
 .lehui .hotspot::before,.lehui .hotspot::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
@@ -133,6 +131,7 @@
 .lehui .story-entry .dialogue{font:650 17px/1.55 var(--serif);color:#f3f0ed;margin-top:3px}
 .lehui .story-entry .self{color:#efebe6}
 .lehui .date-controls{position:relative;flex:none;padding:2px 14px var(--lehui-safe-bottom);display:grid;gap:4px}
+.lehui .date-controls{padding-inline:max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-right))}
 .lehui .date-dock,.lehui .date-error,.lehui .sound{pointer-events:auto}
 .lehui .sound{border:1px solid #ffffff24;border-radius:13px;background:#232322}
 .lehui .player{display:flex;align-items:center;gap:7px;min-height:38px;padding:2px 5px 2px 8px}

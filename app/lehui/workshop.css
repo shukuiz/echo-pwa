@@ -226,6 +226,7 @@
   gap: 4px;
   min-width: 0;
   padding: 4px 14px var(--lehui-safe-bottom);
+  padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right));
 }
 .lehui .work-composer {
   display: flex;
