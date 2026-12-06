@@ -453,7 +453,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
     // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
-      structured, detached, innerVoice, finalContentOnly: workshop || initialOptions, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, finalContentOnly: initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
     // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
@@ -1011,7 +1011,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     abort: () => { bridge.abortTurn().catch(() => {}); },
   }, workshop || initialOptions);
   const stream = createChatReply(reply, gen, {
-    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: workshop || initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
   try {

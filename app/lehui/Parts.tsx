@@ -1,4 +1,5 @@
-import type { FormEvent, ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lehuiErrorMessage } from "@/lib/lehui";
 
 const icons = {
   needle: <><circle cx="9" cy="14" r="6" /><circle cx="9" cy="14" r="1.3" /><path d="M19 3v9l-5 4" /><circle cx="19" cy="3" r="1" /></>,
@@ -45,4 +46,39 @@ export function Entry({ value, onChange, submit, placeholder, disabled }: {
       placeholder={placeholder} maxLength={2500} enterKeyHint="send" />
     <button type="submit" className="circle" aria-label="发送" disabled={disabled || !value.trim()}><Icon name="send" /></button>
   </form>;
+}
+
+/** 确认一次再动手（重新开始、删除）。run 成功后由外面关掉；失败就把原因写在框里。 */
+export function Confirm({ title, body, action, danger, run, close }: {
+  title: string; body: ReactNode; action: string; danger?: boolean; run: () => Promise<void>; close: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => { cancel.current?.focus(); }, []);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) close(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [busy, close]);
+  async function confirm() {
+    setBusy(true);
+    setError("");
+    try { await run(); }
+    catch (cause) {
+      setError(lehuiErrorMessage(cause, "这一步没成功，再试一次吧"));
+      setBusy(false);
+    }
+  }
+  return <div className="confirm-layer" onClick={event => { if (event.target === event.currentTarget && !busy) close(); }}>
+    <div className="confirm" role="alertdialog" aria-modal="true" aria-labelledby="lehui-confirm-title" aria-describedby="lehui-confirm-body">
+      <h2 id="lehui-confirm-title">{title}</h2>
+      <p id="lehui-confirm-body">{body}</p>
+      {error && <p className="confirm-error" role="alert">{error}</p>}
+      <div className="confirm-actions">
+        <button ref={cancel} type="button" className="outline" disabled={busy} onClick={close}>再想想</button>
+        <button type="button" className={`solid${danger ? " danger" : ""}`} disabled={busy} onClick={() => void confirm()}>{busy ? "稍等…" : action}</button>
+      </div>
+    </div>
+  </div>;
 }

@@ -423,7 +423,9 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
   assert.equal((await call("POST", route + "/publish")).statusCode, 409);
   const opened = await send({ opening: true });
   assert.match(opened.body, /这次想去哪个世界/);
-  assert.doesNotMatch(opened.body, /record-update|"type":"content"/);
+  // 工坊的话逐字流出来，但控制块（连同半截标签）不会漏到前端。
+  assert.doesNotMatch(opened.body, /record-/);
+  assert.match(opened.body, /"type":"content"/);
   assert.equal(requests[0].model, "window-model");
   assert.match(requests[0].messages[0].content, /唱片工坊.*\n/);
   assert.equal((await state()).messages.length, 2);
@@ -695,8 +697,9 @@ test("内置电车保留四个既有剧情点，首组选项格式错误时只�
   const input = { mode: "spot-options", worldId: "last-train" };
   const firstRequest = service.turn(input, run);
   await entered;
-  await assert.rejects(service.turn(input, run), { statusCode: 409 });
-  assert.equal((await service.history("last-train")).busy, true);
+  // 想选项不占着唱片：第二个想选项的请求直接拿现有状态，约会记录也不算忙。
+  assert.equal((await service.turn(input, run)).spotOptions, undefined);
+  assert.equal((await service.history("last-train")).busy, false);
   release();
   const first = await firstRequest;
   assert.deepEqual(Object.keys(first.spotOptions), ["车窗", "窗外灯光", "座位", "耳机"]);
@@ -754,4 +757,45 @@ test("约会生成进行中查询快照也只会读到正文", async () => {
   } finally {
     gen.finish("done");
   }
+});
+
+test("想选项时也能先说话；重新开始清空剧情；删除唱片连同剧情", async () => {
+  const isolated = await mkdtemp(path.join(dir, "reset-remove-"));
+  const service = createLehui({ dir: isolated });
+  let release, started;
+  const entered = new Promise(resolve => { started = resolve; });
+  const valid = { 车窗: ["拉他来画同一个圈", "在玻璃上画出下一站", "用水气给他画个胡子"],
+    窗外灯光: ["靠着他找最亮的窗", "挑一盏灯当下次见面", "给闪过的灯起个怪名"],
+    座位: ["挨着他坐下并肩取暖", "把外套叠好给他当靠垫", "把隔壁座位封作检票口"],
+    耳机: ["把左耳耳机轻轻塞给他", "把副歌倒回开头重听", "趁间奏给他打一个怪拍子"] };
+  const options = service.turn({ mode: "spot-options", worldId: "last-train" }, async scene => {
+    started();
+    await new Promise(resolve => { release = resolve; });
+    return scene.complete(JSON.stringify(valid), "");
+  });
+  await entered;
+  // 选项还在想，她先开口：这一轮正常写进剧情，并带回更新的选项。
+  const fresh = { ...valid, 车窗: ["靠着他看雨点赛跑", "在玻璃上写下一站名", "朝玻璃哈气画个笑脸"] };
+  const date = await service.turn({ mode: "date", worldId: "last-train", text: "你好" },
+    scene => scene.complete(`他笑了。\n「坐吧。」\n<spot-options>${JSON.stringify(fresh)}</spot-options>`, "他笑了。\n「坐吧。」"));
+  assert.equal(date.spotOptionsStoryCount, 1);
+  release();
+  // 晚到的旧选项不会盖掉新的。
+  assert.deepEqual((await options).spotOptions.车窗, fresh.车窗);
+  assert.equal((await service.history("last-train")).turns.length, 1);
+
+  const reset = await service.resetStory("last-train");
+  assert.deepEqual(reset.turns, []);
+  const after = await service.history("last-train");
+  assert.equal(after.turns.length, 0);
+  assert.equal(after.spotOptions, undefined);
+  await assert.rejects(service.remove("last-train"), { statusCode: 400 });
+
+  const world = await service.save("", { name: "只有名字和场景", description: "海边的小站" });
+  await service.turn({ mode: "date", worldId: world.id, text: "嗨" }, scene => scene.complete("「嗨。」", "「嗨。」"));
+  assert.equal((await service.history(world.id)).turns.length, 1);
+  assert.deepEqual(await service.remove(world.id), { ok: true });
+  assert.ok(!(await service.list()).some(item => item.id === world.id));
+  await assert.rejects(service.history(world.id), { statusCode: 404 });
+  await assert.rejects(stat(path.join(isolated, "lehui", "stories", world.id + ".json")), { code: "ENOENT" });
 });

@@ -7,6 +7,7 @@ import { lehuiApi, lehuiErrorMessage, type World, type WorldDraft } from "@/lib/
 import { charNameOf, useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
 import DateScene from "./DateScene";
+import { Confirm } from "./Parts";
 import { Prelude, Shelf, Zoom, type ZoomOrigin } from "./Shelf";
 import Workshop from "./Workshop";
 import { useDateAudio } from "./useDateAudio";
@@ -15,6 +16,17 @@ import "./workshop.css";
 
 type View = "shelf" | "zoom" | "flip" | "prelude" | "date" | "workshop";
 type Session = { world: WorldDraft; id?: string; train: boolean };
+
+/** 旧后端没有这两个接口时，Fastify 回「Route DELETE:… not found」。 */
+async function needsNewBackend<T>(request: Promise<T>) {
+  try { return await request; }
+  catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404 && /^Route /.test(cause.message)) {
+      throw new Error("这个功能要等新版后端上线才能用哦");
+    }
+    throw cause;
+  }
+}
 
 export default function LehuiPage() {
   const router = useRouter();
@@ -33,6 +45,7 @@ export default function LehuiPage() {
   const [session, setSession] = useState<Session>();
   const [workshopId, setWorkshopId] = useState<string>();
   const [workshopReturn, setWorkshopReturn] = useState<"shelf" | "zoom">("shelf");
+  const [confirm, setConfirm] = useState<"restart" | "remove">();
   const audio = useDateAudio();
   const shell = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -100,6 +113,7 @@ export default function LehuiPage() {
     };
   }, []);
 
+  useEffect(() => { if (view !== "zoom") setConfirm(undefined); }, [view]);
   useEffect(() => {
     if (view !== "prelude") return;
     const timeout = setTimeout(() => setView("date"), 4800);
@@ -134,6 +148,22 @@ export default function LehuiPage() {
     timer.current = setTimeout(() => setView(next), reduced ? 0 : 1390);
   }
 
+  async function restart(world: World) {
+    await needsNewBackend(lehuiApi.resetStory(world.id));
+    setStoried(current => ({ ...current, [world.id]: false }));
+    setConfirm(undefined);
+  }
+
+  async function remove(world: World) {
+    await needsNewBackend(lehuiApi.removeWorld(world.id));
+    const rest = worlds.filter(item => item.id !== world.id);
+    setWorlds(rest);
+    setSelected(index => Math.max(0, Math.min(index, rest.length - 1)));
+    setConfirm(undefined);
+    setOrigin(undefined);
+    setView("shelf");
+  }
+
   function openWorkshop(id = "new") {
     setWorkshopReturn(view === "zoom" ? "zoom" : "shelf");
     setWorkshopId(id);
@@ -162,7 +192,14 @@ export default function LehuiPage() {
       login={needsLogin && ECHO_AUTH_ENABLED ? () => window.dispatchEvent(new Event(ECHO_AUTH_REQUIRED_EVENT)) : undefined}
       workshop={() => openWorkshop()}
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}
-    {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)} />}
+    {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)}
+      storied={storied[active.id]} restart={() => setConfirm("restart")} remove={() => setConfirm("remove")} />}
+    {view === "zoom" && active && confirm === "restart" && <Confirm title="重新开始这段约会？"
+      body={`「${active.name}」里发生过的事会清空，下次进来从前奏重新开始。唱片本身不会动。`} action="重新开始"
+      run={() => restart(active)} close={() => setConfirm(undefined)} />}
+    {view === "zoom" && active && confirm === "remove" && <Confirm title="删除这张唱片？" danger
+      body={`「${active.name}」和它的剧情都会删掉，删了就找不回来了。画好的背景图还留在相册里。`} action="删除"
+      run={() => remove(active)} close={() => setConfirm(undefined)} />}
     {view === "prelude" && session && <Prelude world={session.world} back={back} enter={() => setView("date")} />}
     {view === "date" && session && <DateScene world={session.world} worldId={session.id} train={session.train} model={model}
       who={charNameOf(settings)} audio={audio} back={back} />}

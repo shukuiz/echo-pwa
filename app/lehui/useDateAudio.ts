@@ -86,6 +86,10 @@ export function useDateAudio() {
   const speechRequest = useRef<AbortController>();
   const currentMode = useRef<"song" | "ambience">("ambience");
   const volumes = useRef({ music: .35, voice: .75 });
+  // 她想不想听：系统在后台把歌停了（来电、别的 App 抢声音），回到前台就接着放；她自己按的暂停不算。
+  const wanted = useRef(false);
+  // 浏览器拦下了自动播放：提示她点一下播放键。
+  const [blocked, setBlocked] = useState(false);
 
   const syncStatus = useCallback(() => {
     const element = music.current;
@@ -154,6 +158,8 @@ export function useDateAudio() {
     }
     if (url) URL.revokeObjectURL(url);
     releaseSession();
+    wanted.current = false;
+    setBlocked(false);
     setStatus("idle");
   }, [releaseSession, stopVoice]);
 
@@ -167,7 +173,15 @@ export function useDateAudio() {
   }, [stop]);
 
   // 回到前台时按真实播放状态刷新按钮；切后台本身不做任何暂停。
-  useEffect(() => watchPageVisibility(visible => { if (visible) syncStatus(); }), [syncStatus]);
+  // 如果是系统在后台把歌停了，而她并没有按暂停，就重新放起来。
+  useEffect(() => watchPageVisibility(visible => {
+    if (!visible) return;
+    const element = music.current;
+    if (wanted.current && element && musicUrl.current && element.src === musicUrl.current && element.paused) {
+      element.play().catch(syncStatus);
+    }
+    syncStatus();
+  }), [syncStatus]);
 
   useEffect(() => {
     volumes.current.music = musicVolume / 100;
@@ -189,11 +203,24 @@ export function useDateAudio() {
     }
   }
 
+  function playMusic(element: HTMLAudioElement) {
+    wanted.current = true;
+    element.play().then(() => setBlocked(false), (error: unknown) => {
+      if ((error as Error)?.name === "NotAllowedError") setBlocked(true);
+      syncStatus();
+    });
+  }
+
   function resumeMusic() {
     const element = music.current;
     if (!element || !musicUrl.current) return;
     preferPlayback();
-    void element.play().catch(syncStatus);
+    playMusic(element);
+  }
+
+  function pauseMusic() {
+    wanted.current = false;
+    music.current?.pause();
   }
 
   function claimSession() {
@@ -205,7 +232,7 @@ export function useDateAudio() {
       artwork: info.cover ? [{ src: info.cover }] : [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }],
     });
     const handlers: Partial<Record<MediaSessionAction, MediaSessionActionHandler | null>> = {
-      play: resumeMusic, pause: () => music.current?.pause(),
+      play: resumeMusic, pause: pauseMusic,
       stop: null, previoustrack: null, nexttrack: null, seekto: null, seekbackward: null, seekforward: null,
     };
     for (const [action, handler] of Object.entries(handlers)) {
@@ -223,7 +250,7 @@ export function useDateAudio() {
     element.volume = volumes.current.music;
     element.src = url;
     claimSession();
-    void element.play().catch(syncStatus);
+    playMusic(element);
   }
 
   async function start(world: WorldDraft, train: boolean) {
@@ -267,10 +294,11 @@ export function useDateAudio() {
     const element = music.current;
     if (status === "loading") {
       musicRequest.current?.abort();
+      wanted.current = false;
       setStatus("paused");
     } else if (element && musicUrl.current) {
       if (element.paused || element.ended) resumeMusic();
-      else element.pause();
+      else pauseMusic();
     } else {
       void start(world, train);
     }
@@ -294,7 +322,7 @@ export function useDateAudio() {
   }
 
   return { musicVolume, setMusicVolume, voiceVolume, setVoiceVolume, voiceReady, volumeLocked,
-    status, fallback, song, start, stop, stopVoice, toggle, unlock, say };
+    status, fallback, song, blocked, start, stop, stopVoice, toggle, unlock, say };
 }
 
 export type DateAudio = ReturnType<typeof useDateAudio>;

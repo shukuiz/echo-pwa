@@ -53,6 +53,25 @@ export function PageShell({
   return <NativePage title={title} sub={sub} right={right} footer={footer}>{children}</NativePage>;
 }
 
+/** 聊天页同款顶栏（44 高、返回在左、标题居中 17px、右侧按钮）。放在 `.ec-page .ec-nav-glass` 里就是聊天页的样子，乐会唱片架也用它。 */
+export function NavBar({ title, sub, lead, right, onBack }: {
+  title: string; sub?: React.ReactNode; lead?: React.ReactNode; right?: React.ReactNode; onBack: () => void;
+}) {
+  return (
+    <div className="ec-navbar">
+      <div className="ec-nav-side ec-nav-lead">
+        <button type="button" className="back ec-nav-btn ec-nav-icon" aria-label="返回" onClick={onBack}><IconBack size={22} /></button>
+        {lead}
+      </div>
+      <div className="ec-nav-center">
+        <h1 className="ec-nav-title">{title}</h1>
+        {sub}
+      </div>
+      <div className="ec-nav-side ec-nav-trail">{right}</div>
+    </div>
+  );
+}
+
 /** 玻璃版外壳：壁纸背景、状态栏字色跟着壁纸、标题栏是 CSS 玻璃（内容滚过去会被模糊） */
 function GlassShell({ title, sub, lead, right, footer, onBack, children, page }: {
   page?: "chat";
@@ -123,17 +142,7 @@ function GlassShell({ title, sub, lead, right, footer, onBack, children, page }:
               <span className="flex items-center gap-1.5 text-[12px]">5G <span className="bat" /></span>
             </div>
           )}
-          <div className="ec-navbar">
-            <div className="ec-nav-side ec-nav-lead">
-              <button type="button" className="back ec-nav-btn ec-nav-icon" aria-label="返回" onClick={onBack}><IconBack size={22} /></button>
-              {lead}
-            </div>
-            <div className="ec-nav-center">
-              <h1 className="ec-nav-title">{title}</h1>
-              {sub}
-            </div>
-            <div className="ec-nav-side ec-nav-trail">{right}</div>
-          </div>
+          <NavBar title={title} sub={sub} lead={lead} right={right} onBack={onBack} />
         </div>
       ) : (
       <div className={`gstick relative z-30 shrink-0 pt-[env(safe-area-inset-top)]${page ? " ec-nav" : ""}`}>
