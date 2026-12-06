@@ -507,8 +507,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
               upstream = await send(messages, true, signal);
             }
           }
-          // Some text-only endpoints reject image content with a generic validation error.
-          if (includeStickers && [400, 413, 415, 422].includes(upstream.status)) {
+          // Some text-only endpoints reject image content with a generic validation error
+          // (sixoner 的 gemini-4-carbon 带图直接回 404 Resource not found)。
+          if (includeStickers && [400, 404, 413, 415, 422].includes(upstream.status)) {
             upstream.body?.cancel().catch(() => {});
             includeStickers = false;
             upstream = await send(messages, true, signal);
