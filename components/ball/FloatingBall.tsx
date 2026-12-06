@@ -1,12 +1,12 @@
 "use client";
-// 悬浮球：哪一页都在，拖到左右两边贴住；点开是四个标签页
+// 悬浮球：通常可以左右拖动，乐会约会时停在画面右上并提供音乐控制。
 //   日志：这一窗每条对话花了多少 tokens（用 Codex 时顶上是额度）
 //   预设：一点就换模型预设
 //   世界书：这一窗注入哪几本
 import type { ModelPreset, Msg } from "@/lib/model";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Worldbook } from "@/lib/api";
 import { useBeauty } from "@/lib/beauty";
 import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
@@ -19,13 +19,33 @@ import { FloatingLyrics, VinylProgress, useOverlayViewport } from "./FloatingLyr
 import { useMusic } from "@/components/music/MusicProvider";
 import { LyricSettings } from "@/components/music/LyricSettings";
 import { useCloudPlaybackLyrics } from "@/lib/cloud-player";
-import { LONG_PRESS_MS, clampOverlay, exceedsDragThreshold, placeOverlay, pressAction, type Point } from "@/lib/floating-lyrics";
+import { LONG_PRESS_MS, clampOverlay, exceedsDragThreshold, placeOverlay, pressAction, type Point, type Viewport } from "@/lib/floating-lyrics";
 import { useLyricPreferences } from "@/lib/lyric-preferences";
 import ModelTab from "./ModelTab";
+import { useBallMusic } from "./BallMusicSlot";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 
 type Tab = "log" | "preset" | "book" | "model";
-const HIDE_ON = ["/lehui", "/login"];
+type DateTab = Tab | "music";
+const tabs = [["log", "日志"], ["preset", "预设"], ["book", "世界书"], ["model", "模型"]] as const;
+const dateTabs = [["music", "音乐"], ...tabs] as const;
+const HIDE_ON = ["/login"];
+const lehuiControls = ".topbar button, .lehui-nav button, .work-back, .work-composer";
+
+export function lehuiDockTop(x: number, y: number, size: number, view: Viewport,
+  controls: Pick<DOMRectReadOnly, "left" | "right" | "top" | "bottom">[]) {
+  const min = view.y + 64;
+  const max = Math.max(min, view.y + view.height - size - 55);
+  const preferred = Math.max(min, Math.min(max, y));
+  const gap = 6;
+  const blocked = controls
+    .filter(rect => rect.right + gap > x && rect.left - gap < x + size && rect.bottom > rect.top)
+    .map(rect => ({ from: rect.top - gap - size, to: rect.bottom + gap }));
+  const valid = (top: number) => top >= min && top <= max && !blocked.some(({ from, to }) => top > from && top < to);
+  if (valid(preferred)) return preferred;
+  return [min, max, ...blocked.flatMap(({ from, to }) => [from, to])]
+    .filter(valid).sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred))[0] ?? preferred;
+}
 
 export default function FloatingBall() {
   const b = useBall();
@@ -37,14 +57,21 @@ export default function FloatingBall() {
   const [lyricSettings, setLyricSettings] = useState(false);
   const longTimer = useRef<ReturnType<typeof setTimeout>>();
   const path = usePathname();
+  const lehui = path === "/lehui";
+  const music = useBallMusic();
+  const date = lehui && Boolean(music);
+  const enabled = b.enabled || date;
   const { b: beauty } = useBeauty();
   const desktop = path === "/";
   const inner = !desktop && !path?.startsWith("/chat");
   const { ready } = useStore();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
+  const [dateTab, setDateTab] = useState<DateTab>("music");
   const [faded, setFaded] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [lehuiTop, setLehuiTop] = useState<number>();
+  const [dateAnchor, setDateAnchor] = useState<Point>();
   const start = useRef<{ point: Point; moved: boolean; long: boolean; t: number } | null>(null);
   const fadeTimer = useRef<ReturnType<typeof setTimeout>>();
 
@@ -61,8 +88,10 @@ export default function FloatingBall() {
 
   useEffect(() => {
     setLyricSettings(false);
+    setDrag(null);
     return () => { clearTimeout(longTimer.current); start.current = null; };
   }, [path]);
+  useEffect(() => { setOpen(false); setLyricSettings(false); setDrag(null); }, [date]);
   useEffect(() => {
     if (!lyricSettings) return;
     const dismiss = (event: KeyboardEvent) => { if (event.key === "Escape") setLyricSettings(false); };
@@ -70,16 +99,74 @@ export default function FloatingBall() {
     return () => window.removeEventListener("keydown", dismiss);
   }, [lyricSettings]);
 
-  if (!ready || !b.enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
-
-  const reduced = desktop && beauty.desktop.tint.reduceTransparency;
-  const size = Math.max(44, b.size);
-  const y = inner && b.y === DEFAULT_BALL.y ? 0.855 : b.y;
-  const parked = inner && !playing ? -Math.round(size * .48) : 10;
-  const ball = { width: size, height: size, ...(drag ?? {
+  const size = date ? 44 : Math.max(44, b.size);
+  const y = inner && b.y === DEFAULT_BALL.y ? (lehui ? .64 : .855) : b.y;
+  const parked = lehui ? 6 : inner && !playing ? -Math.round(size * .48) : 10;
+  const dock = {
     x: b.side === "left" ? parked : view.width - parked - size,
     y: view.height * y - size / 2,
-  }) };
+  };
+  const dockX = dock.x + view.x, dockY = dock.y + view.y;
+
+  useEffect(() => {
+    if (!lehui || !ready || !enabled) return;
+    const page = document.querySelector(".lehui");
+    if (!page) return;
+    let frame = 0;
+    const resize = new ResizeObserver(schedule);
+    function measure() {
+      frame = 0;
+      if (date) {
+        const header = page!.querySelector<HTMLElement>(".date .topbar");
+        if (!header) return;
+        const bounds = header.getBoundingClientRect();
+        const compact = page!.hasAttribute("data-kb") || !!header.closest("[data-reading]")
+          || bounds.bottom + 104 > view.y + view.height * .49;
+        const rightPad = parseFloat(getComputedStyle(header).paddingRight);
+        const next = {
+          x: bounds.right - rightPad - size - (compact ? 52 : 0),
+          y: compact ? header.querySelector("button")!.getBoundingClientRect().top : bounds.bottom + 16,
+        };
+        setDateAnchor(current => current?.x === next.x && current.y === next.y ? current : next);
+        return;
+      }
+      const controls = Array.from(page!.querySelectorAll(lehuiControls), node => node.getBoundingClientRect());
+      setLehuiTop(lehuiDockTop(dockX, dockY, size, view, controls));
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(measure);
+    }
+    const observeLayout = () => {
+      page.querySelectorAll(date ? ".date .topbar" : ".work-composer").forEach(node => resize.observe(node));
+      schedule();
+    };
+    const observer = new MutationObserver(observeLayout);
+    resize.observe(page);
+    observer.observe(page, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["data-view", "data-reading", "data-kb", "hidden"] });
+    page.addEventListener("scroll", schedule, true);
+    measure();
+    observeLayout();
+    return () => {
+      resize.disconnect();
+      observer.disconnect();
+      page.removeEventListener("scroll", schedule, true);
+      cancelAnimationFrame(frame);
+    };
+  }, [lehui, date, ready, enabled, size, dockX, dockY, view]);
+
+  if (!ready || !enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
+
+  const reduced = desktop && beauty.desktop.tint.reduceTransparency;
+  const ball = { width: size, height: size, ...(date ? dateAnchor ?? { x: view.x + view.width - size - 20, y: view.y + 68 }
+    : drag ?? (lehui ? { x: dockX, y: lehuiTop ?? dockY } : dock)) };
+  const showPanel = () => {
+    if (date) {
+      setDateTab("music");
+      document.querySelector<HTMLInputElement>(".date .entry input:focus")?.blur();
+    }
+    setOpen(true);
+  };
   const openLyricSettings = () => {
     navigator.vibrate?.(10);
     setLyricSettings(true);
@@ -102,6 +189,7 @@ export default function FloatingBall() {
     if (!s.moved && !exceedsDragThreshold(s.point, { x: e.clientX, y: e.clientY })) return;
     s.moved = true;
     clearTimeout(longTimer.current);
+    if (date) return;
     setDrag(clampOverlay({ x: e.clientX - size / 2, y: e.clientY - size / 2 }, ball, view));
   };
   const onUp = (e: React.PointerEvent) => {
@@ -111,10 +199,12 @@ export default function FloatingBall() {
     clearTimeout(longTimer.current);
     if (!s) return;
     const action = pressAction(s.point, { x: e.clientX, y: e.clientY }, performance.now() - s.t, s.moved, s.long);
-    if (action === "tap") setOpen(true);
+    if (action === "tap") showPanel();
     if (action === "long") openLyricSettings();
-    if (action === "drag") {
-      saveBall({ side: e.clientX < view.width / 2 ? "left" : "right", y: Math.min(.9, Math.max(.1, e.clientY / view.height)) });
+    if (action === "drag" && !date) {
+      const viewportX = lehui ? view.x : 0, viewportY = lehui ? view.y : 0;
+      saveBall({ side: e.clientX < viewportX + view.width / 2 ? "left" : "right",
+        y: Math.min(.9, Math.max(.1, (e.clientY - viewportY) / view.height)) });
       setDrag(null);
       wake();
     }
@@ -123,11 +213,16 @@ export default function FloatingBall() {
   const settingsHeight = Math.min(view.height - 20, 276);
   const settingsPos = placeOverlay(ball, { width: settingsWidth, height: settingsHeight }, view);
   const style = { left: ball.x, top: ball.y };
+  const datePanelStyle = date ? {
+    "--date-ball-top": `${ball.y}px`,
+    "--date-ball-bottom": `${view.y + view.height}px`,
+    "--date-ball-panel-height": `${Math.max(96, view.y + view.height * .49 - ball.y - 4)}px`,
+  } as CSSProperties : undefined;
   return (
     <>
-      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""} ${playing ? "ball-playing" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
-        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) setOpen(true); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(longTimer.current); start.current = null; setDrag(null); }}>
-          <BallFace style={playing ? "vinyl" : b.style} customKey={b.customKey} size={size} spinning={playing || b.style === "vinyl"} />
+      <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""} ${playing ? "ball-playing" : ""} ${date ? "ball-date" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
+        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) showPanel(); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(longTimer.current); start.current = null; setDrag(null); }}>
+          <BallFace style={date || playing ? "vinyl" : b.style} customKey={b.customKey} size={date ? 19 : size} spinning={playing || b.style === "vinyl"} />
           {desktop && !playing && b.style !== "glass" && <span className="ball-tint-overlay" />}
           {playing && <VinylProgress localProgress={cloudPlaying ? undefined : local.duration ? local.time / local.duration : 0} />}
         </button>
@@ -141,12 +236,17 @@ export default function FloatingBall() {
           <LyricSettings />
         </div>
       </>}
-      {open && <BallPanel tab={tab} setTab={setTab} onClose={() => { setOpen(false); wake(); }} />}
+      {open && <BallPanel tab={date ? dateTab : tab} setTab={next => {
+        if (date) setDateTab(next);
+        else if (next !== "music") setTab(next);
+      }} music={date ? music : null} style={datePanelStyle} onClose={() => { setOpen(false); wake(); }} />}
     </>
   );
 }
 
-function BallPanel({ tab, setTab, onClose }: { tab: Tab; setTab: (t: Tab) => void; onClose: () => void }) {
+function BallPanel({ tab, setTab, onClose, music, style }: {
+  tab: DateTab; setTab: (t: DateTab) => void; onClose: () => void; music: ReactNode; style?: CSSProperties;
+}) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -167,17 +267,18 @@ function BallPanel({ tab, setTab, onClose }: { tab: Tab; setTab: (t: Tab) => voi
   }, [tab]);
   return (
     <>
-      <div className="ball-mask" onClick={onClose} />
-      <div ref={panel} className="ball-panel ep-surface" role="dialog" aria-label="悬浮球">
+      <div className={`ball-mask${music ? " ball-date-mask" : ""}`} onClick={onClose} />
+      <div ref={panel} className={`ball-panel ep-surface${music ? " ball-date-panel" : ""}`} style={style} role="dialog" aria-label="悬浮球">
         <div className="ball-tabs">
-          {([["log", "日志"], ["preset", "预设"], ["book", "世界书"], ["model", "模型"]] as const).map(([k, l]) => (
-            <button key={k} type="button" className={`ball-tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>
+          {(music ? dateTabs : tabs).map(([k, l]) => (
+            <button key={k} type="button" className={`ball-tab ${tab === k ? "on" : ""}`} aria-pressed={music ? tab === k : undefined} onClick={() => setTab(k)}>{l}</button>
           ))}
           <span className="flex-1" />
-          <button type="button" className="ball-tab" aria-label="关闭" onClick={onClose}>✕</button>
+          <button type="button" className="ball-tab" aria-label="关闭" onClick={onClose}>{music
+            ? <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg> : "✕"}</button>
         </div>
         <div className="ball-body">
-          {tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : tab === "book" ? <BookTab onClose={onClose} /> : <ModelTab />}
+          {tab === "music" ? music : tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : tab === "book" ? <BookTab onClose={onClose} /> : <ModelTab />}
         </div>
       </div>
     </>
