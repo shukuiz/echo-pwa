@@ -26,9 +26,20 @@ export function findCliche(letter) {
 }
 
 export function parseLetter(text) {
-  const match = String(text ?? "").trim().match(/^<subject>([^]*?)<\/subject>\s*<body>([^]*?)<\/body>\s*<ps>([^]*?)<\/ps>$/i);
-  if (!match) return null;
-  const [, subject, body, ps] = match.map(v => v.trim().replace(/\r\n?/g, "\n"));
+  const raw = String(text ?? "").trim().replace(/\r\n?/g, "\n");
+  const tag = name => raw.match(new RegExp(`<${name}>([^]*?)</${name}>`, "i"))?.[1]?.trim() ?? "";
+  let subject = tag("subject"), body = tag("body"), ps = tag("ps");
+  if (!body && !/<\/?(?:subject|body|ps)>/i.test(raw)) {
+    // 模型没按标签输出时：第一行短句当标题，其余当正文
+    const lines = raw.replace(/^```[a-z]*\n?|```$/g, "").split("\n");
+    const first = lines.findIndex(line => line.trim());
+    const head = (lines[first] || "").replace(/^[#*\s]+|[*\s]+$/g, "").replace(/^(?:标题|主题|subject)[:：]\s*/i, "");
+    const rest = lines.slice(first + 1).join("\n").trim();
+    if (head && rest && Array.from(head).length <= 30 && !/[。！？!?]$/.test(head)) { subject = head; body = rest; }
+    else { body = raw; subject = cut(raw.replace(/\s+/g, " "), 12); }
+    const psMatch = body.match(/\n\s*(?:P\.?S\.?|附言)[:：.\s]*([^]+)$/i);
+    if (psMatch) { ps = psMatch[1].trim(); body = body.slice(0, psMatch.index).trim(); }
+  }
   if (!subject || !body || [subject, body, ps].some(v => /<\/?(?:subject|body|ps)>/i.test(v))) return null;
   return { subject: cut(subject.replace(/\s+/g, " "), 16), body, ps };
 }
