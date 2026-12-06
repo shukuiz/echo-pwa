@@ -15,7 +15,7 @@ const ROWS: { k: keyof ReplyTimeouts; t: string; d: string; min: number; max: nu
 ];
 const fmt = (s: number) => (s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`);
 
-export default function ReplyTimeoutSettings() {
+function ReplyTimeoutBody() {
   const { ready, toast } = useStore();
   const [saved, setSaved] = useState<ReplyTimeouts | null>(null);
   const [draft, setDraft] = useState<ReplyTimeouts>(FALLBACK);
@@ -41,7 +41,7 @@ export default function ReplyTimeoutSettings() {
   }
 
   return (
-    <SettingsDrawer title="回复等待">
+    <>
       <div className="space-y-4">
         <p className="text-[13px] leading-relaxed text-mute">回复太久没动静就自动结束，不让你干等；已经写出的字都会留着，可以重试或接着聊。</p>
         {ROWS.map((r) => (
@@ -62,6 +62,11 @@ export default function ReplyTimeoutSettings() {
             onClick={() => save(defaults)}>恢复默认</button>
         </div>
       </div>
-    </SettingsDrawer>
+    </>
   );
+}
+
+// 折叠时不挂载内容，展开才去取设置
+export default function ReplyTimeoutSettings() {
+  return <SettingsDrawer title="回复等待"><ReplyTimeoutBody /></SettingsDrawer>;
 }

@@ -1,25 +1,47 @@
-// Session-local snapshots. HTTP and service worker caches never store these private JSON responses.
-const VERSION = "0.23.0";
+// Reads deduplicated within one open of the app only. Nothing is persisted, and HTTP / service worker caches
+// never store these private JSON responses, so a cold start always shows data fresh from the server.
+// - Identical concurrent requests share one fetch.
+// - A result is reused for REUSE_MS (default 5s), which absorbs the store, widgets and the page all
+//   requesting the same endpoint at once. After that it is gone: no stale copies are shown.
+// - Writes invalidate the related reads immediately (see jsonFetch in lib/api.ts).
+const VERSION = "0.31.1";
 const LIMIT = 40;
-const snapshots = new Map<string, unknown>();
+export const REUSE_MS = 5_000;
+type Snapshot = { at: number; value: unknown };
+const snapshots = new Map<string, Snapshot>();
 const inFlight = new Map<string, Promise<unknown>>();
 let session = 0;
 const keyOf = (path: string) => VERSION + ":" + path;
 
-export function peekRead<T>(path: string) {
-  return snapshots.get(keyOf(path)) as T | undefined;
+function fresh(key: string, maxAge: number) {
+  const hit = snapshots.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at < maxAge) return hit;
+  snapshots.delete(key);
+  return undefined;
 }
 
-export function refreshRead<T>(path: string, fetcher: () => Promise<T>): Promise<T> {
+/** A result read in the last few seconds of this open, if any. Never an older copy. */
+export function peekRead<T>(path: string) {
+  return fresh(keyOf(path), REUSE_MS)?.value as T | undefined;
+}
+
+/**
+ * Join an in-flight request or reuse a result younger than `maxAge`; otherwise fetch.
+ * `maxAge: 0` still joins an in-flight request but never reuses a finished one.
+ */
+export function refreshRead<T>(path: string, fetcher: () => Promise<T>, maxAge = REUSE_MS): Promise<T> {
   const key = keyOf(path);
   const existing = inFlight.get(key);
   if (existing) return existing as Promise<T>;
+  const hit = maxAge > 0 ? fresh(key, maxAge) : undefined;
+  if (hit) return Promise.resolve(hit.value as T);
   const epoch = session;
   const work = fetcher().then(result => {
     if (epoch !== session) throw new DOMException("登录状态已变化", "AbortError");
-    if (inFlight.get(key) !== work) return refreshRead(path, fetcher);
+    if (inFlight.get(key) !== work) return refreshRead(path, fetcher, 0);
     snapshots.delete(key);
-    snapshots.set(key, result);
+    snapshots.set(key, { at: Date.now(), value: result });
     if (snapshots.size > LIMIT) snapshots.delete(snapshots.keys().next().value!);
     return result;
   }).finally(() => {

@@ -9,6 +9,7 @@ import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/
 import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
 import { PARTS, avgCacheRate, cacheRate, dayKey, fmtK, fmtMs, fmtRate, totalOf, worldbookInjectionLabel } from "@/lib/tokens";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function TokensPage() {
   return <Suspense><Tokens /></Suspense>;
@@ -87,7 +88,7 @@ function Tokens() {
           </div>
           <div className="tk-legend"><span><i style={{ background: "#6e88ae" }} />输入</span><span><i style={{ background: "#70aab2" }} />输出</span></div>
         </div>
-        {rows === null ? <p className="tk-empty">正在读…</p> : <Trend days={days} pick={pick} setPick={setPick} />}
+        {rows === null ? <Skeleton rows={4} /> : <Trend days={days} pick={pick} setPick={setPick} />}
       </div>
 
       {showCodex && (

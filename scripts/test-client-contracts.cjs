@@ -457,33 +457,58 @@ function loadWorker(overrides = {}) {
 test("Worker 保持离线壳、缓存更新和私有 API 绕过规则", async () => {
   const keysRemoved = [];
   let current;
-  let shell;
+  const stored = new Map();
+  const fetched = [];
   let claimed = 0;
   let skipped = 0;
+  const html = '<script src="/_next/static/chunks/main-abc.js"></script>';
   const worker = loadWorker({
+    async fetch(input) {
+      const url = typeof input === "string" ? input : input.url;
+      fetched.push(url);
+      if (url === "/tokens") throw new TypeError("offline"); // 单个页面失败不影响安装
+      if (url.startsWith("/_next/static/")) return new Response("js", { headers: { "content-type": "text/javascript" } });
+      return new Response(html, { headers: { "content-type": "text/html" } });
+    },
     caches: {
-      async open(key) { current = key; return { async addAll(paths) { shell = [...paths]; } }; },
-      async keys() { return ["echo-v1", "echo-v41", current]; },
+      async open(key) {
+        current = key;
+        return {
+          async put(req, res) { stored.set(typeof req === "string" ? req : new URL(req.url).pathname, res); },
+          async match(req) { return stored.get(typeof req === "string" ? req : new URL(req.url).pathname); },
+          async add(pathname) { stored.set(pathname, new Response("asset")); },
+        };
+      },
+      async keys() { return ["echo-v1", "echo-v41", current, current + "-music-covers"]; },
       async delete(key) { keysRemoved.push(key); },
     },
+    Request: class { constructor(url) { this.url = url; } },
     self: { async skipWaiting() { skipped++; }, clients: { async claim() { claimed++; } } },
   });
   await worker.dispatch("install");
   await worker.dispatch("activate");
   assert.match(worker.cache, /^echo-v[1-9]\d*$/);
   assert.equal(current, worker.cache);
-  assert.deepEqual(shell, ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/lehui", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"]);
+  for (const page of ["/", "/chat", "/music", "/mail", "/keychain", "/server", "/lehui", "/settings"]) assert.ok(stored.has(page), page);
+  assert.ok(!stored.has("/tokens"));
+  assert.ok(stored.has("/_next/static/chunks/main-abc.js"), "页面引用的代码一起存");
+  for (const asset of ["/manifest.webmanifest", "/wallpapers/desktop.jpg", "/fonts/oswald-digits.woff2"]) assert.ok(stored.has(asset), asset);
   assert.deepEqual(keysRemoved, ["echo-v1", "echo-v41"]);
   assert.equal(skipped, 1);
   assert.equal(claimed, 1);
   for (const [method, pathname] of [
     ["GET", "/api/chat/history"], ["GET", "/api/lehui/worlds"], ["GET", "/api/prompt-presets"], ["GET", "/api/keychain"], ["POST", "/api/keychain/relay/balance"],
+    ["GET", "/eapi/chat/history"], ["GET", "/eapi/mail?summary=1"], ["GET", "/eapi/music/user/playlist"],
   ]) {
+    let responded;
     await worker.dispatch("fetch", {
-      request: { url: "https://echo.example" + pathname, method, mode: "cors" },
-      respondWith() { assert.fail("私有 API 不应进入缓存"); },
+      request: { url: "https://echo.example" + pathname, method, mode: "cors", headers: new Headers() },
+      respondWith(promise) { responded = promise; },
     });
+    // /api/* 只改道到 /eapi/*，/eapi/* 直接放行：都不碰缓存
+    if (pathname.startsWith("/eapi/")) assert.equal(responded, undefined, pathname);
   }
+  assert.ok(![...stored.keys()].some(key => /^\/(?:e)?api\//.test(key)), "接口响应不进缓存");
 });
 
 test("Worker 遇到部署期间的字体 404 时，下次仍能取回字体", async () => {
@@ -2120,6 +2145,16 @@ test("读取缓存复用并发请求，变更后重新读取，切换账号不�
   invalidateReads("/api/files");
   assert.equal(peekRead("/api/files"), undefined);
   assert.equal(await refreshRead("/api/files", fetcher), 2);
+  // 5 秒内复用同一次打开里刚读到的结果；maxAge 0 只合并进行中的请求、不复用
+  assert.equal(await refreshRead("/api/files", fetcher), 2);
+  assert.equal(await refreshRead("/api/files", fetcher, 0), 3);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 6_000;
+  try {
+    assert.equal(peekRead("/api/files"), undefined, "超过 5 秒不再给旧结果");
+    assert.equal(await refreshRead("/api/files", fetcher), 4);
+  } finally { Date.now = realNow; }
+  invalidateReads("/api/files");
   let resolve;
   const old = refreshRead("/api/files", () => new Promise(done => { resolve = done; }));
   resetReads();

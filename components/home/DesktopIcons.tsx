@@ -145,9 +145,11 @@ export function EditIcon({ app, icon, onClose, onSave, onError }: {
   </IconSheet>;
 }
 
-export function FolderPanel({ tile, icons, onClose, onRename, onLaunch, onEject, onEdit }: {
+export function FolderPanel({ tile, icons, onClose, onRename, onLaunch, onPress, onEject, onEdit }: {
   tile: FolderTile; icons: DesktopIcons; onClose: () => void; onRename: (name: string) => void;
   onLaunch: (app: AppId) => void; onEject: (id: string) => void; onEdit: (app: AppId) => void;
+  /** 手指按下就调用：用来提前取这个 App 的首屏数据 */
+  onPress?: (app: AppId) => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const start = useRef<{ id: string; x: number; y: number; t: number } | null>(null);
@@ -183,6 +185,7 @@ export function FolderPanel({ tile, icons, onClose, onRename, onLaunch, onEject,
       <div ref={panel} className="desk-folder-panel">
         {tile.apps.map(({ app, id }) => <div key={id} className="desk-folder-app">
           <button className="desk-app" aria-label={icons[app]?.name || APPS[app].n} onPointerDown={(e) => {
+            onPress?.(app);
             suppress.current = false;
             start.current = { id, x: e.clientX, y: e.clientY, t: Date.now() };
             e.currentTarget.setPointerCapture(e.pointerId);

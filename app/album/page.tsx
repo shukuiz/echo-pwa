@@ -10,6 +10,7 @@ import { ECHO_AUTH_ENABLED, albumDelete, albumFileUrl, albumList, albumSave, alb
   type AlbumItem, type AlbumList, type AlbumWho } from "@/lib/api";
 import { peekRead } from "@/lib/read-cache";
 import { useStore } from "@/lib/store";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const filters = [
   { value: "all", label: "全部" }, { value: "chat-shot", label: "聊天截图" },
@@ -142,7 +143,7 @@ export default function AlbumPage() {
       {filters.map(option => <button key={option.value} aria-pressed={option.value === filter} onClick={() => { setFilter(option.value); setSelected([]); }}>{option.label}</button>)}
     </div>
     {(feedback || total >= limit) && <p className="album-status" role="status">{feedback || "相册已满，请先腾出一些空间"}</p>}
-    {loading ? <p className="album-status">正在翻开相册…</p> : !items.length ?
+    {loading ? <Skeleton rows={4} className="album-status" /> : !items.length ?
       <NativeEmpty icon="image" title="还没有图片">{filter === "all" && (who === "mine" ? "可以在聊天里截图，或从手机里添加。" : "祂存下的聊天截图会出现在这里。")}</NativeEmpty> :
       Array.from(groups, ([day, rows]) => <section key={day} className="album-day">
         <h2>{day}</h2><div className="album-grid">{rows.map(item => <button key={item.id} aria-pressed={selecting ? selected.includes(item.id) : undefined}

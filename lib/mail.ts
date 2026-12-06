@@ -1,4 +1,5 @@
-import { jsonFetch } from "./api";
+import { jsonFetch, readJson } from "./api";
+import { invalidateReads } from "./read-cache";
 import { dropCached, peekCached, readCached, writeCached } from "./mail-cache";
 import type { Stationery } from "./stationery";
 
@@ -83,7 +84,8 @@ const inflight = new Map<string, Promise<AnyLetter>>();
 function fetchLetter(id: string) {
   let task = inflight.get(id);
   if (!task) {
-    task = get<AnyLetter>(path(id)).then(keep).finally(() => inflight.delete(id));
+    // 点开会把信标成已读：作废信箱的共用读取，回到列表拿到的是新的
+    task = get<AnyLetter>(path(id)).then(keep).finally(() => { inflight.delete(id); invalidateReads(base); });
     inflight.set(id, task);
   }
   return task;
@@ -93,7 +95,7 @@ export const mailApi = {
   list: () => get<{ letters: Letter[]; unread: string | null; writing: PendingLetter | null }>(base),
   /** 信箱 + 往来 + 待寄 + 额度，一次拿齐；旧后端回退到老接口 */
   async inbox(): Promise<Inbox> {
-    const data = await get<Partial<Inbox> & { summary?: boolean; letters: (LetterRow | Letter)[] }>(base + "?summary=1");
+    const data = await readJson<Partial<Inbox> & { summary?: boolean; letters: (LetterRow | Letter)[] }>(base + "?summary=1");
     let inbox: Inbox;
     if (data.summary) inbox = { letters: data.letters as LetterRow[], sent: data.sent || [], pending: data.pending || [], quota: data.quota,
       writing: data.writing || null, unread: data.unread || null, legacy: false };

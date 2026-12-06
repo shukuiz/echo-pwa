@@ -8,6 +8,7 @@ import { api, type Worldbook, type WorldbookEntry } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { fmtK } from "@/lib/tokens";
 import { parseWorldbookFile, type ParsedBook } from "@/lib/worldbook";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const filters = ["全部", "已开启", "已关闭"] as const;
 const options = filters.map((value) => ({ value, label: value }));
@@ -136,7 +137,7 @@ export default function WorldbookPage() {
     <NativeSearch label="搜索世界书" placeholder="搜索标题、条目或关键词" value={q} onChange={setQ} />
     <NativeSegments label="世界书状态" value={filter} options={options} onChange={setFilter} />
     <h2 className="ios-group-title"><span>已导入</span>{books && <span>每轮约 {progress}</span>}</h2>
-    {!books ? <p className="ios-caption" role="status">正在读取…</p> : !list.length
+    {!books ? <Skeleton rows={4} className="mt-2" /> : !list.length
       ? <NativeEmpty icon="book" title={present.length ? "没有符合条件的世界书" : "还没有世界书"}>{!present.length && "点右上角 + 导入，可以一次选多本"}</NativeEmpty>
       : [undefined, "音乐记忆"].map(category => {
         const group = list.filter(book => book.category === category);

@@ -15,6 +15,21 @@ import type {
 export const ECHO_AUTH_ENABLED = process.env.NEXT_PUBLIC_ECHO_AUTH === "1";
 export const ECHO_AUTH_VERIFIED_KEY = "echo-auth-verified";
 export const ECHO_AUTH_REQUIRED_EVENT = "echo-auth-required";
+/** 本机记住登录的时长：1 年，从首次验证算起，普通检查不续期。 */
+export const ECHO_AUTH_REMEMBER_MS = 365 * 24 * 60 * 60 * 1000;
+export function verifiedSessionAt() {
+  try { return Number(localStorage.getItem(ECHO_AUTH_VERIFIED_KEY)) || 0; } catch { return 0; }
+}
+export function hasVerifiedSession() {
+  const at = verifiedSessionAt();
+  return at > 0 && Date.now() - at < ECHO_AUTH_REMEMBER_MS;
+}
+export function rememberVerifiedSession() {
+  try { if (!hasVerifiedSession()) localStorage.setItem(ECHO_AUTH_VERIFIED_KEY, String(Date.now())); } catch {}
+}
+export function forgetVerifiedSession() {
+  try { localStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
+}
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
 
 // 同源部署（Vercel）时 /api/* 改走 /eapi/*：echo-pwa-eight 域名上 /api/* 被 Vercel 卡成外部转发（502 DNS_HOSTNAME_NOT_FOUND）
@@ -187,9 +202,10 @@ export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): 
     if ((e as Error)?.name === "AbortError") throw e;
     throw new ApiError("连不上 echo 后端", 0, "offline");
   }
-  if (!res.ok) throw await requestError(res);
-  const data = await res.json();
+  // 写操作不论成败都先作废相关读取（失败的写也可能已部分生效）。
   if (opts.method && opts.method !== "GET") {
+    // 很多写操作（预设、钥匙串、语音、模型连接…）都会改到设置，任何写都作废设置的共用读取。
+    invalidateReads("/api/settings");
     for (const [pattern, prefixes] of [
       [/^\/api\/favorites(?:\/|$)/, ["/api/favorites"]],
       [/^\/api\/(?:memory|reminders)(?:\/|$)/, ["/api/memory"]],
@@ -198,23 +214,47 @@ export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): 
       [/^\/api\/album(?:\/|$)/, ["/api/album/list"]],
       [/^\/api\/skills(?:\/|$)/, ["/api/skills"]],
       [/^\/api\/proactive(?:\/|$)/, ["/api/proactive"]],
+      [/^\/api\/(?:chat|windows|lehui)(?:\/|$)/, [HISTORY_PATH]],
+      [/^\/api\/lehui(?:\/|$)/, ["/api/lehui"]],
+      [/^\/api\/prompt-presets(?:\/|$)/, ["/api/prompt-presets"]],
+      [/^\/api\/mail(?:\/|$)/, ["/api/mail"]],
     ] as const) {
       if (pattern.test(path.split("?")[0])) prefixes.forEach(invalidateReads);
     }
   }
+  if (!res.ok) throw await requestError(res);
+  const data = await res.json();
   return data;
 }
 
-export function readJson<T>(path: string) {
-  return refreshRead(path, async () => {
+/**
+ * GET through the per-open read dedupe (lib/read-cache.ts): concurrent identical reads share one request,
+ * a result is reused for at most `maxAge` ms (default 5s). Nothing older is ever returned.
+ * The caller's signal only detaches that caller; the shared request keeps going for the others.
+ */
+export function readJson<T>(path: string, opts: { maxAge?: number; signal?: AbortSignal } = {}) {
+  const shared = refreshRead(path, async () => {
     const started = performance.now();
     try { return await jsonFetch<T>(path, { cache: "no-store" }); }
     finally {
       if (process.env.NODE_ENV === "development" && typeof window !== "undefined")
         console.debug(`[echo 首屏] ${path.split("?")[0]} ${Math.round(performance.now() - started)}ms`);
     }
+  }, opts.maxAge);
+  return opts.signal ? detachable(shared, opts.signal) : shared;
+}
+
+function detachable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const aborted = () => new DOMException("已取消", "AbortError");
+  if (signal.aborted) return Promise.reject(aborted());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(aborted());
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
   });
 }
+
+export const HISTORY_PATH = "/api/chat/history";
 
 async function requestError(res: Response) {
   const data = await res.json().catch(() => null);
@@ -300,6 +340,16 @@ async function chatStream(
     call?: boolean; replyOnly?: boolean; windowId?: string; lehui?: LehuiTurn;
   }
 ): Promise<void> {
+  // 这一轮会写聊天记录：开始和结束都作废共用的聊天记录读取，之后读到的一定是新的。
+  invalidateReads(HISTORY_PATH);
+  try { return await chatStreamInner(messages, opts); }
+  finally { invalidateReads(HISTORY_PATH); }
+}
+
+async function chatStreamInner(
+  messages: ChatMsgInput[],
+  opts: Parameters<typeof chatStream>[1],
+): Promise<void> {
   let res: Response;
   try {
     res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
@@ -373,7 +423,7 @@ export const api = {
   logout: async () => {
     const result = await jsonFetch("/api/auth/logout", { method: "POST" });
     resetSessionReads();
-    try { sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
+    forgetVerifiedSession();
     return result;
   },
   getKeychain: (signal: AbortSignal) =>
@@ -412,7 +462,7 @@ export const api = {
   },
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
-  getProactive: (signal?: AbortSignal) => jsonFetch<ProactiveStatus>("/api/proactive", { cache: "no-store", signal }),
+  getProactive: (signal?: AbortSignal) => readJson<ProactiveStatus>("/api/proactive", { signal }),
   updateProactive: (settings: Partial<ProactiveSettings>) =>
     jsonFetch<ProactiveStatus>("/api/proactive/settings", { method: "PUT", body: JSON.stringify(settings) }),
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
@@ -424,7 +474,8 @@ export const api = {
     }),
   }),
   // 聊天历史
-  getHistory: (signal?: AbortSignal) => jsonFetch<{ windowId?: string; messages: HistoryMessage[] }>("/api/chat/history", { cache: "no-store", signal }),
+  /** 聊天记录：store、桌面小组件、聊天页共用一份请求（同时发起的合并，maxAge 内复用）。 */
+  getHistory: (signal?: AbortSignal, maxAge?: number) => readJson<{ windowId?: string; messages: HistoryMessage[] }>(HISTORY_PATH, { signal, maxAge }),
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
@@ -497,7 +548,7 @@ export const api = {
     jsonFetch<{ ok: true; savedAt: number }>("/api/beauty", { method: "PUT", body: JSON.stringify({ beauty, savedAt }) }),
 
   // 设置（Key 只走后端，前端拿到的已脱敏）
-  getSettings: () => jsonFetch<EchoSettings>("/api/settings", { cache: "no-store" }),
+  getSettings: () => readJson<EchoSettings>("/api/settings"),
   saveSettings: (patch: Record<string, unknown>) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
   createPreset: (p: { name: string; url: string; apiKey?: string; model?: string; activate?: boolean }) =>
     jsonFetch<EchoSettings>("/api/presets", { method: "POST", body: JSON.stringify(p) }),
@@ -574,10 +625,10 @@ export const api = {
   serverCodex: (signal: AbortSignal) => jsonFetch<ServerCodex>("/api/server/codex", { signal, cache: "no-store" }),
 
   // tokens 日志 / Codex 额度
-  getUsage: (days = 7) => jsonFetch<{ rows: UsageRow[] }>(`/api/usage?days=${days}`, { cache: "no-store" }),
+  getUsage: (days = 7) => readJson<{ rows: UsageRow[] }>(`/api/usage?days=${days}`),
   codexLimits: (fresh = false) => jsonFetch<CodexLimits>(`/api/codex/limits${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }),
 
-  getPromptPresets: () => jsonFetch<PromptPresetState>("/api/prompt-presets", { cache: "no-store" }),
+  getPromptPresets: () => readJson<PromptPresetState>("/api/prompt-presets"),
   savePromptPresets: (state: PromptPresetState) =>
     jsonFetch<PromptPresetState>("/api/prompt-presets", { method: "PUT", body: JSON.stringify(state) }),
   importPromptPreset: (revision: number, text: string) =>

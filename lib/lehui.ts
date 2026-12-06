@@ -1,4 +1,4 @@
-import { api, blobFetch, jsonFetch, apiUrl } from "./api";
+import { api, blobFetch, jsonFetch, apiUrl, readJson } from "./api";
 import type { WindowModel } from "./window-model";
 
 import type { DateTurn, ImageSettings, LehuiSceneState, LehuiTurn, StoryTurn, World, WorldSong, WorkshopChange, WorkshopDraft } from "./lehui-types";
@@ -12,7 +12,7 @@ const write = <T>(path: string, data: unknown, method = "POST", signal?: AbortSi
 const read = <T>(path: string, signal?: AbortSignal) => jsonFetch<T>(path, { cache: "no-store", signal });
 
 export const lehuiApi = {
-  worlds: () => read<World[]>(base + "/worlds"),
+  worlds: () => readJson<World[]>(base + "/worlds"),
   story: (id: string, signal?: AbortSignal) => read<LehuiSceneState & { turns: StoryTurn[]; busy: boolean }>(base + "/worlds/" + id + "/story", signal),
   trainSong: (signal?: AbortSignal) => read<WorldSong | null>(base + "/train-song", signal),
   track: (id: number, signal: AbortSignal) => blobFetch(base + "/music/" + id, { signal, cache: "no-store" }, "audio"),

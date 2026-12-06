@@ -3,11 +3,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { APPS, AppId, HomeItem, WidgetItem, WidgetSize, WidgetType, WT, newWidget, nid, useBeauty } from "@/lib/beauty";
-import { api, albumList, ECHO_AUTH_ENABLED } from "@/lib/api";
+import { api } from "@/lib/api";
+import { prefetchApp } from "@/lib/app-prefetch";
 import { isProactiveReceipt, unreadProactive } from "@/lib/proactive-read";
 import { chatWidgetAppearance, DEFAULT_CHAT_WIDGET, seenChatMessage, type ChatWidgetStyle } from "@/lib/chat-widget";
-import { readMusic } from "@/lib/music-api";
-import type { MusicAccount } from "@/lib/cloud-music";
 import { useStore } from "@/lib/store";
 import { delBlobs, downscale, putBlob } from "@/lib/idb";
 import { hex2rgb, type RGB } from "@/lib/color";
@@ -112,7 +111,7 @@ function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, b
 
 export default function HomeScreen() {
   const { b, setB, ready } = useBeauty();
-  const { toast, reminders, ready: storeReady } = useStore();
+  const { toast, reminders } = useStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -159,20 +158,30 @@ export default function HomeScreen() {
     return () => { stop(); observer.disconnect(); };
   }, [hasChatAppearance]);
 
+  // 以前这里空闲时预取 5–7 个接口，存起来下次用。现在不再留旧数据（复用最多 5 秒），预取改成手指按下图标时才取。
   useEffect(() => {
-    if (!ready || !storeReady) return;
-    let active = true;
-    const preload = () => {
-      if (document.hidden || !navigator.onLine) return;
-      void Promise.allSettled([api.getFavoritePage(), albumList("mine"), api.listFiles(), api.getWorldbooks(), api.getSkills()]);
-      if (ECHO_AUTH_ENABLED) void readMusic<MusicAccount>("login/status")
-        .then(account => active && account.loggedIn ? readMusic("user/playlist") : undefined).catch(() => {});
+    if (!ready) return;
+    const home = pagerRef.current?.closest(".home") ?? document;
+    const down = (event: Event) => {
+      const target = (event.target as HTMLElement | null)?.closest?.("[data-id]");
+      const id = target?.getAttribute("data-id");
+      if (!id || gridRef.current?.editing) return;
+      const it = tilesRef.current.find((i) => i.id === id) ?? bRef.current.desktop.dock.find(i => i.id === id);
+      if (!it) return;
+      if (it.kind === "app") prefetchApp(it.app);
+      else if (it.kind === "w") {
+        if (it.type === "chat" || it.type === "echo") prefetchApp("chat");
+        else if (it.type === "remind") prefetchApp("remind");
+        else if (it.type === "cloudmusic") prefetchApp("music");
+      }
     };
-    const cancel = typeof window.requestIdleCallback === "function"
-      ? (() => { const timer = window.requestIdleCallback(preload, { timeout: 2000 }); return () => window.cancelIdleCallback(timer); })()
-      : (() => { const timer = window.setTimeout(preload, 500); return () => window.clearTimeout(timer); })();
-    return () => { active = false; cancel(); };
-  }, [ready, storeReady]);
+    home.addEventListener("pointerdown", down, { capture: true, passive: true });
+    home.addEventListener("touchstart", down, { capture: true, passive: true });
+    return () => {
+      home.removeEventListener("pointerdown", down, { capture: true });
+      home.removeEventListener("touchstart", down, { capture: true });
+    };
+  }, [ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -418,7 +427,7 @@ export default function HomeScreen() {
           <button onClick={() => { setEditing(true); setMenu(null); }}><GIcon n="apps" s={18} />编辑桌面</button>
         </div>
       </>}
-      {currentFolder?.kind === "folder" && !editIcon && <FolderPanel key={currentFolder.id} tile={currentFolder} icons={icons}
+      {currentFolder?.kind === "folder" && !editIcon && <FolderPanel key={currentFolder.id} tile={currentFolder} icons={icons} onPress={prefetchApp}
         onClose={() => setFolderId(null)} onLaunch={(app) => router.push(APPS[app].href)}
         onRename={(name) => setB((p) => ({ desktop: { ...p.desktop, folders: p.desktop.folders.map((f) => f.id === currentFolder.id ? { ...f, name } : f) } }))}
         onEject={(id) => { commit(ungroupTile(tiles, currentFolder.id, id)); setFolderId(null); }}

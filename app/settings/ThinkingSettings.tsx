@@ -40,9 +40,9 @@ function extraError(text: string) {
   } catch { return "还不是合法的 JSON"; }
 }
 
-export default function ThinkingSettingsSection({ config, targets, onSaved }: {
-  config: EchoSettings; targets: ThinkTarget[]; onSaved: (next: EchoSettings) => void;
-}) {
+type ThinkingProps = { config: EchoSettings; targets: ThinkTarget[]; onSaved: (next: EchoSettings) => void };
+
+function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
   const { settings, set, toast } = useStore();
   const [targetKey, setTargetKey] = useState(() => targets.find((t) => t.current)?.key ?? targets[0]?.key ?? "");
   const target = targets.find((t) => t.key === targetKey) ?? targets[0];
@@ -126,7 +126,7 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
   const chip = (on: boolean) => `min-h-11 flex-1 rounded-capsule px-2 text-[14px] transition ${on ? "bg-tile font-semibold text-rose shadow-soft" : "text-ink/80"}`;
 
   return (
-    <SettingsDrawer title="思考">
+    <>
       <div className="space-y-4" data-testid="thinking-settings">
         <p className="text-[13px] text-mute">{config.thoughtTranslationReady ? "英文思考自动翻译已配置" : "英文思考自动翻译尚未接通"}</p>
         {targets.length > 1 && (
@@ -250,6 +250,11 @@ export default function ThinkingSettingsSection({ config, targets, onSaved }: {
         </div>
         <p role="status" className={`text-[13px] empty:sr-only ${status?.kind === "error" ? "font-medium text-rose" : "text-mute"}`}>{status?.text}</p>
       </div>
-    </SettingsDrawer>
+    </>
   );
+}
+
+// 折叠时不挂载内容，展开才去取思考预览
+export default function ThinkingSettingsSection(props: ThinkingProps) {
+  return <SettingsDrawer title="思考"><ThinkingBody {...props} /></SettingsDrawer>;
 }
