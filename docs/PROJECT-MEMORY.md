@@ -73,3 +73,10 @@ echo 是用户的个人 AI 陪伴 PWA：前端 Next.js 部署在 Vercel，后端
 - 桌面打开「邮局」。可以请角色写信，也可以只留在邮局。角色自己想写时先登记，随机等 1–6 小时。默认久未见 48 小时，一个空窗只写一封。还可以设置纪念日和每周指定一天 21:00 后写信。
 - 定时任务每 10 分钟检查一次，按上海时间计算。默认每天 1 封、每周 3 封（周一开始），同一缘由隔至少 24 小时。免打扰默认 00:00–08:00，待寄顺延。手动写信和仅存邮局的信也占写信额度。重发使用原信。测试信单独发送。
 - 需要新版并已开启登录的 Echo 后端。在「邮局 → 设置」填收件邮箱及有发送权限的 Resend API Key，后端通过 socks5h 代理请求 Resend。固定发件地址 `onboarding@resend.dev` 只支持寄给 Resend 账号的邮箱。邮件内链接取 `ECHO_FRONTEND_URL`、`ECHO_APP_URL` 或 `ECHO_AUTH_ORIGIN`。
+
+## 0.31.0 邮局：写信、仿真信纸、往来、信件记忆
+
+- 列表 `GET /api/mail?summary=1` 只给摘要（含她的信 `sent`、待寄、额度），正文点开 `GET /api/mail/:id` 再拿；前端读过的信存 IndexedDB `echo-mail`（不走 SW）。旧后端没有 `summary` 字段时前端自动回退老接口。
+- 信纸编号前后端一致：`backend/src/mail/stationery.js` ↔ `lib/stationery.ts`，样子全在 `components/mail/Stationery.tsx` + `stationery.css`。周屿的信写信时随机一套存进 `letter.stationery`；老信按 id 稳定哈希。
+- 她写的信：`POST /api/mail/send`，存 `data/mail/outbox.json`（`state.json` 结构不动）。回信是 `reason: "reply"` 的待寄任务，不占限频；慢寄 1–4 小时，落进免打扰推到结束时间。
+- 每封信送达后总结 1–2 句写进记忆（tab `summary`、kind `event`、`source.type = "letter"`、`source.letterId`；Serein 模式用 `operation: echo-letter:<id>` 去重）。聊天时 `letterChatContext` 按关键词 + 复用 `createMemoryRecall` 向量召回，最多注入 2 封原文（每封 ≤3000 字）。

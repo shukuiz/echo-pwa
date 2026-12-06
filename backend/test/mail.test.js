@@ -60,7 +60,8 @@ test("免打扰顺延手动请求，后续遵守日、周与同缘由 24 小时�
 test("标签解析和标题截断，空正文及套话触发一次重写", async () => {
   assert.deepEqual(parseLetter(`<subject>红灯</subject><body>  ${body} </body><ps></ps>`), { subject: "红灯", body, ps: "" });
   assert.equal(parseLetter("<subject>x</subject><body> </body><ps>不为空</ps>"), null);
-  assert.equal(parseLetter("<subject>x</subject><body>正文</body>"), null);
+  // 线上热修：缺 <ps> 也收下，附言留空
+  assert.deepEqual(parseLetter("<subject>x</subject><body>正文</body>"), { subject: "x", body: "正文", ps: "" });
   assert.equal(parseLetter(`<subject>${"灯".repeat(18)}</subject><body>x</body><ps></ps>`).subject.length, 16);
   assert.equal(findCliche({ subject: "窗边", body: "时光，荏苒", ps: "" }), "时光荏苒");
   const prompts = [];

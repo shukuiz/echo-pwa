@@ -85,7 +85,7 @@ async function recall(query) {
     [row.date || row.created_at, row.source || row.kind, row.title, cut(row.body_md, 380)].filter(Boolean).join(" · ")).join("\n");
 }
 
-async function ask(cfg, prompt, opening) {
+export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。") {
   if (cfg.apiMode === "codex") {
     const bridge = codexBridge();
     if (bridge.busy) throw mailError(409, "角色正在回复，稍后再写信");
@@ -98,7 +98,7 @@ async function ask(cfg, prompt, opening) {
     try {
       const result = await bridge.runTurn({
         text: prompt, cfg: { ...cfg.codex, showThinking: false },
-        paper: { prompt: "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。", items: [], ...(opening ? { presetOpening: opening.codex } : {}) },
+        paper: { prompt: paperPrompt, items: [], ...(opening ? { presetOpening: opening.codex } : {}) },
         shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
       });
       if (expired || !["completed", "done", "success", "succeeded"].includes(result?.status)) throw mailError(502, "Codex 没有写完这封信");
@@ -128,6 +128,12 @@ async function ask(cfg, prompt, opening) {
     : data.choices?.[0]?.message?.content;
 }
 
+/** 回信：她的信全文放进「她这次想读的内容」，提示词其余部分不变 */
+export function replyRequest(letter) {
+  return "她亲手写了一封信寄给你，这次是回她这封信。先读完，回应她信里真正说到的事；可以引用她的原话，别逐句复述。\n" +
+    `——她的信（全文）——\n《${letter.subject}》\n${cut(letter.body, 6000)}${letter.ps ? `\nP.S. ${letter.ps}` : ""}\n——信到这里——`;
+}
+
 export async function generateLetter(settings, job, letters, now) {
   const cfg = settings.modelPresetId
     ? await configForModelPreset(settings.modelPresetId).catch(() => { throw mailError(400, "写信模型预设已删除，请到邮局设置重新选择"); })
@@ -145,11 +151,11 @@ export async function generateLetter(settings, job, letters, now) {
     "角色名": character,
     "写信时刻": timeOfDay,
     "收信人称呼": (cfg.apiMode === "codex" ? cfg.codex?.thinking : cfg.thinking)?.innerVoiceAddress?.trim() || DEFAULT_INNER_VOICE_ADDRESS,
-    reason: [({ self: "自己想写", absent: "她很久没来", anniversary: "纪念日", request: "她要的" })[job.reason], job.note].filter(Boolean).join(" · "),
-    letter_request: job.letter_request,
+    reason: [({ self: "自己想写", absent: "她很久没来", anniversary: "纪念日", request: "她要的", reply: "她给你寄了一封信，你在回信" })[job.reason], job.note].filter(Boolean).join(" · "),
+    letter_request: job.reason === "reply" && job.replyLetter ? replyRequest(job.replyLetter) : job.letter_request,
     "日期、星期、当地时间、天气；天气可空": [date, weekday, time, weather].filter(Boolean).join(" · "),
     "近期对话摘要，每条不超过30字，最多10条": recent.map(row => `${row.role === "user" ? "她" : character}：${cut(chatText(row).replace(/\s+/g, " "), 30)}`).join("\n"),
-    "Serein召回，最多5条，保留原有时间与来源": await recall([job.letter_request, job.note, ...recent.slice(-3).map(chatText)].filter(Boolean).join("\n")),
+    "Serein召回，最多5条，保留原有时间与来源": await recall([job.letter_request, job.note, job.replyLetter && `${job.replyLetter.subject}\n${job.replyLetter.body}`, ...recent.slice(-3).map(chatText)].filter(Boolean).join("\n")),
     "about-us片段": opening ? "" : cut(about.split("\n").filter(line => line.trim() && !line.trimStart().startsWith("#")).join("\n"), 3500),
     "歌曲、收听时间、谁在听、是否确认一起听": listening.map(row => {
       const at = calendar(row.startedAt);
@@ -157,11 +163,11 @@ export async function generateLetter(settings, job, letters, now) {
     }).join("\n"),
     "人设／说明书": opening ? "" : cut(persona.manual + "\n" + (persona.memory.split(/(?=【)/).find(s => s.startsWith("【人设记忆】")) || ""), 9000),
     "近期3–5条角色聊天原句": messages.filter(row => row.role === "echo" && chatText(row)).slice(-5).map(row => cut(chatText(row), 500)).join("\n"),
-    "最近3封的标题、开头一句、正文最后一句、用过的意象": letters.slice(0, 3).map(row => {
+    "最近3封的标题、开头一句、正文最后一句、用过的意象": letters.filter(row => row.from !== "user").slice(0, 3).map(row => {
       const { paragraphs } = letterParts(row.body, row.character || character);
       if (paragraphs.length > 1 && /^[^\n]{1,24}[:：]$/.test(paragraphs[0])) paragraphs.shift();
       const sentences = paragraphs.join("\n").match(/[^。！？!?\n]+[。！？!?]?/g) || [];
-      return [row.subject, cut(sentences[0], 100), cut(sentences.at(-1), 100), row.meta.imagery].filter(Boolean).join(" · ");
+      return [row.subject, cut(sentences[0], 100), cut(sentences.at(-1), 100), row.meta?.imagery].filter(Boolean).join(" · ");
     }).join("\n"),
     "长度": lengths[job.length],
   };
