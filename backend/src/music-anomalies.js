@@ -1,7 +1,7 @@
 import path from "node:path";
 import { readJSON, writeJSONAtomic } from "./storage.js";
 
-const HOUR = 3_600_000, DAY = 24 * HOUR, GAP = 5 * 60_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR, GAP = 5 * 60_000, LATE_MIN = 30 * 60_000;
 
 export function listeningClock(timeZone) {
   const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit",
@@ -33,21 +33,22 @@ const song = row => `《${row.name}》`;
 export function detectListeningAnomalies(records, { from, to, local, since = 0 }) {
   const rows = records.filter(row => !row.roomId && row.startedAt >= since).sort((a, b) => a.startedAt - b.startedAt);
   const intervals = [];
-  let late;
+  // 0 点到 5 点：只听一两首歌不算熬夜（常常是睡前听一首就睡了），累计够久才记
+  const lateFrom = to - 5 * HOUR;
+  let late, lateMillis = 0;
   for (const row of rows) {
     for (const segment of segmentsOf(row)) {
       const end = Math.min(to, segment.at + segment.seconds * 1000);
       if (end > segment.at) intervals.push({ start: segment.at, end });
-      const start = Math.max(from, segment.at);
+      const start = Math.max(from, lateFrom, segment.at);
       if (end <= start) continue;
-      const time = local(start);
-      const midnight = start + (24 - time.hour) * HOUR - time.hourMillis;
-      if (!late && (time.hour < 5 || (midnight > start && midnight < end))) late = { hour: time.hour < 5 ? time.hour : 0, row };
+      lateMillis += end - start;
+      late ??= { hour: local(start).hour, row };
     }
   }
   intervals.sort((a, b) => a.start - b.start);
   const hits = [];
-  if (late) hits.push(`凌晨 ${late.hour} 点还在听${song(late.row)}`);
+  if (late && lateMillis >= LATE_MIN) hits.push(`凌晨 ${late.hour} 点还在听${song(late.row)}，0 点到 5 点一共听了 ${Math.round(lateMillis / 60000)} 分钟`);
 
   const played = rows.filter(row => row.startedAt >= from && row.startedAt < to);
   let previous, repeat = 0, mostRepeated;
