@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.30.3";
+export const APP_VERSION = "0.30.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "「测试连接」不再报 415",
+    version: APP_VERSION, date: "2026-12-06", title: "登录 502 修好了",
+    items: [
+      { t: "能登录了", d: "后台接口换了个入口，绕开 Vercel 卡住的那条转发。聊天、相册、音乐都走新入口。" },
+    ],
+  },
+  {
+    version: "0.30.3", date: "2026-12-06", title: "「测试连接」不再报 415",
     items: [
       { t: "测试连接能用了", d: "设置里点「测试连接」不会再出现「Unsupported Media Type」，推送测试、主动消息、退出登录这类按钮也一起修好了。聊天本身之前就是通的。" },
     ],
