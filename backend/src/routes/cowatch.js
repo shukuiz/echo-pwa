@@ -97,6 +97,40 @@ export default async function cowatchRoute(app, {
     return { ok: true, seq: entry.seq };
   });
 
+  // 不带暗号的诊断小信号：只记几个开关和插件信息，不收画面，限速
+  const probes = [];
+  let probeWindow = { start: 0, count: 0 };
+  app.post("/api/cowatch/probe", {
+    config: { cowatchTokenAuth: true },
+    bodyLimit: 4 * 1024,
+    schema: { body: {
+      type: "object",
+      required: ["event"],
+      additionalProperties: false,
+      properties: {
+        event: { type: "string", maxLength: 32 },
+        bundleId: { type: "string", maxLength: 255 },
+        groupID: { type: "string", maxLength: 255 },
+        groups: { type: "array", maxItems: 8, items: { type: "string", maxLength: 255 } },
+        appGroupOK: { type: "boolean" },
+        hasServer: { type: "boolean" },
+        hasToken: { type: "boolean" },
+        memMB: { type: "number" },
+        note: { type: "string", maxLength: 200 },
+      },
+    } },
+  }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const now = Date.now();
+    if (now - probeWindow.start > 60_000) probeWindow = { start: now, count: 0 };
+    if (++probeWindow.count > 30) return reply.code(429).send({ message: "太频繁" });
+    const entry = { ...req.body, receivedAt: now };
+    probes.push(entry);
+    if (probes.length > 20) probes.shift();
+    console.log("[cowatch] probe", JSON.stringify(entry));
+    return { ok: true };
+  });
+
   // The global session hook protects these routes when login is configured.
   const privateRoute = {
     async onRequest(_req, reply) {
@@ -104,7 +138,7 @@ export default async function cowatchRoute(app, {
       if (!secured) return reply.code(401).send({ error: "echo_login_required", message: "请登录 Echo" });
     },
   };
-  app.get("/api/cowatch/status", privateRoute, async () => stats);
+  app.get("/api/cowatch/status", privateRoute, async () => ({ ...stats, probes }));
   app.get("/api/cowatch/last.jpg", privateRoute, async (_req, reply) => {
     try {
       await checkFrameDir();

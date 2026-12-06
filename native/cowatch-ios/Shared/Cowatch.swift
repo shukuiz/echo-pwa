@@ -11,7 +11,7 @@ struct CowatchConfig {
         }
     }()
 
-    private static func provisionedGroupIDs() -> [String] {
+    static func provisionedGroupIDs() -> [String] {
         let here = Bundle.main.bundleURL
         // 插件在 xxx.app/PlugIns/yyy.appex 里，也看一下主 App 的描述文件
         let urls = [
@@ -77,6 +77,33 @@ struct CowatchConfig {
         request.setValue(token, forHTTPHeaderField: "X-Cowatch-Token")
         request.httpBody = try JSONEncoder().encode(heartbeat)
         return request
+    }
+}
+
+/// 不带暗号的诊断小信号：只说插件起没起来、读没读到配置，不带画面
+struct CowatchProbe: Encodable {
+    static let fallbackServer = "https://echo-api.heimao030.top"
+
+    let event: String
+    let bundleId: String = CowatchConfig.bundleID
+    let groupID: String = CowatchConfig.groupID ?? ""
+    let groups: [String] = Array(CowatchConfig.provisionedGroupIDs().prefix(8))
+    let appGroupOK: Bool
+    let hasServer: Bool
+    let hasToken: Bool
+    let memMB: Double = physicalFootprintMB()
+    let note: String
+
+    static func send(_ probe: CowatchProbe, server: String, completion: (() -> Void)? = nil) {
+        let base = URL(string: server).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+            ?? URL(string: fallbackServer)!
+        let endpoint = base.appendingPathComponent("api").appendingPathComponent("cowatch")
+            .appendingPathComponent("probe")
+        var request = URLRequest(url: endpoint, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(probe)
+        CowatchHTTP.session.dataTask(with: request) { _, _, _ in completion?() }.resume()
     }
 }
 

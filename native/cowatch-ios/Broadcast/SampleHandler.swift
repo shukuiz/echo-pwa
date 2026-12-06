@@ -17,6 +17,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var broadcasting = false
     private var nextFrameAt: TimeInterval = 0
     private var seq = 0
+    private var sentFrameProbe = false
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let defaults = CowatchConfig.groupDefaults
@@ -26,6 +27,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         nextFrameAt = 0
         seq = 0
         broadcasting = true
+        sentFrameProbe = false
+        CowatchProbe.send(CowatchProbe(event: "start", appGroupOK: appGroupOK,
+                                       hasServer: !config.server.isEmpty, hasToken: !config.token.isEmpty,
+                                       note: ""), server: config.server)
 
         if uploadSlot.wait(timeout: .now()) == .success {
             activeUpload = upload(heartbeat(event: "start")) { [uploadSlot] in uploadSlot.signal() }
@@ -62,6 +67,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 return
             }
 
+            if !sentFrameProbe {
+                sentFrameProbe = true
+                CowatchProbe.send(CowatchProbe(event: "firstFrame", appGroupOK: appGroupOK,
+                                               hasServer: !config.server.isEmpty, hasToken: !config.token.isEmpty,
+                                               note: "\(width)x\(height) \(jpeg.count)B"), server: config.server)
+            }
             let changed = frameDifference(resized)
             activeUpload = upload(heartbeat(width: width, height: height, jpeg: jpeg, changed: changed)) {
                 [uploadSlot] in uploadSlot.signal()
