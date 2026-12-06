@@ -58,8 +58,8 @@ export default function LehuiPage() {
       const unauthorized = cause instanceof ApiError && cause.status === 401;
       const login = unauthorized && cause.code === "echo_login_required";
       setNeedsLogin(login);
-      setError(login ? "要先登录 Echo，才能打开唱片架哦"
-        : unauthorized ? "乐会要等后端开启 Echo 登录后才能用，需要在服务器上设置一下"
+      setError(login ? "要先登录，才能打开唱片架哦"
+        : unauthorized ? "乐会需要先在服务器上开启登录"
         : lehuiErrorMessage(cause, "唱片架暂时打不开"));
     });
     return () => { live = false; };
@@ -84,13 +84,19 @@ export default function LehuiPage() {
       const node = shell.current;
       if (!node) return;
       const input = document.activeElement;
-      const keyboard = node.contains(input) && input?.matches("input:not([type=range]):not([readonly]), textarea, [contenteditable=true]")
+      const editing = node.contains(input) && input?.matches("input:not([type=range]):not([readonly]), textarea, [contenteditable=true]");
+      const keyboard = (editing || node.hasAttribute("data-kb"))
         && viewport.scale === 1 && document.documentElement.clientHeight - viewport.height > 120;
       if (keyboard) {
         node.style.setProperty("--lehui-height", `${viewport.height}px`);
-        node.style.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
       } else {
         node.style.removeProperty("--lehui-height");
+      }
+      if (viewport.scale === 1) {
+        node.style.setProperty("--lehui-visible-height", `${viewport.height}px`);
+        node.style.setProperty("--lehui-offset", `${viewport.offsetTop}px`);
+      } else {
+        node.style.removeProperty("--lehui-visible-height");
         node.style.removeProperty("--lehui-offset");
       }
       node.toggleAttribute("data-kb", !!keyboard);
@@ -101,12 +107,14 @@ export default function LehuiPage() {
     };
     viewport.addEventListener("resize", resize);
     viewport.addEventListener("scroll", resize);
+    window.addEventListener("resize", resize);
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", focus);
     resize();
     return () => {
       viewport.removeEventListener("resize", resize);
       viewport.removeEventListener("scroll", resize);
+      window.removeEventListener("resize", resize);
       document.removeEventListener("focusin", focus);
       document.removeEventListener("focusout", focus);
       cancelAnimationFrame(focusFrame);

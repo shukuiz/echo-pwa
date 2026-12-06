@@ -44,7 +44,7 @@
 .lehui .dot[aria-current=true]::before{transform:scaleX(2.6);background:#262626}
 .lehui .shelf-meta h2,.lehui .zoom-meta h2{font-size:29px;line-height:1.15;letter-spacing:.04em;margin-bottom:9px}
 .lehui .shelf-meta p,.lehui .zoom-meta p,.lehui .shelf-hint{color:var(--muted);font-size:13px}
-.lehui .shelf-hint{position:absolute;bottom:10%;left:0;right:0;text-align:center;letter-spacing:.05em}
+.lehui .shelf-hint{position:absolute;bottom:max(var(--shelf-hint-bottom,10%),var(--lehui-safe-bottom));left:0;right:0;text-align:center;letter-spacing:.05em}
 .lehui .zoom{z-index:5;pointer-events:none}
 .lehui .zoom .topbar,.lehui .zoom-meta,.lehui .zoom-button{pointer-events:auto}
 .lehui .zoom .topbar,.lehui .zoom-meta{animation:lehui-appear .45s both}
@@ -78,13 +78,26 @@
 @keyframes lehui-progress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes lehui-appear{from{opacity:0}to{opacity:1}}
 @keyframes lehui-rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
-.lehui .date{display:flex;flex-direction:column}
-.lehui .date .topbar{position:absolute;inset:0 0 auto;background:linear-gradient(#11101bdc,transparent)}
-.lehui .scene{position:relative;flex:0 1 49%;min-height:min(160px,35%);background:#252033;overflow:hidden}
-.lehui .scene>.art,.lehui .scene-shade,.lehui .hotspots,.lehui .particles{position:absolute;inset:0}
-.lehui .scene-shade{background:linear-gradient(transparent 64%,#171716 100%);pointer-events:none}
+.lehui .date{--date-topbar-height:calc(52px + var(--lehui-safe-top))}
+.lehui .scene,.lehui .scene>.art,.lehui .particles{position:absolute;inset:0}
+.lehui .scene{background:#252033;pointer-events:none}
+.lehui .date-picture{object-fit:cover}
+.lehui .date-view{
+  position:absolute;inset:var(--lehui-offset,0px) 0 auto;
+  height:var(--lehui-visible-height,100%);display:flex;flex-direction:column;
+  container-type:size;pointer-events:none;
+}
+.lehui .date .topbar{
+  flex:none;height:var(--date-topbar-height);min-height:0;padding-block:var(--lehui-safe-top) 0;
+  background:linear-gradient(#111a,transparent);
+}
+.lehui .date .topbar button{pointer-events:auto}
+.lehui .hotspots{position:relative;flex:1;min-height:0}
 .lehui .particles{pointer-events:none;z-index:5;overflow:hidden}
-.lehui .hotspot{display:grid;place-items:center;position:absolute;transform:translate(-50%,-50%);width:42px;height:42px;border-radius:50%;padding:0;background:none;border:0;color:white}
+.lehui .hotspot{
+  display:grid;place-items:center;position:absolute;pointer-events:auto;transform:translate(-50%,-50%);
+  width:42px;height:42px;border-radius:50%;padding:0;background:none;border:0;color:white;
+}
 .lehui .hotspot::before,.lehui .hotspot::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
 .lehui .hotspot::before{width:23px;height:23px;border:1px solid #fff9;box-shadow:0 0 12px #f4dfff60;animation:lehui-breathe 2.7s var(--delay) ease-in-out infinite}
 .lehui .hotspot::after{width:5px;height:5px;background:#fff;box-shadow:0 0 8px #fff}
@@ -94,18 +107,33 @@
 .lehui .spark i{display:block;width:100%;height:100%;border-radius:50%;background:currentColor}
 .lehui .spark svg{width:100%;height:100%}
 @keyframes lehui-spark{0%{transform:translate(-50%,-50%) scale(.45);opacity:0}13%{opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(var(--turn)) scale(.35);opacity:0}}
-.lehui .actions{flex:none;margin:0 12px 4px;padding:5px 9px 8px;border:1px solid #ffffff38;background:#211f24;border-radius:12px}
+.lehui .date-overlay{
+  position:relative;display:flex;flex-direction:column;max-height:52%;
+  text-shadow:0 1px 4px #000e;
+}
+.lehui[data-kb] .date-overlay{max-height:min(70%, max(104px, 100% - var(--date-topbar-height) - 44px))}
+.lehui .date-overlay::before{
+  content:"";position:absolute;z-index:-1;inset:-52px 0 0;
+  background:linear-gradient(transparent,rgb(17 17 17 / .72) 52px,rgb(17 17 17 / .8));
+}
+.lehui .actions{
+  flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;pointer-events:auto;
+  margin:0 12px 4px;padding:5px 9px 8px;border:1px solid #ffffff38;border-radius:12px;
+  background:rgb(20 19 22 / .64);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+}
 .lehui .actions-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin:0 1px 8px;color:#eee}
 .lehui .actions-head button{border:0;background:none;width:27px;height:26px;padding:4px}
 .lehui .action-list{display:flex;flex-wrap:wrap;gap:6px}
-.lehui .action-list button{border:1px solid #ffffff36;background:#333135;color:#fff;border-radius:8px;padding:8px 9px;font-size:12px}
-.lehui .story{flex:1 1 auto;min-height:48px;overflow:auto;padding:0 19px 8px;scrollbar-width:thin;overscroll-behavior:contain}
+.lehui .action-list button{border:1px solid #ffffff36;background:#ffffff15;color:#fff;border-radius:8px;padding:8px 9px;font-size:12px}
+.lehui .story{flex:0 1 auto;min-height:0;max-height:40cqh;pointer-events:auto;overflow:auto;padding:0 19px 4px;scrollbar-width:thin;overscroll-behavior:contain}
 .lehui .story-entry{padding:5px 1px 7px}
-.lehui .story-entry p{color:#c0bcb8;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.lehui .story-entry p{color:#eee9e4;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 .lehui .story-entry .dialogue{font:650 17px/1.55 var(--serif);color:#f3f0ed;margin-top:3px}
 .lehui .story-entry .self{color:#efebe6}
-.lehui .date-controls{position:relative;flex:none;padding:2px 12px max(5px,var(--lehui-safe-bottom));display:grid;gap:4px}
-.lehui .date-dock,.lehui .sound{border:1px solid #ffffff24;border-radius:13px;background:#232322}
+.lehui .date-controls{position:relative;flex:none;padding:2px 14px var(--lehui-safe-bottom);display:grid;gap:4px}
+.lehui .date-controls{padding-inline:max(14px,env(safe-area-inset-left)) max(14px,env(safe-area-inset-right))}
+.lehui .date-dock,.lehui .date-error,.lehui .sound{pointer-events:auto}
+.lehui .sound{border:1px solid #ffffff24;border-radius:13px;background:#232322}
 .lehui .player{display:flex;align-items:center;gap:7px;min-height:38px;padding:2px 5px 2px 8px}
 .lehui .player-art{width:28px;flex:none}
 .lehui .song-info{flex:1;min-width:0;display:grid;gap:2px}
@@ -121,7 +149,7 @@
 .lehui .sound label{display:grid;grid-template-columns:61px 1fr 40px;align-items:center;gap:7px;min-height:24px;color:#e4dfda;font-size:12px}
 .lehui .sound output{text-align:right;font-variant-numeric:tabular-nums}
 .lehui input[type=range]{width:100%;height:22px;margin:0;accent-color:#efeeec;cursor:pointer}
-.lehui .entry{display:flex;align-items:center;gap:6px;border-top:1px solid #ffffff24;min-height:38px;padding:2px 5px 2px 10px;min-width:0}
+.lehui .entry{display:flex;align-items:center;gap:6px;min-height:44px;padding:2px 5px 2px 12px;min-width:0;border:1px solid #ffffff38;border-radius:22px;background:#1118}
 .lehui .entry input{min-width:0;width:100%;border:0;background:none;color:inherit;font-size:16px;padding:1px 0}
 .lehui .entry input::placeholder{color:#aaa6a1;font-size:13px}
 .lehui .entry .circle{width:32px;height:32px;flex:none;color:#222;background:#f1efeb}
@@ -131,8 +159,8 @@
 @keyframes lehui-drift{to{transform:translateX(-94px)}}
 .lehui .rain-drift{animation:lehui-rain 1.8s linear infinite;will-change:transform}
 @keyframes lehui-rain{to{transform:translate(-18px,54px)}}
-@media(max-height:720px){.lehui .shelf-head{padding-top:18px}.lehui .shelf-head h1{font-size:29px}.lehui .shelf-meta h2,.lehui .zoom-meta h2{font-size:25px}.lehui .shelf-meta{top:66%}.lehui .dots{margin-bottom:6px}.lehui .shelf-hint{bottom:6%}.lehui .zoom-position{width:min(79%,315px,43dvh)}.lehui .zoom-meta{bottom:6%}.lehui .zoom-meta .solid{margin-top:15px}.lehui .scene{flex-basis:45%}}
-@media(max-height:590px){.lehui .carousel{top:23%;height:45%}.lehui .shelf-meta{top:66%}.lehui .shelf-hint{bottom:5%}.lehui .story{min-height:30px}}
+@media(max-height:720px){.lehui .shelf-head{padding-top:18px}.lehui .shelf-head h1{font-size:29px}.lehui .shelf-meta h2,.lehui .zoom-meta h2{font-size:25px}.lehui .shelf-meta{top:66%}.lehui .dots{margin-bottom:6px}.lehui .shelf-hint{--shelf-hint-bottom:6%}.lehui .zoom-position{width:min(79%,315px,43dvh)}.lehui .zoom-meta{bottom:6%}.lehui .zoom-meta .solid{margin-top:15px}}
+@media(max-height:590px){.lehui .carousel{top:23%;height:45%}.lehui .shelf-meta{top:66%}.lehui .shelf-hint{--shelf-hint-bottom:5%}}
 @media(prefers-reduced-motion:reduce){.lehui *,.lehui *::before,.lehui *::after{animation-duration:.001ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.lehui .spark{display:none}}
 
 /* 乐会使用真实屏幕安全区，场景以外只用黑白灰。 */
@@ -151,6 +179,7 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft Yahei", sans-serif;
   --serif: "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
   --disc-size: min(69vw, 297px, 37dvh);
+  --lehui-safe-top: env(safe-area-inset-top);
   --lehui-safe-bottom: env(safe-area-inset-bottom);
   position: fixed;
   inset: var(--lehui-offset, 0px) 0 auto;
@@ -159,6 +188,7 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
   width: min(100%, 480px);
   height: 100vh;
   height: 100dvh;
+  height: var(--lehui-visible-height, 100dvh);
   margin-inline: auto;
   overflow: hidden;
   overscroll-behavior: none;
@@ -170,6 +200,13 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui[data-kb] {
   height: var(--lehui-height);
   --lehui-safe-bottom: 0px;
+}
+.lehui:is([data-view="prelude"], [data-view="date"]) { width: 100%; }
+/* 可视区跟着键盘走，画布仍按页面视口取景。 */
+.lehui[data-view="date"] {
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
 }
 .lehui .screen { color: inherit; }
 .lehui .prelude, .lehui .date { color: #f5f5f5; background: #171717; }
@@ -197,39 +234,24 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 }
 .lehui .zoom.flipping .zoom-button:disabled { opacity: 1; }
 .lehui .zoom .face.back > .art { inset: 0; width: 100%; height: 100%; transform: none; }
-.lehui .zoom-meta { bottom: max(7%, env(safe-area-inset-bottom)); }
+.lehui .zoom-meta { bottom: max(7%, var(--lehui-safe-bottom)); }
 .lehui .prelude { animation: lehui-appear .5s both; }
 .lehui .prelude > .art { animation: lehui-unfold 1.6s cubic-bezier(.2,.6,.3,1) both; }
 @keyframes lehui-unfold { from { transform: scale(1.14); opacity: .68; } }
 .lehui .prelude-copy { inset: 37% 18px auto; transform: none; overflow-wrap: anywhere; }
 .lehui .prelude-copy p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.lehui .prelude-foot { bottom: max(8%, calc(env(safe-area-inset-bottom) + 20px)); }
+.lehui .prelude-foot { bottom: max(8%, calc(var(--lehui-safe-bottom) + 20px)); }
 .lehui .prelude-next { z-index: 3; }
 .lehui .scene-image { position: relative; display: block; width: 100%; height: 100%; }
 .lehui .generated-image { position: absolute; inset: 0; background-position: center; background-size: cover; }
 .lehui .scene-image > svg { display: block; width: 100%; height: 100%; }
-.lehui .date .topbar { background: linear-gradient(#111d, transparent); pointer-events: none; }
-.lehui .date .topbar button { pointer-events: auto; }
-.lehui .date-picture { object-fit: contain; }
-.lehui .scene-shade { background: linear-gradient(transparent 65%, #171717 100%); }
 .lehui .preview-tag { font-size: 12px; padding: 5px 7px; background: #232323; border-radius: 20px; }
-.lehui .actions { background: #232323; }
 .lehui .action-status { font-size: 13px; color: #ccc; }
-.lehui .action-list button { min-height: 36px; background: #353535; }
 .lehui .story-entry p { white-space: pre-wrap; }
 .lehui .story-entry .self { margin: 5px 0; color: #f4f4f4; text-align: right; }
 .lehui .sound small { font-size: 11px; color: #c7c7c7; }
 .lehui input[type=range] { accent-color: #eee; }
 .lehui .feedback { font-size: 12px; overflow-wrap: anywhere; }
-@media (max-height: 650px) {
-  .lehui .date .scene { flex-basis: 43%; }
-}
-.lehui[data-kb] .date .scene { flex-basis: 34%; min-height: min(100px, 34%); }
-.lehui[data-kb] .story { min-height: 24px; }
-.lehui[data-kb] .actions { max-height: 31%; overflow: auto; }
-@media (max-height: 500px) {
-  .lehui .actions { max-height: 31%; overflow: auto; }
-}
 
 .lehui .shelf-workshop-link{margin-top:8px;padding:4px;font-size:12px;border:0;background:none;text-decoration:underline;text-underline-offset:3px}
 
@@ -293,8 +315,7 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui .action-list { gap: 8px; }
 .lehui .action-list button { min-height: 44px; padding: 8px 12px; border-radius: 12px; font-size: 15px; line-height: 1.35; text-align: left; }
 .lehui .action-status { font-size: 15px; }
-.lehui .date-dock, .lehui .sound { border-radius: 20px; }
-.lehui .sound { padding: 10px 14px; gap: 6px; }
+.lehui .sound { border-radius: 20px; padding: 10px 14px; gap: 6px; }
 .lehui .sound h2 { font-size: 15px; }
 .lehui .sound label { font-size: 13px; min-height: 32px; }
 .lehui .song-info strong { font-size: 15px; }
