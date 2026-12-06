@@ -10,9 +10,9 @@ type Drag = {
 };
 export type ZoomOrigin = { x: number; y: number; scale: number };
 
-export function Shelf({ worlds, selected, obscured, back, workshop, open, error }: {
+export function Shelf({ worlds, selected, obscured, back, workshop, open, error, retry, login }: {
   worlds: World[]; selected: number; obscured: boolean; back: () => void; workshop: () => void;
-  open: (index: number, origin: ZoomOrigin) => void; error: string;
+  open: (index: number, origin: ZoomOrigin) => void; error: string; retry: () => void; login?: () => void;
 }) {
   const shelf = useRef<HTMLElement>(null);
   const carousel = useRef<HTMLDivElement>(null);
@@ -150,7 +150,13 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error 
       {worlds[center] && <h2>{worlds[center].name}</h2>}
       {!worlds.length && !error && <p role="status">正在打开唱片架…</p>}
       {worlds[center]?.song && <p>《{worlds[center].song?.name}》</p>}
-      {error && <p className="feedback" role="status">{error}</p>}
+      {error && <div className="shelf-error" role="alert">
+        <p>{error}</p>
+        <div>
+          {login && <button type="button" className="solid" onClick={login}>去登录</button>}
+          <button type="button" className={login ? "outline" : "solid"} onClick={retry}>再试一次</button>
+        </div>
+      </div>}
     </div>
     {worlds.length > 0 && <div className="shelf-hint">
       <p>{worlds.length > 1 ? "左右拨动唱片 · 点选放大" : "点选放大"}</p>

@@ -3,24 +3,34 @@ import { api } from "@/lib/api";
 import { lehuiApi, type WorldDraft, type WorldSong } from "@/lib/lehui";
 import { useMusic } from "@/components/music/MusicProvider";
 import { releaseCloudAudio } from "@/lib/cloud-player";
+import { watchPageVisibility } from "@/lib/page-visibility";
 
 type MusicStatus = "idle" | "loading" | "song" | "ambience" | "paused";
-type Channels = {
-  context: AudioContext; music: GainNode; voice: GainNode;
-  musicNode?: AudioBufferSourceNode; voiceNode?: AudioBufferSourceNode;
-  ambience?: Promise<AudioBuffer>; current?: AudioBuffer; position: number; started: number;
-};
+type Meta = { title: string; artist: string; cover?: string };
+type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
 
-function stopSource(node?: AudioBufferSourceNode) {
-  if (!node) return;
-  node.stop();
-  node.disconnect();
+// 乐会和「一起听」一样用 <audio> 元素出声：iOS 切后台、锁屏时网页内置的发声方式（WebAudio）会被挂起，
+// <audio> 元素可以继续播放，锁屏界面也能显示歌名、暂停和继续。
+const silence = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+const sessionActions = ["play", "pause", "stop", "previoustrack", "nexttrack", "seekto", "seekbackward", "seekforward"] as const;
+
+function stereoWav(left: Float32Array, right: Float32Array, rate: number) {
+  const frames = left.length, view = new DataView(new ArrayBuffer(44 + frames * 4));
+  const text = (offset: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
+  text(0, "RIFF"); view.setUint32(4, 36 + frames * 4, true); text(8, "WAVE"); text(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 4, true); view.setUint16(32, 4, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, frames * 4, true);
+  for (let i = 0, offset = 44; i < frames; i++, offset += 4) {
+    view.setInt16(offset, Math.max(-1, Math.min(1, left[i])) * 0x7fff, true);
+    view.setInt16(offset + 2, Math.max(-1, Math.min(1, right[i])) * 0x7fff, true);
+  }
+  return new Blob([view.buffer], { type: "audio/wav" });
 }
 
-async function makeAmbience(context: AudioContext) {
+async function makeAmbience() {
   const rate = 16000, duration = 24;
-  const buffer = context.createBuffer(2, rate * duration, rate);
-  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+  const left = new Float32Array(rate * duration), right = new Float32Array(rate * duration);
   const chords = [[130.81, 164.81, 196, 246.94], [110, 130.81, 164.81, 196], [87.31, 130.81, 164.81, 220], [98, 146.83, 196, 246.94]];
   const tau = Math.PI * 2;
   for (let i = 0; i < left.length; i++) {
@@ -38,7 +48,21 @@ async function makeAmbience(context: AudioContext) {
     right[i] = pad - shimmer * .55;
     if (i % 12000 === 11999) await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return buffer;
+  return stereoWav(left, right, rate);
+}
+
+/** iOS 17+：把声音设成「播放」类型，静音键打开时也能听到。 */
+function preferPlayback() {
+  const session = (navigator as AudioSessionNavigator).audioSession;
+  if (!session || session.type === "playback") return;
+  try { session.type = "playback"; } catch {}
+}
+
+function newElement() {
+  const element = new Audio();
+  element.preload = "auto";
+  element.setAttribute("playsinline", "");
+  return element;
 }
 
 export function useDateAudio() {
@@ -49,79 +73,157 @@ export function useDateAudio() {
   const [fallback, setFallback] = useState(false);
   const [song, setSong] = useState<WorldSong | null>(null);
   const [voiceReady, setVoiceReady] = useState(false);
-  const channels = useRef<Channels>();
+  // iPhone 的网页不能单独调 <audio> 的音量，只能用侧边音量键。
+  const [volumeLocked, setVolumeLocked] = useState(false);
+  const music = useRef<HTMLAudioElement>();
+  const voice = useRef<HTMLAudioElement>();
+  const musicUrl = useRef<string>();
+  const voiceUrl = useRef<string>();
+  const ambience = useRef<Promise<Blob>>();
+  const meta = useRef<Meta>();
+  const ownsSession = useRef(false);
   const musicRequest = useRef<AbortController>();
   const speechRequest = useRef<AbortController>();
   const currentMode = useRef<"song" | "ambience">("ambience");
+  const volumes = useRef({ music: .35, voice: .75 });
+
+  const syncStatus = useCallback(() => {
+    const element = music.current;
+    if (!element || !musicUrl.current || element.src !== musicUrl.current) return;
+    const playing = !element.paused && !element.ended;
+    setStatus(playing ? currentMode.current : "paused");
+    if (navigator.mediaSession && ownsSession.current) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+  }, []);
+
+  const musicElement = useCallback(() => {
+    if (!music.current) {
+      const element = newElement();
+      for (const event of ["play", "playing", "pause", "ended", "error"]) element.addEventListener(event, syncStatus);
+      music.current = element;
+    }
+    return music.current;
+  }, [syncStatus]);
+
+  const voiceElement = useCallback(() => {
+    if (!voice.current) {
+      const element = newElement();
+      element.addEventListener("ended", () => {
+        if (voiceUrl.current && element.src === voiceUrl.current) {
+          URL.revokeObjectURL(voiceUrl.current);
+          voiceUrl.current = undefined;
+          element.removeAttribute("src");
+        }
+      });
+      voice.current = element;
+    }
+    return voice.current;
+  }, []);
+
+  const releaseSession = useCallback(() => {
+    const session = navigator.mediaSession;
+    if (!session || !ownsSession.current) return;
+    ownsSession.current = false;
+    for (const action of sessionActions) {
+      try { session.setActionHandler(action, null); } catch {}
+    }
+    session.metadata = null;
+    session.playbackState = "none";
+  }, []);
 
   const stopVoice = useCallback(() => {
     speechRequest.current?.abort();
-    const graph = channels.current;
-    if (!graph) return;
-    stopSource(graph.voiceNode);
-    graph.voiceNode = undefined;
+    const element = voice.current, url = voiceUrl.current;
+    voiceUrl.current = undefined;
+    if (element && element.src === url) {
+      element.pause();
+      element.removeAttribute("src");
+      element.load();
+    }
+    if (url) URL.revokeObjectURL(url);
   }, []);
 
   const stop = useCallback(() => {
     musicRequest.current?.abort();
     stopVoice();
-    const graph = channels.current;
-    if (graph) {
-      stopSource(graph.musicNode);
-      graph.musicNode = undefined;
-      graph.current = undefined;
-      graph.position = 0;
+    const element = music.current, url = musicUrl.current;
+    musicUrl.current = undefined;
+    if (element && url) {
+      element.pause();
+      element.removeAttribute("src");
+      element.load();
     }
+    if (url) URL.revokeObjectURL(url);
+    releaseSession();
     setStatus("idle");
-  }, [stopVoice]);
+  }, [releaseSession, stopVoice]);
 
   useEffect(() => {
     let live = true;
     api.getVoice().then(voice => { if (live) setVoiceReady(!!(voice.enabled && voice.hasKey)); }).catch(() => {});
-    return () => {
-      live = false;
-      musicRequest.current?.abort();
-      speechRequest.current?.abort();
-      const graph = channels.current;
-      channels.current = undefined;
-      if (graph) void graph.context.close().catch(() => {});
-    };
-  }, []);
+    const probe = new Audio();
+    probe.volume = .5;
+    setVolumeLocked(probe.volume !== .5);
+    return () => { live = false; stop(); };
+  }, [stop]);
+
+  // 回到前台时按真实播放状态刷新按钮；切后台本身不做任何暂停。
+  useEffect(() => watchPageVisibility(visible => { if (visible) syncStatus(); }), [syncStatus]);
 
   useEffect(() => {
-    if (channels.current) channels.current.music.gain.value = musicVolume / 100;
+    volumes.current.music = musicVolume / 100;
+    if (music.current) music.current.volume = musicVolume / 100;
   }, [musicVolume]);
 
   useEffect(() => {
-    if (channels.current) channels.current.voice.gain.value = voiceVolume / 100;
+    volumes.current.voice = voiceVolume / 100;
+    if (voice.current) voice.current.volume = voiceVolume / 100;
   }, [voiceVolume]);
 
+  /** 必须在点按里调用：先让两只 <audio> 在手势中出过一次声，之后异步换歌、念台词才不会被拦。 */
   function unlock() {
-    if (!channels.current) {
-      if (!window.AudioContext) return;
-      const context = new AudioContext();
-      const music = context.createGain(), voice = context.createGain();
-      music.gain.value = musicVolume / 100;
-      voice.gain.value = voiceVolume / 100;
-      music.connect(context.destination);
-      voice.connect(context.destination);
-      channels.current = { context, music, voice, position: 0, started: 0 };
+    preferPlayback();
+    for (const element of [musicElement(), voiceElement()]) {
+      if (element.getAttribute("src")) continue;
+      element.src = silence;
+      void element.play().catch(() => {});
     }
-    const graph = channels.current;
-    if (graph.context.state !== "running") void graph.context.resume().catch(() => {});
-    return graph;
   }
 
-  function play(graph: Channels, buffer: AudioBuffer) {
-    const node = graph.context.createBufferSource();
-    node.buffer = buffer;
-    node.loop = true;
-    node.connect(graph.music);
-    node.start(0, graph.position % buffer.duration);
-    graph.musicNode = node;
-    graph.started = graph.context.currentTime;
-    graph.current = buffer;
-    setStatus(currentMode.current);
+  function resumeMusic() {
+    const element = music.current;
+    if (!element || !musicUrl.current) return;
+    preferPlayback();
+    void element.play().catch(syncStatus);
+  }
+
+  function claimSession() {
+    const session = navigator.mediaSession, info = meta.current;
+    if (!session || !info) return;
+    ownsSession.current = true;
+    if (typeof MediaMetadata !== "undefined") session.metadata = new MediaMetadata({
+      title: info.title, artist: info.artist, album: "乐会",
+      artwork: info.cover ? [{ src: info.cover }] : [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }],
+    });
+    const handlers: Partial<Record<MediaSessionAction, MediaSessionActionHandler | null>> = {
+      play: resumeMusic, pause: () => music.current?.pause(),
+      stop: null, previoustrack: null, nexttrack: null, seekto: null, seekbackward: null, seekforward: null,
+    };
+    for (const [action, handler] of Object.entries(handlers)) {
+      try { session.setActionHandler(action as MediaSessionAction, handler ?? null); } catch {}
+    }
+  }
+
+  function assign(blob: Blob, info: Meta) {
+    const element = musicElement();
+    if (musicUrl.current) URL.revokeObjectURL(musicUrl.current);
+    const url = URL.createObjectURL(blob);
+    musicUrl.current = url;
+    meta.current = info;
+    element.loop = true;
+    element.volume = volumes.current.music;
+    element.src = url;
+    claimSession();
+    void element.play().catch(syncStatus);
   }
 
   async function start(world: WorldDraft, train: boolean) {
@@ -130,8 +232,7 @@ export function useDateAudio() {
     if (localMusic.position.playing) localMusic.toggle();
     setSong(world.song);
     setFallback(false);
-    const graph = unlock();
-    if (!graph) return;
+    unlock();
     const request = new AbortController();
     musicRequest.current = request;
     setStatus("loading");
@@ -142,10 +243,9 @@ export function useDateAudio() {
       setSong(track);
       if (track) {
         const blob = await lehuiApi.track(track.id, request.signal);
-        const buffer = await graph.context.decodeAudioData(await blob.arrayBuffer());
         if (request.signal.aborted) return;
         currentMode.current = "song";
-        play(graph, buffer);
+        assign(blob, { title: track.name, artist: track.artists || world.name, cover: track.cover });
         return;
       }
     } catch {
@@ -154,55 +254,46 @@ export function useDateAudio() {
     setFallback(!!track || train);
     currentMode.current = "ambience";
     try {
-      graph.ambience ||= makeAmbience(graph.context);
-      const buffer = await graph.ambience;
-      if (!request.signal.aborted) play(graph, buffer);
+      ambience.current ||= makeAmbience();
+      const blob = await ambience.current;
+      if (!request.signal.aborted) assign(blob, { title: world.name, artist: "乐会 · 内置氛围音乐" });
     } catch {
       if (!request.signal.aborted) setStatus("paused");
     }
   }
 
   function toggle(world: WorldDraft, train: boolean) {
-    const graph = unlock();
-    if (!graph) return;
-    if (graph.musicNode) {
-      graph.position += graph.context.currentTime - graph.started;
-      stopSource(graph.musicNode);
-      graph.musicNode = undefined;
-      setStatus("paused");
-    } else if (status === "loading") {
+    unlock();
+    const element = music.current;
+    if (status === "loading") {
       musicRequest.current?.abort();
       setStatus("paused");
-    } else if (graph.current) {
-      play(graph, graph.current);
+    } else if (element && musicUrl.current) {
+      if (element.paused || element.ended) resumeMusic();
+      else element.pause();
     } else {
       void start(world, train);
     }
   }
 
   async function say(text: string) {
-    const graph = channels.current;
-    if (!graph || !voiceReady || !text.trim()) return;
+    if (!voiceReady || !text.trim()) return;
     stopVoice();
     const request = new AbortController();
     speechRequest.current = request;
     try {
       const blob = await api.speak(text, request.signal);
-      const buffer = await graph.context.decodeAudioData(await blob.arrayBuffer());
       if (request.signal.aborted) return;
-      const node = graph.context.createBufferSource();
-      node.buffer = buffer;
-      node.connect(graph.voice);
-      node.onended = () => {
-        node.disconnect();
-        if (graph.voiceNode === node) graph.voiceNode = undefined;
-      };
-      graph.voiceNode = node;
-      node.start();
+      const element = voiceElement(), url = URL.createObjectURL(blob);
+      voiceUrl.current = url;
+      element.loop = false;
+      element.volume = volumes.current.voice;
+      element.src = url;
+      await element.play();
     } catch {}
   }
 
-  return { musicVolume, setMusicVolume, voiceVolume, setVoiceVolume, voiceReady,
+  return { musicVolume, setMusicVolume, voiceVolume, setVoiceVolume, voiceReady, volumeLocked,
     status, fallback, song, start, stop, stopVoice, toggle, unlock, say };
 }
 

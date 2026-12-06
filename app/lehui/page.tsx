@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT } from "@/lib/api";
 import { lehuiApi, lehuiErrorMessage, type World, type WorldDraft } from "@/lib/lehui";
 import { charNameOf, useStore } from "@/lib/store";
 import { availableWindowModel, useWindowModel } from "@/lib/window-model";
@@ -23,6 +24,10 @@ export default function LehuiPage() {
   const [view, setView] = useState<View>("shelf");
   const [worlds, setWorlds] = useState<World[]>([]);
   const [error, setError] = useState("");
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // 放大唱片时顺手看一眼这张有没有剧情：有剧情的再进来就跳过前奏。
+  const [storied, setStoried] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState(0);
   const [origin, setOrigin] = useState<ZoomOrigin>();
   const [session, setSession] = useState<Session>();
@@ -35,11 +40,28 @@ export default function LehuiPage() {
 
   useEffect(() => {
     let live = true;
-    lehuiApi.worlds().then(result => { if (live) setWorlds(result); }, cause => {
-      if (live) setError(lehuiErrorMessage(cause, "唱片架暂时打不开"));
+    lehuiApi.worlds().then(result => { if (live) { setWorlds(result); setError(""); setNeedsLogin(false); } }, cause => {
+      if (!live) return;
+      const unauthorized = cause instanceof ApiError && cause.status === 401;
+      const login = unauthorized && cause.code === "echo_login_required";
+      setNeedsLogin(login);
+      setError(login ? "要先登录 Echo，才能打开唱片架哦"
+        : unauthorized ? "乐会要等后端开启 Echo 登录后才能用，需要在服务器上设置一下"
+        : lehuiErrorMessage(cause, "唱片架暂时打不开"));
     });
-    return () => { live = false; clearTimeout(timer.current); };
-  }, []);
+    return () => { live = false; };
+  }, [loadAttempt]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const activeId = view === "zoom" ? active?.id : undefined;
+  useEffect(() => {
+    if (!activeId || activeId in storied) return;
+    const controller = new AbortController();
+    lehuiApi.story(activeId, controller.signal).then(saved => {
+      if (!controller.signal.aborted) setStoried(current => ({ ...current, [activeId]: saved.turns.length > 0 }));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [activeId, storied]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -89,6 +111,8 @@ export default function LehuiPage() {
     if (view === "shelf") { router.push("/"); return; }
     if (view === "workshop") { setWorkshopId(undefined); setView(workshopReturn); return; }
     audio.stop();
+    const leftId = session?.id;
+    if (leftId) setStoried(current => { const next = { ...current }; delete next[leftId]; return next; });
     if (view === "date" || view === "prelude") {
       setView(session?.id ? "zoom" : "workshop");
       setSession(undefined);
@@ -105,7 +129,9 @@ export default function LehuiPage() {
     void audio.start(active, train);
     setView("flip");
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    timer.current = setTimeout(() => setView("prelude"), reduced ? 0 : 1390);
+    // 已经有剧情的唱片不再看前奏，翻面后直接回到约会现场。
+    const next = storied[active.id] ? "date" : "prelude";
+    timer.current = setTimeout(() => setView(next), reduced ? 0 : 1390);
   }
 
   function openWorkshop(id = "new") {
@@ -132,6 +158,8 @@ export default function LehuiPage() {
   const showShelf = view === "shelf" || view === "zoom" || view === "flip";
   return <main ref={shell} className="lehui" data-view={view} aria-label="乐会">
     {showShelf && <Shelf worlds={worlds} selected={selected} obscured={view !== "shelf"} back={back} error={error}
+      retry={() => { setError(""); setNeedsLogin(false); setLoadAttempt(value => value + 1); }}
+      login={needsLogin && ECHO_AUTH_ENABLED ? () => window.dispatchEvent(new Event(ECHO_AUTH_REQUIRED_EVENT)) : undefined}
       workshop={() => openWorkshop()}
       open={(index, origin) => { setSelected(index); setOrigin(origin); setView("zoom"); }} />}
     {(view === "zoom" || view === "flip") && active && <Zoom world={active} origin={origin} flipping={view === "flip"} back={back} enter={enter} edit={() => openWorkshop(active.id)} />}

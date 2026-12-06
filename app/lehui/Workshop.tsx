@@ -263,8 +263,8 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
         })}><Icon name="shelf" />{task === "save" ? "正在保存…" : "放上唱片架"}</button>
       </div>}
       <form className="work-composer" onSubmit={send}>
-        <button type="button" className="work-round" aria-label={`放一首歌给${who}`} disabled={!draft || locked}
-          onClick={() => edit("song")}><Icon name="needle" /></button>
+        <button type="button" className={`work-round${world?.song ? "" : " labeled"}`} aria-label={`放一首歌给${who}`} disabled={!draft || locked}
+          onClick={() => edit("song")}><Icon name="needle" />{!world?.song && <span aria-hidden="true">放首歌</span>}</button>
         <input aria-label={`和${who}一起想想…`} placeholder={`和${who}一起想想…`} value={input} maxLength={2500}
           enterKeyHint="send" onChange={event => setInput(event.target.value)} />
         <button type="submit" className="work-round work-send" aria-label="发送" disabled={!draft || locked || !input.trim()}><Icon name="up" /></button>
