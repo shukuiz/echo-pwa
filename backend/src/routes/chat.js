@@ -561,6 +561,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
         let held = "";
         let holding = intercept;
         let thoughtBlock;
+        // 有的中转（如 sixoner）会偷偷给模型挂上自己的搜索工具，模型就不写暗号、改发原生 tool_calls。
+        // 收集起来：是搜索就当暗号走 echo 自己的搜索；别的工具接不住，至少别让回复变成空白。
+        const toolCall = { name: "", args: "" };
         let notePending = structured ? note : "";
         if (!structured && note) gen.note = note;
         const emit = ({ thought, content }) => {
@@ -630,6 +633,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
             thoughtBlock = undefined;
             stream.endThought();
           }
+          collectToolCall(json, toolCall);
           const { thought, content } = chatDeltas(json);
           if (thought) emit({ thought });
           // 正文里的 <think>…</think>（强制 CoT、QwQ / R1 一类模型）拆到思考里；标签可能跨两段
@@ -674,6 +678,17 @@ export default async function chatRoute(app, { secured = false, musicService = m
         }
 
         if (result.aborted) return result;
+        if (toolCall.name && !result.streamError && !signal.aborted && !gen.stopRequested && !gen.text.trim() && !held.trim()) {
+          const query = searchToolQuery(toolCall);
+          if (intercept && searchEnabled && query) {
+            stream.endThought();
+            result.searchQuery = query;
+            result.musicSearch = false;
+            result.aborted = true;
+            return result;
+          }
+          result.strayTool = toolCall.name;
+        }
         // 把拆分器里留着的尾巴（可能是半个标签之外的字）补上
         const tail = splitter.flush();
         if (gen.stopRequested) {
@@ -702,7 +717,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
 
     try {
       let round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
+      let lastMessages = messages;
+      let searched = false;
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
+        searched = true;
         let results;
         if (round.musicSearch) results = await searchMusicPrompt(musicService, round.searchQuery, gen);
         else {
@@ -717,16 +735,39 @@ export default async function chatRoute(app, { secured = false, musicService = m
           const searchHint = "现在根据搜索结果直接回复她，不要再写搜索暗号";
           usageParts.system += `\n\n${searchText}\n\n${searchHint}`;
           const searchInsert = preset ? Math.max(openingCount, messages.map(message => message.role).lastIndexOf("user")) : 1;
-          round = await runRound({
-            messages: [
-              ...messages.slice(0, searchInsert),
-              { role: "system", content: searchText },
-              { role: "system", content: searchHint },
-              ...messages.slice(searchInsert),
-            ],
-            intercept: false,
-          });
+          lastMessages = [
+            ...messages.slice(0, searchInsert),
+            { role: "system", content: searchText },
+            { role: "system", content: searchHint },
+            ...messages.slice(searchInsert),
+          ];
+          round = await runRound({ messages: lastMessages, intercept: false });
         }
+      }
+      // 模型又去调中转挂的工具、一个字没写：明说不许再用工具，再给一次机会
+      if (round.strayTool && !gen.text.trim() && !gen.stopRequested && !gen.timeout && !round.error && !round.streamError) {
+        const toolHint = "你现在没有任何工具可以调用，也不能调用函数。" +
+          (searchEnabled && !searched ? "要联网就在回复最开头单独一行写 [[echo:search:搜索词]]；否则" : "") +
+          "直接用文字回复她";
+        usageParts.system += `\n\n${toolHint}`;
+        round = await runRound({
+          messages: [...lastMessages, { role: "system", content: toolHint }],
+          intercept: searchEnabled && !searched,
+        });
+        if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
+          const step = gen.startStep("search", { query: round.searchQuery });
+          const results = await webSearch(round.searchQuery, { signal: upstreamAbort.signal });
+          gen.endStep(step, Array.isArray(results) && results.length ? { items: results } :
+            { error: results.error || "没有找到搜索结果" });
+          if (!gen.stopRequested && !gen.timeout) {
+            const searchText = formatResults(round.searchQuery, results);
+            round = await runRound({
+              messages: [...messages, { role: "system", content: searchText }, { role: "system", content: "现在根据搜索结果直接用文字回复她，不要写暗号，也不要调用任何工具" }],
+              intercept: false,
+            });
+          }
+        }
+        if (round.strayTool && !gen.text.trim() && structured) stream.delta("note", "模型一直想用中转站挂的工具，没写正文。换个模型或换个渠道试试 (；´д｀)");
       }
       stream.finishInnerVoice();
 
@@ -771,6 +812,29 @@ export default async function chatRoute(app, { secured = false, musicService = m
       finishUnexpectedReply(req, stream, gen, cause);
     }
   }
+}
+
+// OpenAI chat 流里的 tool_calls 增量（name 只来一次，arguments 分片拼起来）
+function collectToolCall(json, toolCall) {
+  const calls = json?.choices?.[0]?.delta?.tool_calls;
+  if (!Array.isArray(calls)) return;
+  for (const call of calls) {
+    if ((call?.index ?? 0) !== 0) continue;
+    if (typeof call?.function?.name === "string") toolCall.name += call.function.name;
+    if (typeof call?.function?.arguments === "string") toolCall.args += call.function.arguments;
+  }
+}
+
+export function searchToolQuery({ name, args }) {
+  if (!/search/i.test(name || "") || /music|song|歌/i.test(name || "")) return "";
+  let parsed;
+  try { parsed = JSON.parse(args || "{}"); } catch { parsed = args; }
+  if (typeof parsed === "string") return parsed.trim().slice(0, 200);
+  if (!parsed || typeof parsed !== "object") return "";
+  const pick = parsed.query ?? parsed.q ?? parsed.keyword ?? parsed.keywords ?? parsed.search_query ?? parsed.searchQuery ??
+    Object.values(parsed).find(value => typeof value === "string");
+  const query = Array.isArray(pick) ? pick.filter(v => typeof v === "string").join(" ") : pick;
+  return typeof query === "string" ? query.trim().slice(0, 200) : "";
 }
 
 const startGeneration = (options, isolated) => isolated ? isolatedGeneration(options) : generations().start(options);
