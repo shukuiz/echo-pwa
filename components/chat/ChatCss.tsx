@@ -22,20 +22,29 @@ export default function ChatCss() {
   return (
     <style jsx global>{`
       .ec-page .ec-bubble[data-who] {
-        --r: var(--ec-bubble-r, 22px);
-        padding: var(--ec-bubble-py, 10px) var(--ec-bubble-px, 16px);
-        font-size: var(--ec-bubble-fs, 15px);
-        line-height: var(--ec-bubble-lh, 22px);
+        --r: var(--ec-bubble-r, 20px);
+        padding: var(--ec-bubble-py, 9px) var(--ec-bubble-px, 14px);
+        font-size: var(--ec-bubble-fs, 16px);
+        line-height: var(--ec-bubble-lh, 23px);
         color: var(--ec-ink, var(--g-ink, #fff));
       }
       html.th-real .ec-page .ec-bubble[data-who] {
-        border-radius: var(--ec-bubble-r, 24px);
+        border-radius: var(--ec-bubble-r, 20px);
       }
+      /* 分组圆角：同一个人连着说的气泡，相邻一侧收成小角；最后一个留「尾巴」角 */
+      .ec-page .ec-msg .ec-bubble[data-who] { border-radius: var(--ec-bubble-r, 20px); }
+      .ec-page .ec-msg .ec-bubble[data-who="ai"] { border-bottom-left-radius: var(--ec-bubble-tail, 6px); }
+      .ec-page .ec-msg .ec-bubble[data-who="me"] { border-bottom-right-radius: var(--ec-bubble-tail, 6px); }
+      .ec-page .ec-msg .ec-bubble[data-who="ai"] ~ .ec-bubble[data-who="ai"],
+      .ec-page .ec-msg[data-group="cont"] .ec-bubble[data-who="ai"] { border-top-left-radius: var(--ec-bubble-tail, 6px); }
+      .ec-page .ec-msg .ec-bubble[data-who="me"] ~ .ec-bubble[data-who="me"],
+      .ec-page .ec-msg[data-group="cont"] .ec-bubble[data-who="me"] { border-top-right-radius: var(--ec-bubble-tail, 6px); }
       .ec-page .ec-list .ec-msg + .ec-msg {
         /* The existing message body contributes another 8px of top padding. */
-        margin-top: calc(var(--ec-bubble-gap, 12px) - 8px);
+        margin-top: calc(var(--ec-bubble-gap, 14px) - 8px);
       }
-      .ec-page .ec-bubbles { row-gap: var(--ec-bubble-gap-in, 6px); }
+      .ec-page .ec-list .ec-msg + .ec-msg[data-group="cont"] { margin-top: calc(var(--ec-bubble-gap-in, 4px) - 8px); }
+      .ec-page .ec-bubbles { row-gap: var(--ec-bubble-gap-in, 4px); }
       .ec-page .ec-avatar {
         width: var(--ec-avatar-size, 36px);
         height: var(--ec-avatar-size, 36px);
@@ -43,11 +52,13 @@ export default function ChatCss() {
         color: var(--ec-accent, var(--hl, #db6c94));
       }
       .ec-page .chat-group-time {
-        margin: 10px 0 2px;
+        margin: 18px 0 6px;
         text-align: center;
         color: var(--ec-mute, var(--g-mute, #aaa));
         font-size: 12px;
-        line-height: 18px;
+        font-weight: 500;
+        line-height: 16px;
+        font-variant-numeric: tabular-nums;
       }
       .ec-page .ec-input { color: var(--ec-ink, var(--g-ink, #fff)); }
       .ec-page .ec-input::placeholder,
