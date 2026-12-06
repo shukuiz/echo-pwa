@@ -63,10 +63,10 @@ export default function ChatCss() {
       .ec-page .voice-bar { display:flex; align-items:center; gap:6px; min-height:36px; }
       .ec-page .voice-play { display:grid; place-items:center; width:44px; height:44px; margin:-4px -4px -4px -4px; flex:none; background:none; border:0; }
       .ec-page .voice-dot { display:grid; place-items:center; width:32px; height:32px; border-radius:999px; background:var(--hl, #c95b84); color:var(--hl-ink, #fff); }
-      .ec-page .voice-peaks { display:flex; align-items:center; gap:2px; flex:1; min-width:0; height:44px; margin:-4px 0; background:none; border:0; padding:0; }
+      .ec-page .voice-peaks { display:flex; align-items:center; gap:2px; flex:1; min-width:0; height:44px; margin:-4px 0; background:none; border:0; padding:0; overflow:hidden; }
       .ec-page .voice-peaks i, .ec-page .voice-pending i { display:block; width:3px; min-height:4px; border-radius:2px; background:color-mix(in srgb, var(--hl, #c95b84) 32%, transparent); flex:none; }
       .ec-page .voice-peaks i.played { background:var(--hl, #c95b84); }
-      .ec-page .voice-dur { font-size:13px; font-variant-numeric:tabular-nums; flex:none; }
+      .ec-page .voice-dur { font-size:13px; font-variant-numeric:tabular-nums; flex:none; min-width:30px; text-align:right; }
       .ec-page .voice-text { margin:6px 2px 2px 8px; padding-top:6px; border-top:1px solid rgba(0,0,0,.08); font-size:15px; line-height:22px; white-space:pre-wrap; word-break:break-word; }
       .ec-page .voice-tr { margin-top:4px; font-size:13px; line-height:19px; opacity:.7; }
       .ec-page .voice-jump { animation:echo-voice-jump .65s ease-in-out infinite alternate; }

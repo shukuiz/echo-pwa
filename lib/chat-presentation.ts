@@ -40,3 +40,34 @@ export function chatGroup(previous: { role: string; at: number } | undefined, me
     time: time ? (new Date(previous!.at).toDateString() === date.toDateString() ? stamp : `${date.getMonth() + 1}月${date.getDate()}日 ${stamp}`) : "",
   };
 }
+
+/** 删掉拆好的第几个气泡，其余原文（换行、空行、译文暗号）不动 */
+export function removeBubbleParts(text: string, drop: number[]): string {
+  const s = String(text ?? "");
+  const parts = splitTextIntoBubbles(s);
+  const gone = new Set(drop);
+  const cuts: [number, number][] = [];
+  let cursor = 0;
+  parts.forEach((part, i) => {
+    const at = s.indexOf(part, cursor);
+    if (at < 0) return;
+    cursor = at + part.length;
+    if (gone.has(i)) cuts.push([at, cursor]);
+  });
+  let out = s;
+  for (const [a, b0] of cuts.reverse()) {
+    let start = a, end = b0;
+    while (start > 0 && /[ \t\u3000]/.test(out[start - 1])) start--;
+    while (end < out.length && /[ \t\u3000]/.test(out[end])) end++;
+    const lineStart = start === 0 || out[start - 1] === "\n";
+    const lineEnd = end === out.length || out[end] === "\n";
+    if (lineStart && lineEnd) {
+      if (end < out.length) end++;
+      else if (start > 0) start--;
+    } else if (!lineStart && !lineEnd) {
+      start = a; end = b0;
+    }
+    out = out.slice(0, start) + out.slice(end);
+  }
+  return out.replace(/^\n+|\n+$/g, "");
+}

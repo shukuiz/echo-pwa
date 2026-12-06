@@ -241,6 +241,23 @@ export default async function chatRoute(app, { secured = false, musicService = m
     return { ok: true, deleted: deleted || 0 };
   });
 
+  // 删掉一条消息里的某几个气泡：前端算好剩下的原文 { text }，这里只换文字
+  app.patch("/api/chat/messages/:id", { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const id = String(req.params.id || "");
+    const text = req.body?.text;
+    if (!id || id.length > 64 || typeof text !== "string" || !text.trim() || text.length > 200_000) {
+      return reply.code(400).send({ error: "bad_input", message: "需要消息 id 和剩下的文字" });
+    }
+    const changed = await mutateChat((chat) => {
+      const row = chat.messages.find((m) => m.id === id);
+      if (!row || row.status === "streaming") return false;
+      row.text = text;
+      return true;
+    });
+    if (!changed) return reply.code(404).send({ error: "not_found", message: "这条消息不在了" });
+    return { ok: true };
+  });
+
   // 流式聊天。请求体：{ messages: [{role,text}], model?, ids?, genId? }
   // 新版客户端接收 NDJSON，旧版继续接收纯文本。
   // 带 genId（请求 ID）的新客户端：断开连接不取消，后端照样写完并落盘；只有 POST /api/chat/stop 才取消
