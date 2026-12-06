@@ -46,8 +46,8 @@ import { StickerImage } from "@/components/chat/StickerImage";
 import { receiveStickerMessage, stickerLabel, useStickers, type Sticker } from "@/lib/stickers";
 import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
 import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
-import { composerAction, pendingUserMessages } from "@/lib/chat-send";
-import { suggestStickers } from "@/lib/sticker-contract";
+import { composerAction, messageSide, pendingUserMessages } from "@/lib/chat-send";
+import { parseStickerMarkers, suggestStickers } from "@/lib/sticker-contract";
 import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
@@ -537,7 +537,13 @@ function Chat() {
   /** 和气泡显示一致的拆分（没开拆气泡时整条算一个） */
   const bubbleParts = (t: string) => (settings.splitBubbles ? splitTextIntoBubbles(t) : [t]);
   /** 一条消息有几个可单独选的气泡（没字的表情、图片、通话算一个） */
-  const partCount = (m: Msg) => (m.text?.trim() && !m.call ? bubbleParts(m.text).length : 1);
+  /** 和 MessageBubble 一样拆：只拆祂的、已经生成完的回复，表情暗号不算一句；我发的永远一个气泡 */
+  const shownParts = (m: Msg) => {
+    const t = m.text || "";
+    if (messageSide(m.role) === "me" || m.status !== "done") return [t];
+    return bubbleParts(parseStickerMarkers(t).text);
+  };
+  const partCount = (m: Msg) => (m.text?.trim() && !m.call ? shownParts(m).length : 1);
   const keyOf = (id: string, part = 0) => `${id}#${part}`;
   const keysOf = (m: Msg, from = 0) => Array.from({ length: partCount(m) }, (_, i) => keyOf(m.id, i)).slice(from);
   const parseKey = (key: string) => { const at = key.lastIndexOf("#"); return at < 0 ? { id: key, part: -1 } : { id: key.slice(0, at), part: Number(key.slice(at + 1)) }; };
@@ -555,7 +561,7 @@ function Chat() {
       const n = partCount(m);
       const parts = set.has(-1) ? Array.from({ length: n }, (_, i) => i) : [...set].filter((i) => i < n).sort((a, b) => a - b);
       const whole = parts.length >= n;
-      const text = whole ? m.text : (() => { const all = bubbleParts(m.text); return parts.map((i) => all[i]).join("\n"); })();
+      const text = whole ? m.text : (() => { const all = shownParts(m); return parts.map((i) => all[i]).join("\n"); })();
       return { m, parts, whole, text };
     });
   }
@@ -564,7 +570,7 @@ function Chat() {
   function openMenu(el: HTMLElement, m: Msg, part = 0) {
     if (m.status === "streaming" || sel) return;
     const r = el.getBoundingClientRect();
-    const shown = partCount(m) > 1 ? stripTr(bubbleParts(m.text)[part] ?? m.text) : m.text;
+    const shown = partCount(m) > 1 ? stripTr(shownParts(m)[part] ?? m.text) : m.text;
     setMenu({ id: m.id, part, mine: m.role === "user", rect: { top: r.top, left: r.left, width: r.width, height: r.height }, text: shown, cls: el.className });
   }
 
@@ -578,7 +584,7 @@ function Chat() {
 
   async function copyMsg(id: string, part = 0) {
     const m = messages.find((x) => x.id === id);
-    const text = m ? (bubbleParts(m.text)[part] ?? m.text) : "";
+    const text = m ? (partCount(m) > 1 ? shownParts(m)[part] ?? m.text : m.text) : "";
     try { await navigator.clipboard.writeText(inlineTr(text)); toast("已复制"); } catch { toast("复制失败了 (；´д｀)"); }
     setMenu(null);
   }
@@ -964,7 +970,13 @@ function Chat() {
           return (
           <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel && pickedParts(m).length === partCount(m) ? "picked" : sel && pickedParts(m).length ? "picked-some" : ""}`}
-            onClick={sel && selectable(m) ? (e) => { const el = (e.target as HTMLElement).closest<HTMLElement>("[data-part]"); toggle(m, el && partCount(m) > 1 && !(e.target as HTMLElement).closest(".selbox") ? Number(el.dataset.part || 0) : undefined); } : undefined}>
+            onClick={sel && selectable(m) ? (e) => {
+              const t = e.target as HTMLElement;
+              if (partCount(m) <= 1 || t.closest(".selbox")) { toggle(m); return; }
+              // 拆成几句时：点气泡只勾这一句，点气泡外的空白不动，免得一下勾满整条
+              const el = t.closest<HTMLElement>("[data-part]");
+              if (el) toggle(m, Number(el.dataset.part || 0));
+            } : undefined}>
             {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
             {sel && selectable(m) && (
               <span className="selbox" role="checkbox" aria-checked={pickedParts(m).length === partCount(m) ? true : pickedParts(m).length ? "mixed" : false} aria-label={pickedParts(m).length === partCount(m) ? "取消勾选这条" : "勾选整条"}>

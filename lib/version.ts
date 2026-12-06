@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.30.1";
+export const APP_VERSION = "0.30.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "长按和多选都按一句一句来",
+    version: APP_VERSION, date: "2026-12-06", title: "多选真的能一句一句勾了",
+    items: [
+      { t: "点哪句勾哪句", d: "上一版多选时点气泡会穿过去，一下勾满整条。现在点哪个气泡就只勾这一句，选中的会描一圈边。" },
+      { t: "整条勾选只看左边圆圈", d: "拆成几句的回复，要整条勾上或取消就点左边的圆圈，点气泡外的空白不会再整条勾上。" },
+      { t: "我发的消息算一整条", d: "自己发的消息本来就是一个气泡，多选时也按一整条算，不会只勾一半。" },
+    ],
+  },
+  {
+    version: "0.30.1", date: "2026-12-06", title: "长按和多选都按一句一句来",
     items: [
       { t: "长按只管按住的那一句", d: "一条回复拆成好几个气泡时，长按哪个气泡，弹出来的就只有这一句。复制、收藏、记住、删除也只对这一句生效，其余几句留着。" },
       { t: "多选可以一句一句勾", d: "多选时点哪个气泡就勾哪一句，选中的气泡会描一圈边。点左边的圆圈可以整条勾上或取消，「从这句以前 / 以后」也从这一句算起。截图仍按整条截。" },

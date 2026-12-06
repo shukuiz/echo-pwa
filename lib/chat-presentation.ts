@@ -41,6 +41,8 @@ export function chatGroup(previous: { role: string; at: number } | undefined, me
   };
 }
 
+const STICKER_MARK = /\[表情\s*[:：][^\]\r\n]*\]/g;
+
 /** 删掉拆好的第几个气泡，其余原文（换行、空行、译文暗号）不动 */
 export function removeBubbleParts(text: string, drop: number[]): string {
   const s = String(text ?? "");
@@ -48,11 +50,14 @@ export function removeBubbleParts(text: string, drop: number[]): string {
   const gone = new Set(drop);
   const cuts: [number, number][] = [];
   let cursor = 0;
-  parts.forEach((part, i) => {
+  let shown = 0; // 只剩表情暗号的那一句不显示成气泡，不占序号
+  parts.forEach((part) => {
     const at = s.indexOf(part, cursor);
     if (at < 0) return;
     cursor = at + part.length;
-    if (gone.has(i)) cuts.push([at, cursor]);
+    if (!part.replace(STICKER_MARK, "").trim()) return;
+    if (gone.has(shown)) cuts.push([at, cursor]);
+    shown++;
   });
   let out = s;
   for (const [a, b0] of cuts.reverse()) {
