@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://humanity-arrival-upcoming-raises.trycloudflare.com/api/:path*"
+      "destination": "https://echo.heimao030.top/api/:path*"
     }
   ]
 }
