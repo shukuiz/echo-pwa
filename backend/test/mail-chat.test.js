@@ -34,6 +34,9 @@ test("邮件使用独立的模型预设，回信引用只进模型上下文，�
   globalThis.fetch = async (url, options) => {
     const input = JSON.parse(options.body);
     calls.push({ url, input });
+    if (input.stream === false && /请帮阿宁记住它/.test(input.messages.at(-1).content)) return Response.json({ choices: [{ message: {
+      content: "<summary>阿宁写信说窗边的灯还亮着。</summary><keywords>窗边的灯、灯</keywords>",
+    } }] });
     if (input.stream === false) return Response.json({ choices: [{ message: {
       content: "<subject>窗边的灯</subject><body>小雨：\n\n窗边的灯还亮着。\n\n阿宁</body><ps></ps>",
     } }] });
@@ -58,6 +61,19 @@ test("邮件使用独立的模型预设，回信引用只进模型上下文，�
   assert.match(calls[0].input.messages[0].content, /150–300/);
   assert.equal(letter.send_status, "local");
 
+  // 信写好后总结进长期记忆，来源标成这封信
+  let memory;
+  for (let i = 0; i < 50 && !memory; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    memory = (await config.readJSON(config.paths.store(dir), { memory: [] })).memory.find(row => row.source?.letterId === letter.id);
+  }
+  assert.ok(memory, "信件总结写进了记忆");
+  assert.match(memory.text, /窗边的灯还亮着/);
+  assert.deepEqual(memory.cues, ["窗边的灯"]);
+  const summarized = (await postOffice.get(letter.id));
+  assert.equal(summarized.summary, "阿宁写信说窗边的灯还亮着。");
+  const chatCalls = () => calls.filter(call => call.input.stream !== false);
+
   const append = await app.inject({ method: "POST", url: "/api/chat/messages", headers, payload: { id: "user1", text: "我也记得", letterIds: [letter.id] } });
   assert.equal(append.statusCode, 200, append.body);
   const reply = await app.inject({ method: "POST", url: "/api/chat", headers, payload: {
@@ -65,9 +81,9 @@ test("邮件使用独立的模型预设，回信引用只进模型上下文，�
     replyOnly: true, streamFormat: "ndjson", genId: "mail-chat-generation",
   } });
   assert.equal(reply.statusCode, 200, reply.body);
-  assert.equal(calls[1].input.model, "live-chat");
-  assert.match(calls[1].input.messages.at(-1).content, /她在回这封信：窗边的灯[\s\S]*窗边的灯还亮着。/);
-  assert.match(calls[1].input.messages[0].content, /write_letter/);
+  assert.equal(chatCalls()[0].input.model, "live-chat");
+  assert.match(chatCalls()[0].input.messages.at(-1).content, /她在回这封信：窗边的灯[\s\S]*窗边的灯还亮着。/);
+  assert.match(chatCalls()[0].input.messages[0].content, /write_letter/);
   const { messages } = (await app.inject({ method: "GET", url: "/api/chat/history", headers })).json();
   assert.deepEqual(messages.map(message => message.text), ["我也记得", "我记得。"]);
   assert.deepEqual(messages[0].letterIds, [letter.id]);

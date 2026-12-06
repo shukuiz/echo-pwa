@@ -170,3 +170,93 @@ html .mail-page, html .mail-page :is(button, input, textarea, select) {
 @media (prefers-reduced-motion: reduce) {
   .mail-letter-row, .mail-toggle::after { transition: none; }
 }
+
+/* ---------- 0.31 写信 / 往来 / 仿真信纸 ---------- */
+.mail-nav-text { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 17px; font-weight: 600; }
+.mail-write-cta { margin-bottom: 12px; }
+.mail-write-card {
+  display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 14px; border-radius: 14px;
+  background: var(--mail-card); color: var(--mail-text);
+}
+.mail-write-card > span { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mail-write-card strong { font: 400 17px/1.3 var(--echo-font-zhisong); }
+.mail-write-card small { font-size: 13px; color: var(--mail-muted); }
+.mail-write-card > svg:last-child { color: var(--mail-muted); }
+.mail-row-stamp { flex: none; margin-top: 2px; transform: rotate(-4deg); }
+
+/* 取信 / 拆信时的即时反馈 */
+.mail-unfolding { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 26px 0; color: var(--lp-muted, var(--mail-muted)); font-size: 16px; }
+.mail-unfolding span { width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: mail-spin .8s linear infinite; }
+.mail-unfolding-page { padding-top: 30dvh; }
+@keyframes mail-spin { to { transform: rotate(1turn); } }
+
+/* 读信 */
+.mail-reader { display: flex; flex-direction: column; padding-bottom: 0; }
+.mail-reader-body { padding: 4px 16px 24px; }
+.mail-reader-envelope { width: min(78%, 300px); margin: 0 auto; animation: mail-envelope-in .35s ease-out both; }
+.mail-letter-route { margin: 10px 0 14px; text-align: center; font-size: 14px; color: var(--mail-muted); }
+.mail-letter-route a, .mail-letter-status a { color: var(--mail-text); text-decoration: underline; text-underline-offset: 3px; }
+.mail-reader-paper { animation: mail-paper-out .45s .08s cubic-bezier(.2,.8,.2,1) both; }
+.mail-letter-paper { max-width: 560px; margin: 0 auto; }
+.mail-letter-status { margin-top: 16px; text-align: center; font-size: 15px; color: var(--mail-muted); line-height: 1.6; }
+@keyframes mail-envelope-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } }
+@keyframes mail-paper-out { from { opacity: 0; transform: translateY(18px); } }
+
+/* 往来 */
+.mail-thread { display: grid; gap: 10px; }
+.mail-thread li { display: flex; }
+.mail-thread li[data-from=user] { justify-content: flex-end; }
+.mail-thread-item {
+  width: min(92%, 460px); display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 14px;
+  background: var(--mail-card); color: var(--mail-text);
+}
+.mail-thread li[data-from=user] .mail-thread-item { flex-direction: row-reverse; text-align: right; }
+.mail-thread-envelope { flex: 0 0 92px; }
+.mail-thread-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mail-thread-text small { font-size: 12px; color: var(--mail-muted); }
+.mail-thread-text strong { font: 400 17px/1.35 var(--echo-font-zhisong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-thread-text em { font-style: normal; font-size: 14px; color: var(--mail-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-thread-text .mail-tag { justify-self: start; margin-right: 0; }
+.mail-thread li[data-from=user] .mail-thread-text .mail-tag { justify-self: end; }
+
+/* 写信 */
+.mail-compose-paper .lp-inner { display: grid; gap: 6px; }
+.lp-field {
+  width: 100%; border: 0; outline: 0; background-color: transparent; color: var(--lp-ink);
+  font-family: var(--echo-font-zhisong); font-size: 17px;
+}
+.lp-field::placeholder { color: var(--lp-muted); opacity: .7; }
+.lp-field-title { min-height: 44px; text-align: center; font-size: 21px; border-bottom: 1px solid var(--lp-rule); }
+.lp-field-body { min-height: calc(var(--lp-line) * 12); padding: 0; resize: none; field-sizing: content; }
+.lp-field-ps { min-height: 44px; font-size: 16px; border-top: 1px dashed var(--lp-rule); }
+.lp-field:focus-visible { box-shadow: 0 2px 0 -1px var(--lp-muted); }
+.mail-compose .mail-hint { padding-inline: 4px; line-height: 1.5; }
+.mail-compose-preview { width: min(84%, 320px); margin: 4px auto 4px; text-align: center; }
+.mail-compose-preview.is-sent .mail-envelope { animation: mail-fly 1.2s ease-in forwards; }
+.mail-sent-note { margin-top: 12px; font-size: 16px; color: var(--mail-text); }
+@keyframes mail-fly { 30% { transform: translateY(6px) rotate(-2deg); } to { transform: translate(120%, -60%) rotate(14deg) scale(.6); opacity: 0; } }
+.mail-sets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mail-sets button {
+  display: flex; align-items: center; gap: 10px; min-height: 96px; padding: 8px 10px; border-radius: 14px; text-align: left;
+  background: var(--mail-card); box-shadow: 0 0 0 0 var(--mail-text); transition: box-shadow .15s ease;
+}
+.mail-sets button[aria-checked=true] { box-shadow: 0 0 0 2px var(--mail-text); }
+.mail-sets .lp-swatch { width: 48px; height: 64px; }
+.mail-sets span { display: grid; gap: 3px; min-width: 0; }
+.mail-sets strong { font: 400 17px var(--echo-font-zhisong); }
+.mail-sets small { font-size: 12px; color: var(--mail-muted); }
+.mail-picker-row { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.mail-picker-row button {
+  flex: none; display: grid; justify-items: center; align-content: start; gap: 6px; min-width: 76px; min-height: 44px; padding: 8px 6px;
+  border-radius: 12px; background: var(--mail-card); scroll-snap-align: start; font-size: 12px; color: var(--mail-muted);
+}
+.mail-picker-row button[aria-checked=true] { box-shadow: 0 0 0 2px var(--mail-text); color: var(--mail-text); }
+.mail-picker-envelope { display: block; width: 96px; }
+.mail-compose .mail-primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.mail-compose .mail-primary:disabled { opacity: .45; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-reader-envelope, .mail-reader-paper, .mail-compose-preview.is-sent .mail-envelope { animation: none; }
+  .mail-unfolding span { animation-duration: 2.4s; }
+  .mail-sets button { transition: none; }
+}

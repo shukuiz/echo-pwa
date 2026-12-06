@@ -39,6 +39,8 @@ async function finishChatActions(gen, stream, body, { mail, album, privatePhoto 
 }
 
 
+// 召回信件用：最近几条（她的话为主），只取文字，去掉暗号
+const letterQuery = list => list.map((v) => typeof v === "string" ? v.replace(/\[\[echo:[^\]]*\]\]/g, "") : "").join("\n").slice(-1500);
 const mailIds = message => (Array.isArray(message?.letterIds) ? message.letterIds : [])
   .filter(id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)).slice(-5);
 const mailActionHint = async (enabled) => enabled && await postOffice.toolEnabled() ? WRITE_LETTER_HINT : "";
@@ -387,7 +389,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const cot = plan.systemAppend && !(scene && plan.mode === "innerVoice") ? plan.systemAppend : "";
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (cot ? `\n\n${cot}` : "");
     const expressions = expressionPrompt(body);
-    const letter = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg)) : "";
+    const letter = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg), letterQuery(history.slice(-4).map((m) => m.content))) : "";
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     const tail = [wbHit, pickedSkills, albumNote, musicHint, expressions, letter].filter(Boolean).join("\n\n");
@@ -963,7 +965,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const wb = worldbooks.text;
     const mailHint = await mailActionHint(!scene && secured && structured && !call);
     const albumNote = albumEnabled ? await albumChat.context({ preview, allowLook: !room && !regenerate }) : "";
-    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser)) : "";
+    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser), letterQuery([...(Array.isArray(body.messages) ? body.messages.slice(-4, -1).map((m) => String(m?.text ?? m?.content ?? "")) : []), text])) : "";
     const callHint = call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】` : "";
     const prefix = (callHint ? callHint + "\n" : "") + skillText + (albumNote ? albumNote + "\n\n" : "") + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
     let blocks, sections;

@@ -6,7 +6,8 @@ export default async function mailRoute(app, { secured, office = postOffice }) {
     if (!secured) return reply.code(401).send({ message: "邮局需要后端启用 Echo 登录" });
   });
 
-  app.get("/api/mail", req => office.list(req.query?.unread === "1"));
+  app.get("/api/mail", req => office.list(req.query?.unread === "1", req.query?.summary === "1"));
+  app.post("/api/mail/send", { bodyLimit: 64 * 1024 }, req => office.post(req.body));
   app.get("/api/mail/pending", () => office.pending());
   app.delete("/api/mail/pending/:id", req => office.cancel(req.params.id));
   app.get("/api/mail/quota", () => office.quota());

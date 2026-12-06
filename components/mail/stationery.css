@@ -1,0 +1,100 @@
+/* 仿真信纸：底色、纤维噪点、横线、折痕、边缘阴影都是 CSS / 内联 SVG，不外链图片 */
+.lp {
+  --lp-bg: #fbf6ea; --lp-ink: #3b342b; --lp-muted: #8a7f6c; --lp-rule: rgba(150,130,100,.28); --lp-line: 32px;
+  --lp-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .3 0 0 0 0 .22 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  position: relative; isolation: isolate; color: var(--lp-ink); border-radius: 3px;
+  background-color: var(--lp-bg); background-image: var(--lp-noise);
+  box-shadow: 0 1px 2px rgba(40,30,20,.12), 0 10px 28px -8px rgba(40,30,20,.28), inset 0 0 40px rgba(120,95,60,.08);
+  font-family: var(--echo-font-zhisong);
+}
+/* 三折的折痕 */
+.lp::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit;
+  background:
+    linear-gradient(to bottom, transparent calc(33.3% - 6px), rgba(0,0,0,.045) calc(33.3% - 1px), rgba(255,255,255,.45) 33.3%, transparent calc(33.3% + 6px)),
+    linear-gradient(to bottom, transparent calc(66.6% - 6px), rgba(0,0,0,.04) calc(66.6% - 1px), rgba(255,255,255,.4) 66.6%, transparent calc(66.6% + 6px));
+}
+.lp > :is(svg, span) { position: absolute; z-index: 0; pointer-events: none; }
+.lp-inner { position: relative; z-index: 1; padding: 38px 26px 34px; }
+.dark .lp { filter: brightness(.9) saturate(.95); box-shadow: 0 10px 30px -6px rgba(0,0,0,.7); }
+
+/* 横线跟着字的行高走：line-height 和横线间距都是 --lp-line */
+.lp-ruled { line-height: var(--lp-line); font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lp-lined .lp-ruled, .lp-lined .lp-field-body {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--lp-line) - 1px), var(--lp-rule) calc(var(--lp-line) - 1px) var(--lp-line));
+  background-attachment: local;
+}
+.lp-ruled p { text-indent: 2em; }
+.lp-ruled p.lp-salute { text-indent: 0; }
+.lp-head { color: var(--lp-muted); font-size: 13px; letter-spacing: 1px; text-align: center; font-family: inherit; }
+.lp-title { margin: 10px 0 18px; text-align: center; font-size: 22px; line-height: 1.4; font-weight: 400; }
+.lp-sign { text-align: right; font-size: 17px; line-height: var(--lp-line); white-space: pre-wrap; }
+.lp-ps { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--lp-rule); color: var(--lp-muted); font-size: 16px; line-height: 1.8; white-space: pre-wrap; }
+.lp-ps b { font-family: system-ui, sans-serif; font-size: 11px; letter-spacing: 1px; padding-right: 4px; font-weight: 600; }
+
+/* ---------- 文艺：象牙纸 ---------- */
+.lp-set-wenyi { --lp-bg: #fbf6ea; --lp-ink: #3d3529; --lp-muted: #8d7f66; --lp-rule: rgba(176,150,110,.32); }
+.lp-wenyi-ivory { --lp-rule: rgba(176,150,110,.34); }
+.lp-wenyi-petal { --lp-bg: #f8f1e3; }
+.lp-wash { width: 62%; height: 38%; filter: blur(14px); opacity: .55; }
+.lp-wash-tr { top: -6%; right: -12%; background: radial-gradient(closest-side, rgba(204,170,196,.55), rgba(190,206,180,.35) 55%, transparent); }
+.lp-wash-bl { bottom: -8%; left: -14%; background: radial-gradient(closest-side, rgba(226,178,170,.5), rgba(214,196,150,.35) 55%, transparent); }
+.lp-sprig { width: 92px; height: 124px; opacity: .55; }
+.lp-sprig-br { right: 8px; bottom: 6px; transform: rotate(-18deg); }
+.lp-sprig-tl { left: 4px; top: 4px; transform: rotate(150deg) scaleX(-1); opacity: .45; }
+.lp-petals { top: 12px; right: 18px; width: 120px; height: 72px; }
+
+/* ---------- 牛皮纸：纤维 ---------- */
+.lp-set-kraft {
+  --lp-bg: #cfa878; --lp-ink: #3a2414; --lp-muted: #6d4a2c; --lp-rule: rgba(92,58,30,.32);
+  --lp-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9 .045' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .28 0 0 0 0 .17 0 0 0 0 .07 0 0 0 .34 0'/%3E%3C/filter%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.7' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .95 0 0 0 0 .85 0 0 0 0 .65 0 0 0 .14 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E");
+  box-shadow: 0 1px 2px rgba(50,30,10,.2), 0 12px 28px -8px rgba(50,30,10,.4), inset 0 0 50px rgba(90,55,20,.22);
+}
+.lp-kraft-twine {
+  --lp-bg: #dcc096;
+  background-image: var(--lp-noise), radial-gradient(rgba(92,58,30,.28) 1px, transparent 1.4px);
+  background-size: auto, 16px 16px;
+}
+.lp-inkstamp { right: 14px; bottom: 16px; width: 96px; height: 96px; mix-blend-mode: multiply; }
+.lp-twine { top: 0; right: 0; width: 150px; height: 90px; }
+.lp-tag {
+  top: 14px; right: 22px; width: 34px; height: 46px; display: grid; place-items: center; border-radius: 3px 3px 6px 6px;
+  background: #f1e2c2; color: #8a3d22; font-size: 17px; transform: rotate(12deg); box-shadow: 0 2px 4px rgba(60,30,10,.25);
+}
+.lp-tag::before { content: ""; position: absolute; top: 5px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #cfa878; box-shadow: inset 0 1px 1px rgba(0,0,0,.3); }
+
+/* ---------- 冷色：雾蓝 / 薄荷 ---------- */
+.lp-set-cool { --lp-bg: #edf2f7; --lp-ink: #263a4e; --lp-muted: #5f7891; --lp-rule: rgba(95,127,163,.26); }
+.lp-cool-airmail { border: 9px solid transparent; border-image: repeating-linear-gradient(45deg, #6f8fb3 0 9px, #edf2f7 9px 15px, #8cc7b5 15px 24px, #edf2f7 24px 30px) 9; }
+.lp-cool-airmail .lp-inner { padding-inline: 20px; }
+.lp-airmail-label { top: 12px; left: 16px; font: 700 10px/1 system-ui, sans-serif; letter-spacing: 2px; color: #5e7fa3; opacity: .8; }
+.lp-cool-mint {
+  --lp-bg: #e7f3ef; --lp-ink: #1f3d3a; --lp-muted: #5d8a83; --lp-rule: rgba(90,150,140,.22);
+  background-image: var(--lp-noise), linear-gradient(90deg, rgba(90,150,140,.1) 1px, transparent 1px);
+  background-size: auto, 24px 100%;
+}
+.lp-flake { top: 10px; right: 12px; width: 70px; height: 70px; }
+
+/* ---------- 蕾丝：奶油粉 ---------- */
+.lp-set-lace { --lp-bg: #fff6f1; --lp-ink: #5b3b42; --lp-muted: #a07783; --lp-rule: rgba(214,160,172,.38); overflow: visible; margin-block: 12px; }
+.lp-lace-pearl { --lp-bg: #fdeff1; }
+.lp-lace { left: 0; width: 100%; height: 22px; }
+.lp-lace-top { top: -10px; }
+.lp-lace-bottom { bottom: -10px; }
+.lp-bow { top: 6px; left: 50%; width: 54px; height: 36px; margin-left: -27px; }
+.lp-pearls { top: 6px; left: 6%; width: 88%; height: 28px; }
+.lp-set-lace .lp-inner { padding-top: 46px; }
+
+/* ---------- 选信纸用的小样 ---------- */
+.lp-swatch { width: 64px; height: 84px; flex: none; overflow: hidden; border-radius: 4px; }
+.lp-swatch.lp-set-lace { overflow: hidden; margin: 0; }
+.lp-swatch::after { display: none; }
+.lp-swatch > :is(svg, span) { transform: scale(.42); transform-origin: top right; }
+.lp-swatch i { position: relative; z-index: 1; display: block; height: 1px; margin: 22px 10px -12px; background: var(--lp-rule); }
+.lp-swatch .lp-lace { transform: none; }
+
+/* 邮票、信封 */
+.mail-stamp { display: block; flex: none; }
+.mail-envelope { display: block; width: 100%; height: auto; }
+.dark .mail-envelope, .dark .mail-stamp { filter: brightness(.92); }
+.lp-swatch.lp-cool-airmail { border-width: 5px; }
