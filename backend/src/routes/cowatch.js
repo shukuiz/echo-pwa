@@ -64,6 +64,7 @@ export default async function cowatchRoute(app, {
       const input = req.headers["x-cowatch-token"];
       if (typeof input !== "string" || !timingSafeEqual(hash(input), expectedToken)) {
         stats.rejected++;
+        console.log("[cowatch] rejected", JSON.stringify({ tokenSent: typeof input === "string" && input.length > 0 }));
         stats.lastRejected = { at: Date.now(), tokenSent: typeof input === "string" && input.length > 0 };
         return reply.code(401).send({ message: "共看令牌无效" });
       }
@@ -79,6 +80,8 @@ export default async function cowatchRoute(app, {
       }
     }
     const entry = { ...metadata, receivedAt: Date.now() };
+    console.log("[cowatch] heartbeat", JSON.stringify({ seq: entry.seq, event: entry.event, bytes: entry.bytes,
+      memMB: entry.memMB, appGroupOK: entry.appGroupOK, bundleId: entry.bundleId }));
     const record = pending.then(async () => {
       if (jpeg) await replaceImage(jpeg);
       stats.total++;
