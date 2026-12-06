@@ -2948,7 +2948,7 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
     if (specifier === "@/lib/lehui") return helpers;
     if (specifier === "@/lib/api") return { ApiError: Error };
     if (specifier === "next/image") return "img";
-    if (specifier.startsWith("./")) return { Entry: "entry", Icon: "icon", Topbar: "header", RecordArt: "record", SceneArt: "scene" };
+    if (specifier.startsWith("./")) return { default: "date-music", Entry: "entry", Icon: "icon", Topbar: "header", SceneArt: "scene" };
     return require(specifier);
   });
   const world = { name: "末班电车", imageId: "" };

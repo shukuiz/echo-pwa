@@ -5,7 +5,8 @@ import type { LehuiSceneState } from "@/lib/lehui-types";
 import { cleanDateText, lehuiApi, lehuiErrorMessage, lehuiReply, lehuiSceneOptions, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
 import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
-import { RecordArt, SceneArt } from "./SceneArt";
+import DateMusic from "./DateMusic";
+import { SceneArt } from "./SceneArt";
 import type { DateAudio } from "./useDateAudio";
 
 const trainSpots = [
@@ -90,7 +91,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [pictureSize, setPictureSize] = useState<Size>();
   const [geometry, setGeometry] = useState<{ canvas: DOMRect; area: DOMRect }>();
   const [spark, setSpark] = useState<Spark>();
-  const [sound, setSound] = useState(false);
   const [reading, setReading] = useState(false);
   const [voiceHint, setVoiceHint] = useState(false);
   const [input, setInput] = useState("");
@@ -310,14 +310,6 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     }
   }
 
-  const playing = ["song", "ambience", "loading"].includes(audio.status);
-  let musicNote = "单曲循环";
-  if (audio.status === "loading") musicNote = "正在载入背景音乐…";
-  else if (audio.blocked && audio.status === "paused") musicNote = "没出声？点右边的播放键";
-  else if (audio.fallback) musicNote = "网易云暂不可播 · 内置氛围音乐";
-  else if (!audio.song) musicNote = "内置氛围音乐 · 单曲循环";
-  else if (audio.status === "paused") musicNote = "已暂停 · 单曲循环";
-
   const spots = train && !world.imageId ? trainSpots : sceneState.spots || [];
   const artSize = world.imageId ? pictureSize : trainArtSize;
   const positions = artSize && geometry ? hotspotPositions(spots, artSize, geometry.canvas, {
@@ -329,6 +321,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const showVoiceHint = () => setVoiceHint(true);
 
   return <section className="screen date" aria-label="约会现场" data-reading={reading || undefined}>
+    <DateMusic world={world} train={train} audio={audio} />
     <div className="scene" ref={scene}>
       {world.imageId ? <Image className="date-picture" alt="" src={lehuiApi.image(world.imageId)} fill unoptimized
         onLoad={event => {
@@ -380,24 +373,11 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
             <p>{error}</p>
             {failed && <button type="button" disabled={busy} onClick={() => void send(failed.text, failed.hotspot)}>再试一次</button>}
           </div>}
-          {options.length > 0 ? <div className="date-options" aria-label="可选行动">{options.map(option =>
+          {options.length > 0 ? <div className="date-options" role="group" aria-label="可选行动">{options.map(option =>
             <button key={option} type="button" disabled={busy} onClick={() => void send(option, optionSpot)}>{option}</button>)}</div>
             : choice && !restoring && !loadingOptions && <p className="action-status">可以先自己写个动作。</p>}
-          <div className="date-dock">
-            <div className="player">
-              <div className="player-art"><RecordArt world={world} /></div>
-              <div className="song-info"><strong>{audio.song?.name || world.song?.name || world.name}</strong><small>{musicNote}</small></div>
-              <Icon className="loop" name="loop" />
-              <button className="circle" aria-label="声音" aria-expanded={sound} onClick={() => { audio.unlock(); setSound(!sound); }}><Icon name="sliders" /></button>
-              <button className="circle play" aria-label={playing ? "暂停背景音乐" : "播放背景音乐"} onClick={() => audio.toggle(world, train)}><Icon name={playing ? "pause" : "play"} /></button>
-            </div>
-            <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)} placeholder="或者自己说…" label={`和${who}说句话，或做个动作`} disabled={busy} />
-          </div>
-          {sound && <div className="sound">
-            <h2>声音</h2>
-            <label><span>背景音乐</span><input type="range" min="0" max="100" value={audio.musicVolume} onChange={event => audio.setMusicVolume(event.target.valueAsNumber)} /><output>{audio.musicVolume}%</output></label>
-            <label><span>人声</span><input type="range" min="0" max="100" value={audio.voiceVolume} onChange={event => audio.setVoiceVolume(event.target.valueAsNumber)} /><output>{audio.voiceVolume}%</output></label>
-          </div>}
+          <Entry value={input} onChange={setInput} submit={() => void send(input, undefined, true)}
+            placeholder="或者自己说…" label={`和${who}说句话，或做个动作`} disabled={busy} />
         </div>
       </div>
     </div>
