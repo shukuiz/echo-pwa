@@ -100,6 +100,10 @@ export function createLehui({
   let activeImages = 0;
   const imageJobs = new Map();
   const busyWorlds = new Set();
+  // 想行动选项不占着唱片：她可以边等选项边说话。同一张唱片同时只想一份选项。
+  const optionWorlds = new Set();
+  // 每次「重新开始」加一，旧剧情时想好的选项就不再写回。
+  const storyEpochs = new Map();
 
   function serialize(operation) {
     const result = writes.then(operation);
@@ -246,11 +250,12 @@ export function createLehui({
     return left?.imageId === right.imageId && JSON.stringify(normalizeSpots(left?.spots)) === JSON.stringify(normalizeSpots(right.spots));
   }
 
-  function updateScene(world, fields) {
+  function updateScene(world, fields, accept) {
     return serialize(async () => {
       const rows = await list();
       const current = rows.find(item => item.id === world.id);
       if (!current || !sameBackground(current, world)) return world;
+      if (accept && !await accept(current)) return current;
       const updated = { ...current, ...fields };
       await writeJSONAtomic(worldsPath, rows.map(item => item.id === updated.id ? updated : item));
       return updated;
@@ -301,8 +306,14 @@ export function createLehui({
       const text = clean(input?.text, 2500);
       const hotspot = clean(input?.hotspot, 80);
       const persistent = !!worldId && (mode === "date" || initial);
-      if (persistent && busyWorlds.has(worldId)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
-      if (persistent) busyWorlds.add(worldId);
+      // 约会回复按唱片排队；想选项另记一份，不挡着她先开口。
+      const lock = !persistent ? undefined : initial ? optionWorlds : busyWorlds;
+      if (initial && persistent && lock.has(worldId)) {
+        const world = await getWorld(worldId);
+        return await run({ mode, cached: optionState(world) });
+      }
+      if (lock?.has(worldId)) throw new LehuiError(409, "这张唱片还在回复，稍等一下");
+      lock?.add(worldId);
       try {
         let world = worldId ? await getWorld(worldId) : worldInput(input?.draft);
         if ((mode === "date" && !world.id) || (!legacyOptions && !initial && !text) || (legacyOptions && !hotspot)) {
@@ -313,6 +324,7 @@ export function createLehui({
         const state = optionState(world);
         if (initial && (state.spotOptions || !spots.length)) return await run({ mode, cached: state });
 
+        const epoch = storyEpochs.get(world.id);
         const history = world.id ? await readJSON(storyPath(world.id), []) : [];
         const recent = !world.id
           ? (Array.isArray(input?.recent) ? input.recent.slice(-12).map(row => ({ role: row?.role === "user" ? "user" : "echo", text: clean(row?.text, 2500) })).filter(row => row.text) : [])
@@ -345,7 +357,14 @@ ${instructions}
             if (initial) {
               const options = validSpotOptions(readModelJSON(raw), spots) || fallbackOptions(spots);
               const fields = { spotOptions: options, spotOptionsStoryCount: history.length };
-              return world.id ? optionState(await updateScene(world, fields)) : { ...state, ...fields };
+              if (!world.id) return { ...state, ...fields };
+              // 想选项期间她可能已经聊了一轮（那一轮会带回更新的选项），或者重新开始了约会：这份就作废。
+              return optionState(await updateScene(world, fields, async current => {
+                if (storyEpochs.get(world.id) !== epoch) return false;
+                const now = optionState(current);
+                return !now.spotOptions || (!(now.spotOptionsStoryCount > history.length) &&
+                  (await readJSON(storyPath(world.id), [])).length === history.length);
+              }));
             }
             if (!reply) return;
             if (persistent) await writeJSONAtomic(storyPath(world.id), [...history, { text, hotspot, reply, at: Date.now() }]);
@@ -362,7 +381,45 @@ ${instructions}
           },
         });
       } finally {
-        if (persistent) busyWorlds.delete(worldId);
+        lock?.delete(worldId);
+      }
+    },
+    /** 重新开始这段约会：清空剧情和跟着剧情走的行动选项，唱片本身不动。 */
+    async resetStory(id) {
+      const world = await getWorld(id);
+      if (busyWorlds.has(id)) throw new LehuiError(409, "这张唱片还在回复，等它说完再重新开始吧");
+      busyWorlds.add(id);
+      try {
+        storyEpochs.set(world.id, (storyEpochs.get(world.id) || 0) + 1);
+        await fs.rm(storyPath(world.id), { force: true });
+        await serialize(async () => {
+          const rows = await list();
+          const current = rows.find(item => item.id === world.id);
+          if (!current || !("spotOptions" in current || "spotOptionsStoryCount" in current)) return;
+          const { spotOptions: _options, spotOptionsStoryCount: _count, ...rest } = current;
+          await writeJSONAtomic(worldsPath, rows.map(item => item.id === rest.id ? rest : item));
+        });
+        return { turns: [], busy: false, ...optionState({ ...world, spotOptions: undefined, spotOptionsStoryCount: undefined }) };
+      } finally {
+        busyWorlds.delete(id);
+      }
+    },
+    /** 删除唱片：连同它的剧情和工坊草稿；画好的背景图留在相册里。内置的末班电车不能删。 */
+    async remove(id) {
+      const world = await getWorld(id);
+      if (world.builtin || world.id === train.id) throw new LehuiError(400, "内置唱片不能删除");
+      if (busyWorlds.has(id)) throw new LehuiError(409, "这张唱片还在回复，等它说完再删吧");
+      busyWorlds.add(id);
+      try {
+        await serialize(async () => {
+          const rows = await readJSON(worldsPath, []);
+          await writeJSONAtomic(worldsPath, rows.filter(item => item.id !== world.id));
+        });
+        await Promise.all([storyPath(world.id), path.join(root, "workshops", world.id + ".json")]
+          .map(file => fs.rm(file, { force: true })));
+        return { ok: true };
+      } finally {
+        busyWorlds.delete(id);
       }
     },
     async song(share) {

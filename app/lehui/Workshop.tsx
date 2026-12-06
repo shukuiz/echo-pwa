@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { lehuiApi, lehuiErrorMessage, lehuiReply, type World, type WorldDraft } from "@/lib/lehui";
+import { lehuiApi, lehuiErrorMessage, lehuiReply, workshopReady, workshopVisible, type World, type WorldDraft } from "@/lib/lehui";
 import type { WorkshopChange, WorkshopDraft, WorkshopField } from "@/lib/lehui-types";
 import type { WindowModel } from "@/lib/window-model";
 import { charNameOf, useStore } from "@/lib/store";
@@ -12,6 +12,7 @@ const sides = [["name", "song", "intro"], ["description", "imageId"]] as const;
 const labels = { ...fieldLabels, song: "歌曲", imageId: "背景" };
 
 type Panel = "song" | "imageId" | WorkshopField;
+const optional = new Set<Panel>(["song", "imageId", "intro"]);
 
 function fieldValue(world: WorldDraft | undefined, field: Panel) {
   if (field === "song") return world?.song ? `${world.song.name} · 单曲循环` : "";
@@ -41,7 +42,7 @@ function RecordList({ world, count, expanded, toggle, edit }: {
           <span>{labels[field]}</span>
           {field === "imageId" && world?.imageId
             ? <span className="work-list-image"><i style={{ backgroundImage: `url("${lehuiApi.image(world.imageId)}")` }} />已选</span>
-            : <span className={!world?.[field] ? "empty" : ""}>{fieldValue(world, field) || "还在想…"}</span>}
+            : <span className={!world?.[field] ? "empty" : ""}>{fieldValue(world, field) || (optional.has(field) ? "可选，没有就用默认的" : "还在想…")}</span>}
         </button>)}
       </div>)}
     </div>
@@ -55,6 +56,8 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
   const [draft, setDraft] = useState<WorkshopDraft>();
   const [input, setInput] = useState("");
   const [sending, setSending] = useState("");
+  // 回复一边写一边显示成临时气泡，写完再换成后端存好的草稿。
+  const [streaming, setStreaming] = useState("");
   const [task, setTask] = useState<"load" | "chat" | "change" | "save" | undefined>("load");
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -98,11 +101,14 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
       if (initial.messages.length || initial.busy) return;
       setTask("chat");
       try {
-        await lehuiReply({ mode: "workshop", workshopId: worldId, opening: true }, selectedModel.current, signal, () => {});
+        await lehuiReply({ mode: "workshop", workshopId: worldId, opening: true }, selectedModel.current, signal,
+          text => { if (!signal.aborted) setStreaming(workshopVisible(text)); });
       } catch {
         // The backend saves a short greeting when the selected model is unavailable.
       }
-      if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal));
+      if (!signal.aborted) {
+        setDraft(await lehuiApi.workshop(worldId, signal).finally(() => setStreaming("")));
+      }
     }).catch(cause => {
       if (!signal.aborted) setError(lehuiErrorMessage(cause, "暂时打不开唱片工坊"));
     }).finally(() => {
@@ -144,7 +150,7 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
   useEffect(() => {
     const log = conversation.current;
     if (!hidden && log) log.scrollTop = log.scrollHeight;
-  }, [scrollKey, sending, task, hidden, heightKey]);
+  }, [scrollKey, sending, streaming, task, hidden, heightKey]);
 
   async function work(kind: "chat" | "change" | "save", action: (signal: AbortSignal) => Promise<void>) {
     const signal = lifecycle.current?.signal;
@@ -165,10 +171,12 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
 
   async function reply(signal: AbortSignal, text?: string) {
     try {
-      await lehuiReply({ mode: "workshop", workshopId: worldId, text }, selectedModel.current, signal, () => {});
+      await lehuiReply({ mode: "workshop", workshopId: worldId, text }, selectedModel.current, signal,
+        value => { if (!signal.aborted) setStreaming(workshopVisible(value)); });
     } catch (cause) {
       if (!signal.aborted) {
         const next = await lehuiApi.workshop(worldId, signal).catch(() => undefined);
+        setStreaming("");
         if (next) setDraft(next);
         if (text && !next?.messages.slice(messages?.length || 0).some(row => row.type === "text" && row.role === "user" && row.text === text)) {
           setInput(value => value || text);
@@ -176,7 +184,7 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
       }
       throw cause;
     }
-    if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal));
+    if (!signal.aborted) setDraft(await lehuiApi.workshop(worldId, signal).finally(() => setStreaming("")));
   }
 
   function send(event: FormEvent<HTMLFormElement>) {
@@ -220,7 +228,7 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
       <button type="button" className="work-back" aria-label="返回" onClick={back}><Icon name="back" /></button>
       <Vinyl className="work-header-disc" sticker={world?.imageId ? lehuiApi.image(world.imageId) : undefined} />
       <div className="work-title"><h1>{world?.name || "唱片工坊"}</h1>
-        <span>新唱片 · {count}/5 已定</span></div>
+        <span>{worldId === "new" ? "新唱片" : "编辑中"} · {count}/5 已定</span></div>
       <span className="work-memory"><Icon name="private" />不进记忆</span>
     </header>
     <RecordList world={world} count={count} expanded={expanded} toggle={() => setExpanded(value => !value)} edit={edit} />
@@ -243,7 +251,12 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
         </div>;
       })}
       {sending && <div className="work-turn user"><p className="work-bubble">{sending}</p></div>}
-      {(task === "chat" || draft?.busy) && <span className="work-typing" role="status" aria-label={`${who}正在想`}><i /><i /><i /></span>}
+      {streaming && <div className="work-turn echo work-streaming">
+        {(lastMessage?.type !== "text" || lastMessage.role !== "echo" || !!sending) && <span className="work-who">{who}</span>}
+        {streaming.split(/\n+/).map(line => line.trim()).filter(Boolean).map((line, index) =>
+          <p key={index} className="work-bubble">{line}</p>)}
+      </div>}
+      {!streaming && (task === "chat" || draft?.busy) && <span className="work-typing" role="status" aria-label={`${who}正在想`}><i /><i /><i /></span>}
       {task === "load" && <p className="work-sheet-note" role="status">正在打开唱片工坊…</p>}
     </div>
     {error && !panel && <p className="work-error" role="alert">{error}
@@ -253,7 +266,8 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
       <button type="button" onClick={() => void work("chat", reply)}>让{who}再回一次</button>
     </div>}
     <div className="work-bottom">
-      {count === 5 && world && <div className="work-finish">
+      {workshopReady(world) && world && count < 5 && <p className="work-optional">歌和背景可以先空着：没歌就放内置氛围音乐，没图就用默认画面</p>}
+      {workshopReady(world) && world && <div className="work-finish">
         <button type="button" className="outline" disabled={locked} onClick={() => preview(world, worldId === "last-train")}>
           <Icon name="play" />试听约会
         </button>

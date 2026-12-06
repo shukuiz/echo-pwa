@@ -40,6 +40,14 @@ export function parseWorkshopReply(answer) {
   return { text, update, draw, ...(spots ? { spots } : {}), ...(spotImage ? { spotImage } : {}) };
 }
 
+/** 流式时给她看的部分：藏起控制块（包括还没写完的半个标签）。 */
+export function workshopVisible(answer) {
+  return parseWorkshopReply(answer).text.replace(/<\/?[a-z-]*$/i, "");
+}
+
+/** 放上唱片架只需要名字和场景；歌和背景可以不选，用内置氛围音乐和默认画面。 */
+export const workshopReady = world => !!(world?.name?.trim() && world?.description?.trim());
+
 export function workshopCount({ name, song, intro, description, imageId }) {
   return [name?.trim(), song?.id, intro?.trim(), description?.trim(), imageId].filter(Boolean).length;
 }
@@ -196,7 +204,8 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
     async publish(key) {
       return serialize(async () => {
         const draft = await load(key);
-        if (busy.has(key) || workshopCount(draft.world) !== 5) throw new ErrorType(409, "五项都定好后，就能放上唱片架。");
+        if (busy.has(key)) throw new ErrorType(409, "正在回复，稍等一下。");
+        if (!workshopReady(draft.world)) throw new ErrorType(409, "先定好世界名和场景，就能放上唱片架。");
         const world = await saveWorld(key === "new" ? "" : key, draft.world, draft.id);
         if (key === "new") await fs.rename(draftPath(key), draftPath(world.id));
         return world;
@@ -234,6 +243,7 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
         return {
           mode: "workshop",
           scope: `lehui-workshop-${draft.id}`,
+          projectReply: workshopVisible,
           messages: [...history, { role: "user", text: current }],
           prompt: `【乐会 · 唱片工坊】
 你在和她一起设计唱片。用简短自然的中文聊天，一到三句，分气泡用换行。只聊工坊，不进入约会，不调用工具、不提取或写入记忆。试听与发布由界面处理，别提前说都定好了。

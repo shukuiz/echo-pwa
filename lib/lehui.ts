@@ -20,6 +20,10 @@ export const lehuiApi = {
   changeWorkshop: (id: string, change: WorkshopChange, model: WindowModel | undefined, signal: AbortSignal) =>
     write<WorkshopDraft>(workshopPath(id), { ...change, model: model?.model, modelConnection: model?.connection }, "PATCH", signal),
   publishWorkshop: (id: string, signal: AbortSignal) => write<World>(workshopPath(id) + "/publish", {}, "POST", signal),
+  /** 重新开始这段约会（要新后端） */
+  resetStory: (id: string) => jsonFetch<{ turns: StoryTurn[] }>(base + "/worlds/" + id + "/story", { method: "DELETE" }),
+  /** 删除唱片（要新后端） */
+  removeWorld: (id: string) => jsonFetch<{ ok: true }>(base + "/worlds/" + id, { method: "DELETE" }),
   image: (id: string) => apiUrl(base + "/images/" + id),
   imagePrompt: (id: string, signal: AbortSignal) => read<{ prompt: string }>(base + "/images/" + id + "/prompt", signal),
   settings: () => read<ImageSettings>(imageSettings),
@@ -69,3 +73,14 @@ export function lehuiErrorMessage(cause: unknown, fallback: string) {
   if (!(cause instanceof Error)) return fallback;
   return cause.message.replace(/\becho\s*(?=后端|登录)/gi, "").replace(/^echo\s+/i, "");
 }
+
+/** 工坊流式回复里给她看的部分：去掉思考、动作暗号和末尾的控制块（含没写完的半截标签）。 */
+export function workshopVisible(text: string) {
+  const raw = text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").replace(/\[\[echo:[^\]\n]*\]?\]?/g, "");
+  const start = raw.search(/<record\b|<r(?:e(?:c(?:o(?:r(?:d)?)?)?)?)?$|<$/i);
+  const display = start < 0 ? raw : raw.slice(0, start);
+  return display.split(/```|\{\s*["'](?:name|intro|description|draw|spots)["']\s*:/i, 1)[0].trim();
+}
+
+/** 放上唱片架只需要名字和场景；歌和背景可选，没有就用内置氛围音乐和默认画面。 */
+export const workshopReady = (world?: { name?: string; description?: string }) => !!(world?.name?.trim() && world?.description?.trim());

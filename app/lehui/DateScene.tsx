@@ -62,6 +62,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const stickToEnd = useRef(true);
   const request = useRef<AbortController>();
   const attemptedOptions = useRef(false);
+  // 想选项时她也能先说话。Codex 一次只能跑一件事，撞上了就等选项想完再发这一句。
+  const optionsDone = useRef<Promise<void>>();
+  const optionPolls = useRef(0);
   const selectedModel = useRef(model);
   const [recovery, setRecovery] = useState(0);
   const sparkId = useRef(0);
@@ -103,10 +106,29 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
         if (saved?.spotOptions || attemptedOptions.current || (!train && !world.imageId)) return;
         attemptedOptions.current = true;
         setLoadingOptions(true);
+        let finish = () => {}, settled = false;
+        optionsDone.current = new Promise<void>(resolve => { finish = resolve; });
+        controller.signal.addEventListener("abort", () => {
+          // 想到一半被打断（比如接回断线）时，下次再想一遍。
+          if (!settled) attemptedOptions.current = false;
+          finish();
+        }, { once: true });
         const initial = await lehuiSceneOptions(worldId ? { worldId } : { draft: world },
-          selectedModel.current, controller.signal);
+          selectedModel.current, controller.signal).finally(() => {
+            settled = true;
+            finish();
+            if (!controller.signal.aborted) optionsDone.current = undefined;
+          });
         if (controller.signal.aborted) return;
-        setSceneState(initial);
+        // 别处（比如上次没等完就退出）还在想这张唱片的选项：后端先回空的，过几秒再来拿。
+        if (worldId && !initial.spotOptions && (train || initial.spots?.length) && optionPolls.current < 20) {
+          optionPolls.current++;
+          attemptedOptions.current = false;
+          timer = setTimeout(refresh, 3000);
+        }
+        // 想选项期间她已经聊过一轮的话，那一轮带回的选项更新，别被旧的盖掉。
+        setSceneState(current => (current.spotOptionsStoryCount ?? -1) > (initial.spotOptionsStoryCount ?? -1)
+          ? { ...initial, spotOptions: current.spotOptions, spotOptionsStoryCount: current.spotOptionsStoryCount } : initial);
         if (!initial.spots?.length && !train && world.imageId) {
           setError("暂时没能从背景找到剧情点，可以先自己写个动作。");
         }
@@ -185,7 +207,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     }
   }
 
-  const busy = !!pending || restoring || loadingOptions || reconnecting;
+  const busy = !!pending || restoring || reconnecting;
 
   async function send(text: string, hotspot = choice || "", fromInput = false) {
     const value = text.trim();
@@ -202,9 +224,18 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
     stickToEnd.current = true;
     setPending(turn);
     try {
-      const reply = await lehuiReply({ ...sceneContext(), mode: worldId ? "date" : "preview", text: value, hotspot }, model, controller.signal,
+      const attempt = () => lehuiReply({ ...sceneContext(), mode: worldId ? "date" : "preview", text: value, hotspot }, model, controller.signal,
         reply => setPending({ ...turn, reply }),
         state => { if (!controller.signal.aborted) setSceneState(current => ({ ...current, ...state })); });
+      let reply: string;
+      try { reply = await attempt(); }
+      catch (cause) {
+        const waiting = optionsDone.current;
+        if (!waiting || !(cause instanceof ApiError) || cause.status !== 409) throw cause;
+        await waiting;
+        if (controller.signal.aborted) return;
+        reply = await attempt();
+      }
       if (controller.signal.aborted) return;
       setTurns(history => [...history, { ...turn, reply }]);
       const speech = sceneReply(reply).filter(part => part.spoken).map(part => part.text.replace(/^[「“]|[」”]$/g, "")).join("\n");
@@ -230,6 +261,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const playing = ["song", "ambience", "loading"].includes(audio.status);
   let musicNote = "单曲循环";
   if (audio.status === "loading") musicNote = "正在载入背景音乐…";
+  else if (audio.blocked && audio.status === "paused") musicNote = "没出声？点右边的播放键";
   else if (audio.fallback) musicNote = "网易云暂不可播 · 内置氛围音乐";
   else if (!audio.song) musicNote = "内置氛围音乐 · 单曲循环";
   else if (audio.status === "paused") musicNote = "已暂停 · 单曲循环";
@@ -259,7 +291,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
       <div className="actions-head"><strong>{choice}</strong><button aria-label="收起行动选项" onClick={() => setChoice(undefined)}><Icon name="close" /></button></div>
       {options ? <div className="action-list">{options.map(option =>
         <button key={option} disabled={busy} onClick={() => void send(option, choice)}>{option}</button>)}</div> :
-        !loadingOptions && !restoring && <p className="action-status">可以先自己写个动作。</p>}
+        !restoring && <p className="action-status">{loadingOptions ? "还在想能做什么，也可以先自己说一句。" : "可以先自己写个动作。"}</p>}
     </div>}
 
     <div className="story" ref={story} onScroll={event => {

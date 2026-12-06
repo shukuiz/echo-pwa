@@ -330,3 +330,72 @@
 .lehui .work-recent strong { font-size: 16px; }
 .lehui .work-recent div > span { font-size: 13px; }
 .lehui .work-recent-label { font-size: 13px; }
+
+/* 0.30.7 视觉统一：气泡 16px、颜色同聊天页（AI 浅底、自己主题色），圆角三档，字号下限 13 */
+.lehui .work-bubble {
+  border-radius: 20px 20px 20px 6px; padding: 10px 14px; font-size: 16px; line-height: 1.5;
+  background: #fff; color: #111; box-shadow: inset 0 0 0 1px #0000000f;
+}
+.lehui .user .work-bubble { border-radius: 20px 20px 6px 20px; background: rgb(var(--accent)); color: var(--accent-ink, #fff); box-shadow: none; }
+.lehui .work-streaming { gap: 6px; }
+.lehui .work-streaming .work-bubble { animation: lehui-appear .2s both; }
+.lehui .work-typing { border-radius: 20px; background: #fff; box-shadow: inset 0 0 0 1px #0000000f; }
+.lehui .work-typing i { background: #8e8e93; }
+.lehui .work-who { font-size: 13px; }
+.lehui .work-title span { font-size: 13px; }
+.lehui .work-memory { font-size: 13px; }
+.lehui .work-list { border-radius: 20px; font-size: 15px; }
+.lehui .expanded .work-list-toggle { font-size: 13px; }
+.lehui .work-list-item { min-height: 44px; font-size: 15px; }
+.lehui .work-list-item > span:nth-child(2) { font-size: 13px; }
+.lehui .work-side { font-size: 13px; }
+.lehui .work-song-meta strong { font-size: 15px; }
+.lehui .work-song-meta > span, .lehui .work-song-meta small { font-size: 13px; }
+.lehui .work-image { border-radius: 20px; }
+.lehui .work-development, .lehui .work-selected-image { border-radius: 12px; }
+.lehui .work-development > span { font-size: 13px; }
+.lehui .work-image-label { font-size: 13px; }
+.lehui .work-spots { font-size: 15px; line-height: 1.5; }
+.lehui .work-prompt { font-size: 13px; line-height: 1.5; }
+.lehui .work-error, .lehui .work-retry { font-size: 15px; line-height: 1.45; }
+.lehui .work-retry button, .lehui .work-error button { min-height: 44px; font-size: 15px; }
+.lehui .work-optional { padding: 0 4px; color: #6d6d73; font-size: 13px; line-height: 1.45; text-align: center; }
+.lehui .work-paste button { font-size: 14px; }
+
+/* 深色模式 */
+html.dark .lehui .workshop {
+  background: repeating-radial-gradient(circle at 50% 51%, #ffffff08 0 1px, transparent 1px 7px), #111;
+  color: #f2f2f2;
+}
+html.dark .lehui .workshop :is(.work-title span, .work-memory, .work-who, .work-side, .work-image-label, .work-optional,
+  .work-recent-label, .work-sheet-note, .work-recent div > span, .work-song-meta > span, .work-song-meta small, .work-prompt, .work-spots) { color: #a1a1a6; }
+html.dark .lehui .work-memory { border-color: #3a3a3c; }
+html.dark .lehui .work-list { background: #1c1c1e; border-color: #2c2c2e; }
+html.dark .lehui :is(.work-list-toggle, .work-list-item) { color: #f2f2f2; }
+html.dark .lehui .work-list-item { border-top-color: #3a3a3c; }
+html.dark .lehui .work-list-item > span:nth-child(2), html.dark .lehui .work-list-item .empty { color: #8e8e93; }
+html.dark .lehui .work-check { border-color: #636366; }
+html.dark .lehui .work-check.checked { border-color: #f2f2f2; background: #f2f2f2; color: #111; }
+html.dark .lehui :is(.work-bubble, .work-typing) { background: #2c2c2e; color: #f2f2f2; box-shadow: none; }
+html.dark .lehui .user .work-bubble { background: rgb(var(--accent)); color: var(--accent-ink, #fff); }
+html.dark .lehui :is(.work-sleeve, .work-image) { background: #1c1c1e; border-color: #2c2c2e; }
+html.dark .lehui .work-spots strong { color: #f2f2f2; }
+html.dark .lehui .work-bottom { background: #111111b8; border-top-color: #ffffff14; }
+html.dark .lehui .work-round { background: #2c2c2e; color: #f2f2f2; }
+html.dark .lehui .work-send { background: #f2f2f2; color: #111; }
+html.dark .lehui .work-send:disabled { background: #3a3a3c; color: #8e8e93; }
+html.dark .lehui :is(.work-composer input, .work-paste, .work-paste input, .work-edit textarea) { background: #1c1c1e; color: #f2f2f2; border-color: #3a3a3c; }
+html.dark .lehui :is(.work-composer input, .work-paste input)::placeholder { color: #8e8e93; }
+html.dark .lehui .workshop .solid, html.dark .lehui .work-dialog .solid, html.dark .lehui .work-paste button { background: #f2f2f2; color: #111; border-color: #f2f2f2; }
+html.dark .lehui :is(.workshop, .work-dialog) .outline { background: #2c2c2e; color: #f2f2f2; border-color: #3a3a3c; }
+html.dark .lehui .work-dialog { background: #1c1c1ee0; color: #f2f2f2; }
+html.dark .lehui .work-grab::after { background: #636366; }
+html.dark .lehui .work-recent { border-bottom-color: #2c2c2e; }
+html.dark .lehui .work-tabs { background: #7676803d; }
+html.dark .lehui .work-tabs button { color: #f2f2f2; }
+html.dark .lehui .work-tabs button[aria-selected=true] { background: #636366; }
+html.dark .lehui .work-pick { border-bottom-color: #2c2c2e; }
+html.dark .lehui .work-pick:active:not(:disabled) { background: #ffffff0f; }
+html.dark .lehui .work-pick-tag { border-color: #48484a; }
+html.dark .lehui :is(.work-list-back, .work-inline-link) { color: #f2f2f2; }
+html.dark .lehui .work-vinyl { border-color: #3a3a3c; }

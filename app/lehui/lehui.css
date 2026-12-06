@@ -270,3 +270,78 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui .sound input[type=range]:disabled { opacity: .4; cursor: default; }
 .lehui .sound small { font-size: 13px; line-height: 1.45; }
 .lehui .story .feedback { padding: 6px 1px 2px; color: #c8c4bf; font-size: 15px; }
+
+/* 0.30.7 视觉统一：顶栏同聊天页、自己的话小气泡、圆角三档（小控件 12 / 卡片 20 / 弹出面板 28）、字号下限 13 */
+.lehui .lehui-nav .ec-nav-glass { position: absolute; z-index: 6; }
+.lehui .lehui-nav .ec-nav-title { font-family: var(--sans); font-size: 17px; font-weight: 600; }
+.lehui .lehui-nav .ec-nav-icon:active { background: var(--ec-nav-chip); opacity: .55; filter: none; }
+.lehui .lehui-nav-pill {
+  position: relative; display: inline-flex; align-items: center; gap: 4px; height: 36px; margin-right: 4px; padding: 0 12px;
+  border: 0; border-radius: 18px; background: var(--ec-nav-chip); color: inherit; font-size: 15px; font-weight: 600; white-space: nowrap;
+}
+.lehui .lehui-nav-pill::after { content: ""; position: absolute; inset: -4px 0; }
+.lehui .lehui-nav-pill .icon { width: 17px; height: 17px; }
+.lehui .lehui-nav-pill:active { opacity: .55; filter: none; }
+.lehui .shelf .carousel { top: calc(env(safe-area-inset-top) + 13%); }
+
+.lehui .story-entry .self {
+  width: fit-content; max-width: 86%; margin: 8px 0 8px auto; padding: 6px 12px;
+  border-radius: 20px 20px 6px 20px; background: #ffffff17; color: #f4f1ed; text-align: left;
+}
+.lehui .actions { border-radius: 20px; padding: 6px 10px 10px; }
+.lehui .actions-head { font-size: 15px; }
+.lehui .action-list { gap: 8px; }
+.lehui .action-list button { min-height: 44px; padding: 8px 12px; border-radius: 12px; font-size: 15px; line-height: 1.35; text-align: left; }
+.lehui .action-status { font-size: 15px; }
+.lehui .date-dock, .lehui .sound { border-radius: 20px; }
+.lehui .sound { padding: 10px 14px; gap: 6px; }
+.lehui .sound h2 { font-size: 15px; }
+.lehui .sound label { font-size: 13px; min-height: 32px; }
+.lehui .song-info strong { font-size: 15px; }
+.lehui .song-info small { font-size: 13px; }
+.lehui .preview-tag { font-size: 13px; padding: 5px 9px; }
+.lehui .prelude-copy span, .lehui .prelude-foot { font-size: 13px; }
+.lehui .feedback { font-size: 15px; }
+.lehui .solid, .lehui .outline { font-size: 15px; }
+.lehui .shelf-meta p, .lehui .zoom-meta p, .lehui .shelf-hint { font-size: 14px; }
+
+.lehui .zoom-more { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
+.lehui .zoom-more button { min-height: 44px; padding: 0 12px; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.lehui .zoom-more .danger { color: #b3261e; }
+.lehui .confirm-layer {
+  position: absolute; inset: 0; z-index: 20; display: grid; align-items: end; padding: 12px 12px max(12px, var(--lehui-safe-bottom));
+  background: #0006; animation: lehui-appear .18s both;
+}
+.lehui .confirm {
+  display: grid; gap: 10px; padding: 22px 20px 16px; border-radius: 28px;
+  background: #fff; color: #171717; box-shadow: 0 18px 48px #0004; animation: lehui-rise .22s both;
+}
+.lehui .confirm h2 { font: 650 18px/1.3 var(--sans); }
+.lehui .confirm p { font-size: 15px; line-height: 1.5; color: #4a4a4a; overflow-wrap: anywhere; }
+.lehui .confirm .confirm-error { color: #b3261e; }
+.lehui .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.lehui .confirm-actions button { border-radius: 22px; }
+.lehui .solid.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+
+/* 深色模式：唱片架、放大唱片和确认框（约会页本来就是深色） */
+html.dark:has(.lehui:is([data-view="shelf"], [data-view="zoom"], [data-view="flip"], [data-view="workshop"])),
+html.dark body:has(.lehui:is([data-view="shelf"], [data-view="zoom"], [data-view="flip"], [data-view="workshop"])) { background: #111; }
+html.dark .lehui {
+  --paper: #111;
+  --line: #3a3a3c;
+  --muted: #a1a1a6;
+  color: #f2f2f2;
+  color-scheme: dark;
+}
+html.dark .lehui :is(.shelf, .zoom, .confirm) :is(.circle, .pill, .outline) { background: #2c2c2e; color: #f2f2f2; border-color: #3a3a3c; }
+html.dark .lehui :is(.shelf, .zoom, .confirm) .solid { background: #f2f2f2; color: #111; border-color: #f2f2f2; }
+html.dark .lehui .confirm .solid.danger { background: #e5534b; border-color: #e5534b; color: #fff; }
+html.dark .lehui .dot::before { background: #5c5c60; }
+html.dark .lehui .dot[aria-current=true]::before { background: #f2f2f2; }
+html.dark .lehui .record { box-shadow: 0 12px 22px #0008, 0 0 0 1px #ffffff14; }
+html.dark .lehui .shelf-error p { color: #ffb4a8; }
+html.dark .lehui .zoom-more .danger { color: #ff8a80; }
+html.dark .lehui button:focus-visible, html.dark .lehui input:focus-visible { outline-color: #a1a1a6; }
+html.dark .lehui .confirm { background: #1c1c1e; color: #f2f2f2; box-shadow: 0 18px 48px #000a; }
+html.dark .lehui .confirm p { color: #c7c7cc; }
+html.dark .lehui .confirm .confirm-error { color: #ff8a80; }

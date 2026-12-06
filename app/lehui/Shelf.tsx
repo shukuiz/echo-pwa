@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { clamp, draggedPosition, opensRecord, snapRecord, swipeIntent } from "@/lib/lehui-gesture";
 import type { World, WorldDraft } from "@/lib/lehui";
+import { NavBar } from "@/components/Chrome";
 import { Icon, Topbar } from "./Parts";
 import { RecordArt, SceneArt } from "./SceneArt";
 
@@ -111,8 +112,10 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
   }
 
   return <section ref={shelf} className={`screen shelf ${obscured ? "deemphasized" : ""}`} aria-hidden={obscured || undefined} aria-label="唱片架">
-    <Topbar back={back} />
-    <div className="shelf-head"><h1>唱片架</h1><button className="pill" onClick={workshop}><Icon name="workshop" />唱片工坊</button></div>
+    <div className="ec-page lehui-nav"><div className="ec-nav-glass">
+      <NavBar title="乐会" onBack={back} right={<button type="button" className="lehui-nav-pill" onClick={workshop}>
+        <Icon name="workshop" />工坊</button>} />
+    </div></div>
     <div className="carousel" ref={carousel} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
       onLostPointerCapture={end} onPointerLeave={event => { if (event.pointerType === "mouse" && drag.current?.intent !== "horizontal") end(event); }}
       onKeyDown={event => {
@@ -165,8 +168,9 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
   </section>;
 }
 
-export function Zoom({ world, origin, flipping, back, enter, edit }: {
+export function Zoom({ world, origin, flipping, back, enter, edit, storied, restart, remove }: {
   world: World; origin?: ZoomOrigin; flipping: boolean; back: () => void; enter: () => void; edit: () => void;
+  storied?: boolean; restart: () => void; remove: () => void;
 }) {
   const style = origin ? { "--from-x": `${origin.x}px`, "--from-y": `${origin.y}px`, "--from-scale": origin.scale } as CSSProperties : undefined;
   return <section className={`screen zoom ${flipping ? "flipping" : ""}`} aria-label="放大唱片">
@@ -183,6 +187,10 @@ export function Zoom({ world, origin, flipping, back, enter, edit }: {
     </div>
     <div className="zoom-meta"><h2>{world.name}</h2><p>再点一次唱片，翻面进入</p>
       <button className="solid" disabled={flipping} onClick={enter}><Icon name="play" />收听</button>
+      {(storied || !world.builtin) && <div className="zoom-more">
+        {storied && <button type="button" disabled={flipping} onClick={restart}>重新开始这段约会</button>}
+        {!world.builtin && <button type="button" className="danger" disabled={flipping} onClick={remove}>删除唱片</button>}
+      </div>}
     </div>
   </section>;
 }
