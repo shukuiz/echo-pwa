@@ -19,13 +19,29 @@ import { FloatingLyrics, VinylProgress, useOverlayViewport } from "./FloatingLyr
 import { useMusic } from "@/components/music/MusicProvider";
 import { LyricSettings } from "@/components/music/LyricSettings";
 import { useCloudPlaybackLyrics } from "@/lib/cloud-player";
-import { LONG_PRESS_MS, clampOverlay, exceedsDragThreshold, placeOverlay, pressAction, type Point } from "@/lib/floating-lyrics";
+import { LONG_PRESS_MS, clampOverlay, exceedsDragThreshold, placeOverlay, pressAction, type Point, type Viewport } from "@/lib/floating-lyrics";
 import { useLyricPreferences } from "@/lib/lyric-preferences";
 import ModelTab from "./ModelTab";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 
 type Tab = "log" | "preset" | "book" | "model";
-const HIDE_ON = ["/lehui", "/login"];
+const HIDE_ON = ["/login"];
+const lehuiControls = ".topbar button, .lehui-nav button, .work-back, .hotspot, .date-controls, .sound, .work-composer";
+
+export function lehuiDockTop(x: number, y: number, size: number, view: Viewport,
+  controls: Pick<DOMRectReadOnly, "left" | "right" | "top" | "bottom">[]) {
+  const min = view.y + 64;
+  const max = Math.max(min, view.y + view.height - size - 55);
+  const preferred = Math.max(min, Math.min(max, y));
+  const gap = 6;
+  const blocked = controls
+    .filter(rect => rect.right + gap > x && rect.left - gap < x + size && rect.bottom > rect.top)
+    .map(rect => ({ from: rect.top - gap - size, to: rect.bottom + gap }));
+  const valid = (top: number) => top >= min && top <= max && !blocked.some(({ from, to }) => top > from && top < to);
+  if (valid(preferred)) return preferred;
+  return [min, max, ...blocked.flatMap(({ from, to }) => [from, to])]
+    .filter(valid).sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred))[0] ?? preferred;
+}
 
 export default function FloatingBall() {
   const b = useBall();
@@ -37,6 +53,7 @@ export default function FloatingBall() {
   const [lyricSettings, setLyricSettings] = useState(false);
   const longTimer = useRef<ReturnType<typeof setTimeout>>();
   const path = usePathname();
+  const lehui = path === "/lehui";
   const { b: beauty } = useBeauty();
   const desktop = path === "/";
   const inner = !desktop && !path?.startsWith("/chat");
@@ -45,6 +62,7 @@ export default function FloatingBall() {
   const [tab, setTab] = useState<Tab>("log");
   const [faded, setFaded] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [lehuiTop, setLehuiTop] = useState<number>();
   const start = useRef<{ point: Point; moved: boolean; long: boolean; t: number } | null>(null);
   const fadeTimer = useRef<ReturnType<typeof setTimeout>>();
 
@@ -61,6 +79,7 @@ export default function FloatingBall() {
 
   useEffect(() => {
     setLyricSettings(false);
+    setDrag(null);
     return () => { clearTimeout(longTimer.current); start.current = null; };
   }, [path]);
   useEffect(() => {
@@ -70,16 +89,66 @@ export default function FloatingBall() {
     return () => window.removeEventListener("keydown", dismiss);
   }, [lyricSettings]);
 
+  const size = Math.max(44, b.size);
+  const y = inner && b.y === DEFAULT_BALL.y ? (lehui ? .64 : .855) : b.y;
+  const parked = lehui ? 6 : inner && !playing ? -Math.round(size * .48) : 10;
+  const dock = {
+    x: b.side === "left" ? parked : view.width - parked - size,
+    y: view.height * y - size / 2,
+  };
+  const dockX = dock.x + view.x, dockY = dock.y + view.y;
+
+  useEffect(() => {
+    if (!lehui || !ready || !b.enabled) return;
+    const page = document.querySelector(".lehui");
+    if (!page) return;
+    let frame = 0;
+    const resize = new ResizeObserver(schedule);
+    const hotspotPositions = new MutationObserver(schedule);
+    let hotspotArea: Element | null = null;
+    function measure() {
+      frame = 0;
+      const controls = Array.from(page!.querySelectorAll(lehuiControls), node => node.getBoundingClientRect());
+      const story = page!.querySelector(".story");
+      const storyBox = story?.getBoundingClientRect();
+      const dialogue = story && storyBox ? Array.from(story.querySelectorAll("button.dialogue"), node => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return { left, right, top: Math.max(top, storyBox.top), bottom: Math.min(bottom, storyBox.bottom) };
+      }) : [];
+      setLehuiTop(lehuiDockTop(dockX, dockY, size, view, [...controls, ...dialogue]));
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(measure);
+    }
+    const observeLayout = () => {
+      const area = page.querySelector(".hotspots");
+      if (area !== hotspotArea) {
+        hotspotPositions.disconnect();
+        if (area) hotspotPositions.observe(area, { subtree: true, attributes: true, attributeFilter: ["style"] });
+        hotspotArea = area;
+      }
+      page.querySelectorAll(".hotspots, .story, .date-controls, .work-composer").forEach(node => resize.observe(node));
+      schedule();
+    };
+    const observer = new MutationObserver(observeLayout);
+    resize.observe(page);
+    observer.observe(page, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["data-view", "data-kb", "hidden"] });
+    page.addEventListener("scroll", schedule, true);
+    observeLayout();
+    return () => {
+      resize.disconnect();
+      observer.disconnect();
+      hotspotPositions.disconnect();
+      page.removeEventListener("scroll", schedule, true);
+      cancelAnimationFrame(frame);
+    };
+  }, [lehui, ready, b.enabled, size, dockX, dockY, view]);
+
   if (!ready || !b.enabled || HIDE_ON.some((p) => path?.startsWith(p))) return null;
 
   const reduced = desktop && beauty.desktop.tint.reduceTransparency;
-  const size = Math.max(44, b.size);
-  const y = inner && b.y === DEFAULT_BALL.y ? 0.855 : b.y;
-  const parked = inner && !playing ? -Math.round(size * .48) : 10;
-  const ball = { width: size, height: size, ...(drag ?? {
-    x: b.side === "left" ? parked : view.width - parked - size,
-    y: view.height * y - size / 2,
-  }) };
+  const ball = { width: size, height: size, ...(drag ?? (lehui ? { x: dockX, y: lehuiTop ?? dockY } : dock)) };
   const openLyricSettings = () => {
     navigator.vibrate?.(10);
     setLyricSettings(true);
@@ -114,7 +183,9 @@ export default function FloatingBall() {
     if (action === "tap") setOpen(true);
     if (action === "long") openLyricSettings();
     if (action === "drag") {
-      saveBall({ side: e.clientX < view.width / 2 ? "left" : "right", y: Math.min(.9, Math.max(.1, e.clientY / view.height)) });
+      const viewportX = lehui ? view.x : 0, viewportY = lehui ? view.y : 0;
+      saveBall({ side: e.clientX < viewportX + view.width / 2 ? "left" : "right",
+        y: Math.min(.9, Math.max(.1, (e.clientY - viewportY) / view.height)) });
       setDrag(null);
       wake();
     }

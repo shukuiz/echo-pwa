@@ -2583,6 +2583,17 @@ test("乐会代理取不到跨域音频且音频图不可用时，仍通过原�
   assert.equal(playing[0].volume, .22);
 });
 
+test("乐会悬浮球避开停靠侧的热点与底部操作，不受另一侧的按钮影响", () => {
+  const file = path.join(__dirname, "../components/ball/FloatingBall.tsx");
+  const { lehuiDockTop } = loadTypeScript(file, {}, () => ({}));
+  const viewport = { x: 0, y: 0, width: 390, height: 844 };
+  const hot = { left: 346, right: 388, top: 514, bottom: 556 };
+  const composer = { left: 14, right: 376, top: 745, bottom: 810 };
+  assert.equal(lehuiDockTop(338, 520, 46, viewport, [hot, composer]), 562);
+  assert.equal(lehuiDockTop(6, 520, 46, viewport, [hot, composer]), 520);
+  assert.equal(lehuiDockTop(338, 740, 46, viewport, [hot, composer]), 693);
+});
+
 test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部的读者", () => {
   const layout = [];
   const refs = [];
