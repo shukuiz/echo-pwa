@@ -1,13 +1,8 @@
 {
   "build": {
     "env": {
-      "NEXT_PUBLIC_ECHO_AUTH": "1"
+      "NEXT_PUBLIC_ECHO_AUTH": "1",
+      "ECHO_API_ORIGIN": "https://humanity-arrival-upcoming-raises.trycloudflare.com"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://humanity-arrival-upcoming-raises.trycloudflare.com/api/:path*"
-    }
-  ]
+  }
 }
