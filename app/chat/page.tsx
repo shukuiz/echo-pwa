@@ -7,7 +7,7 @@ import { whilePageVisible } from "@/lib/page-visibility";
 
 import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { chatGroup, fmtDur, removeBubbleParts, splitTextIntoBubbles } from "@/lib/chat-presentation";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
@@ -295,8 +295,16 @@ function Chat() {
     }
     const imgs = pendingImages;
     const files = pendingFiles;
-    if (!await sendText(input, imgs, files)) return;
-    if (inputRef.current?.value === input) { setInput(""); insertion.current = { start: 0, end: 0 }; }
+    const text = input;
+    if (!text.trim() && !imgs.length && !files.length) return;
+    // 点发送立刻清空输入框、回到底部，不等网络；没发出去再把字放回来
+    setInput("");
+    insertion.current = { start: 0, end: 0 };
+    document.querySelector("[data-message-viewport]")?.dispatchEvent(new Event("message-scroller:end"));
+    if (!await sendText(text, imgs, files)) {
+      setInput((current) => current ? current : text);
+      return;
+    }
     setPendingImages(current => current.filter(src => !imgs.includes(src)));
     setPendingFiles(current => current.filter(file => !files.includes(file)));
   }
@@ -737,6 +745,28 @@ function Chat() {
   }, [params, ready]);
 
   const quiet = settings.quietThink;
+  // 给气泡的回调保持同一个引用（内部转调最新的实现），配合 memo 让流式输出只重渲染最后一条
+  const bubbleHandlers = useRef({ openMenu, onErrorAction, speak, voiceToBar, bubbleParts });
+  bubbleHandlers.current = { openMenu, onErrorAction, speak, voiceToBar, bubbleParts };
+  const onBubbleMenu = useCallback((el: HTMLElement, m: Msg, part?: number) => bubbleHandlers.current.openMenu(el, m, part), []);
+  const onBubbleSpeak = useCallback((m: Msg) => { void bubbleHandlers.current.speak(m); }, []);
+  const onBubbleVoice = useCallback((mm: Msg) => {
+    const part = mm.voice?.part ?? 0;
+    const h = bubbleHandlers.current;
+    void h.voiceToBar(mm.id, h.bubbleParts(mm.text)[part] || mm.text, part);
+  }, []);
+  const bubbleActions = useRef(new Map<string, (a: ReplyAction) => void>());
+  const bubbleActionFor = (id: string) => {
+    let fn = bubbleActions.current.get(id);
+    if (!fn) {
+      fn = (a: ReplyAction) => {
+        const target = messagesRef.current.find((x) => x.id === id);
+        if (target) bubbleHandlers.current.onErrorAction(target, a);
+      };
+      bubbleActions.current.set(id, fn);
+    }
+    return fn;
+  };
   const selectBar = sel && (
     <div className="relative z-30 shrink-0 px-3">
       <div className="g cbar selbar" data-cssg data-tint="0.08" style={{ "--r": "26px" } as React.CSSProperties}>
@@ -890,38 +920,44 @@ function Chat() {
     <PageShell
       glass
       page="chat"
-      title={winTitle ? `${cn} · ${winTitle}` : cn}
+      title={cn}
       footer={selectBar || composer}
+      lead={
+        <div className="relative">
+          <button type="button" onClick={() => setDisplayMenu((v) => !v)} className="ec-nav-btn ec-nav-icon press" aria-label="显示设置" aria-expanded={displayMenu}>
+            <GIcon n="more" s={22} />
+          </button>
+          {displayMenu && <>
+            <div className="fixed inset-0 z-20" onClick={() => setDisplayMenu(false)} />
+            <div className="ec-nav-menu absolute left-0 top-full z-30 mt-1 w-[188px] rounded-[18px] bg-tile p-1 shadow-soft">
+              <button type="button" className="flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-[15px]"
+                onClick={() => { setDisplayMenu(false); setWallpaperOpen(true); }}>聊天壁纸<GIcon n="image" s={17} /></button>
+              <button type="button" onClick={() => set("settings", (s) => ({ ...s, quietThink: !s.quietThink }))} className="flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-[15px]">自动展开思考<span className={`relative h-[16px] w-[28px] rounded-capsule ${!quiet ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${!quiet ? "left-[14px]" : "left-[2px]"}`} /></span></button>
+              <button type="button" onClick={() => set("settings", (s) => ({ ...s, splitBubbles: !s.splitBubbles }))} className="flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-[15px]">分气泡<span className={`relative h-[16px] w-[28px] rounded-capsule ${settings.splitBubbles ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${settings.splitBubbles ? "left-[14px]" : "left-[2px]"}`} /></span></button>
+            </div>
+          </>}
+        </div>
+      }
       right={
         <>
-        {letterHint && <Link href={`/mail/${letterHint}`} className="ec-mail-hint" aria-label="读新信"><GIcon n="mail" s={19} /></Link>}
-        <div className="ec-nav-btn chip ec-navcap">
+        {letterHint && <Link href={`/mail/${letterHint}`} className="ec-mail-hint ec-nav-icon" aria-label="读新信"><GIcon n="mail" s={20} /></Link>}
+        <div className="ec-nav-btn ec-navcap">
         <button type="button" className={`ec-capbtn press ${busy ? "opacity-50" : ""}`} aria-label={`和 ${cn} 打电话`}
           onClick={() => { if (busy) { toast(`${cn} 还在回复，等这条说完再打`); return; } unlockAudio(); setCalling("out"); }}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M6.6 3.5h2.6l1.4 4.2-2 1.4a12 12 0 0 0 6.3 6.3l1.4-2 4.2 1.4v2.6a1.9 1.9 0 0 1-2 1.9A16.6 16.6 0 0 1 4.7 5.5a1.9 1.9 0 0 1 1.9-2z" /></svg>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M6.6 3.5h2.6l1.4 4.2-2 1.4a12 12 0 0 0 6.3 6.3l1.4-2 4.2 1.4v2.6a1.9 1.9 0 0 1-2 1.9A16.6 16.6 0 0 1 4.7 5.5a1.9 1.9 0 0 1 1.9-2z" /></svg>
         </button>
         <span className="ec-capsep" aria-hidden />
         <Link href="/chat/window" className={`ec-capbtn ec-capwin press ${busy ? "opacity-50" : ""}`} aria-label="换窗" aria-disabled={busy}
           onClick={(e) => { if (busy) { e.preventDefault(); toast(`${cn} 还在回复，等这条说完再换窗`); } }}>
-          <GIcon n="win" s={17} />换窗
+          <GIcon n="win" s={19} />
         </Link>
         </div>
         </>
       }
       sub={
-        <div className="relative flex items-center gap-2">
-          {busy && <span className="text-[12px] text-mute">忙碌中 ·</span>}
-          <button type="button" onClick={() => setDisplayMenu((v) => !v)} className="mute rounded-capsule px-2.5 py-1 text-[12px]" aria-expanded={displayMenu}>显示</button>
-          {displayMenu && <>
-            <div className="fixed inset-0 z-20" onClick={() => setDisplayMenu(false)} />
-            <div className="absolute right-0 top-full z-30 mt-2 w-[176px] rounded-[18px] bg-tile p-1 shadow-soft">
-              <button type="button" className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]"
-                onClick={() => { setDisplayMenu(false); setWallpaperOpen(true); }}>聊天壁纸<GIcon n="image" s={17} /></button>
-              <button type="button" onClick={() => set("settings", (s) => ({ ...s, quietThink: !s.quietThink }))} className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]">自动展开思考<span className={`relative h-[16px] w-[28px] rounded-capsule ${!quiet ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${!quiet ? "left-[14px]" : "left-[2px]"}`} /></span></button>
-              <button type="button" onClick={() => set("settings", (s) => ({ ...s, splitBubbles: !s.splitBubbles }))} className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[13px]">分气泡<span className={`relative h-[16px] w-[28px] rounded-capsule ${settings.splitBubbles ? "bg-rose" : "bg-orb/35"}`}><span className={`absolute top-[2px] h-3 w-3 rounded-full bg-white ${settings.splitBubbles ? "left-[14px]" : "left-[2px]"}`} /></span></button>
-            </div>
-          </>}
-        </div>
+        <p className="ec-nav-sub" aria-live="polite">
+          {live ? (liveMsg?.text ? "正在输入…" : "正在想…") : work ? "忙碌中" : winTitle || "在线"}
+        </p>
       }
     >
       <ChatCss />
@@ -962,7 +998,7 @@ function Chat() {
         {messages.map((m, index) => {
           const group = chatGroup(messages[index - 1], m);
           return (
-          <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-status={m.status ?? "done"}
+          <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user" && !m.call} id={"msg-" + m.id} data-mid={m.id} data-who={m.role === "user" ? "me" : "ai"} data-group={group.first ? "first" : "cont"} data-status={m.status ?? "done"}
             className={`msgrow ec-msg ${sel ? "selecting" : ""} ${sel && pickedParts(m).length === partCount(m) ? "picked" : sel && pickedParts(m).length ? "picked-some" : ""}`}
             onClick={sel && selectable(m) ? (e) => { const el = (e.target as HTMLElement).closest<HTMLElement>("[data-part]"); toggle(m, el && partCount(m) > 1 && !(e.target as HTMLElement).closest(".selbox") ? Number(el.dataset.part || 0) : undefined); } : undefined}>
             {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
@@ -977,7 +1013,7 @@ function Chat() {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);
               }} />
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={openMenu} onAction={(a) => onErrorAction(m, a)} busy={busy} onSpeak={speak} speaking={speaking} onVoice={(mm) => { const part = mm.voice?.part ?? 0; void voiceToBar(mm.id, bubbleParts(mm.text)[part] || mm.text, part); }} toast={toast} groupFirst={group.first} />}
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={group.first} />}
           </MessageScrollerItem>
           );
         })}

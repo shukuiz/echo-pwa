@@ -135,7 +135,10 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
     el.addEventListener("touchmove", touchMove, { passive: true });
     el.addEventListener("keydown", keydown);
     el.addEventListener("message-scroller:release", release);
+    const toEnd = () => { followEnd(); remember(); };
+    el.addEventListener("message-scroller:end", toEnd);
     return () => {
+      el.removeEventListener("message-scroller:end", toEnd);
       resize.disconnect();
       mutation.disconnect();
       el.removeEventListener("scroll", onScroll);

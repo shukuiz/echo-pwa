@@ -65,3 +65,83 @@ html.dark .echo-calendar td button[data-selected] { color: #111; background: #ff
 
 .ec-letter-card { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 14px; margin-bottom: 6px; }
 .ec-letter-card small { display: block; font-size: 12px; opacity: .72; }
+
+/* ================= 聊天顶栏（0.30.5 重做）=================
+   iOS 导航栏：安全区 + 44px 内容区，标题居中，轻玻璃浮在消息上方（消息从下面滚过） */
+.ec-page .ec-nav-glass {
+  --ec-nav-fill: rgba(249, 249, 251, .7);
+  --ec-nav-solid: #f7f7f9;
+  --ec-nav-line: rgba(60, 60, 67, .16);
+  --ec-nav-ink: #1c1c1e;
+  --ec-nav-mute: rgba(60, 60, 67, .62);
+  --ec-nav-chip: rgba(118, 118, 128, .12);
+  position: absolute; top: 0; inset-inline: 0; z-index: 30;
+  padding-top: env(safe-area-inset-top);
+  color: var(--ec-nav-ink); text-shadow: none;
+  --g-ink: var(--ec-nav-ink); --g-mute: var(--ec-nav-mute); --g-chip: var(--ec-nav-chip);
+  background: var(--ec-nav-fill);
+  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.3);
+  box-shadow: inset 0 -1px 0 var(--ec-nav-line);
+}
+html.dark .ec-page .ec-nav-glass {
+  --ec-nav-fill: rgba(28, 28, 30, .7);
+  --ec-nav-solid: #1c1c1e;
+  --ec-nav-line: rgba(84, 84, 88, .5);
+  --ec-nav-ink: #f5f5f7;
+  --ec-nav-mute: rgba(235, 235, 245, .6);
+  --ec-nav-chip: rgba(118, 118, 128, .24);
+}
+.ec-page .ec-nav-glass::before { content: none; }
+.ec-page .ec-nav-glass [data-onwp], .ec-page .ec-nav-glass .fake-sb { color: inherit; text-shadow: none; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ec-page .ec-nav-glass { background: var(--ec-nav-solid); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ec-page .ec-nav-glass { background: var(--ec-nav-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+.ec-page .ec-navbar {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  align-items: center; column-gap: 4px; height: 44px; padding: 0 6px;
+}
+.ec-page .ec-nav-side { display: flex; align-items: center; min-width: 0; }
+.ec-page .ec-nav-trail { justify-content: flex-end; gap: 2px; }
+.ec-page .ec-nav-center { min-width: 0; max-width: 100%; text-align: center; line-height: 1.15; }
+.ec-page .ec-nav-title { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-page .ec-nav-sub { margin: 1px 0 0; font-size: 11.5px; line-height: 14px; color: var(--ec-nav-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-page .ec-nav-icon {
+  display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; margin: 0;
+  border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer;
+}
+.ec-page .ec-nav-glass .ec-navcap { height: 36px; margin-inline-start: 2px; border-radius: 18px; background: var(--ec-nav-chip); }
+/* 胶囊视觉 36px，点击区上下各外扩 4px 到 44px */
+.ec-page .ec-nav-glass .ec-capbtn { position: relative; height: 36px; min-width: 44px; padding: 0 12px; }
+.ec-page .ec-nav-glass .ec-capbtn::after { content: ""; position: absolute; inset: -4px 0; }
+.ec-page .ec-nav-menu { color: var(--ios-text, #1c1c1e); }
+/* 消息列表让出顶栏高度（安全区 + 44px，浏览器里多一条装饰状态栏）；纯 CSS 算，首帧就对，滚到底不差一截 */
+.chat-shell.ec-page { --ec-nav-h: calc(env(safe-area-inset-top) + 44px); }
+.chat-shell.ec-page:has(.ec-nav-glass .fake-sb) { --ec-nav-h: calc(env(safe-area-inset-top) + 88px); }
+@media (display-mode: standalone) {
+  .chat-shell.ec-page:has(.ec-nav-glass .fake-sb) { --ec-nav-h: calc(env(safe-area-inset-top) + 44px); }
+}
+/* 吸顶的确认条 / 小胶囊落在顶栏下面 */
+.ec-page .ec-list { padding-top: var(--ec-nav-h, 0px); scroll-padding-top: var(--ec-nav-h, 0px); }
+.ec-page .ec-list .sticky { top: var(--ec-nav-h, 0px); }
+
+/* ================= 聊天手感 ================= */
+.chat-shell :is(button, a, [role="button"], [role="checkbox"], summary, label) { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.chat-shell :is(.ec-nav-icon, .ec-capbtn, .ep-composer-button, .echo-message-jump) { transition: transform .12s ease, opacity .12s ease, background-color .12s ease; }
+.chat-shell :is(.ec-nav-icon, .ec-capbtn, .ep-composer-button):active { opacity: .55; }
+.chat-shell .ec-nav-icon:active { background: var(--ec-nav-chip, rgba(118,118,128,.12)); }
+.echo-message-jump { min-height: 36px; padding: 0 14px; border: 0; font-size: 13px; font-weight: 500; touch-action: manipulation;
+  box-shadow: 0 4px 16px rgba(0,0,0,.14), inset 0 0 0 .5px rgba(0,0,0,.08); animation: echo-jump-in .18s ease-out; }
+.echo-message-jump::after { content: ""; position: absolute; inset: -4px 0; }
+.echo-message-jump:active { transform: translateX(-50%) scale(.95); }
+@keyframes echo-jump-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shell *, .chat-shell *::before, .chat-shell *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+}

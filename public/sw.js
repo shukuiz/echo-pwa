@@ -1,5 +1,5 @@
 // echo 简易 Service Worker：页面走网络优先，静态资源走缓存优先
-const CACHE = "echo-v74"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v75"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const COVERS = CACHE + "-music-covers";
 const SHELL = ["/", "/chat", "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/lehui", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive", "/manifest.webmanifest", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
 
@@ -12,9 +12,11 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+const isApiPath = (path) => path.startsWith("/api/") || path.startsWith("/eapi/") || path === "/api" || path === "/eapi";
+
 async function fetchAndCache(event) {
   const response = await fetch(event.request);
-  if (response.ok) {
+  if (response.ok && !isApiPath(new URL(event.request.url).pathname)) {
     const copy = response.clone();
     event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {}));
   }
@@ -53,6 +55,8 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (req.method !== "GET" || url.origin !== location.origin) return;
+  // 接口响应一律不进缓存：/eapi/* 直接放行给网络（以前落到下面的缓存优先，聊天记录会一直读旧的）
+  if (isApiPath(url.pathname)) return;
   if (req.mode === "navigate") {
     e.respondWith(
       fetchAndCache(e).catch(() => caches.match(req).then((r) => r || caches.match("/")))

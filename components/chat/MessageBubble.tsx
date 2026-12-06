@@ -8,7 +8,7 @@ import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import type { VisionModel } from "@/lib/vision";
 import { StickerImage, useMessageExpression } from "./StickerImage";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
@@ -213,7 +213,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 }
 
 type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
-export default function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
+function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = messageSide(m.role) === "me";
   const liveExpression = useMessageExpression(m, stickerChatModel, !!capture);
   const expression = capture ? { ...capture.media.expression, unavailable: !!capture.media.expression.name && !capture.media.expression.sticker }
@@ -423,3 +423,6 @@ function ResultCard({ card }: { card: Exclude<Card, { type: "player_command" }> 
     </div>
   );
 }
+
+// 流式输出时只有正在写的那条消息对象会变，其余气泡跳过重渲染（父组件传入的回调需保持稳定）
+export default memo(MessageBubble);

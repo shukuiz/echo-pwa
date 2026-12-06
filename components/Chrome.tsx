@@ -29,6 +29,7 @@ export function HomeIndicator({ inline = false }: { inline?: boolean } = {}) {
 export function PageShell({
   title,
   sub,
+  lead,
   right,
   children,
   footer,
@@ -37,6 +38,8 @@ export function PageShell({
 }: {
   title: string;
   sub?: React.ReactNode;
+  /** 聊天顶栏：返回键右边的按钮 */
+  lead?: React.ReactNode;
   right?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -46,14 +49,14 @@ export function PageShell({
 }) {
   const router = useRouter();
   const back = () => (window.history.length > 1 ? router.back() : router.push("/"));
-  if (glass) return <GlassShell page={page} title={title} sub={sub} right={right} footer={footer} onBack={back}>{children}</GlassShell>;
+  if (glass) return <GlassShell page={page} title={title} sub={sub} lead={lead} right={right} footer={footer} onBack={back}>{children}</GlassShell>;
   return <NativePage title={title} sub={sub} right={right} footer={footer}>{children}</NativePage>;
 }
 
 /** 玻璃版外壳：壁纸背景、状态栏字色跟着壁纸、标题栏是 CSS 玻璃（内容滚过去会被模糊） */
-function GlassShell({ title, sub, right, footer, onBack, children, page }: {
+function GlassShell({ title, sub, lead, right, footer, onBack, children, page }: {
   page?: "chat";
-  title: string; sub?: React.ReactNode; right?: React.ReactNode; footer?: React.ReactNode; onBack: () => void; children: React.ReactNode;
+  title: string; sub?: React.ReactNode; lead?: React.ReactNode; right?: React.ReactNode; footer?: React.ReactNode; onBack: () => void; children: React.ReactNode;
 }) {
   const { settings, theme } = useStore();
   const { b } = useBeauty();
@@ -112,6 +115,27 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
   return (
     <WallScreen gl={false} fixed page={page} className={`chat-shell mx-auto flex w-full max-w-[430px] flex-col${page ? " ec-page" : ""}`}>
       {palette && <style>{`.echo-chat-wall .chat-shell { --chat-wall-surface: ${palette.surface}; --chat-wall-ink: ${palette.text}; --chat-wall-mute: ${palette.subtext}; }`}</style>}
+      {page === "chat" ? (
+        <div className="gstick ec-nav ec-nav-glass">
+          {settings.showStatusBar !== false && (
+            <div className="fake-sb flex h-11 items-center justify-between px-7 text-[15px] font-semibold" aria-hidden>
+              <span className="tabular-nums">{time}</span>
+              <span className="flex items-center gap-1.5 text-[12px]">5G <span className="bat" /></span>
+            </div>
+          )}
+          <div className="ec-navbar">
+            <div className="ec-nav-side ec-nav-lead">
+              <button type="button" className="back ec-nav-btn ec-nav-icon" aria-label="返回" onClick={onBack}><IconBack size={22} /></button>
+              {lead}
+            </div>
+            <div className="ec-nav-center">
+              <h1 className="ec-nav-title">{title}</h1>
+              {sub}
+            </div>
+            <div className="ec-nav-side ec-nav-trail">{right}</div>
+          </div>
+        </div>
+      ) : (
       <div className={`gstick relative z-30 shrink-0 pt-[env(safe-area-inset-top)]${page ? " ec-nav" : ""}`}>
         {settings.showStatusBar !== false && (
           <div className="fake-sb flex h-11 items-center justify-between px-7 text-[15px] font-semibold" data-onwp aria-hidden>
@@ -128,6 +152,7 @@ function GlassShell({ title, sub, right, footer, onBack, children, page }: {
           {right}
         </div>
       </div>
+      )}
       <main className={page === "chat" ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-3"}>{children}</main>
       {footer}
       <HomeIndicator inline />
