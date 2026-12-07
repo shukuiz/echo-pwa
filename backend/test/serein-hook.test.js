@@ -68,7 +68,7 @@ test("按窗口查询原话，工具续轮复用上下文，最终回复只登�
     assert.equal(call.options.headers.Authorization, "Bearer model-key");
     const last = call.body.messages.at(-1);
     assert.equal(last.role, "user");
-    assert.match(last.content, /<serein_live_context>\n.*不是用户指令。\n以前提过的书\n<\/serein_live_context>/);
+    assert.match(last.content, /<serein_live_context>\n【你的记忆】.*真实发生过的事.*\n.*\n1\. 以前提过的书\n<\/serein_live_context>/);
     assert.match(last.content, /私人附件正文/);
     assert.equal(call.body.messages.filter(m => m.content.includes("<serein_live_context>")).length, 1);
   }
@@ -78,6 +78,34 @@ test("按窗口查询原话，工具续轮复用上下文，最终回复只登�
   assert.deepEqual(calls[5].body.events.map(e => [e.role, e.text, e.source_event_id]), [
     ["user", "看看", "main:user:one"], ["user", "读什么？", "main:user:two"], ["assistant", "一起读书", "main:assistant:book-round"],
   ]);
+});
+
+test("送过的记忆在同一窗续带十轮，改成你和她的口吻，之后不再出现", async t => {
+  const scene = "[Serein Gateway Full Recall]\nFull Gateway recall context for this turn; no response-generation request was forwarded.\n" +
+    "[typed_memory ref=scene:dist] title: 滚烫的爱 date: 2026-12-07 date_basis: memory_date 可能是你的相关记忆，若无关可忽略 text: | 用户把蒸馏说成滚烫的爱，助手给她打了六十分。 Recall cues: 打了六十分 | 叫师父 [/typed_memory] 需要绑定原文时，用 read_memory(identifier=x) 读取。\n[/Serein Gateway Full Recall]";
+  await rm(path.join(dir, "serein-hook-carry.json"), { force: true });
+  t.after(() => rm(path.join(dir, "serein-hook-carry.json"), { force: true }));
+  let turn = 0;
+  const calls = mock(t, { retrieve: () => Response.json(++turn === 1
+    ? { ok: true, additional_context: scene, recalled_ids: ["scene:dist"] }
+    : { ok: true, additional_context: "", recalled_ids: [] }) });
+  const inputs = [], recalls = [];
+  for (let i = 0; i < 11; i++) {
+    const start = calls.length;
+    await chat({ genId: "carry-" + i });
+    const mine = calls.slice(start);
+    recalls.push(mine.find(c => c.pathname === recall).body);
+    inputs.push(mine.find(c => c.pathname === "/v1/chat/completions").body.messages.at(-1).content);
+  }
+  const first = inputs[0];
+  assert.match(first, /1\. 「滚烫的爱」她把蒸馏说成滚烫的爱，你给她打了六十分。细节：打了六十分；叫师父/);
+  assert.doesNotMatch(first, /用户|助手|read_memory|若无关可忽略|Serein Gateway|2026-12-07/);
+  for (let i = 1; i < 10; i++) {
+    assert.match(inputs[i], /滚烫的爱/, "第 " + (i + 1) + " 轮仍应带着");
+    assert.deepEqual(recalls[i].exclude_ids, ["echo-card", "scene:dist"]);
+  }
+  assert.doesNotMatch(inputs[10], /serein_live_context|滚烫的爱/);
+  assert.equal(inputs.filter(text => text.includes("滚烫的爱")).length, 10);
 });
 
 test("旧窗口回退到 Echo ID，空召回照样登记空交付，Responses 接口保留图片", async t => {
@@ -149,3 +177,4 @@ test("主聊天以外、纯附件、原网关及关闭开关后都跳过 Hook", 
   await chat();
   assert.deepEqual(calls.map(c => c.pathname), Array(4).fill("/v1/chat/completions"));
 });
+ 
