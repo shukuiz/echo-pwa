@@ -10,19 +10,19 @@ export const imageStyles = [{
   rules: readFileSync(new URL("./lehui-pixel-prompt.txt", import.meta.url), "utf8").trimEnd(),
 }];
 
-const recentText = (recent) => (Array.isArray(recent) ? recent.slice(-8) : [])
+const recentText = (recent, character) => (Array.isArray(recent) ? recent.slice(-8) : [])
   .map(row => {
     const text = stripThink(row?.text).trim().slice(0, 400);
-    return text ? `${row?.role === "user" ? "她" : "Echo"}：${text}` : "";
+    return text ? `${row?.role === "user" ? "她" : character}：${text}` : "";
   }).filter(Boolean).join("\n");
 
-export function imageSystemPrompt(rules, world, recent) {
+export function imageSystemPrompt(rules, world, recent, character = "祂") {
   const values = {
     歌名: world.song?.name || "未绑定歌曲",
     歌手: world.song?.artists || "未知",
     世界名: world.name,
     场景描述: world.description,
-    聊天记录: recentText(recent) || "暂无工坊对话",
+    聊天记录: recentText(recent, character) || "暂无工坊对话",
   };
   return rules.replace(/\{(歌名|歌手|世界名|场景描述|聊天记录)\}/g, (_, name) => values[name]);
 }

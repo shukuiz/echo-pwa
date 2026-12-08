@@ -941,7 +941,7 @@ function Chat() {
                 <IconStop size={18} />
               </button>
             ) : (
-              <button aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} data-state={sendAction}
+              <button aria-label={sendAction === "send" ? "发送" : `让${cn}回复`} data-state={sendAction}
                 onPointerDown={e => { if (document.activeElement === inputRef.current) e.preventDefault(); }}
                 onClick={send} disabled={!!confirm || (sendAction === "reply" && !pendingUserMessages(messages).length)} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
                 {sendAction === "send" ? <IconSend size={18} /> : <IconReply size={18} />}

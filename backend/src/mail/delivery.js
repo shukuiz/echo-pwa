@@ -29,7 +29,7 @@ export async function deliver(letter, settings, idempotencyKey) {
   let proxy;
   try { proxy = balanceProxy(); } catch { throw mailError(502, "发信代理配置无效，需要 socks5h"); }
   if (!proxy) throw mailError(502, "后端尚未配置发信所需的 socks5h 代理");
-  const sender = (settings.senderName || letter.character || "TA").replace(/[<>\x00-\x1f]/g, "").trim() || "TA";
+  const sender = (settings.senderName || letter.character || "祂").replace(/[<>\x00-\x1f]/g, "").trim() || "祂";
   const payload = JSON.stringify({ from: `${sender} <onboarding@resend.dev>`, to: [settings.email],
     subject: letter.subject, ...formatEmail(letter) });
   const signal = AbortSignal.timeout(18_000);

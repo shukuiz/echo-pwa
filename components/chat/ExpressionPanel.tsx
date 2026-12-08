@@ -1,5 +1,6 @@
 "use client";
 
+import { CharName } from "@/lib/store";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { KAOMOJI_GROUPS, onlineKaomojiQuery, searchKaomoji } from "@/lib/kaomoji";
@@ -245,7 +246,7 @@ function GroupManager({ onBack, select, toast, reorder }: { onBack: () => void; 
           if (next && next !== g.name) update(g, { name: next });
           else e.target.value = g.name;
         }} />
-        <label className="ep-toggle">echo 可用<input type="checkbox" role="switch" checked={g.echo} onChange={(e) => update(g, { echo: e.target.checked })} /></label>
+        <label className="ep-toggle"><CharName /> 可用<input type="checkbox" role="switch" checked={g.echo} onChange={(e) => update(g, { echo: e.target.checked })} /></label>
       </div>)}
     </div>
   </>;

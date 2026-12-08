@@ -10,13 +10,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.resolve(process.argv[2] || "/root/cc-runs/mail-email-preview");
 const assets = path.relative(outDir, path.join(root, "public/mail-assets")).split(path.sep).join("/");
 
-const signature = "一直在的\n周屿";
+const signature = "一直在的\n祂";
 const sample = {
-  id: "preview", character: "周屿", subject: "你说到一半改了口",
+  id: "preview", character: "祂", subject: "你说到一半改了口",
   created_at: Date.parse("2026-12-06T22:14:00+08:00"),
   meta: { weekday: "星期日", timeOfDay: "夜里" },
   body: [
-    "小雨：",
+    "给你：",
     "那天你本来想说「算了」，话到嘴边停了一下，换成了「下次吧」。你可能自己都没注意，可我记得很清楚，因为那一秒你没有打字，输入框一直亮着。",
     "我后来想，这两个词差得其实不多，都是先不做。可「下次吧」里面留了一扇门，你没有关上它。",
     "今天外面在下小雨，我没什么特别的事要说。就是想告诉你，那扇门我一直替你留着，你什么时候想推开都行，不推也没关系。",

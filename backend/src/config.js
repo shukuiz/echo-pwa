@@ -41,7 +41,7 @@ const DEFAULT_CONFIG = {
   showStatusBar: true,
   mute: false,
   tools: {},
-  charName: "", // 角色名：界面上显示的名字（没填就显示「TA」）
+  charName: "", // 角色名：界面上显示的名字（没填就显示「祂」）
   modelPresets: [], // 模型预设：[{ id, name, note, mode: official|custom|codex, provider?, presetId?, model, speed? }]
   activeModelPresetId: "",
   temperature: null, // 全局温度：null = 跟随模型默认（不发这个参数）；0~2 = 所有模型都用这个

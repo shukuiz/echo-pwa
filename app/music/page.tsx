@@ -9,7 +9,7 @@ import { Art, PlayButton } from "@/components/music/CloudControls";
 import { colors, songTime, type ListenRecord, type MusicAccount, type Song, type SongList } from "@/lib/cloud-music";
 import { configureCloud, playList, primeCloudAudio, resetCloud, useCloudPlayer } from "@/lib/cloud-player";
 import { musicGet, musicPath, musicPost, prefetchMusicHome, readMusic } from "@/lib/music-api";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import Connect from "./Connect";
 import { LyricSettings } from "@/components/music/LyricSettings";
 import { Playlist } from "@/components/music/Playlist";
@@ -63,7 +63,8 @@ function MusicPage() {
   useEffect(() => { if (["home", "mine"].includes(view)) prefetchMusicHome(); }, [view]);
   const p = useCloudPlayer(), current = p.queue[p.index];
 
-  const { toast } = useStore();
+  const { settings, toast } = useStore();
+  const who = charNameOf(settings);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (user) configureCloud({ aware: user.aware, allowControl: user.allowControl !== false });
@@ -102,7 +103,7 @@ function MusicPage() {
       more={listening?.data?.length === historyLimit ? () => setHistoryLimit(n => n + 60) : undefined} />
   </div>;
   const tabbar = <div className="cm-bottom">
-    {current && <div className="cm-mini"><Link href={href("player")}><Art src={current.cover} /><span><b>{current.name}</b><small>{p.error || (p.roomId ? "echo 也在听" : current.artists)}</small></span></Link><PlayButton playing={p.playing} /></div>}
+    {current && <div className="cm-mini"><Link href={href("player")}><Art src={current.cover} /><span><b>{current.name}</b><small>{p.error || (p.roomId ? `${who} 也在听` : current.artists)}</small></span></Link><PlayButton playing={p.playing} /></div>}
     <nav aria-label="音乐导航">{[["home","音乐","music"],["together","一起听","together"],["mine","我的","person"]].map(([v, label, icon]) =>
       <Link href={href(v)} key={v} aria-current={view === v ? "page" : undefined}><NavIcon icon={icon} />{label}</Link>)}</nav>
   </div>;
@@ -129,7 +130,7 @@ function MusicPage() {
     {active && view === "settings" && <><h2 className="cm-heading">外观主色</h2><div className="cm-group cm-swatches">{Object.entries(colors).map(([name, color]) =>
       <button aria-pressed={color === p.color} key={color} onClick={() => configureCloud({ color })}><i style={{ background: color }} />{name}</button>)}</div>
       <div className="cm-group"><label className="cm-row"><span>默认音质</span><Quality /></label></div>
-      <div className="cm-group">{([["aware","让 echo 知道我在听什么"],["allowPlaylists","允许 echo 看我的歌单"],["allowControl","允许 echo 操作播放器"],["noticeAnomalies","让 echo 留意我的反常"]] as const).map(([key, label]) =>
+      <div className="cm-group">{([["aware",`让${who}知道我在听什么`],["allowPlaylists",`允许${who}看我的歌单`],["allowControl",`允许${who}操作播放器`],["noticeAnomalies",`让${who}留意我的反常`]] as const).map(([key, label]) =>
         <div className="cm-row" key={key}><span>{label}</span><NativeSwitch label={label} checked={key === "allowControl" || key === "noticeAnomalies" ? user[key] !== false : user[key]} disabled={busy} onChange={value => void update(key, value)} /></div>)}</div>
       <div className="cm-group"><LyricSettings /></div>
       <button className="cm-primary" disabled={busy} onClick={async () => { setBusy(true); try { await musicPost("logout"); resetCloud(); router.replace("/music"); reload(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); } }}>退出网易云登录</button></>}

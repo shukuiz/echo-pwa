@@ -1,5 +1,6 @@
 "use client";
 
+import { playerActionText } from "@/lib/cloud-music";
 import { ChatTrace } from "@/components/chat/ChatTrace";
 import { ThinkLine } from "@/components/chat/MessageBubble";
 import { hasTaskTrace } from "@/lib/chat-steps";
@@ -20,7 +21,7 @@ import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import { GIcon } from "@/components/glass/Wall";
 import { api, type ChatWindow, type WindowList, type HistoryMessage } from "@/lib/api";
 import { widgetHistory } from "@/lib/chat-widget";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
 
 const day = (t: number) => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
@@ -125,7 +126,7 @@ function ArchivedMessage({ m, canShowSummary }: { m: HistoryMessage; canShowSumm
     {m.proactive && m.at != null && <ProactiveReadMarker source="chat" at={m.at} />}
     {m.role === "echo" && m.innerVoice?.trim() && <InnerVoiceNote text={m.innerVoice} at={m.at} />}
     {m.card?.type === "song" && <SongCard song={m.card} />}
-    {m.card?.type === "player_command" && <p className="cm-command-note">{m.card.label}</p>}
+    {m.card?.type === "player_command" && <p className="cm-command-note">{charNameOf(settings)}{playerActionText(m.card)}</p>}
     {expression.text && <div className={`g bub ${m.role === "user" ? "me" : "ai"}`} data-hue={m.role === "user" ? "me" : undefined} data-tint={m.role === "user" ? "0.22" : undefined}>{expression.text}</div>}
     {picture && <button onClick={() => setPhoto(true)} aria-label="查看图片">
       {/* eslint-disable-next-line @next/next/no-img-element */}

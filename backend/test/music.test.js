@@ -262,7 +262,12 @@ test("播放器工具在 API 和 Codex 共用回复帧、恢复快照和当前�
     assert.equal(echo.card.action, action);
     assert.equal(echo.card.position, position);
     if (syntax.includes(":71")) assert.equal(echo.card.song.id, 71);
-    assert.ok(echo.card.label.startsWith("echo "));
+    const expectedLabel = {
+      skip: "切到了下一首", pause: "暂停了播放", resume: "继续播放了音乐",
+      play_now: `点播了《${echo.card.song?.name}》`,
+      queue_add: `把《${echo.card.song?.name}》加到了${position === "next" ? "下一首" : "队尾"}`,
+    };
+    assert.equal(echo.card.label, expectedLabel[action]);
   }
   await post("settings", { allowControl: false, allowPlaylists: false });
   assert.equal((await get("login/status")).json().allowControl, false);

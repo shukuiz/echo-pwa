@@ -51,14 +51,6 @@ const get = <T,>(path: string) => jsonFetch<T>(path, { cache: "no-store" });
 const write = <T,>(path: string, method: string, body?: unknown) =>
   jsonFetch<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-// 用最近一次服务器列表里的署名显示角色名。
-const rows = new Map<string, LetterRow>();
-/** 角色名：取最近一封信上的署名，没有就叫「他」 */
-export function characterName() {
-  for (const row of rows.values()) if (row.character) return row.character;
-  return "他";
-}
-
 function rowOf(letter: AnyLetter): LetterRow {
   const { body: _body, ps: _ps, ...rest } = letter as AnyLetter & { meta?: unknown; signature?: unknown };
   const { meta: _meta, signature: _signature, ...row } = rest as typeof rest & { meta?: unknown; signature?: unknown };
@@ -90,22 +82,16 @@ export const mailApi = {
       const [pending, quota] = await Promise.all([mailApi.pending(), mailApi.quota().catch(() => undefined)]);
       inbox = { letters: full.map(rowOf), sent: [], pending, quota, writing: data.writing || null, unread: data.unread || null, legacy: true };
     }
-    rows.clear();
-    for (const row of [...inbox.letters, ...inbox.sent]) rows.set(row.id, row);
     return inbox;
   },
   unread: () => get<{ unread: string | null }>(base + "?unread=1"),
   get: (id: string) => fetchLetter(id) as Promise<Letter>,
   refresh: (id: string) => fetchLetter(id),
   async patch(id: string, patch: Partial<Pick<Letter, "read" | "starred">>) {
-    const row = rows.get(id);
-    if (row) rows.set(id, { ...row, ...patch });
     return write<Letter>(path(id), "PATCH", patch);
   },
   async remove(id: string) {
-    const result = await write(path(id), "DELETE");
-    rows.delete(id);
-    return result;
+    return write(path(id), "DELETE");
   },
   resend: (id: string) => write<Letter>(path(id) + "/resend", "POST"),
   send: (input: PostInput) => write<{ letter: HerLetter }>(base + "/send", "POST", input),

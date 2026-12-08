@@ -87,13 +87,13 @@ function Files() {
         {list.map((file) => <div key={file.id} className="ios-file-row">
           <button onClick={() => setOpen(file)}>
             <NativeIcon name={icons[file.kind]} file />
-            <span className="ios-row-text">{file.name}<small>{fileKindLabel[file.kind]} · {new Date(file.at).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" })} · {file.via}</small></span>
+            <span className="ios-row-text">{file.name}<small>{fileKindLabel[file.kind]} · {new Date(file.at).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" })} · {file.via === "echo" ? <CharName /> : file.via}</small></span>
             <NativeChevron />
           </button>
         </div>)}
       </div>}
     {open && <NativeSheet title={open.name} onClose={() => setOpen(null)}>
-      <p className="ios-caption mb-2">{fileKindLabel[open.kind]} · 由 {open.via} 生成</p>
+      <p className="ios-caption mb-2">{fileKindLabel[open.kind]} · 由 {open.via === "echo" ? <CharName /> : open.via} 生成</p>
       {error ? <p role="alert">{error}</p> : <pre className="ios-file-content">{content ?? "正在读取…"}</pre>}
       <div className="ios-actions">
         <button disabled={content === undefined} className="ios-text-button" onClick={async () => {

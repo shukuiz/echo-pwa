@@ -8,7 +8,7 @@ import { NativeChevron, NativeEmpty, NativeIcon, NativeIconButton, NativePage, N
 import { useUndo } from "@/components/useUndo";
 import MemoryRow from "./MemoryRow";
 import { GIcon } from "@/components/glass/Wall";
-import { exportBackup, useStore } from "@/lib/store";
+import { exportBackup, useStore, charNameOf } from "@/lib/store";
 import { api } from "@/lib/api";
 import {
   createMemory, deleteMemory, KIND_META, KINDS, kindOf, MemoryDraft, MemoryKind, updateMemory,
@@ -21,7 +21,6 @@ type Draft = MemoryDraft & { id?: string; cueText: string; kwText: string };
 const day = (t?: number) => (t ? new Date(t).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) : "—");
 const splitList = (s: string, n: number, max: number) =>
   Array.from(new Set(s.split(/[,，、\n]/).map((x) => x.trim().slice(0, max)).filter(Boolean))).slice(0, n);
-const SUBJ: [PreferenceInfo["subject"], string][] = [["user", "我"], ["ai", "echo"], ["both", "我们"]];
 
 function toDraft(m?: MemoryItem, kind: MemoryKind = "scene"): Draft {
   const k = m ? kindOf(m) : kind;
@@ -36,7 +35,8 @@ function toDraft(m?: MemoryItem, kind: MemoryKind = "scene"): Draft {
 
 export default function MemoryBook() {
   const returnTo = useSettingsReturn();
-  const { memory, reminders, messages, files, set, toast } = useStore();
+  const { settings, memory, reminders, messages, files, set, toast } = useStore();
+  const subjects: [PreferenceInfo["subject"], string][] = [["user", "我"], ["ai", charNameOf(settings)], ["both", "我们"]];
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
   const [q, setQ] = useState("");
@@ -199,7 +199,7 @@ export default function MemoryBook() {
           <strong>{m.title || m.text}</strong>
           {m.title && m.text.trim() !== m.title.trim() && <span className="ios-memory-text ios-clamp">{m.text}</span>}
           {kind === "preference" && m.preference && <span className="ios-caption">
-            {m.preference.polarity === "dislike" ? "不喜欢" : "喜欢"} · {SUBJ.find(([value]) => value === m.preference?.subject)?.[1]}
+            {m.preference.polarity === "dislike" ? "不喜欢" : "喜欢"} · {subjects.find(([value]) => value === m.preference?.subject)?.[1]}
             {m.preference.keywords.length > 0 && ` · ${m.preference.keywords.join("、")}`}
           </span>}
           {!!m.cues?.length && <span className="ios-caption">{m.cues.join(" · ")}</span>}
@@ -249,7 +249,7 @@ export default function MemoryBook() {
                   {(["like", "dislike"] as const).map((p) => <button key={p} role="radio" aria-checked={d.preference?.polarity === p} className={d.preference?.polarity === p ? "on" : ""} onClick={() => setDraft({ ...d, preference: { ...d.preference!, polarity: p } })}>{p === "like" ? "喜欢" : "不喜欢"}</button>)}
                 </div>
                 <div className="seg" role="radiogroup" aria-label="是谁的喜好" style={{ marginTop: 8 }}>
-                  {SUBJ.map(([s, n]) => <button key={s} role="radio" aria-checked={d.preference?.subject === s} className={d.preference?.subject === s ? "on" : ""} onClick={() => setDraft({ ...d, preference: { ...d.preference!, subject: s } })}>{n}</button>)}
+                  {subjects.map(([s, n]) => <button key={s} role="radio" aria-checked={d.preference?.subject === s} className={d.preference?.subject === s ? "on" : ""} onClick={() => setDraft({ ...d, preference: { ...d.preference!, subject: s } })}>{n}</button>)}
                 </div>
                 <input className="fld" style={{ marginTop: 8 }} value={d.kwText} onChange={(e) => setDraft({ ...d, kwText: e.target.value })} placeholder="浮现关键词，用逗号隔开（逐字命中）" />
                 <input className="fld" style={{ marginTop: 8 }} value={d.preference?.reason ?? ""} onChange={(e) => setDraft({ ...d, preference: { ...d.preference!, reason: e.target.value } })} placeholder="原话或原因（可不填）" />

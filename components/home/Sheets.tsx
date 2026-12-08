@@ -1,5 +1,6 @@
 "use client";
 
+import { CharName } from "@/lib/store";
 import { MUSIC_WIDGETS, type MusicWidgetStyle } from "@/lib/music-widget";
 import { useEffect, useState, type ComponentProps } from "react";
 import Link from "next/link";
@@ -275,7 +276,7 @@ export function WidgetSheet({ w, globalA, tintColor, desktopTintStrength = 70, d
   if (x.type === "note") content = <textarea className="fld" value={x.text ?? ""} placeholder="写点什么…" onChange={(e) => onChange({ text: e.target.value })} />;
   if (x.type === "countdown") content = <><input className="fld" value={x.title || ""} placeholder="名字，比如 生日" maxLength={40} onChange={(e) => onChange({ title: e.target.value })} /><div style={{ height: 8 }} /><input className="fld" type="date" value={x.date || ""} onChange={(e) => onChange({ date: e.target.value })} /></>;
   if (x.type === "remind") content = <p className="hint" style={{ margin: 0 }}>自动显示「记事提醒」里最近一条没做完的事。<Link href="/reminders" style={{ color: "#e0496d" }}>去记事提醒 ›</Link></p>;
-  if (x.type === "echo") content = <p className="hint" style={{ margin: 0 }}>自动显示 echo 的头像和最新一条消息，点一下进聊天</p>;
+  if (x.type === "echo") content = <p className="hint" style={{ margin: 0 }}>自动显示 <CharName /> 的头像和最新一条消息，点一下进聊天</p>;
   if (x.type === "calendar") content = <p className="hint" style={{ margin: 0 }}>周一开头，今天会圈出来。点日期可以选中。</p>;
 
   return (

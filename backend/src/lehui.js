@@ -1,3 +1,4 @@
+import { readRoleName } from "./role-name.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -193,7 +194,7 @@ export function createLehui({
 
   async function generateImage(job, settings, world, input) {
     job.result = { status: "writing" };
-    const system = imageSystemPrompt(settings.rules, world, input?.recent);
+    const system = imageSystemPrompt(settings.rules, world, input?.recent, await readRoleName(dir));
     const previous = input?.previousImageId ? (await readPrompt(input.previousImageId)).prompt : "";
     const user = imageSpotsInstruction + "\n\n" + (input?.previousImageId
       ? `换一张。${reviseImage}。${previous ? "\n\n上一次的提示词：\n" + previous : ""}`

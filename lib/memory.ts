@@ -7,10 +7,10 @@ import { api, ApiError, ECHO_AUTH_ENABLED, type RecallHit } from "./api";
 export type { MemoryKind, RecallHit };
 
 export const KIND_META: Record<MemoryKind, { n: string; en: string; d: string; icon: string }> = {
-  scene: { n: "场景", en: "Scene", d: "echo 想记住的片段、感受、约定", icon: "drop" },
+  scene: { n: "场景", en: "Scene", d: "想记住的片段、感受、约定", icon: "drop" },
   event: { n: "事件", en: "Event", d: "按聊天整理的「发生了什么」", icon: "cal" },
   preference: { n: "喜好", en: "Pref", d: "喜欢 / 不喜欢的短便签", icon: "heart" },
-  persona: { n: "人设", en: "Persona", d: "echo 是谁、怎么说话", icon: "star" },
+  persona: { n: "人设", en: "Persona", d: "角色是谁、怎么说话", icon: "star" },
 };
 export const KINDS = Object.keys(KIND_META) as MemoryKind[];
 

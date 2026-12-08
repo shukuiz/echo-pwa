@@ -150,8 +150,8 @@ test("写词规则替换五个占位符并限制工坊对话，清洗后的八�
     ...Array.from({ length: 7 }, (_, i) => ({ role: "echo", text: "提议 " + i })),
     { role: "user", text: "种绣球花" + "花".repeat(500) + "被截掉" },
   ];
-  const system = imageSystemPrompt(imageStyles[0].rules, draft, recent);
-  assert.match(system, /末班车 - 萧煌奇[\s\S]*午夜小站[\s\S]*有雨的电车[\s\S]*Echo：提议 6[\s\S]*她：种绣球花/);
+  const system = imageSystemPrompt(imageStyles[0].rules, draft, recent, "新名字");
+  assert.match(system, /末班车 - 萧煌奇[\s\S]*午夜小站[\s\S]*有雨的电车[\s\S]*新名字：提议 6[\s\S]*她：种绣球花/);
   assert.doesNotMatch(system, /[{}]|旧消息|被截掉/);
   assert.equal(imageSystemPrompt("{世界名} {歌名}", { name: "{歌名}", song: draft.song }), "{歌名} 末班车");
   assert.equal(cleanImagePrompt("<think>思考</think>\n给你写好了：\n```text\n" + prompt + "\n```\n你觉得如何？"), prompt);
@@ -457,7 +457,7 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
   assert.deepEqual(drawn.spots.map(({ name, x, y }) => [name, x, y]), [
     ["路灯", 16, 48], ["邮筒", 78, 34], ["小猫", 50, 56],
   ]);
-  assert.match(imageRequests[0].system, /她：就叫午夜小站.*\nEcho：好，留一个靠窗的位置/);
+  assert.match(imageRequests[0].system, /她：就叫午夜小站.*\n祂：好，留一个靠窗的位置/);
   assert.equal(imageRequests[0].selection.connection, modelConnection);
 
   const reopened = await createLehui(services).workshop.read("new");

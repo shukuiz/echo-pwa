@@ -1,5 +1,6 @@
 "use client";
 
+import { useCharName } from "@/lib/store";
 import { useEffect, useState, type ReactNode } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { mailApi, type MailSettings } from "@/lib/mail";
@@ -22,6 +23,7 @@ function SettingsEditor({ field, settings, onClose, onSave, busy, error }: {
   field: Editor; settings: MailSettings; onClose: () => void;
   onSave: (patch: Partial<MailSettings>) => void; busy: boolean; error: string;
 }) {
+  const him = useCharName();
   const [anniversaries, setAnniversaries] = useState(settings.anniversaries.map((row, id) => ({ ...row, id })));
   const [prompt, setPrompt] = useState(settings.prompt || settings.defaultPrompt);
   const textField = field === "email" || field === "senderName" || field === "resendKey";
@@ -44,7 +46,7 @@ function SettingsEditor({ field, settings, onClose, onSave, busy, error }: {
       {textField && <>
         <input aria-label={labels[field]} name="value" type={field === "email" ? "email" : field === "resendKey" ? "password" : "text"} autoComplete="off"
           defaultValue={field === "resendKey" ? "" : settings[field]}
-          placeholder={field === "resendKey" ? settings.resendKey || "re_…" : field === "senderName" ? settings.defaultSenderName : undefined} />
+          placeholder={field === "resendKey" ? settings.resendKey || "re_…" : field === "senderName" ? him : undefined} />
         {field === "resendKey" && <label className="mail-hint"><input type="checkbox" name="clear" /> 清空已保存的 Key</label>}
       </>}
       {numberField && <label className="mail-editor-line">
@@ -90,6 +92,7 @@ function SettingsEditor({ field, settings, onClose, onSave, busy, error }: {
 }
 
 export default function MailSettingsPage() {
+  const him = useCharName();
   const [settings, setSettings] = useState<MailSettings>();
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState("");
@@ -133,7 +136,7 @@ export default function MailSettingsPage() {
       {settings && <>
         <Group label="收信">
           {row("email", settings.email || "未设置")}
-          {row("senderName", settings.senderName || settings.defaultSenderName)}
+          {row("senderName", settings.senderName || him)}
           {row("resendKey", settings.resendKey || "未设置")}
           <button className="mail-setting-row mail-test" disabled={busy} onClick={() => void perform(async () => {
             await mailApi.test();
@@ -141,8 +144,8 @@ export default function MailSettingsPage() {
           })}>发一封测试信</button>
         </Group>
         {status && <p className="mail-hint" role="status">{status}</p>}
-        <Group label="它什么时候写">
-          <div className="mail-setting-row">允许它自己想写<Toggle label="允许它自己想写" checked={settings.allowSelf} onChange={allowSelf => { if (!busy) save({ allowSelf }); }} /></div>
+        <Group label={`${him}什么时候写`}>
+          <div className="mail-setting-row">允许{him}自己想写<Toggle label={`允许${him}自己想写`} checked={settings.allowSelf} onChange={allowSelf => { if (!busy) save({ allowSelf }); }} /></div>
           {row("absentHours", `${settings.absentHours} 小时`)}
           <div className="mail-setting-row">每周一封<Toggle label="每周一封" checked={settings.weekly} onChange={weekly => { if (!busy) save({ weekly }); }} /></div>
           {settings.weekly && row("weekday", weekdays[settings.weekday])}

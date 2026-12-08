@@ -10,7 +10,7 @@ const all = key => new Set(Object.values(stationerySets).flatMap(set => [set[key
 const papers = all("papers"), envelopes = all("envelope"), stamps = all("stamps");
 const pick = (list, random) => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
 
-/** 周屿的信：随机一套，套里随机一种信纸和邮票；存进信里，之后每次打开都一样 */
+/** 角色的信：随机一套，套里随机一种信纸和邮票；存进信里，之后每次打开都一样 */
 export function randomStationery(random = Math.random) {
   const set = pick(sets, random);
   const kit = stationerySets[set];

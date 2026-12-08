@@ -1,5 +1,6 @@
 "use client";
 
+import { CharName } from "@/lib/store";
 import Link from "next/link";
 import { Art } from "@/components/music/CloudControls";
 import { RoomAvatar } from "@/components/music/RoomAvatar";
@@ -45,7 +46,7 @@ export default function MusicPerspective({ account, from, playlists, listening, 
         <div className="cm-perspective-profile"><RoomAvatar mine /><div>
           <h2 id="her-playlists">她的歌单</h2><small>创建 · 收藏</small>
         </div></div>
-        {!account.allowPlaylists ? <p className="cm-empty">在<Link href="/music?view=settings">音乐设置</Link>里打开「允许 echo 看我的歌单」。</p> :
+        {!account.allowPlaylists ? <p className="cm-empty">在<Link href="/music?view=settings">音乐设置</Link>里打开「允许<CharName />看我的歌单」。</p> :
           playlists?.data?.length ? <ul className="cm-grid cm-perspective-grid">{playlists.data.map(list =>
             <li key={list.id}><Art src={list.cover} /><b>{list.name}</b><small>{list.count} 首</small></li>)}</ul>
             : loading(playlists, "还没有分享的歌单")}

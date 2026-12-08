@@ -1,8 +1,9 @@
+import { roleName } from "../role-name.js";
 import { createHash, randomUUID } from "node:crypto";
 import { getConfig } from "../config.js";
 import { sendPush } from "../push.js";
 import { createMailStore, createOutboxStore } from "./store.js";
-import { defaultPrompt, generateLetter, mailLastUser, roleName } from "./generate.js";
+import { defaultPrompt, generateLetter, mailLastUser } from "./generate.js";
 import { cleanStationery, randomStationery } from "./stationery.js";
 import { letterContextText, recallLetters, rememberLetter, summarizeLetter } from "./memory.js";
 import { deliver, testLetter } from "./delivery.js";
@@ -130,6 +131,7 @@ export function createPostOffice({
     if (delivering.has(id)) throw mailError(409, "正在寄出这封信");
     delivering.add(id);
     try {
+      const sender = roleName(await config());
       const { letter, settings } = await store.update(state => {
         const letter = findLetter(state, id);
         if (letter.send_status !== "failed") throw mailError(409, "只有未送达的信可以重发");
@@ -141,6 +143,7 @@ export function createPostOffice({
           letter.error = "已排入待寄，免打扰结束后寄出";
           return { letter };
         }
+        settings.senderName ||= sender;
         const target = createHash("sha256").update(JSON.stringify([settings.email, settings.senderName])).digest("hex");
         if (target !== letter.deliveryTarget) letter.deliveryVersion = (letter.deliveryVersion || 0) + 1;
         letter.deliveryTarget = target;
@@ -160,7 +163,7 @@ export function createPostOffice({
         return publicLetter(current);
       });
       if (!failure) {
-        await Promise.resolve(push({ title: result.subject, body: `${result.character}给你寄了一封信`,
+        await Promise.resolve(push({ title: result.subject, body: `${sender}给你寄了一封信`,
           url: `/mail/${id}`, tag: `echo-mail-${id}` })).catch(() => {});
       }
       return result;
@@ -223,7 +226,7 @@ export function createPostOffice({
           error: job.sendEmail ? "这封信还未寄出" : "", read: false, starred: false,
         };
         current.letters.unshift(letter);
-        // 回她的信不占周屿主动写信的额度
+        // 回她的信不占角色主动写信的额度
         if (!reply) current.activity.unshift({ at: created, reason: job.reason });
         if (job.lastUserAt) current.absentHandled = Math.max(current.absentHandled, job.lastUserAt);
         current.pending = current.pending.filter(row => row.id !== jobId);
@@ -333,7 +336,7 @@ export function createPostOffice({
     if (job && job.due_at <= clock()) return write(id);
   }
 
-  /** 她写的信：选好信纸信封邮票，立刻送到或慢慢寄（1–4 小时），送到后周屿用信回她 */
+  /** 她写的信：选好信纸信封邮票，立刻送到或慢慢寄（1–4 小时），送到后角色用信回她 */
   async function post(input) {
     const { subject = "", body = "", ps = "", mode = "now", stationery } = input || {};
     if (typeof subject !== "string" || typeof body !== "string" || typeof ps !== "string" ||

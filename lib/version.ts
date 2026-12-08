@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.8";
+export const APP_VERSION = "0.33.9";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "语音和翻译一条对一条，切回聊天也能接着听",
+    version: APP_VERSION, date: "2026-12-09", title: "换角色后不会再看到以前的名字了",
+    items: [
+      { t: "角色名字", d: "聊天、桌面小组件、邮局和一起听都会跟着设置里的名字走。接上新版后端后，语音试听、通知和模型提示也会使用当前名字。" },
+    ],
+  },
+  {
+    version: "0.33.8", date: "2026-12-09", title: "语音和翻译一条对一条，切回聊天也能接着听",
     items: [
       { t: "聊天语音", d: "一轮回复可以有好几条语音，每条下面跟着自己的译文。生成过的语音会留在这台设备，回来点播放就能继续听。首次生成仍需接通语音服务。" },
       { t: "切回聊天", d: "聊天按你选的日间或夜间模式打开，等服务器发来最新记录再显示。悬浮球只列当前连接的模型，按名字排好。" },

@@ -1,3 +1,4 @@
+import { roleName } from "../role-name.js";
 import { taskPreset } from "../task-preset.js";
 import { readFileSync } from "node:fs";
 import { getConfig, configForModelPreset, authHeaders } from "../config.js";
@@ -14,7 +15,6 @@ import { DEFAULT_INNER_VOICE_ADDRESS } from "../inner-voice.js";
 import { calendar, lengths, mailError } from "./rules.js";
 
 export const defaultPrompt = readFileSync(new URL("./letter-prompt.md", import.meta.url), "utf8");
-export const roleName = cfg => cfg.charName?.trim() || "TA";
 const cut = (text, max) => Array.from(String(text ?? "")).slice(0, max).join("");
 const chatText = row => String(row.text ?? "").replace(/\[\[echo:[^\]]*\]\]/g, "").trim();
 const banned = ["时光荏苒", "岁月静好", "星河滚烫", "你是我的救赎", "你是我生命中的光",

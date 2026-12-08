@@ -1,3 +1,4 @@
+import { roleName } from "./role-name.js";
 import { taskPreset } from "./task-preset.js";
 // 换窗：写窗影 → 归档旧窗口 → 开新窗口（新的 X-Serein-Window-ID）→ 接上连续性
 // - Serein 网关：新窗口第一条消息前面带 /resume，Serein 按「设置 → 开窗续接」的选择把资料接进来
@@ -137,10 +138,10 @@ const stageError = (stage, e) => Object.assign(new Error(e.message), { stage, st
  */
 export async function switchWindow(opts = {}, deps = {}) {
   if (switching) throw Object.assign(new Error("正在换窗，稍等一下"), { stage: "busy", statusCode: 409 });
-  if (generations().running().length) throw Object.assign(new Error("echo 还在回复，等这条说完再换窗"), { stage: "busy", statusCode: 409 });
   switching = true;
   try {
     const cfg = deps.cfg || await getConfig();
+    if (generations().running().length) throw Object.assign(new Error(`${roleName(cfg)}还在回复，等这条说完再换窗`), { stage: "busy", statusCode: 409 });
     const idx = await loadIndex();
     const prev = idx.windows.find((w) => w.id === idx.activeId);
     const selection = normSelection(opts.selection, idx.selection);

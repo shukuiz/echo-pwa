@@ -122,7 +122,7 @@ export type Settings = {
   /** 让 echo 偶尔主动发语音（暗号 [[echo:voice]]） */
   proactiveVoice: boolean;
   tools: Record<string, boolean>;
-  /** 角色名：界面上所有写「echo」的地方都换成它，没填就显示「TA」 */
+  /** 角色名：界面显示当前设置里的名字，没填就显示「祂」 */
   charName: string;
   /** 模型预设（连接 + 模型 + 备注 + 测速结果），存在后端 */
   modelPresets: ModelPreset[];

@@ -1,11 +1,12 @@
 "use client";
 
+import { useCharName } from "@/lib/store";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { LetterEnvelope, LetterStamp, partyNames } from "@/components/mail/LetterView";
 import {
-  characterName, formatMailDate, mailPaperDate, letterPreview, mailApi, mailChanged, mailReasons, MAIL_CHANGED,
+  formatMailDate, mailPaperDate, letterPreview, mailApi, mailChanged, mailReasons, MAIL_CHANGED,
   type Inbox, type LetterRow, type MailLength, type MailQuota, type PendingLetter,
 } from "@/lib/mail";
 import { MailError, MailNav, MailSheet, QuotaLine, Segments, Toggle } from "./parts";
@@ -23,6 +24,7 @@ function herState(row: LetterRow, him: string) {
 
 /** 往来：双方的信按时间排，信封邮票按当时选的画 */
 function HistoryList({ inbox }: { inbox: Inbox }) {
+  const him = useCharName();
   const all = [...inbox.letters, ...inbox.sent].sort((a, b) => timeOf(b) - timeOf(a));
   const byId = new Map(all.map(row => [row.id, row]));
   if (inbox.legacy) return <p className="mail-empty">往来记录要等新后端部署后才能看到</p>;
@@ -36,7 +38,7 @@ function HistoryList({ inbox }: { inbox: Inbox }) {
     <h2 className="mail-section-title">{month}</h2>
     <ol className="mail-thread">
       {rows.map(row => {
-        const names = partyNames(row);
+        const names = partyNames(row, him);
         const parent = row.reply_to ? byId.get(row.reply_to) : undefined;
         const answer = row.reply_id ? byId.get(row.reply_id) : undefined;
         return <li key={row.id} data-from={row.from}>
@@ -180,13 +182,13 @@ export default function InboxPage() {
     const month = months.get(key) ?? [];
     months.set(key, [...month, letter]);
   }
-  const him = inbox ? characterName() : "他";
+  const him = useCharName();
   const writing = working || inbox?.pending.find(row => row.writing)?.reason;
   const displayYear = (at: number) => formatMailDate(at, { year: "numeric" });
   return <main className="mail-page">
     <MailNav inbox>
       <Link className="mail-icon-button" aria-label="我来写信" href="/mail/write"><GIcon n="pen" s={22} /></Link>
-      <button className="mail-icon-button" aria-label="请它写" onClick={() => { setError(""); setSheet(true); }}><GIcon n="sparkle" s={22} /></button>
+      <button className="mail-icon-button" aria-label={`请${him}写`} onClick={() => { setError(""); setSheet(true); }}><GIcon n="sparkle" s={22} /></button>
       <Link className="mail-icon-button" aria-label="邮局设置" href="/mail/settings"><GIcon n="gear" s={23} /></Link>
     </MailNav>
     <h1 className="mail-title">邮局</h1>
@@ -195,11 +197,11 @@ export default function InboxPage() {
         <Link href="/mail/write" className="mail-write-card"><GIcon n="pen" s={20} /><span><strong>写一封信</strong><small>挑信纸、信封和邮票寄给{him}，{him}会用信回你</small></span><GIcon n="right" s={18} /></Link>
       </div>
       <Segments label="邮局分栏" options={[["inbox", "信箱"], ["history", "往来"], ["pending", pending.length ? `待寄 · ${pending.length}` : "待寄"]]} value={tab} onChange={setTab} />
-      {writing && <div className="mail-writing" role="status"><GIcon n="pen" s={18} />它在写一封信…<span>{mailReasons[writing]}</span></div>}
+      {writing && <div className="mail-writing" role="status"><GIcon n="pen" s={18} />{him}在写一封信…<span>{mailReasons[writing]}</span></div>}
       {!sheet && <MailError error={error} />}
       {!inbox && !error && <div className="mail-unfolding" role="status"><span />正在取信…</div>}
       {tab === "history" ? inbox && <HistoryList inbox={inbox} /> : tab === "inbox" ? <>
-        {letters?.length === 0 && <p className="mail-empty">还没有信，它在想写什么</p>}
+        {letters?.length === 0 && <p className="mail-empty">还没有信，{him}在想写什么</p>}
         {[...months].map(([month, rows]) => <section key={month}>
           <h2 className="mail-section-title">{displayYear(rows[0].created_at) !== displayYear(Date.now()) ? displayYear(rows[0].created_at) : ""}{mailPaperDate(rows[0].created_at, false)}</h2>
           <div className="mail-group">
@@ -220,7 +222,7 @@ export default function InboxPage() {
         <QuotaLine quota={quota} />
       </>}
     </div>
-    {sheet && <MailSheet title="请它写一封" onClose={() => { setSheet(false); setError(""); }}>
+    {sheet && <MailSheet title={`请${him}写一封`} onClose={() => { setSheet(false); setError(""); }}>
       <form onSubmit={e => { e.preventDefault(); void create(); }}>
         <textarea aria-label="想读什么？可以空着" placeholder="想读什么？可以空着" maxLength={3000} value={form.letter_request}
           onChange={e => setForm({ ...form, letter_request: e.target.value })} />
@@ -233,7 +235,7 @@ export default function InboxPage() {
         </div></div>
         <p className="mail-hint">关掉就只留在邮局里</p>
         <MailError error={error} />
-        <button className="mail-primary" disabled={!!writing}>请它写</button>
+        <button className="mail-primary" disabled={!!writing}>请{him}写</button>
         <QuotaLine quota={quota} />
       </form>
     </MailSheet>}

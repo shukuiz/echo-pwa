@@ -1,7 +1,7 @@
+import { readRoleName } from "./role-name.js";
 import path from "node:path";
 import webpush from "web-push";
 import { DATA_DIR, paths, readJSON, writeJSON } from "./storage.js";
-import { getConfig } from "./config.js";
 
 const vapidFile = path.join(paths.settings(DATA_DIR), "vapid.json");
 const subsFile = path.join(paths.settings(DATA_DIR), "push-subs.json");
@@ -191,11 +191,10 @@ export async function sendPush({ title, body, url, tag, badge, onlyWhenHidden })
   return { sent, failed };
 }
 
-/** 通知标题：自定义的优先，其次角色名，都没有就「TA」 */
+/** 通知标题：自定义的优先，其次角色名，都没有就「祂」 */
 export async function pushTitle(custom) {
   if (custom?.trim()) return custom.trim();
-  try { const cfg = await getConfig(); if (cfg.charName?.trim()) return cfg.charName.trim(); } catch {}
-  return "TA";
+  return readRoleName();
 }
 
 export function cleanPushText(text) {

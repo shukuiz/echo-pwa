@@ -100,7 +100,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
           settings: {
             ...p.settings,
-            ...(typeof saved.settings?.charName === "string" ? { charName: saved.settings.charName } : {}),
             ...(typeof saved.settings?.splitBubbles === "boolean" ? { splitBubbles: saved.settings.splitBubbles } : {}),
             ...(typeof saved.settings?.quietThink === "boolean" ? { quietThink: saved.settings.quietThink } : {}),
             ...(typeof saved.settings?.showStatusBar === "boolean" ? { showStatusBar: saved.settings.showStatusBar } : {}),
@@ -122,7 +121,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
         voiceMigration.current = migrateVoiceMarks(saved.messages, saved.settings?.splitBubbles !== false).catch(() => {});
-        setState({ ...defaultState, theme: saved.theme === "dark" ? "dark" : "light", settings: { ...defaultState.settings, ...saved.settings, tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
+        setState({ ...defaultState, theme: saved.theme === "dark" ? "dark" : "light", settings: { ...defaultState.settings, ...saved.settings, charName: "", tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
       }
     } catch {}
     setReady(true);
@@ -134,11 +133,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
-          charName: state.settings.charName, splitBubbles: state.settings.splitBubbles,
+          splitBubbles: state.settings.splitBubbles,
           quietThink: state.settings.quietThink, showStatusBar: state.settings.showStatusBar, translateShow: state.settings.translateShow,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
           messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
-        : { theme: state.theme, settings: state.settings };
+        : { theme: state.theme, settings: { ...state.settings, charName: undefined } };
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
   }, [state, ready]);
@@ -183,16 +182,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    let cancelled = false;
+    let request = 0;
+    let initial = true;
     const initialSettingsVersion = settingsVersion.current;
-    api.getSettings().then((cfg) => {
-      if (cancelled) return;
-      setState((prev) => settingsVersion.current !== initialSettingsVersion ? prev : {
-        ...prev,
-        settings: hydrateSettings(prev.settings, cfg),
-      });
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    const refresh = () => {
+      const ticket = ++request;
+      if (document.hidden) {
+        // 切回前台时先用通用称呼，等服务端确认这期间是否换过角色。
+        setState(prev => prev.settings.charName
+          ? { ...prev, settings: { ...prev.settings, charName: "" } } : prev);
+        return;
+      }
+      void api.getSettings().then(cfg => {
+        if (ticket !== request) return;
+        const hydrate = initial && settingsVersion.current === initialSettingsVersion;
+        initial = false;
+        setState(prev => ({ ...prev, settings: hydrate ? hydrateSettings(prev.settings, cfg)
+          : { ...prev.settings, charName: cfg.charName ?? "" } }));
+      }).catch(() => {});
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      request++;
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, [ready]);
 
   // 主题
@@ -240,15 +256,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** 角色名：设置里填了就用它，没填显示「TA」 */
+/** 角色名：设置里填了就用它，没填显示「祂」 */
 export function charNameOf(s: Pick<Settings, "charName">) {
-  return (s.charName || "").trim() || "TA";
+  return (s.charName || "").trim() || "祂";
 }
 
 /** 在 JSX 文字里显示角色名 */
+export function useCharName() {
+  return charNameOf(useStore().settings);
+}
+
 export function CharName() {
-  const { settings } = useStore();
-  return <>{charNameOf(settings)}</>;
+  return <>{useCharName()}</>;
 }
 
 export function useStore() {
