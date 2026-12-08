@@ -2,7 +2,7 @@
 // - App 本身的壳（页面 HTML、RSC、/_next/static 代码、图标壁纸字体）：缓存优先，后台再更新。
 // - 所有数据接口（/api、/eapi）：一律直连网络，绝不进缓存。
 // - 后台发现页面换了新版（引用的代码文件变了）就告诉页面，页面在桌面空闲时无感刷新一次。
-const CACHE = "echo-v85"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v86"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const COVERS = CACHE + "-music-covers";
 const PAGES = ["/", "/chat", "/chat/windows", "/music", "/mail", "/mail/write", "/keychain", "/tokens", "/server", "/lehui",
   "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive"];
@@ -228,14 +228,18 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         }));
       if (!subscription) return;
 
-      await fetch("/api/push/subscribe", {
+      const response = await fetch("/eapi/push/subscribe", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subscription: subscription.toJSON() }),
       });
-    } catch {
-      // 浏览器或网络暂不可用时，留给用户从推送设置重新登记。
+      if (!response.ok) throw new Error(`推送续期失败 (${response.status})`);
+      const result = await response.json();
+      if (result?.ok !== true) throw new Error("服务器没有确认推送续期");
+    } catch (error) {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) client.postMessage({ type: "echo-push-renewal-failed", message: String(error) });
     }
   })());
 });
