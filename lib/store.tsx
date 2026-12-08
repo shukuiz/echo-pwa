@@ -41,6 +41,10 @@ const defaultState: State = {
     model: "claude-sonnet-4-5",
     models: ["claude-sonnet-4-5", "gpt-4o", "deepseek-chat"],
     quietThink: true,
+    showThinkingSummary: true,
+    messageBanner: true,
+    messageSound: true,
+    messageSoundType: "soft",
     showStatusBar: true,
     splitBubbles: true,
     thinkTranslate: true,
@@ -56,6 +60,7 @@ const defaultState: State = {
 
 type Ctx = State & {
   ready: boolean;
+  historyReady: boolean;
   refreshChatHistory: (signal?: AbortSignal) => Promise<string | undefined>;
   startChatWindow: (id: string) => void;
   set: <K extends keyof State>(key: K, value: State[K] | ((prev: State[K]) => State[K])) => void;
@@ -68,6 +73,7 @@ const StoreCtx = createContext<Ctx | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(defaultState);
   const [ready, setReady] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const messageVersion = useRef(0);
@@ -86,6 +92,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
           settings: {
             ...p.settings,
+            ...(typeof saved.settings?.showThinkingSummary === "boolean" ? { showThinkingSummary: saved.settings.showThinkingSummary } : {}),
+            ...(typeof saved.settings?.messageBanner === "boolean" ? { messageBanner: saved.settings.messageBanner } : {}),
+            ...(typeof saved.settings?.messageSound === "boolean" ? { messageSound: saved.settings.messageSound } : {}),
+            ...(saved.settings?.messageSoundType === "soft" || saved.settings?.messageSoundType === "bell" || saved.settings?.messageSoundType === "tap" ? { messageSoundType: saved.settings.messageSoundType } : {}),
             ...(typeof avatarMe === "string" ? { avatarMe } : {}),
             ...(typeof avatarEcho === "string" ? { avatarEcho } : {}),
           },
@@ -118,7 +128,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ ...f, text: "" })) };
       };
       const persist = ECHO_AUTH_ENABLED
-        ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho } }
+        ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
+          showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
+          messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
         : { ...state, messages: state.messages.map(strip) };
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
@@ -136,12 +148,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // 在同一窗口重新读取时保留这台设备的临时附件和语音。
       const local = (!prev.chatWindowId || prev.chatWindowId === history.windowId)
         ? new Map(prev.messages.map((message) => [message.id, message])) : null;
+      const serverIds = new Set(messages.map(message => message.id));
+      const inProgress = prev.chatWindowId === history.windowId
+        ? prev.messages.filter(message => message.status === "streaming" && !serverIds.has(message.id)) : [];
       return {
         ...prev, chatWindowId: history.windowId,
         messages: messages.map((message) => {
           const saved = local?.get(message.id);
           return saved ? { ...message, images: saved.images, files: saved.files ?? message.files, voice: saved.voice } : message;
-        }),
+        }).concat(inProgress),
       };
     });
     return history.windowId;
@@ -151,7 +166,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    void refreshChatHistory(controller.signal).catch(() => {});
+    void refreshChatHistory(controller.signal).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted) setHistoryReady(true);
+    });
     api.getMemory().then((mem) => {
       if (!controller.signal.aborted) setState((prev) => ({ ...prev, memory: mem.memory || [], reminders: mem.reminders || [] }));
     }).catch(() => {});
@@ -206,7 +223,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <StoreCtx.Provider value={{ ...state, ready, set, toast, resetAll, refreshChatHistory, startChatWindow }}>
+    <StoreCtx.Provider value={{ ...state, ready, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow }}>
       {children}
       {toastText && (
         <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+64px)] z-[70] flex justify-center">

@@ -1,4 +1,4 @@
-export type Song = { id: number; name: string; artists: string; album: string; cover: string; durationMs: number };
+export type Song = { id: number; name: string; artists: string; album: string; cover: string; durationMs: number; trial?: boolean };
 export type SongList = { id: number; name: string; cover: string; count: number; favorite: boolean };
 export type MusicAccount = { loggedIn: boolean; accountId?: number; nickname: string; avatar: string; vip: boolean; aware: boolean; allowPlaylists: boolean; allowControl: boolean; noticeAnomalies?: boolean; timeZone?: string };
 export type PlayerCommand = { type: "player_command"; label: string } & (

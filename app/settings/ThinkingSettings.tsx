@@ -8,12 +8,12 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings, type ThinkingPlan } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 
 export type ThinkTarget = { key: string; name: string; kind: "official" | "custom" | "codex"; provider: string; id?: string; model: string; current: boolean };
 
 const MODES: [ThinkMode, string, string][] = [
-  ["off", "关", "不额外要求思考；模型自己给的思考照样会显示"],
-  ["native", "原生思考", "让接口用它自带的思考能力（按接口类型加参数）"],
+  ["off", "关", "不额外请求心声或强制思考"],
   ["cot", "强制思考", "用一段提示词请模型先在 <think> 里想，再回复（任何模型都能用）"],
   ["innerVoice", "心声", "请 echo 在回复旁留一张写给你的小纸条。"],
 ];
@@ -22,13 +22,15 @@ const FORMATS: [ThinkFormat, string][] = [
 ];
 const FORMAT_NAME: Record<string, string> = { openai: "OpenAI 兼容", anthropic: "Anthropic", gemini: "Gemini 兼容", deepseek: "DeepSeek" };
 const EFFORTS: [ThinkEffort, string][] = [["minimal", "最少"], ["low", "低"], ["medium", "中"], ["high", "高"]];
-const FALLBACK: ThinkingSettings = { mode: "off", format: "auto", effort: "medium", budget: 4096, extra: "", cotPrompt: "" };
+const FALLBACK: ThinkingSettings = { mode: "off", format: "auto", effort: "medium", budget: 4096, extra: "", cotPrompt: "", requestThinking: false };
 
 function thinkingOf(config: EchoSettings, t: ThinkTarget): ThinkingSettings {
   const raw = t.kind === "codex" ? config.codex?.thinking
     : t.kind === "custom" ? config.presets.find((p) => p.id === t.id)?.thinking
     : config.officialThinking?.[t.provider];
-  return { ...FALLBACK, ...(raw || {}) };
+  return { ...FALLBACK, ...(raw || {}), requestThinking: typeof raw?.requestThinking === "boolean"
+    ? raw.requestThinking : raw?.mode === "native" || (raw?.mode === "innerVoice" && raw?.innerVoiceNative === true),
+    mode: raw?.mode === "native" ? "off" : raw?.mode ?? FALLBACK.mode };
 }
 
 function extraError(text: string) {
@@ -43,8 +45,14 @@ function extraError(text: string) {
 type ThinkingProps = { config: EchoSettings; targets: ThinkTarget[]; onSaved: (next: EchoSettings) => void };
 
 function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
-  const { settings, set, toast } = useStore();
-  const [targetKey, setTargetKey] = useState(() => targets.find((t) => t.current)?.key ?? targets[0]?.key ?? "");
+  const { settings, set, toast, chatWindowId } = useStore();
+  const savedWindowModel = useWindowModel(chatWindowId);
+  const actualWindowModel = availableWindowModel(savedWindowModel, settings);
+  const activeConnection = actualWindowModel?.connection ?? currentConnection(settings);
+  const actualTarget = targets.find((item) => item.key === activeConnection);
+  const [targetKey, setTargetKey] = useState(() => actualTarget?.key ?? targets.find((t) => t.current)?.key ?? targets[0]?.key ?? "");
+  const currentTargetKey = actualTarget?.key ?? targets.find((t) => t.current)?.key;
+  const previousCurrent = useRef(currentTargetKey);
   const target = targets.find((t) => t.key === targetKey) ?? targets[0];
   const savedJson = JSON.stringify(target ? thinkingOf(config, target) : FALLBACK);
   const saved = useMemo(() => JSON.parse(savedJson) as ThinkingSettings, [savedJson]);
@@ -63,9 +71,9 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
   useEffect(() => { setStatus(null); }, [targetKey]);
   // 当前连接变了（在上面切换了当前连接），跟着切过去
   useEffect(() => {
-    const cur = targets.find((t) => t.current);
-    if (cur && !targets.some((t) => t.key === targetKey)) setTargetKey(cur.key);
-  }, [targets, targetKey]);
+    if (currentTargetKey && previousCurrent.current !== currentTargetKey) setTargetKey(currentTargetKey);
+    previousCurrent.current = currentTargetKey;
+  }, [currentTargetKey]);
 
   // 预览：防抖 300ms 请求后端，看到的就是聊天时真正加进请求的东西
   useEffect(() => {
@@ -97,7 +105,7 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
   const paperEmpty = draft.mode === "innerVoice" && !paper.trim();
   const codex = target.kind === "codex";
   const modes = codex ? MODES.filter(([mode]) => mode === "off" || mode === "innerVoice") : MODES;
-  const showNative = !codex && (draft.mode === "native" || (draft.mode === "innerVoice" && draft.innerVoiceNative));
+  const showNative = !codex && !!(draft.requestThinking ?? (draft.mode === "native" || draft.innerVoiceNative));
   const up = (p: Partial<ThinkingSettings>) => { setDraft((d) => ({ ...d, ...p })); setStatus(null); };
 
   async function save() {
@@ -137,13 +145,14 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
             </select>
           </label>
         )}
+        <p className="text-[13px] text-mute">这扇聊天窗实际使用 {actualTarget?.name ?? activeConnection} · {actualWindowModel?.model ?? settings.model}</p>
 
         <div className="space-y-2">
           <p id={ids.mode} className="text-[13px] text-mute">{codex ? "Codex 心声" : "思考方式"}</p>
           <div role="radiogroup" aria-labelledby={ids.mode} className="glass flex gap-1 rounded-capsule p-1">
             {modes.map(([v, l]) => (
               <button key={v} type="button" role="radio" aria-checked={draft.mode === v}
-                onClick={() => up({ mode: v, ...(v === "innerVoice" && draft.mode === "native" ? { innerVoiceNative: true } : {}) })}
+                onClick={() => up({ mode: v })}
                 className={chip(draft.mode === v)}>{l}</button>
             ))}
           </div>
@@ -169,14 +178,14 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
               <span>{paperEmpty ? planErr || "提示词不能是空的" : "«{{她}}» 会换成你填的称呼。"}</span>
               <span className="font-mono">{paper.length}/4000</span>
             </p>
-            {!codex && (
-              <label className="flex min-h-11 items-center gap-2 text-[13px]">
-                <input type="checkbox" checked={!!draft.innerVoiceNative} onChange={(e) => up({ innerVoiceNative: e.target.checked })} />
-                同时开启原生思考
-              </label>
-            )}
           </div>
         )}
+
+        {!codex && <label className="flex min-h-11 items-center gap-2 rounded-2xl px-3 text-[13px]">
+          <input type="checkbox" checked={!!(draft.requestThinking ?? (draft.mode === "native" || draft.innerVoiceNative))}
+            onChange={(e) => up({ requestThinking: e.target.checked })} />
+          向模型请求原生推理
+        </label>}
 
         {showNative && (
           <div className="space-y-3 rounded-2xl bg-fog/70 p-3">
@@ -236,7 +245,15 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
         )}
 
         <div className="space-y-2 border-t border-line pt-3">
-          <p className="text-[13px] text-mute">聊天里的思考过程</p>
+          <p className="text-[13px] text-mute">显示哪些思考内容</p>
+          <label className="flex min-h-11 items-center justify-between gap-3 px-3 text-[14px]">
+            <span>显示模型思考摘要</span>
+            <input type="checkbox" checked={settings.showThinkingSummary !== false} onChange={(e) => {
+              const value = e.target.checked;
+              set("settings", (s) => ({ ...s, showThinkingSummary: value }));
+            }} />
+          </label>
+          <p className="text-[12px] text-mute">心声开启时会隐藏摘要。心声关闭时，由这里决定是否显示摘要。心声纸条和工具记录仍保留。</p>
           <div role="radiogroup" aria-label="思考默认展开或折叠" className="glass flex gap-1 rounded-capsule p-1">
             <button type="button" role="radio" aria-checked={!settings.quietThink} onClick={() => setQuiet(false)} className={chip(!settings.quietThink)}>默认展开</button>
             <button type="button" role="radio" aria-checked={settings.quietThink} onClick={() => setQuiet(true)} className={chip(settings.quietThink)}>默认折叠</button>

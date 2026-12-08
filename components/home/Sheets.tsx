@@ -1,7 +1,7 @@
 "use client";
 
 import { MUSIC_WIDGETS, type MusicWidgetStyle } from "@/lib/music-widget";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import Link from "next/link";
 import { APPS, AppId, WT, WidgetItem, WidgetSize, WidgetType } from "@/lib/beauty";
 import { NativeSwitch } from "@/components/NativePage";
@@ -53,13 +53,15 @@ function Seg<T extends string>({ value, opts, onChange }: { value: T; opts: [T, 
   );
 }
 
-function ChatStyleChoices({ value, onChoose }: { value?: ChatWidgetStyle; onChoose: (style: ChatWidgetStyle) => void }) {
+type ChatPreviewLook = Omit<ComponentProps<typeof ChatWidgetPreview>, "style">;
+
+function ChatStyleChoices({ value, look, onChoose }: { value?: ChatWidgetStyle; look: ChatPreviewLook; onChoose: (style: ChatWidgetStyle) => void }) {
   return <div className="chat-widget-choices">
     {CHAT_WIDGET_STYLES.map(({ id, name, dimensions }) => (
       <button key={id} type="button" aria-pressed={value ? value === id : undefined}
         aria-label={`${value ? "" : "添加"}${id.toUpperCase()} ${name} ${dimensions}`}
         onClick={() => onChoose(id)}>
-        <ChatWidgetPreview style={id} />
+        <ChatWidgetPreview style={id} {...look} />
         <span>{id.toUpperCase()} {name} <small>{dimensions}</small></span>
       </button>
     ))}
@@ -80,8 +82,8 @@ function MusicStyleChoices({ current, onChoose }: {
   </div>;
 }
 
-export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
-  open: boolean; removed: AppId[]; onClose: () => void;
+export function AddSheet({ open, removed, chatPreview, onClose, onAdd, onAddApp }: {
+  open: boolean; removed: AppId[]; chatPreview: ChatPreviewLook; onClose: () => void;
   onAdd: (t: WidgetType, s: WidgetSize, chatStyle?: ChatWidgetStyle, musicStyle?: MusicWidgetStyle) => void; onAddApp: (a: AppId) => void;
 }) {
   return (
@@ -91,7 +93,7 @@ export function AddSheet({ open, removed, onClose, onAdd, onAddApp }: {
         {(Object.keys(WT) as WidgetType[]).map((k) => {
           if (k === "chat") return <section key={k} className="sec chat-widget-add">
             <h4>聊天</h4>
-            <ChatStyleChoices onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
+            <ChatStyleChoices look={chatPreview} onChoose={(style) => onAdd("chat", chatWidgetSize(style), style)} />
           </section>;
           if (k === "music" || k === "cloudmusic") return <section key={k} className="sec">
             <h4>{WT[k].n}</h4>
@@ -166,8 +168,8 @@ function ClockSettings({ settings, onChange }: { settings: GlassClockSettings; o
   </>;
 }
 
-export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
-  w: WidgetItem | null; globalA: number; tintColor: string; onClose: () => void;
+export function WidgetSheet({ w, globalA, tintColor, desktopTintStrength = 70, desktopTintOpacity = 62, desktopReduceTransparency = false, wallpaper, chatWindows, activeChatWindow, onClose, onChange, onPick, onDelete }: {
+  w: WidgetItem | null; globalA: number; tintColor: string; desktopTintStrength?: number; desktopTintOpacity?: number; desktopReduceTransparency?: boolean; onClose: () => void;
   wallpaper?: RGB;
   chatWindows: readonly ChatWindow[]; activeChatWindow: string | null;
   onChange: (patch: Partial<WidgetItem>) => void;
@@ -183,19 +185,22 @@ export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, act
   const T = WT[x.type], media = x.type === "photo" || x.type === "gif";
   if (x.type === "chat") {
     const chat = x.chat ?? DEFAULT_CHAT_WIDGET;
-    const appearance = chat.appearance ?? DEFAULT_CHAT_WIDGET_APPEARANCE;
+    const effectiveOpacity = desktopReduceTransparency ? 100 : desktopTintOpacity;
+    const appearance = chat.appearance ?? { ...DEFAULT_CHAT_WIDGET_APPEARANCE, color: tintColor, strength: desktopTintStrength, opacity: effectiveOpacity };
+    const follows = appearance.mode === "desktop";
+    const look = { appearance, tintColor, desktopTintStrength, desktopTintOpacity, solid: desktopReduceTransparency, wallpaper };
     const updateAppearance = (patch: Partial<ChatWidgetAppearance>) => onChange({ chat: { ...chat, appearance: { ...appearance, ...patch } } });
     return (
       <GSheet open={open} onClose={onClose}>
         <div className="sh-h"><b><GIcon n={T.i} s={20} w={2} />{T.n}</b><button onClick={onClose}>完成</button></div>
         <div className="sec">
           <h4>样式</h4>
-          <ChatStyleChoices value={chat.style} onChoose={(style) => onChange({ size: chatWidgetSize(style), chat: { ...chat, style } })} />
+          <ChatStyleChoices value={chat.style} look={look} onChoose={(style) => onChange({ size: chatWidgetSize(style), chat: { ...chat, style } })} />
         </div>
         <div className="sec">
           <h4>玻璃外观</h4>
           <div className="chat-widget-live-preview">
-            <ChatWidgetPreview style={chat.style} appearance={chat.appearance} tintColor={tintColor} wallpaper={wallpaper} />
+            <ChatWidgetPreview style={chat.style} {...look} />
           </div>
           <label className="chat-widget-binding">染色
             <select className="fld" value={appearance.mode} onChange={event => {
@@ -210,12 +215,12 @@ export function WidgetSheet({ w, globalA, tintColor, wallpaper, chatWindows, act
           {appearance.mode === "custom" && <label className="brow">颜色 <input type="color" value={appearance.color}
             onChange={event => updateAppearance({ color: event.target.value })} /></label>}
           <label className="brow clock-slider"><span>染色强度</span>
-            <input type="range" min="0" max="100" value={appearance.strength} disabled={appearance.mode === "none"}
-              onChange={event => updateAppearance({ strength: +event.target.value })} /><output>{appearance.strength}%</output>
+            <input type="range" min="0" max="100" value={follows ? desktopTintStrength : appearance.strength} disabled={appearance.mode !== "custom"}
+              onChange={event => updateAppearance({ strength: +event.target.value })} /><output>{follows ? desktopTintStrength : appearance.strength}%</output>
           </label>
           <label className="brow clock-slider"><span>透明度</span>
-            <input type="range" min="0" max="100" value={100 - appearance.opacity}
-              onChange={event => updateAppearance({ opacity: 100 - +event.target.value })} /><output>{100 - appearance.opacity}%</output>
+            <input type="range" min="0" max="100" value={desktopReduceTransparency ? 0 : 100 - (follows ? desktopTintOpacity : appearance.opacity)} disabled={follows || desktopReduceTransparency}
+              onChange={event => updateAppearance({ opacity: 100 - +event.target.value })} /><output>{desktopReduceTransparency ? 0 : 100 - (follows ? desktopTintOpacity : appearance.opacity)}%</output>
           </label>
         </div>
         <div className="sec">

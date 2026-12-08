@@ -1,5 +1,7 @@
+"use client";
 import { memo, useId } from "react";
 import { lehuiApi, type WorldDraft } from "@/lib/lehui";
+import { LehuiImage } from "./LehuiImage";
 
 function trainArt() {
   let seed = 73;
@@ -89,15 +91,13 @@ function Train({ animated }: { animated: boolean }) {
 }
 
 export const SceneArt = memo(function SceneArt({ imageId, animated = false }: { imageId?: string; animated?: boolean }) {
-  return <span className="art" aria-hidden="true">
-    {imageId ? <span className="scene-image" >
-      <Train animated={false} /><span className="generated-image" style={{ backgroundImage: `url("${lehuiApi.image(imageId)}")` }} />
-    </span> : <Train animated={animated} />}
+  return <span className="art">
+    {imageId ? <span className="scene-image"><LehuiImage imageId={imageId} alt="乐会场景图" className="generated-image" /></span> : <Train animated={animated} />}
   </span>;
 });
 
 export const RecordArt = memo(function RecordArt({ world }: { world: WorldDraft }) {
-  return <span className="record" aria-hidden="true">
+  return <span className="record" aria-hidden={world.imageId ? undefined : true}>
     <span className="surface" /><span className="label"><SceneArt imageId={world.imageId} /></span>
   </span>;
 });

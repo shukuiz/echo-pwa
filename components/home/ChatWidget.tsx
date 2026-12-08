@@ -126,10 +126,10 @@ const SAMPLE: ChatWidgetConversation = {
   ],
 };
 
-export function ChatWidgetPreview({ style, appearance, tintColor, wallpaper }: {
-  style: ChatWidgetStyle; appearance?: ChatWidgetSettings["appearance"]; tintColor?: string; wallpaper?: RGB;
+export function ChatWidgetPreview({ style, appearance, tintColor, desktopTintStrength, desktopTintOpacity, solid, wallpaper }: {
+  style: ChatWidgetStyle; appearance?: ChatWidgetSettings["appearance"]; tintColor?: string; desktopTintStrength?: number; desktopTintOpacity?: number; solid?: boolean; wallpaper?: RGB;
 }) {
-  const look = chatWidgetAppearance(appearance, tintColor, wallpaper);
+  const look = chatWidgetAppearance(appearance, tintColor, wallpaper, desktopTintStrength, desktopTintOpacity, solid);
   return <span className={`chat-widget-thumb chat-widget-thumb-${style}`} aria-hidden="true">
     <span className="chat-widget-thumb-face" data-chat-widget-appearance={look ? "" : undefined} style={look as React.CSSProperties}><ChatWidgetFace settings={{ ...DEFAULT_CHAT_WIDGET, style }} conversation={SAMPLE}
       name="TA" avatar="" now={SAMPLE_NOW} unread={3} /></span>

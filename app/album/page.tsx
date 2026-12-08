@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { lehuiApi } from "@/lib/lehui";
 import Link from "next/link";
 import { NativeEmpty, NativeIconButton, NativePage, NativeSegments, NativeSheet } from "@/components/NativePage";
 import PhotoViewer from "@/components/album/PhotoViewer";
@@ -161,6 +162,7 @@ export default function AlbumPage() {
       <div className="album-sheet-body">
         {includesLehui ? <>
           <p>可以保留选中的乐会原图。选中的其他图片会从相册删除。</p>
+          <LehuiReferences ids={selected} />
           <button disabled={busy} onClick={() => removeSelected(false)}>保留乐会原图</button>
           <button disabled={busy} className="album-destructive" onClick={() => removeSelected(true)}>连乐会原图一起删除</button>
         </> : <button disabled={busy} className="album-destructive" onClick={() => removeSelected(false)}>确认删除</button>}
@@ -187,10 +189,26 @@ export default function AlbumPage() {
           <button disabled={busy} onClick={() => update(pick.id, { note })}>保存备注</button></> :
           pick.source === "lehui" ? <>
             <p>只从相册移除会保留乐会原图。连原图一起删后，乐会也无法再使用这张画。</p>
+            <LehuiReferences ids={[pick.id]} />
             <button disabled={busy} onClick={() => remove(pick.id)}>只从相册移除</button>
             <button disabled={busy} className="album-destructive" onClick={() => remove(pick.id, true)}>连原图一起删除</button>
           </> : <><p>删除后无法找回。</p><button disabled={busy} className="album-destructive" onClick={() => remove(pick.id)}>确认删除</button></>}
       </div>
     </NativeSheet>}
   </NativePage>;
+}
+
+function LehuiReferences({ ids }: { ids: readonly string[] }) {
+  const [worlds, setWorlds] = useState<Awaited<ReturnType<typeof lehuiApi.worlds>>>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void lehuiApi.worlds().then(value => { if (active) setWorlds(value); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  const affected = worlds?.filter(world => world.imageId && ids.includes(world.imageId));
+  if (failed) return <p>暂时查不到哪些唱片在使用这张图。</p>;
+  if (!affected) return <p role="status">正在检查唱片里的引用…</p>;
+  return affected.length ? <p>正在使用原图的唱片有《{affected.map(world => world.name).join("》《")}》。</p> : null;
 }

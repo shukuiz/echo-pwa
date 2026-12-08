@@ -57,13 +57,14 @@ export default function NowPlaying({ close }: { close: () => void }) {
     <button onClick={share} disabled={saving || !song} aria-label="分享给 echo" title="分享给 echo"><GIcon n="jump" /></button></header>
     {!song ? <p className="cm-empty">还没有选择歌曲</p> : <>
     <Art src={song.cover} className="cm-album" size={300} eager />
-    <section className="cm-player-body"><div className="cm-title"><div><h1>{song.name}</h1><small>{[song.artists, song.album].filter(Boolean).join(" · ")}</small></div>
+    <section className="cm-player-body"><div className="cm-title"><div><h1>{song.name}{song.trial && <small className="cm-trial-label">试听</small>}</h1><small>{[song.artists, song.album].filter(Boolean).join(" · ")}</small></div>
       <button disabled={saving} aria-label="喜欢这首歌" aria-pressed={liked.includes(song.id)} onClick={like}><GIcon n="heart" s={29} /></button></div>
       <button className="cm-lyrics" onClick={() => setSheet("lyrics")} aria-label="展开完整歌词">
         <span>{p.lyrics[line - 1]?.text || " "}</span><b>{p.lyrics[line]?.text || (p.lyrics.length ? "前奏" : p.instrumental ? "纯音乐，请欣赏" : "暂无歌词")}</b><span>{p.lyrics[line + 1]?.text || " "}</span>
       </button>
       <input className="cm-range" type="range" aria-label="播放进度" min="0" max={p.durationMs || 1} step="100" value={Math.min(p.positionMs, p.durationMs)} onChange={e => seekCloud(e.target.valueAsNumber)} />
       <div className="cm-times"><span>{songTime(p.positionMs)}</span>{songTime(p.durationMs)}</div>
+      {song.trial && song.durationMs > 0 && <small className="cm-trial-duration">全曲 {songTime(song.durationMs)}</small>}
       <div className="cm-controls"><button aria-label="随机播放" aria-pressed={p.mode === "随机播放"} onClick={() => configureCloud({ mode: p.mode === "随机播放" ? "列表循环" : "随机播放" })}>
         <svg viewBox="0 0 24 24"><path d="M3 5h2c5 0 8 14 13 14h3m-4-4 4 4-4 4M3 19h2c2 0 4-3 6-6m2-4c2-3 3-4 6-4h2m-4-4 4 4-4 4"/></svg></button>
         <Skip /><PlayButton playing={p.playing} /><Skip next />

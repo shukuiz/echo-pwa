@@ -16,6 +16,8 @@ import { openUpdateNotes } from "@/components/UpdateNotes";
 import Link from "next/link";
 import { APP_VERSION } from "@/lib/version";
 import { squareImage } from "@/lib/image";
+import { BackgroundAudioSetting } from "@/components/music/BackgroundAudioSetting";
+import { MessageAlertSettings } from "@/components/MessageAlerts";
 
 // 计划接入的 MCP 服务（与后端 /api/tools 一致），后期接入
 const MCP_SERVERS = [
@@ -76,7 +78,7 @@ export default function SettingsPage() {
         <Link href="/settings/stickers" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
           <span className="font-semibold">表情</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
-        <Link href="/workbench" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
+        <Link href="/workbench?from=settings" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
           <span className="font-semibold">我的技能</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
         <ReplyTimeoutSettings />
@@ -84,6 +86,9 @@ export default function SettingsPage() {
         <SettingsDrawer title="语音">
           <VoiceSettings />
         </SettingsDrawer>
+
+        <SettingsDrawer title="音乐"><BackgroundAudioSetting /></SettingsDrawer>
+        <SettingsDrawer title="通知"><MessageAlertSettings /></SettingsDrawer>
 
         {ECHO_AUTH_ENABLED && <SettingsDrawer title="相册"><AlbumSettings /></SettingsDrawer>}
 
@@ -178,7 +183,7 @@ export default function SettingsPage() {
         <SettingsDrawer title="聊天外观">
           <Segmented value={theme} onChange={(value) => set("theme", value)}
             options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]} />
-          <Link href="/beauty" className="ios-text-button mt-2">打开美化</Link>
+          <Link href="/beauty?from=settings" className="ios-text-button mt-2">打开美化</Link>
         </SettingsDrawer>
 
         <SettingsDrawer title="关于">

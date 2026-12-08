@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePage";
 import { useStore } from "@/lib/store";
+import { availableWindowModel, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
 import { chatGroup } from "@/lib/chat-presentation";
 import { prepareShotMedia, shotImage, type ShotMedia } from "@/lib/shot-media";
 import { renderChatShot, saveChatShot } from "@/lib/shot";
@@ -66,7 +67,9 @@ function ShotScene({ rows, options, assets, scene, hidden, onHide }: {
   rows: readonly Msg[]; options: Options; assets: ReturnType<typeof useShotAssets>; scene: Ref<HTMLDivElement>;
   hidden: readonly string[]; onHide?: (id: string) => void;
 }) {
-  const { settings } = useStore();
+  const { settings, chatWindowId } = useStore();
+  const model = availableWindowModel(useWindowModel(chatWindowId), settings);
+  const thinking = windowThinking(settings, model?.connection);
   const { media, avatars, wall } = assets;
   const name = settings.charName?.trim() || "祂";
   const themed = options.theme === "room";
@@ -88,7 +91,7 @@ function ShotScene({ rows, options, assets, scene, hidden, onHide }: {
             {m.call ? <CallCard m={m} name={name} /> : <MessageBubble
               capture={{ media: media?.get(m.id) ?? { ...blankMedia, expression: { text: m.text } },
                 avatar: avatars?.[m.role === "user" ? 0 : 1] ?? "", showAvatar: options.avatar, paper: options.paper }}
-              m={m} split={!!settings.splitBubbles} voiceTextOpen={false} quiet latest={false} selecting={false}
+              m={m} split={!!settings.splitBubbles} voiceTextOpen={false} quiet showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={false} selecting={false}
               translateThink={false} translateShow={options.translation ? "below" : "off"} onMenu={noop} onAction={noop}
               busy={false} onSpeak={noop} speaking={null} onVoice={noop} toast={noop} groupFirst={first} />}
           </div>

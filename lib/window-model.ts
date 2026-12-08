@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { ModelPreset, Settings } from "./model";
+import type { ModelPreset, Msg, Settings } from "./model";
 
 export type WindowModel = { connection: string; model: string };
 const STORAGE = "echo-window-models-v1";
@@ -38,6 +38,14 @@ export function setWindowModel(windowId?: string, model?: WindowModel) {
 export function currentConnection(settings: Settings) {
   if (settings.apiMode === "codex") return "codex";
   return settings.apiMode === "custom" ? "custom:" + settings.activePresetId : "official:" + settings.provider;
+}
+export function windowThinking(settings: Settings, connection = currentConnection(settings)) {
+  if (connection === "codex") return settings.codexThinking;
+  const [kind, id] = connection.split(":");
+  return kind === "custom" ? settings.presets.find(preset => preset.id === id)?.thinking : settings.officialThinking?.[id];
+}
+export function showsThinkingSummary(setting: boolean, mode: ReturnType<typeof windowThinking> | undefined, message: Pick<Msg, "innerVoiceRequested" | "innerVoice">) {
+  return setting && (mode ? mode.mode !== "innerVoice" : !message.innerVoiceRequested && !message.innerVoice?.trim());
 }
 export function availableWindowModel(selection: WindowModel | undefined, settings: Settings) {
   if (!selection?.connection || typeof selection.model !== "string") return undefined;

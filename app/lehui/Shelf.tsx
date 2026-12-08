@@ -17,7 +17,7 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
 }) {
   const shelf = useRef<HTMLElement>(null);
   const carousel = useRef<HTMLDivElement>(null);
-  const records = useRef<Array<HTMLButtonElement | null>>([]);
+  const records = useRef<Array<HTMLDivElement | null>>([]);
   const drag = useRef<Drag>();
   const clickIntent = useRef<SwipeIntent>("tap");
   const frame = useRef(0);
@@ -105,13 +105,14 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
 
   function down(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || drag.current || !worlds.length) return;
+    if ((event.target as Element).closest(".lehui-image-retry")) return;
     clickIntent.current = "tap";
     cancelFrame();
     pending.current = offset.current;
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, previousX: event.clientX,
       time: event.timeStamp, origin: offset.current, velocity: 0, intent: "tap" };
     // Capture on the pressed button so a stationary pointer still produces its normal click.
-    const target = (event.target as Element).closest(".record-slot") ?? event.currentTarget;
+    const target = (event.target as Element).closest(".record-open") ?? event.currentTarget;
     target.setPointerCapture(event.pointerId);
     event.currentTarget.setAttribute("data-dragging", "");
   }
@@ -168,9 +169,10 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
         event.currentTarget.focus({ preventScroll: true });
       }} tabIndex={obscured ? -1 : 0} aria-label="左右拖动选择唱片">
       {worlds.map((world, index) => (
-        <button key={world.id} ref={node => { records.current[index] = node; }}
-          className={`record-slot ${index === center && !obscured ? "active" : ""}`}
-          tabIndex={!obscured && index === center ? 0 : -1} aria-label={world.name}
+        <div key={world.id} ref={node => { records.current[index] = node; }}
+          className={`record-slot ${index === center && !obscured ? "active" : ""}`}>
+          <RecordArt world={world} />
+          <button type="button" className="record-open" tabIndex={!obscured && index === center ? 0 : -1} aria-label={world.name}
           onClick={event => {
             if (!opensRecord(clickIntent.current, event.detail)) return;
             const box = event.currentTarget.getBoundingClientRect();
@@ -180,7 +182,8 @@ export function Shelf({ worlds, selected, obscured, back, workshop, open, error,
               y: box.top + box.height / 2 - shell.top - shell.height * .48,
               scale: box.width / Math.min(shell.width * .83, 338, window.innerHeight * .44),
             });
-          }}><RecordArt world={world} /></button>
+          }} />
+        </div>
       ))}
     </div>
     <div className="shelf-meta">
@@ -214,12 +217,13 @@ export function Zoom({ world, origin, flipping, back, enter, edit, storied, rest
     <Topbar back={back} right={<button type="button" className="pill" disabled={flipping} onClick={edit}>编辑</button>} />
     <div className="zoom-stage">
       <div className="zoom-position" style={style}>
-        <button className="zoom-button" type="button" disabled={flipping} onClick={enter} aria-label="翻面收听">
+        <div className="zoom-button">
           <span className="flip-disc">
             <span className="face front"><RecordArt world={world} /></span>
             <span className="face back"><SceneArt imageId={world.imageId} /></span>
           </span>
-        </button>
+          <button className="record-open" type="button" disabled={flipping} onClick={enter} aria-label="翻面收听" />
+        </div>
       </div>
     </div>
     <div className="zoom-meta"><h2>{world.name}</h2><p>再点一次唱片，翻面进入</p>

@@ -79,6 +79,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
       ...(card ? { card } : {}), album: s.album,
       reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
       innerVoice: s.innerVoice,
+      innerVoiceRequested: s.innerVoiceRequested,
       note: s.note || undefined,
       model: s.model || undefined,
       status: s.status,
@@ -131,7 +132,7 @@ export async function startGeneration(opts: {
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, innerVoiceRequested: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -170,6 +171,7 @@ export async function startGeneration(opts: {
       onSong: card => { song = card; patchIf(echoId, genId, () => ({ card })); },
       onPlayerCommand: card => { command = card; patchIf(echoId, genId, () => ({ card })); },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
+      onInnerVoiceRequested: () => patchIf(echoId, genId, () => ({ innerVoiceRequested: true })),
       onInnerVoice: (text, content) => {
         if (content !== undefined) { streamText = content; streamLen = content.length; }
         patchIf(echoId, genId, () => ({ innerVoice: text || undefined, ...(content !== undefined ? { text: streamDisplay(content) } : {}) }));
@@ -257,11 +259,11 @@ export async function resumeGenerations(set: SetMessages) {
     set((ms) => {
       known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
       if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, steps: s.steps, innerVoice: s.innerVoice, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
+        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, steps: s.steps, innerVoice: s.innerVoice, innerVoiceRequested: s.innerVoiceRequested, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
       }
       // 本机这条还在转圈，但后端已经写完：补上结果
       return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, ...(s.card ? { card: s.card } : {}), album: s.album, text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
+        ? { ...m, ...(s.card ? { card: s.card } : {}), album: s.album, text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, innerVoiceRequested: s.innerVoiceRequested ?? m.innerVoiceRequested, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
         : m);
     });
     if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {

@@ -31,8 +31,8 @@ import { AppFace, EditIcon, FolderFace, FolderPanel, ImportIcons, orderedApps } 
 
 const blobKeys = (w: HomeItem) => (w.kind === "w" ? [...(w.photos || []), w.media?.key, w.img] : []);
 const LIGHT_WALLPAPER: RGB = [237, 237, 237];
-function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
-  it: DesktopTile; editing: boolean; tintColor: string; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string; dot?: boolean };
+function Item({ it, editing, tintColor, desktopTintStrength, desktopTintOpacity, desktopReduceTransparency, wallpaper, wA, liquid, clockGL, icons, badge, conversation, onDelete, onText, onTap, onMenu }: {
+  it: DesktopTile; editing: boolean; tintColor: string; desktopTintStrength: number; desktopTintOpacity: number; desktopReduceTransparency: boolean; wA: number; liquid: boolean; clockGL: boolean; icons: DesktopIcons; badge?: { count: number; label: string; dot?: boolean };
   wallpaper?: RGB;
   conversation?: ChatWidgetConversation;
   onDelete: (id: string) => void; onText: (id: string, t: string) => void;
@@ -74,10 +74,9 @@ function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, b
   const w = it, solid = w.bg === "solid", im = w.bg === "image" && !!w.img && !isMedia(w), rim = isMedia(w) || im;
   const a = rim ? 1 : (w.op ?? wA) / 100;
   const refract = liquid && !solid && !rim;
-  const col = hex2rgb(w.color || "#ffe3ea");
-  const appearance = w.type === "chat" ? chatWidgetAppearance(w.chat?.appearance, tintColor, wallpaper) : undefined;
-  // WebGL still refracts the wallpaper. The CSS background supplies the adjustable tint.
-  const glassTintAlpha = appearance ? 0 : a;
+  const col = hex2rgb(w.color || tintColor);
+  const appearance = w.type === "chat" ? chatWidgetAppearance(w.chat?.appearance, tintColor, wallpaper, desktopTintStrength, desktopTintOpacity, desktopReduceTransparency) : undefined;
+  // Liquid glass refracts the wallpaper while the same CSS material supplies the desktop tint.
   const style = { ...appearance, "--wa": a.toFixed(3), ...(solid ? { "--sbg": `rgba(${col.join(",")},${a.toFixed(3)})` } : {}) } as React.CSSProperties;
   const body = w.type === "chat" && conversation ? <ChatWidget settings={w.chat} editing={editing} conversation={conversation}
         onOpen={() => onTap(w.id)} onReply={(keyboard) => onTap(w.id, true, keyboard)} />
@@ -91,11 +90,11 @@ function Item({ it, editing, tintColor, wallpaper, wA, liquid, clockGL, icons, b
           className={`wsh desk-widget ${refract ? "desk-liquid" : ""} ${solid ? "desk-solid-widget" : ""} ${rim ? "desk-media-widget" : ""} ${w.type === "chat" ? "desk-chat-widget" : ""}`}
           data-glass={refract ? "" : undefined}
           data-chat-widget-appearance={appearance ? "" : undefined}
-          data-glass-clear={w.type === "chat" ? "" : undefined}
+          data-glass-clear={refract ? "" : undefined}
           data-rim={rim ? "" : undefined}
           data-solid={solid ? "" : undefined}
-          data-sbg={solid ? w.color || "#ffe3ea" : undefined}
-          data-wa={glassTintAlpha.toFixed(3)}
+          data-sbg={solid ? w.color || tintColor : undefined}
+          data-wa={a.toFixed(3)}
           style={style}
         >
           {im ? (
@@ -123,7 +122,7 @@ export default function HomeScreen() {
   const [unread, setUnread] = useState(0);
   const [newMedia, setNewMedia] = useState<string>();
   const [wallpaper, setWallpaper] = useState<RGB>();
-  const hasChatAppearance = b.items.some(item => item.kind === "w" && item.type === "chat" && item.chat?.appearance);
+  const useChatMaterial = adding || b.items.some(item => item.kind === "w" && item.type === "chat");
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
   const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
   const chatRef = useRef(chat); chatRef.current = chat;
@@ -141,7 +140,7 @@ export default function HomeScreen() {
   const bRef = useRef(b); bRef.current = b;
 
   useEffect(() => {
-    if (!hasChatAppearance) return;
+    if (!useChatMaterial) return;
     const html = document.documentElement;
     let average: RGB | undefined;
     const updateFallback = () => {
@@ -156,7 +155,7 @@ export default function HomeScreen() {
     const observer = new MutationObserver(updateFallback);
     observer.observe(html, { attributes: true, attributeFilter: ["class"] });
     return () => { stop(); observer.disconnect(); };
-  }, [hasChatAppearance]);
+  }, [useChatMaterial]);
 
   // 以前这里空闲时预取 5–7 个接口，存起来下次用。现在不再留旧数据（复用最多 5 秒），预取改成手指按下图标时才取。
   useEffect(() => {
@@ -404,7 +403,7 @@ export default function HomeScreen() {
       <div className="pager" ref={pagerRef}>
         <div className="pages" ref={pagesRef}>
           {tiles.map((it) => (
-            <Item key={it.id} it={it} editing={editing} tintColor={tint.color} wallpaper={wallpaper} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
+            <Item key={it.id} it={it} editing={editing} tintColor={tint.color} desktopTintStrength={tint.strength} desktopTintOpacity={tint.opacity} desktopReduceTransparency={tint.reduceTransparency || tint.solid} wallpaper={wallpaper} wA={b.wA} liquid={liquid} clockGL={clockGL} icons={icons}
               conversation={it.kind === "w" && it.type === "chat" ? chat.conversation(it.chat?.windowId ?? null) : undefined}
               badge={it.kind === "app" ? badges[it.app] : undefined} onTap={tap} onMenu={showMenu}
               onDelete={removeItem} onText={(id, t) => updateItem(id, { text: t })} />
@@ -437,11 +436,16 @@ export default function HomeScreen() {
       {imports && <ImportIcons files={imports} order={appOrder} onClose={() => setImports(null)} onError={toast}
         onSave={(next) => { saveIcons(next); setImports(null); toast("图标已应用"); }} />}
       <input ref={fileRef} type="file" hidden onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) pickCb.current?.(fs); }} />
-      <AddSheet open={adding} removed={b.removed} onClose={() => setAdding(false)} onAdd={addWidget} onAddApp={addApp} />
+      <AddSheet open={adding} removed={b.removed} onClose={() => setAdding(false)} onAdd={addWidget} onAddApp={addApp}
+        chatPreview={{ tintColor: tint.color, desktopTintStrength: tint.strength, desktopTintOpacity: tint.opacity,
+          solid: tint.reduceTransparency || tint.solid, wallpaper }} />
       <WidgetSheet
         w={sheetW}
         globalA={b.wA}
         tintColor={tint.color}
+        desktopTintStrength={tint.strength}
+        desktopTintOpacity={tint.opacity}
+        desktopReduceTransparency={tint.reduceTransparency || tint.solid}
         wallpaper={wallpaper}
         chatWindows={chat.windows}
         activeChatWindow={chat.activeId}

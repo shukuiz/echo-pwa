@@ -1,5 +1,6 @@
 "use client";
 
+import { useSettingsReturn } from "@/components/Chrome";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeChevron, NativeEmpty, NativeIcon, NativeIconButton, NativePage, NativeSearch, NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
@@ -17,6 +18,7 @@ type Filter = (typeof filters)[number];
 type Pending = ParsedBook & { file: string; error?: string };
 
 export default function WorldbookPage() {
+  const returnTo = useSettingsReturn();
   const { toast } = useStore();
   const undo = useUndo();
   const cached = peekRead<Awaited<ReturnType<typeof api.getWorldbooks>>>("/api/worldbooks");
@@ -132,7 +134,7 @@ export default function WorldbookPage() {
   const nextLimit = Number(draftLimit);
   const validLimit = /^\d+$/.test(draftLimit) && Number.isSafeInteger(nextLimit);
 
-  return <NativePage title="世界书" sub={books && `手机里的 ${present.length} 本`} footer={undo.notice}
+  return <NativePage title="世界书" sub={books && `手机里的 ${present.length} 本`} {...returnTo} footer={undo.notice}
     right={<NativeIconButton icon="plus" label="导入世界书" onClick={() => fileRef.current?.click()} />}>
     <NativeSearch label="搜索世界书" placeholder="搜索标题、条目或关键词" value={q} onChange={setQ} />
     <NativeSegments label="世界书状态" value={filter} options={options} onChange={setFilter} />

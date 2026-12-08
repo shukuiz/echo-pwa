@@ -170,7 +170,7 @@ export default function ProactivePage() {
   useEffect(() => {
     let active = true;
     void getPushState().then((value) => {
-      if (active) setPush(value);
+      if (active) { setPush(value); setPushError(value.supported ? value.error || "" : ""); }
     }).catch(() => {
       if (active) setPushError("暂时读不到推送状态");
     });
@@ -183,7 +183,9 @@ export default function ProactivePage() {
       if (active) setLoadError("暂时读不到主动消息设置");
     });
 
-    return () => { active = false; };
+    const refreshPush = () => { void getPushState().then(value => { if (active) { setPush(value); setPushError(value.supported ? value.error || "" : ""); } }); };
+    window.addEventListener("echo-push-registration-error", refreshPush);
+    return () => { active = false; window.removeEventListener("echo-push-registration-error", refreshPush); };
   }, []);
 
   function edit<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -250,7 +252,7 @@ export default function ProactivePage() {
       <div className="space-y-4 pt-3">
         <Panel title="推送">
           <p aria-live="polite">
-            {push ? push.supported ? (push.enabled ? "已开" : "没开") : `不支持 · ${push.reason}`
+            {push ? push.supported ? `系统${push.permission === "granted" ? "已允许" : push.permission === "denied" ? "未允许" : "未选择"} · 本机${push.subscribed ? "已订阅" : "未订阅"} · 服务器${push.registered ? "已登记" : "未登记"}` : `不支持 · ${push.reason}`
               : pushError ? "状态未知" : "正在查看…"}
           </p>
           {push?.supported && push.permission === "denied" && (

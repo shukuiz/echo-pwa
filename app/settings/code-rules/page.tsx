@@ -44,7 +44,7 @@ export default function CodeRulesPage() {
   }
 
   return (
-    <PageShell title="代码规矩" sub={<p className="truncate text-[12px]" data-onwp>给写代码的 AI 看，不是 <CharName /> 的人设</p>}
+    <PageShell title="代码规矩" sub={<p className="truncate text-[12px]" data-onwp>给写代码的 AI 看，不是 <CharName /> 的人设</p>} back="/settings" backLabel="设置"
       right={file?.writable ? (
         <button type="button" onClick={() => setAsk(true)} disabled={!dirty || busy}
           className="btn-primary min-h-11 shrink-0 px-4 text-[14px] disabled:opacity-40">保存</button>

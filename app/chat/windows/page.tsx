@@ -21,6 +21,7 @@ import { GIcon } from "@/components/glass/Wall";
 import { api, type ChatWindow, type WindowList, type HistoryMessage } from "@/lib/api";
 import { widgetHistory } from "@/lib/chat-widget";
 import { useStore } from "@/lib/store";
+import { availableWindowModel, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
 
 const day = (t: number) => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
 const hm = (t?: number) => { const d = new Date(t === undefined ? NaN : t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -66,7 +67,9 @@ function WindowCard({ w, active }: { w: ChatWindow; active: boolean }) {
 }
 
 function WindowView({ id, focus, end }: { id: string; focus: string | null; end: string | null }) {
-  const { ready } = useStore();
+  const { ready, settings } = useStore();
+  const model = availableWindowModel(useWindowModel(id), settings);
+  const thinking = windowThinking(settings, model?.connection);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getWindow>> | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -100,7 +103,7 @@ function WindowView({ id, focus, end }: { id: string; focus: string | null; end:
         </section>
       )}
       <div className="wlog" aria-label="这一窗的聊天（只读）">
-        {data?.messages.map((m, i) => <div key={m.id ?? i} id={m.id ? "archive-msg-" + m.id : undefined}><ArchivedMessage m={m} /></div>)}
+        {data?.messages.map((m, i) => <div key={m.id ?? i} id={m.id ? "archive-msg-" + m.id : undefined}><ArchivedMessage m={m} canShowSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} /></div>)}
         {data && !data.messages.length && <p className="hint" style={{ textAlign: "center" }}>这一窗没有聊天记录</p>}
       </div>
       <p className="hint" style={{ textAlign: "center", paddingBottom: 12 }}>历史窗口只能看，不能改；想接着聊，回到当前窗口就好</p>
@@ -108,13 +111,14 @@ function WindowView({ id, focus, end }: { id: string; focus: string | null; end:
   );
 }
 
-function ArchivedMessage({ m }: { m: HistoryMessage }) {
+function ArchivedMessage({ m, canShowSummary }: { m: HistoryMessage; canShowSummary: boolean }) {
   const expression = useMessageExpression(m);
   const [photo, setPhoto] = useState(false);
   const picture = m.album?.picture;
   const { settings } = useStore();
-  const trace = m.role === "echo" && (hasTaskTrace(m.steps) ? <ChatTrace steps={m.steps!} streaming={false} translate={settings.thinkTranslate !== false} />
-    : m.reasoning?.trim() && <ThinkLine think={{ text: m.reasoning, tags: [] }} translate={settings.thinkTranslate !== false} />);
+  const visibleSteps = canShowSummary ? m.steps : m.steps?.filter(step => step.kind !== "thinking");
+  const trace = m.role === "echo" && (hasTaskTrace(visibleSteps) ? <ChatTrace steps={visibleSteps!} reasoning={canShowSummary ? m.reasoning : undefined} streaming={false} translate={settings.thinkTranslate !== false} />
+    : canShowSummary && m.reasoning?.trim() && <ThinkLine think={{ text: m.reasoning, tags: [] }} translate={settings.thinkTranslate !== false} />);
   if (!trace && !expression.text && !expression.sticker && !expression.unavailable && !m.innerVoice?.trim() && !m.album && !m.imageCount && !m.files?.length && m.card?.type !== "song" && m.card?.type !== "player_command") return null;
   return <div className={`wmsg ${messageSide(m.role) === "me" ? "me" : ""}`}>
     {trace}

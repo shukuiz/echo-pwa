@@ -66,7 +66,7 @@ export default function ManualPage() {
   }
 
   return (
-    <PageShell title="说明书" sub={<p className="truncate text-[12px] text-mute"><CharName /> 是谁、怎么说话、有什么规矩</p>}
+    <PageShell title="说明书" sub={<p className="truncate text-[12px] text-mute"><CharName /> 是谁、怎么说话、有什么规矩</p>} back="/settings" backLabel="设置"
       right={
         <button type="button" onClick={save} disabled={!dirty || busy}
           className="btn-primary min-h-11 shrink-0 px-4 text-[14px] disabled:opacity-40">保存</button>

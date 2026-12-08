@@ -36,14 +36,14 @@ html.in-call .ball-wrap, html.in-call .ball-panel, html.in-call .ball-mask { dis
 
 /* ---------- 面板 ---------- */
 .ball-mask { position: fixed; inset: 0; z-index: 61; background: rgba(22,26,36,.28); animation: ball-fade .2s ease; }
-.ball-panel { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 62; max-height: 76vh; display: flex; flex-direction: column; border-radius: 28px; background: rgba(250,251,253,.92); backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8), 0 20px 50px rgba(30,40,60,.25); color: var(--tk-ink); animation: ball-up .28s cubic-bezier(.2,.8,.2,1); }
+.ball-panel { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 62; max-height: 76vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 28px; background: rgba(250,251,253,.92); backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8), 0 20px 50px rgba(30,40,60,.25); color: var(--tk-ink); animation: ball-up .28s cubic-bezier(.2,.8,.2,1); }
 html.dark .ball-panel { background: rgba(32,34,40,.92); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 20px 50px rgba(0,0,0,.45); }
 @keyframes ball-up { from { transform: translateY(24px); opacity: 0; } }
 @keyframes ball-fade { from { opacity: 0; } }
-.ball-tabs { display: flex; gap: 4px; padding: 14px 16px 6px; }
+.ball-tabs { display: flex; flex: none; gap: 4px; padding: 14px 16px 6px; }
 .ball-tab { min-height: 34px; padding: 0 16px; border-radius: 17px; font-size: 15px; font-weight: 600; color: var(--tk-sub); }
 .ball-tab.on { background: rgba(110,136,174,.14); color: var(--tk-blue); }
-.ball-body { overflow-y: auto; padding: 8px 14px 16px; -webkit-overflow-scrolling: touch; }
+.ball-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 14px 28px; -webkit-overflow-scrolling: touch; }
 .ball-sec { display: flex; align-items: baseline; justify-content: space-between; margin: 12px 4px 8px; font-size: 14px; font-weight: 600; }
 .ball-sec small { font-size: 12px; font-weight: 400; color: var(--tk-sub); }
 .ball-link { display: block; width: 100%; margin-top: 10px; min-height: 42px; border-radius: 21px; box-shadow: inset 0 0 0 1px var(--tk-blue-3); color: var(--tk-blue); font-size: 14px; font-weight: 600; text-align: center; line-height: 42px; }

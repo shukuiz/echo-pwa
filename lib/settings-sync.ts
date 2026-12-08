@@ -20,7 +20,14 @@ function copyFields<K extends keyof Settings>(
 /** 连接编辑器拿到当前连接的完整快照。 */
 export function applyChatConnection(current: Settings, incoming: EchoSettings): Settings {
   const next = copyFields(current, incoming, [...ACTIVE_CONNECTION, ...CONNECTION_DETAILS], false);
-  return { ...next, apiKey: "" };
+  return { ...next, ...thinkingFields(incoming), apiKey: "" };
+}
+
+function thinkingFields(incoming: EchoSettings) {
+  return {
+    ...(incoming.officialThinking ? { officialThinking: incoming.officialThinking } : {}),
+    ...(incoming.codex ? { codexThinking: incoming.codex.thinking } : {}),
+  };
 }
 
 /** 模型预设只影响选中的连接、模型和预设列表。兼容旧后端缺字段的响应。 */
@@ -39,6 +46,7 @@ export function hydrateSettings(current: Settings, incoming: EchoSettings): Sett
   return {
     ...copyFields(next, incoming, CONNECTION_DETAILS),
     apiKey: "",
+    ...thinkingFields(incoming),
     avatarMe: typeof incoming.avatarMe === "string" ? incoming.avatarMe : current.avatarMe,
     avatarEcho: typeof incoming.avatarEcho === "string" ? incoming.avatarEcho : current.avatarEcho,
     codexEnabled: incoming.codexEnabled ?? current.codexEnabled,

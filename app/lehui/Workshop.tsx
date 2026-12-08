@@ -4,6 +4,7 @@ import type { WorkshopChange, WorkshopDraft, WorkshopField } from "@/lib/lehui-t
 import type { WindowModel } from "@/lib/window-model";
 import { charNameOf, useStore } from "@/lib/store";
 import { Icon } from "./Parts";
+import { LehuiImage } from "./LehuiImage";
 import { developing, ImageCard, MusicSheet, PlotSpots, SongCard, Vinyl, WorkshopSheet } from "./WorkshopCards";
 
 const fieldLabels = { name: "世界", intro: "引言", description: "场景" };
@@ -287,8 +288,11 @@ export default function Workshop({ worldId, model, hidden, back, preview, publis
     {panel === "song" && <MusicSheet who={who} dismiss={dismiss} locked={locked} error={error}
       shareSong={song => change({ action: "song", ...song })} />}
     {panel === "imageId" && <WorkshopSheet title="背景" dismiss={dismiss}>
-      {world?.imageId && <div className="work-selected-image" role="img" aria-label="已选背景"
-        style={{ backgroundImage: `url("${lehuiApi.image(world.imageId)}")` }} />}
+      {world?.imageId && <div className="work-selected-image">
+        <LehuiImage imageId={world.imageId} alt="已选乐会背景" />
+      </div>}
+      {!world?.imageId && messages?.some(row => row.type === "image" && row.status === "done") &&
+        <p className="work-sheet-note">可以回到工坊对话，从以前的图卡片里重新选一张。</p>}
       <PlotSpots spots={world?.spots} />
       {savedPrompt?.id === selectedImageId && savedPrompt?.text && <details className="work-prompt">
         <summary>查看这张图的提示词</summary>

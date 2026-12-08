@@ -401,3 +401,5 @@ html.dark .lehui .work-pick:active:not(:disabled) { background: #ffffff0f; }
 html.dark .lehui .work-pick-tag { border-color: #48484a; }
 html.dark .lehui :is(.work-list-back, .work-inline-link) { color: #f2f2f2; }
 html.dark .lehui .work-vinyl { border-color: #3a3a3c; }
+.lehui .work-development .lehui-image-wrap, .lehui .work-selected-image .lehui-image-wrap { position: absolute; inset: 0; display: block; }
+.lehui .work-development .lehui-image-wrap img, .lehui .work-selected-image .lehui-image-wrap img { width: 100%; height: 100%; object-fit: cover; }

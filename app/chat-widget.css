@@ -5,10 +5,10 @@
 /* The desktop frame owns the material. A light base keeps dark wallpaper legible. */
 .desk-home .desk-widget.desk-chat-widget,
 html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
-  background: linear-gradient(150deg, rgba(255,255,255,.90), rgba(238,238,240,.82));
+  background: var(--chat-widget-background, rgba(128,128,128,.6));
 }
 .desk-home:is(.desk-real-solid,.desk-reduce) .desk-widget.desk-chat-widget {
-  background: #f0f0f1;
+  background: var(--chat-widget-reduced, #808080);
 }
 
 .chat-widget {
@@ -220,7 +220,7 @@ html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
   overflow: hidden;
   border: 2px solid #b4b3bd;
   border-radius: 24px;
-  background: linear-gradient(145deg, #fafafa, #dedee0);
+  background: var(--ds-surface, #dedede);
 }
 :is(.chat-widget-thumb-c, .chat-widget-thumb-d) .chat-widget-thumb-face { width: 166px; }
 .chat-widget-binding { display: grid; gap: 6px; font-size: 14px; }
@@ -231,6 +231,9 @@ html.wall-gl .desk-chat-widget.desk-liquid:not([data-cssg]) {
 .desk-home .desk-widget.desk-chat-widget[data-chat-widget-appearance],
 html.wall-gl .desk-widget.desk-chat-widget[data-chat-widget-appearance] {
   background: var(--chat-widget-background);
+}
+.desk-home:is(.desk-real-solid,.desk-reduce) .desk-widget.desk-chat-widget[data-chat-widget-appearance] {
+  background: var(--chat-widget-reduced);
 }
 .chat-widget-thumb-face[data-chat-widget-appearance] {
   background:

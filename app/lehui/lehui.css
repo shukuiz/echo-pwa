@@ -27,6 +27,8 @@
 .lehui .carousel{position:absolute;inset:20% 0 auto;height:47%;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .lehui .record-slot{position:absolute;top:50%;left:50%;width:var(--disc-size);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;visibility:hidden;touch-action:none;transition:none;will-change:transform,opacity}
 .lehui .record-slot:focus-visible{outline-offset:1px}
+.lehui .record-open { position:absolute; inset:0; z-index:1; width:100%; height:100%; padding:0; border:0; border-radius:inherit; background:none; }
+.lehui .record .lehui-image-retry { font-size:11px; padding:4px 6px; }
 :is(.lehui, .date-music) .record{position:relative;display:block;aspect-ratio:1;border-radius:50%;overflow:hidden;background:#111;box-shadow:0 12px 18px #15141230,0 2px 5px #1514124a;isolation:isolate}
 .lehui .record-slot .record,.lehui .flip-disc .record{width:100%;height:100%}
 :is(.lehui, .date-music) .record::before{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid #ffffff26;background:repeating-radial-gradient(circle at center,#ffffff08 0 1px,#0002 1px 2px,transparent 2px 4px),conic-gradient(from 14deg,#111 0deg,#111 36deg,#303030 69deg,#191919 90deg,#0c0c0c 124deg,#111 168deg,#292929 217deg,#101010 256deg,#242424 295deg,#151515 323deg,#111 360deg);z-index:-1}
@@ -409,7 +411,7 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
   from { transform: translate(-50%, -50%) translate(var(--from-x, 0px), var(--from-y, 0px)) scale(var(--from-scale, .76)); }
   to { transform: translate(-50%, -50%); }
 }
-.lehui .zoom.flipping .zoom-button:disabled { opacity: 1; }
+.lehui .zoom.flipping .record-open:disabled { opacity: 1; }
 .lehui .zoom .face.back > .art { inset: 0; width: 100%; height: 100%; transform: none; }
 .lehui .zoom-meta { bottom: max(7%, var(--lehui-safe-bottom)); }
 .lehui .prelude { animation: lehui-appear .5s both; }
@@ -420,7 +422,10 @@ body:has(.lehui:is([data-view="prelude"], [data-view="date"])) { background: #17
 .lehui .prelude-foot { bottom: max(8%, calc(var(--lehui-safe-bottom) + 20px)); }
 .lehui .prelude-next { z-index: 3; }
 :is(.lehui, .date-music) .scene-image { position: relative; display: block; width: 100%; height: 100%; }
-:is(.lehui, .date-music) .generated-image { position: absolute; inset: 0; background-position: center; background-size: cover; }
+:is(.lehui, .date-music) .generated-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+:is(.lehui, .date-music) .lehui-image-wrap { position: absolute; inset: 0; display: block; }
+.lehui-image-retry { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 88%; padding: 10px 14px; border-radius: 16px; background: rgba(35,35,35,.82); color: white; font-size: 13px; pointer-events: auto; }
+.date-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 :is(.lehui, .date-music) .scene-image > svg { display: block; width: 100%; height: 100%; }
 .lehui .preview-tag { font-size: 12px; padding: 5px 7px; background: #232323; border-radius: 20px; }
 .lehui .action-status { font-size: 13px; color: #ccc; }
