@@ -91,3 +91,7 @@ input:is([type="time"], [type="date"], [type="datetime-local"])::-webkit-date-an
 .echo-message-alert span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; opacity: .75; }
 html.dark .echo-message-alert { border-color: rgba(255,255,255,.1); background: rgba(36,36,36,.96); color: #f5f5f5; }
 @keyframes echo-alert-in { from { opacity: 0; transform: translateY(-8px); } }
+
+/* 心声卡自定义样式可直接用的字体：写了 font-family 才会下载 */
+@font-face { font-family: "QXHardPen"; src: url("/fonts/qx-hardpen.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Pinyon Script"; src: url("https://cdn.jsdelivr.net/fontsource/fonts/pinyon-script@latest/latin-400-normal.woff2") format("woff2"); font-display: swap; }
