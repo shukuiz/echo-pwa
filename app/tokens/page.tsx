@@ -4,7 +4,7 @@ import type { Usage } from "@/lib/model";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { PageShell } from "@/components/Chrome";
+import { PageShell, useSettingsReturn } from "@/components/Chrome";
 import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/parts";
 import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
@@ -16,6 +16,7 @@ export default function TokensPage() {
 }
 
 function Tokens() {
+  const returnTo = useSettingsReturn();
   const params = useSearchParams();
   const msg = params.get("msg");
   const { messages, settings } = useStore();
@@ -72,7 +73,7 @@ function Tokens() {
   }
 
   return (
-    <PageShell title="tokens 日志" right={
+    <PageShell title="tokens 日志" {...returnTo} right={
       <div className="tk-seg">
         {([[1, "今天"], [7, "7 天"], [30, "30 天"]] as const).map(([v, l]) => (
           <button key={v} type="button" className={range === v ? "on" : ""} onClick={() => { setRange(v); setPick(null); }}>{l}</button>

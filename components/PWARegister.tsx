@@ -1,7 +1,8 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { isGenerating } from "@/lib/generation";
+import { watchPageVisibility } from "@/lib/page-visibility";
 
 const WORKER_VERSION_QUERY = "?v=4";
 const WORKER_URL = `/sw.js${WORKER_VERSION_QUERY}`;
@@ -34,6 +35,17 @@ const DESKTOP_EVENT = "echo-back-on-desktop";
 const RELOAD_GUARD = "echo-update-reloaded-at";
 const QUIET_MS = 2_500;
 const VISIBLE_WINDOW_MS = 20_000;
+const LAST_PAGE = "echo-last-page-v1";
+const LIFECYCLE_LOG = "echo-lifecycle-v1";
+const currentPage = () => `${location.pathname}${location.search}${location.hash}`;
+
+function recordLifecycle(reason: string, detail?: string) {
+  try {
+    const entries = JSON.parse(localStorage.getItem(LIFECYCLE_LOG) || "[]") as unknown[];
+    entries.push({ at: Date.now(), reason, path: location.pathname, ...(detail ? { detail } : {}) });
+    localStorage.setItem(LIFECYCLE_LOG, JSON.stringify(entries.slice(-30)));
+  } catch {}
+}
 
 /** 现在刷新她察觉不到：在桌面、没在输入、没在放歌、没在等回复、刚刚没动过屏幕。 */
 function quietOnDesktop(lastTouch: number) {
@@ -49,16 +61,44 @@ function quietOnDesktop(lastTouch: number) {
 
 export default function PWARegister() {
   const path = usePathname();
+  const restoredPage = useRef(false);
   useEffect(() => {
+    if (restoredPage.current) {
+      try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+      return;
+    }
+    restoredPage.current = true;
+    let previous = "/";
+    try { previous = localStorage.getItem(LAST_PAGE) || "/"; } catch {}
+    if (path === "/" && previous.startsWith("/") && !previous.startsWith("//") && !previous.includes("\\")
+      && previous !== "/" && !location.search && !location.hash) {
+      recordLifecycle("restore-last-page", previous);
+      location.replace(previous);
+      return;
+    }
+    try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+  }, [path]);
+  useEffect(() => {
+    recordLifecycle("cold-start");
+    let wasHidden = false;
+    const unwatch = watchPageVisibility(visible => {
+      if (!visible) {
+        wasHidden = true;
+        try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+      } else if (wasHidden) {
+        recordLifecycle("page-restore");
+      }
+    });
     // 尽量让 iOS 别回收本机数据（美化、贴纸、钥匙串等），失败无所谓
     void navigator.storage?.persist?.().catch(() => {});
-    if (!("serviceWorker" in navigator) || process.env.NODE_ENV !== "production") return;
+    if (!("serviceWorker" in navigator) || process.env.NODE_ENV !== "production") return unwatch;
     const workers = navigator.serviceWorker;
     const hadController = !!workers.controller;
     workers.register(WORKER_URL).catch(() => {});
 
     // 发现新版本：桌面空闲时无感刷新一次；不满足条件就等下次回到前台，或者下次打开自然生效
     let pending = false;
+    let pendingReason = "new-version";
     let lastTouch = Date.now();
     let visibleSince = Date.now();
     let timer: number | undefined;
@@ -73,13 +113,14 @@ export default function PWARegister() {
         if (Date.now() - last < 60_000) { stop(); return; } // 一分钟内只刷一次，防止来回刷
         try { sessionStorage.setItem(RELOAD_GUARD, String(Date.now())); } catch {}
         stop();
+        recordLifecycle("active-refresh", pendingReason);
         location.reload();
       }, 500);
     };
     const stop = () => { if (timer !== undefined) window.clearInterval(timer); timer = undefined; };
-    const ready = () => { pending = true; visibleSince = Date.now(); tryReload(); };
-    const onMessage = (event: MessageEvent) => { if (event.data?.type === "echo-update") ready(); };
-    const onController = () => { if (hadController) ready(); };
+    const ready = (reason = "new-version") => { pending = true; pendingReason = reason; visibleSince = Date.now(); tryReload(); };
+    const onMessage = (event: MessageEvent) => { if (event.data?.type === "echo-update") ready("service-worker-update"); };
+    const onController = () => { if (hadController) ready("service-worker-controller-change"); };
     const onVisible = () => {
       if (document.hidden) { stop(); return; }
       visibleSince = Date.now();
@@ -92,8 +133,7 @@ export default function PWARegister() {
       let last = 0;
       try { last = Number(sessionStorage.getItem(RELOAD_GUARD)) || 0; } catch {}
       if (Date.now() - last < 60_000) return;
-      try { sessionStorage.setItem(RELOAD_GUARD, String(Date.now())); } catch {}
-      location.reload();
+      ready("chunk-load-failure");
     };
     workers.addEventListener("message", onMessage);
     workers.addEventListener("controllerchange", onController);
@@ -113,6 +153,7 @@ export default function PWARegister() {
       window.removeEventListener("keydown", touched, { capture: true });
       window.removeEventListener("error", onChunkError);
       window.removeEventListener("unhandledrejection", onChunkError);
+      unwatch();
     };
   }, []);
   // 回到桌面时如果有待生效的新版，也试一次

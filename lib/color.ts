@@ -10,6 +10,11 @@ export const hex2rgb = (h: string): RGB => {
 const lin = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
 export const lum = (rgb: RGB) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
 export const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+export function desktopGlassColor(color: string, strength: number): RGB {
+  return mix([150, 147, 149], hex2rgb(color), strength / 70)
+    .map(channel => Math.round(Math.max(0, Math.min(255, channel)))) as RGB;
+}
 export const contrast = (a: RGB, b: RGB) => { const x = lum(a) + 0.05, y = lum(b) + 0.05; return x > y ? x / y : y / x; };
 
 export const DARK = "#26303d";

@@ -2,8 +2,7 @@
   "regions": ["hkg1"],
   "build": {
     "env": {
-      "NEXT_PUBLIC_ECHO_AUTH": "1",
-      "ECHO_API_ORIGIN": "https://humanity-arrival-upcoming-raises.trycloudflare.com"
+      "NEXT_PUBLIC_ECHO_AUTH": "1"
     }
   }
 }

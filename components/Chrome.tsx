@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { IconBack, IconChevron } from "./Icons";
 import { useBeauty } from "@/lib/beauty";
 import { adaptTint } from "@/lib/tint-adapt";
@@ -9,6 +9,24 @@ import { useStore } from "@/lib/store";
 import { useClockDate } from "./useClockDate";
 import { WallScreen } from "./glass/Wall";
 import { NativePage, NativeSegments, NativeSheet, NativeSwitch } from "./NativePage";
+
+const DRAWER_EVENT = "echo-settings-drawers";
+function openDrawers(): string[] {
+  return history.state?.echoSettingsDrawers?.path === location.pathname
+    ? history.state.echoSettingsDrawers.titles : [];
+}
+
+export function useSettingsReturn() {
+  const path = usePathname();
+  const [fromSettings, setFromSettings] = useState(false);
+  useEffect(() => {
+    const sync = () => setFromSettings(new URLSearchParams(location.search).get("from") === "settings");
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [path]);
+  return { back: fromSettings ? "/settings" : "/", backLabel: fromSettings ? "设置" : "桌面" };
+}
 
 /** 底部可点击 Home 指示条 */
 export function HomeIndicator({ inline = false }: { inline?: boolean } = {}) {
@@ -35,6 +53,8 @@ export function PageShell({
   footer,
   glass,
   page,
+  back,
+  backLabel,
 }: {
   title: string;
   sub?: React.ReactNode;
@@ -46,11 +66,18 @@ export function PageShell({
   /** 有壁纸 + 玻璃标题栏（聊天页）；样式跟「美化」走 */
   glass?: boolean;
   page?: "chat";
+  back?: string;
+  backLabel?: string;
 }) {
   const router = useRouter();
-  const back = () => (window.history.length > 1 ? router.back() : router.push("/"));
-  if (glass) return <GlassShell page={page} title={title} sub={sub} lead={lead} right={right} footer={footer} onBack={back}>{children}</GlassShell>;
-  return <NativePage title={title} sub={sub} right={right} footer={footer}>{children}</NativePage>;
+  const path = usePathname();
+  const goBack = () => (window.history.length > 1 ? router.back() : router.push(back || "/"));
+  if (glass) return <GlassShell page={page} title={title} sub={sub} lead={lead} right={right} footer={footer} onBack={goBack}>{children}</GlassShell>;
+  const settingsBack = path === "/settings" ? () => {
+    if (openDrawers().length) router.back();
+    else router.push("/");
+  } : undefined;
+  return <NativePage title={title} sub={sub} right={right} footer={footer} back={back} backLabel={backLabel} onBack={settingsBack}>{children}</NativePage>;
 }
 
 /** 聊天页同款顶栏（44 高、返回在左、标题居中 17px、右侧按钮）。放在 `.ec-page .ec-nav-glass` 里就是聊天页的样子，乐会唱片架也用它。 */
@@ -205,8 +232,43 @@ export function Segmented<T extends string>({
 export function SettingsDrawer({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
   // 折叠着的区块不挂载内容：第一次展开才渲染、才发请求；之后收起也保留，不重复取
   const [seen, setSeen] = useState(!!open);
+  const details = useRef<HTMLDetailsElement>(null);
+  const fromHistory = useRef<boolean>();
+  useEffect(() => {
+    function sync() {
+      const element = details.current;
+      const restore = openDrawers().includes(title);
+      if (!element || element.open === restore) return;
+      fromHistory.current = restore;
+      element.open = restore;
+    }
+    if (!open) sync();
+    window.addEventListener("popstate", sync);
+    window.addEventListener(DRAWER_EVENT, sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener(DRAWER_EVENT, sync);
+    };
+  }, [open, title]);
+  function toggle(event: React.SyntheticEvent<HTMLDetailsElement>) {
+    const element = event.currentTarget;
+    const restored = fromHistory.current === element.open;
+    fromHistory.current = undefined;
+    if (element.open) setSeen(true);
+    if (restored) return;
+    const titles = openDrawers();
+    const state = (next: string[]) => ({ ...history.state, echoSettingsDrawers: { path: location.pathname, titles: next } });
+    if (element.open) {
+      if (!titles.includes(title)) history.pushState(state([...titles, title]), "", location.href);
+    } else if (titles.at(-1) === title) {
+      history.back();
+    } else if (titles.includes(title)) {
+      history.replaceState(state(titles.filter(item => item !== title)), "", location.href);
+      window.dispatchEvent(new Event(DRAWER_EVENT));
+    }
+  }
   return (
-    <details open={open} className="settings-drawer ios-group" onToggle={(e) => { if (e.currentTarget.open) setSeen(true); }}>
+    <details ref={details} open={open} className="settings-drawer ios-group" onToggle={toggle}>
       <summary className="ios-row cursor-pointer list-none font-semibold">
         {title}
         <IconChevron size={18} className="drawer-chevron ml-auto shrink-0 text-mute" />

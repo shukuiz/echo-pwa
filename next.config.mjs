@@ -3,7 +3,7 @@ import { API_REWRITE_SOURCE, backendPort } from "./scripts/backend-port.cjs";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // 构建时写进服务端代码：Vercel 上 /api 代理的后端地址（vercel.json build.env 提供）
+  // 由 Vercel 项目环境变量提供代理后端地址，未设置时由函数使用命名隧道默认值
   env: { ECHO_API_ORIGIN: process.env.ECHO_API_ORIGIN || "", ECHO_ON_VERCEL: process.env.VERCEL ? "1" : "" },
   async rewrites() {
     // 线上只暴露 Next 一个端口，/api/* 由服务端转发给本机轻量后端；

@@ -6,6 +6,7 @@ import { queueCandidates, streamExpiresAt, streamFresh } from "./cloud-queue";
 import { musicGet, musicPost } from "./music-api";
 
 import { finishListening, flushListening, listeningCheckpoint, listeningPaused, listeningStarted, restoreListening } from "./cloud-listening";
+import { bridgeBackgroundAudio, pauseBackgroundAudio, playBackgroundAudio, primeBackgroundAudio } from "./background-audio";
 
 const storage = "echo-cloud-music-v1";
 const initial = {
@@ -16,6 +17,7 @@ const initial = {
 let state = initial;
 let audio: HTMLAudioElement | null = null, releaseLocal: ((switchingSource: boolean) => void) | undefined;
 let generation = 0, lyricRequest = 0, ownsAudio = false, resumeAt = 0;
+let endedGeneration = -1;
 let sourceState: "idle" | "resolving" | "assigned" | "failed" = "idle";
 let lastSave = 0, lastReport = 0;
 const listeners = new Set<() => void>();
@@ -83,10 +85,13 @@ function report() {
 export function releaseCloudAudio(switchingSource = false) {
   generation++;
   if (!ownsAudio) return;
+  wantsPlayback = false;
+  advancing = undefined;
+  pendingAdvance = undefined;
   finishListening();
   ownsAudio = false;
   sourceState = "idle";
-  if (!switchingSource) audio?.pause();
+  if (!switchingSource) { audio?.pause(); pauseBackgroundAudio(); }
   patch({ playing: false });
   savePosition();
   report();
@@ -133,9 +138,34 @@ function sync() {
   }
 }
 function failure(reason: unknown) {
+  pauseBackgroundAudio();
   listeningPaused();
-  patch({ playing: false, error: reason instanceof Error && reason.name === "NotAllowedError" ? "请再点一次播放，允许设备出声" : reason instanceof Error ? reason.message : "暂时无法播放" });
+  if (reason instanceof Error && reason.name === "NotAllowedError") wantsPlayback = false;
+  patch({ playing: false, error: reason instanceof Error && reason.name === "NotAllowedError" ? "点一下继续，允许设备出声" : reason instanceof Error ? reason.message : "暂时无法播放" });
   report();
+}
+let wantsPlayback = false;
+let recoveryAttempts = 0;
+let recoverySongId: number | undefined;
+function recoverInterrupted(force = false) {
+  const song = current();
+  if (wantsPlayback && pendingAdvance && advancing === undefined) {
+    stepCloud(pendingAdvance.delta, pendingAdvance.ended);
+    return;
+  }
+  if (!wantsPlayback || !ownsAudio || !song || (!force && !audio?.paused) || audio?.ended || sourceState === "resolving") return;
+  if (recoverySongId !== song.id) { recoverySongId = song.id; recoveryAttempts = 0; }
+  if (recoveryAttempts >= 2) {
+    if (!state.error) patch({ error: "这首歌暂时接不上，点一下继续" });
+    return;
+  }
+  recoveryAttempts++;
+  streams.delete(song.id);
+  start(state.index, cloudClock().ms, true, undefined, "正在重连…");
+}
+function retryInterrupted(delay: number, force = false) {
+  const ticket = generation;
+  window.setTimeout(() => { if (ticket === generation) recoverInterrupted(force); }, delay);
 }
 // Only prime an unused element during a gesture, before the first cloud URL exists.
 export function primeCloudAudio() {
@@ -143,10 +173,15 @@ export function primeCloudAudio() {
   audio.src = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
   void audio.play().catch(() => {});
 }
-type Stream = { url: string; expiresAt: number; refreshAt: number };
+type Stream = { url: string; expiresAt: number; refreshAt: number; trial?: boolean };
 const streams = new Map<number, Stream>();
 const lookups = new Map<number, Promise<Stream>>();
 const prefetchRetry = new Map<number, number>();
+const unavailable = (error: unknown) => (error as { status?: number } | null)?.status === 404;
+function transient(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 0 || status === 408 || status === 429 || (status !== undefined && status >= 500);
+}
 let plan: { queue: Song[]; index: number; mode: Repeat; fm: boolean; queuedNext: number; candidates: number[] } | undefined;
 let prefetchAt = 0;
 let previousSongId: number | undefined;
@@ -158,24 +193,34 @@ function resolveStream(id: number) {
   const existing = lookups.get(id);
   if (existing) return existing;
   const level = state.level;
-  const lookup = musicGet<{ url: string; expiresIn?: number }>("song/url/v1", { id, level }).then(({ url, expiresIn }) => {
+  let lookup!: Promise<Stream>;
+  lookup = (async () => {
+    let response: { url: string; expiresIn?: number; trial?: boolean } | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { response = await musicGet<{ url: string; expiresIn?: number; trial?: boolean }>("song/url/v1", { id, level }); break; }
+      catch (error) {
+        if (attempt === 2 || !transient(error)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+      }
+    }
+    const { url, expiresIn, trial } = response!;
     if (!url) throw new Error("歌曲暂无可用音源");
     const now = Date.now(), expiresAt = streamExpiresAt(now, expiresIn);
-    const stream = { url, expiresAt, refreshAt: expiresAt - Math.min(35_000, (expiresAt - now) / 2) };
+    const stream = { url, expiresAt, refreshAt: expiresAt - Math.min(35_000, (expiresAt - now) / 2), trial };
     if (lookups.get(id) === lookup && state.level === level) {
       streams.delete(id);
       streams.set(id, stream);
       if (streams.size > 24) streams.delete(streams.keys().next().value!);
     }
     return stream;
-  }).finally(() => { if (lookups.get(id) === lookup) lookups.delete(id); });
+  })().finally(() => { if (lookups.get(id) === lookup) lookups.delete(id); });
   lookups.set(id, lookup);
   return lookup;
 }
 
 function preparedStream(id: number) {
   const stream = streams.get(id);
-  return stream && streamFresh(stream.expiresAt, Date.now(), 0) ? stream : undefined;
+  return stream && streamFresh(stream.expiresAt, Date.now(), 15_000) ? stream : undefined;
 }
 
 function nextPlan(ended: boolean, delta: 1 | -1 = 1) {
@@ -229,6 +274,9 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
   const song = (queueUpdate.queue ?? state.queue)[index], element = audio;
   if (!song || !element) return;
   const ticket = ++generation, lyricTicket = ++lyricRequest;
+  advancing = undefined;
+  wantsPlayback = true;
+  if (recoverySongId !== song.id) { recoverySongId = song.id; recoveryAttempts = 0; }
   if (!ownsAudio) releaseLocal?.(!!prepared);
   ownsAudio = true;
   sourceState = "resolving";
@@ -242,16 +290,24 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
       if (element && !element.paused) element.pause();
     }
     failure(e);
+    if (wantsPlayback && transient(e)) retryInterrupted(350);
   }
   function play(stream: Stream) {
     if (ticket !== generation || !element) return;
+    if (song.trial !== stream.trial) {
+      const queue = [...(queueUpdate.queue ?? state.queue)];
+      queue[index] = { ...song, trial: stream.trial };
+      state = { ...state, queue };
+    }
     element.loop = false;
     element.src = stream.url;
     activeSource = element.src;
     sourceState = "assigned";
     const playback = element.play();
     mediaSession();
-    void playback.catch(onFailure);
+    void playback.then(() => {
+      if (ticket === generation && !element.paused && !element.ended) playBackgroundAudio();
+    }, onFailure);
   }
 
   if (continueListening) listeningPaused();
@@ -276,11 +332,14 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
 
 export function playList(queue: Song[], index = 0, fm = false) {
   if (!queue[index]) return;
+  pendingAdvance = undefined;
+  recoveryAttempts = 0;
   plan = undefined;
   previousSongId = undefined;
   fmReady = []; fmNext = undefined;
   patch({ queue, fm, queuedNext: 0 });
   primeCloudAudio();
+  primeBackgroundAudio();
   start(index, 0, false, preparedStream(queue[index].id));
 }
 export function receiveSong(key: string, song: Song, position: "next" | "end" = "end") {
@@ -318,13 +377,26 @@ export function playCard(song: Song) {
 }
 function pauseCloud() {
   ++generation; // Also cancel a pending FM advance or URL lookup.
+  wantsPlayback = false;
+  advancing = undefined;
   if (!ownsAudio) return;
+  pauseBackgroundAudio();
   if (sourceState === "resolving") sourceState = "idle";
   audio?.pause();
 }
+let pendingAdvance: { delta: 1 | -1; ended: boolean } | undefined;
+let advancing: number | undefined;
 function resumeCloud() {
   const song = current();
-  if (!audio || !song || sourceState === "resolving") return;
+  if (!audio || !song || sourceState === "resolving" || advancing !== undefined) return;
+  primeBackgroundAudio();
+  wantsPlayback = true;
+  recoveryAttempts = 0;
+  if (pendingAdvance) {
+    const { delta, ended } = pendingAdvance;
+    stepCloud(delta, ended);
+    return;
+  }
   if (!ownsAudio || sourceState !== "assigned" || audio.error) {
     primeCloudAudio();
     start(state.index, state.positionMs, true, audio.error || sourceState === "failed" ? undefined : preparedStream(song.id));
@@ -335,10 +407,11 @@ function resumeCloud() {
   }
 }
 export function toggleCloud() {
-  if (ownsAudio && sourceState === "assigned" && audio && !audio.paused && !audio.error) pauseCloud();
+  if (ownsAudio && (advancing !== undefined || (sourceState === "assigned" && audio && !audio.paused && !audio.error))) pauseCloud();
   else resumeCloud();
 }
 export function stepCloud(delta: 1 | -1, ended = false, readyOnly = false) {
+  pendingAdvance = undefined;
   const { queue, index, mode, fm, queuedNext } = state;
   if (!queue.length) return false;
   const candidates = nextPlan(ended, delta);
@@ -356,6 +429,15 @@ export function stepCloud(delta: 1 | -1, ended = false, readyOnly = false) {
     return true;
   }
   function advance(i: number, stream: Stream, notice = "") {
+    pendingAdvance = undefined;
+    const previous = queue[index];
+    console.info("[music] track switch", {
+      from: previous?.id, to: nextQueue[i]?.id, source: ended ? "ended" : delta < 0 ? "previous" : "manual-next",
+      positionMs: state.positionMs, declaredDurationMs: previous?.durationMs ?? 0,
+      mediaDurationMs: Number.isFinite(audio?.duration) ? Math.round(audio!.duration * 1000) : 0,
+      cached: stream === prepared, remainingUrlMs: stream.expiresAt - Date.now(),
+      trial: previous?.trial === true, nextTrial: stream.trial === true,
+    });
     const remaining = delta === 1 && i > index && i <= index + queuedNext ? queuedNext - (i - index) : 0;
     if (more.length) fmReady = [];
     plan = undefined;
@@ -371,6 +453,11 @@ export function stepCloud(delta: 1 | -1, ended = false, readyOnly = false) {
   if (ended) console.warn("[music] 自动连播预取未命中", { from: queue[index]?.id, next: next?.id, expired: !!(next && streams.has(next.id)), fm, room: !!state.roomId });
   if (!ended) primeCloudAudio();
   const ticket = ++generation, level = state.level;
+  if (ended) {
+    advancing = ticket;
+    pendingAdvance = { delta, ended };
+    bridgeBackgroundAudio();
+  }
   const stillCurrent = () => ticket === generation && state.queue === queue && state.level === level;
   void (async () => {
     const failures: string[] = [];
@@ -381,8 +468,14 @@ export function stepCloud(delta: 1 | -1, ended = false, readyOnly = false) {
         if (!stillCurrent()) return;
         advance(i, stream, failures.length ? `已跳过：${failures.join("、")}` : "");
         return;
-      } catch {
+      } catch (error) {
         if (!stillCurrent()) return;
+        if (!unavailable(error)) {
+          pendingAdvance = { delta, ended };
+          if (ended) failure(new Error("下一首暂时接不上，点一下继续"));
+          else patch({ error: "下一首暂时接不上，点一下继续" });
+          return;
+        }
         failures.push(nextQueue[i].name);
       }
     }
@@ -393,7 +486,9 @@ export function stepCloud(delta: 1 | -1, ended = false, readyOnly = false) {
       fmReady = songs;
       stepCloud(delta, ended);
     } else failure(new Error(`没有可播放的下一首${failures.length ? `，已跳过：${failures.join("、")}` : ""}`));
-  })().catch(e => { if (stillCurrent()) failure(e); });
+  })().catch(e => { if (stillCurrent()) failure(e); }).finally(() => {
+    if (advancing === ticket) advancing = undefined;
+  });
   return false;
 }
 export function seekCloud(ms: number) {
@@ -426,12 +521,17 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
   restoreListening();
   if (typeof window !== "undefined") {
     window.addEventListener("online", flushListening);
+    window.addEventListener("online", recoverOnOnline);
     window.addEventListener("pagehide", pageHidden);
     window.addEventListener("pageshow", pageShown);
     window.document?.addEventListener("visibilitychange", visibilityChanged);
   }
-  function pageHidden() { prefetch(true); finishListening(); }
-  function visibilityChanged() { prefetch(true); }
+  function pageHidden() { sync(); savePosition(); prefetch(true); finishListening(); }
+  function recoverOnOnline() { recoverInterrupted(); }
+  function visibilityChanged() {
+    if (document.hidden) { sync(); savePosition(); prefetch(true); }
+    else pageShown();
+  }
   function syncRoom() {
     const room = state.roomId;
     if (room) void musicGet<{ id: string }>("room").then(({ id }) => {
@@ -444,6 +544,7 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
     prefetch(true);
     if (ownsAudio && sourceState === "assigned" && !element.paused && !element.ended && element.readyState >= 3 && current()) listeningStarted(current(), state.roomId);
     void flushListening();
+    recoverInterrupted();
   }
   function metadata() {
     if (!ownsAudio || sourceState !== "assigned") return;
@@ -454,16 +555,14 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
     sync();
   }
   function ended() {
-    if (!ownsAudio || sourceState !== "assigned" || !element.ended) return;
+    if (!ownsAudio || !wantsPlayback || sourceState !== "assigned" || !element.ended || endedGeneration === generation) return;
     if (!stepCloud(1, true)) {
+      endedGeneration = generation;
       finishListening();
       sync();
     }
   }
   function timeupdate() {
-    const remaining = element.duration - element.currentTime;
-    if (ownsAudio && sourceState === "assigned" && !element.paused && !element.ended && !element.seeking && !element.error && !resumeAt
-      && element.currentTime > 0 && remaining >= 0 && remaining < 0.5 && stepCloud(1, true, true)) return;
     sync();
   }
   function failed() {
@@ -473,17 +572,35 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
     sourceState = "failed";
     stopHeartbeat();
     failure(new Error("音频加载失败，请点播放重试"));
+    if (wantsPlayback) retryInterrupted(500, true);
   }
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let stalledTimer: ReturnType<typeof setTimeout> | undefined;
+  function clearStalledTimer() { clearTimeout(stalledTimer); stalledTimer = undefined; }
+  function waiting() {
+    listeningPaused();
+    clearStalledTimer();
+    if (!wantsPlayback || !ownsAudio) return;
+    const ticket = generation;
+    stalledTimer = setTimeout(() => {
+      if (ticket === generation && element.readyState < 3) recoverInterrupted(true);
+    }, 7000);
+  }
   function stopHeartbeat() { clearInterval(heartbeat); heartbeat = undefined; }
   function playbackChanged() {
+    clearStalledTimer();
     stopHeartbeat();
-    if (ownsAudio && sourceState === "assigned" && !element.paused && current()) listeningStarted(current(), state.roomId);
-    else listeningPaused();
+    if (ownsAudio && sourceState === "assigned" && !element.paused && current()) {
+      playBackgroundAudio();
+      listeningStarted(current(), state.roomId);
+    } else {
+      listeningPaused();
+      if (ownsAudio && sourceState === "assigned" && !element.ended) pauseBackgroundAudio();
+    }
     sync();
     if (ownsAudio && sourceState === "assigned" && !element.paused) heartbeat = setInterval(sync, 15000);
   }
-  const events: Record<string, () => void> = { playing: playbackChanged, pause: playbackChanged, timeupdate, waiting: listeningPaused,
+  const events: Record<string, () => void> = { playing: playbackChanged, pause: playbackChanged, timeupdate, waiting, stalled: waiting,
     seeking: listeningPaused, seeked: () => {
       if (ownsAudio && sourceState === "assigned" && !element.paused && element.readyState >= 3 && current()) listeningStarted(current(), state.roomId);
       sync();
@@ -493,11 +610,13 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
     releaseCloudAudio();
     if (typeof window !== "undefined") {
       window.removeEventListener("online", flushListening);
+      window.removeEventListener("online", recoverOnOnline);
       window.removeEventListener("pagehide", pageHidden);
       window.removeEventListener("pageshow", pageShown);
       window.document?.removeEventListener("visibilitychange", visibilityChanged);
     }
     stopHeartbeat();
+    clearStalledTimer();
     for (const [event, fn] of Object.entries(events)) element.removeEventListener(event, fn);
     audio = null;
   };

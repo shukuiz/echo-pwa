@@ -37,7 +37,7 @@ export default function BallSettingsPage() {
   }
 
   return (
-    <PageShell title="悬浮球" sub="样式">
+    <PageShell title="悬浮球" sub="样式" back="/settings" backLabel="设置">
       <div className="tk-card grid place-items-center py-8">
         <BallFace style={b.style} customKey={b.customKey} size={Math.round(b.size * 1.8)} spinning={b.style === "vinyl"} />
         <p className="tk-sub mt-4">{b.style === "custom" ? "当前：自己的图" : `当前：${PRESETS.find((p) => p.id === b.style)?.label}${b.style === "vinyl" ? " · 会慢慢转" : ""}`}</p>

@@ -213,7 +213,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 }
 
 type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
-function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
+function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, showThinkingSummary, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; showThinkingSummary: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = messageSide(m.role) === "me";
   const liveExpression = useMessageExpression(m, stickerChatModel, !!capture);
   const expression = capture ? { ...capture.media.expression, unavailable: !!capture.media.expression.name && !capture.media.expression.sticker }
@@ -225,17 +225,20 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, lat
   const images = capture ? capture.media.images : picture ? [albumFileUrl(picture.id), ...sent] : sent;
   const hasImages = images.length > 0;
   const press = useLongPress((el) => onMenu(el, m, Number(el.closest<HTMLElement>("[data-part]")?.dataset.part || 0)), !!capture || selecting || m.status === "streaming");
-  const thoughts = !mine && hasTaskTrace(m.steps) ? <ChatTrace key={m.genId ?? m.id} steps={m.steps!} reasoning={m.reasoning} streaming={m.status === "streaming"} translate={translateThink} />
-    : !mine && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
-    : !mine && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
+  const canShowSummary = showThinkingSummary;
+  const visibleSteps = canShowSummary ? m.steps : m.steps?.filter(step => step.kind !== "thinking");
+  const thoughts = !mine && hasTaskTrace(visibleSteps) ? <ChatTrace key={m.genId ?? m.id} steps={visibleSteps!} reasoning={canShowSummary ? m.reasoning : undefined} streaming={m.status === "streaming"} translate={translateThink} />
+    : !mine && canShowSummary && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
+    : !mine && canShowSummary && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
   const paper = (!capture || capture.paper) && !mine && m.status !== "streaming" && m.innerVoice?.trim()
     ? <div className="pl-10"><InnerVoiceNote expanded={!!capture} text={m.innerVoice} at={m.at} /></div>
-    : null;
-  const beforeBubble = !capture && (thoughts || m.proactiveThinking) && (
+    : !capture && latest && m.innerVoiceRequested && m.status === "done"
+      ? <p className="pl-10 text-[12px]" data-onwp>这条回复没有附心声纸条</p> : null;
+  const beforeBubble = !capture && (thoughts || (canShowSummary && m.proactiveThinking)) && (
     <div className="ec-message-thoughts">
       {thoughts}
-      {m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
+      {canShowSummary && m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
     </div>
   );
   // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡

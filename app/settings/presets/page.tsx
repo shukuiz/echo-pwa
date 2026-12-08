@@ -91,7 +91,7 @@ export default function PresetsPage() {
   ];
 
   return (
-    <NativePage title="模型预设" sub="保存常用的模型组合" footer={undo.notice}>
+    <NativePage title="模型预设" sub="保存常用的模型组合" back={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("from") === "/settings/ball" ? "/settings/ball" : "/settings"} backLabel={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("from") === "/settings/ball" ? "悬浮球" : "设置"} footer={undo.notice}>
       {list.length === 0 && <div className="tk-card tk-empty">还没有预设。把常用的「连接 + 模型」存下来，聊天时在悬浮球里一点就换</div>}
       {list.map((p) => {
         const on = p.id === settings.activeModelPresetId;

@@ -67,15 +67,15 @@ export default function NativeTop({ onEditAvatar }: { onEditAvatar: () => void }
 
       <p className="ios-group-title">外观</p>
       <div className="ios-group">
-        <Row href="/beauty" icon="palette" title="美化" />
+        <Row href="/beauty?from=settings" icon="palette" title="美化" />
         <Row href="/settings/ball" icon="drop" title="悬浮球" value={ball.enabled ? ballName : "已关"} />
       </div>
 
       <p className="ios-group-title">记录</p>
       <div className="ios-group">
-        <Row href="/tokens" icon="chart" title="tokens 日志" value={today === null ? "" : fmtK(today)} />
-        <Row href="/worldbook" icon="globe" title="世界书" value={books === null ? "" : books ? `注入 ${books} 本` : ""} />
-        <Row href="/memory" icon="book" title="记忆" />
+        <Row href="/tokens?from=settings" icon="chart" title="tokens 日志" value={today === null ? "" : fmtK(today)} />
+        <Row href="/worldbook?from=settings" icon="globe" title="世界书" value={books === null ? "" : books ? `注入 ${books} 本` : ""} />
+        <Row href="/memory?from=settings" icon="book" title="记忆" />
       </div>
     </div>
   );

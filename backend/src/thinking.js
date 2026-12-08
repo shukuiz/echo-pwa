@@ -28,6 +28,7 @@ export const DEFAULT_THINKING = Object.freeze({
   innerVoicePrompt: DEFAULT_INNER_VOICE_PROMPT,
   innerVoiceAddress: DEFAULT_INNER_VOICE_ADDRESS,
   innerVoiceNative: false,
+  requestThinking: false,
 });
 
 const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -47,7 +48,7 @@ export function parseExtra(text) {
 
 /** 校验并补全一份思考设置（来自设置页）；不合法时抛带中文 message 的错误 */
 export function normThinking(input, prev = DEFAULT_THINKING) {
-  const base = { ...DEFAULT_THINKING, ...(isPlainObject(prev) ? prev : {}) };
+  const base = { ...DEFAULT_THINKING, ...(isPlainObject(prev) ? prev : {}), requestThinking: requestsNativeThinking(prev) };
   if (!isPlainObject(input)) return base;
   const next = { ...base };
   if (input.nativeStyle !== undefined) {
@@ -99,7 +100,20 @@ export function normThinking(input, prev = DEFAULT_THINKING) {
     if (typeof input.innerVoiceNative !== "boolean") throw new Error("同时开启原生思考需要是布尔值");
     next.innerVoiceNative = input.innerVoiceNative;
   }
+  if (input.requestThinking !== undefined) {
+    if (typeof input.requestThinking !== "boolean") throw new Error("向模型请求推理需要是布尔值");
+    next.requestThinking = input.requestThinking;
+  } else if (input.mode === "native") {
+    next.requestThinking = true;
+  } else if (input.innerVoiceNative !== undefined) {
+    next.requestThinking = next.mode === "innerVoice" && input.innerVoiceNative;
+  }
   return next;
+}
+
+function requestsNativeThinking(settings) {
+  return settings?.requestThinking ?? (settings?.mode === "native" ||
+    (settings?.mode === "innerVoice" && settings.innerVoiceNative === true));
 }
 
 /** 接口类型：设成 auto 时按官方厂商 / 模型名猜 */
@@ -146,14 +160,16 @@ export function planThinking(thinking, ctx) {
   const t = { ...DEFAULT_THINKING, ...(isPlainObject(thinking) ? thinking : {}) };
   const format = resolveFormat(t, ctx);
   const voice = innerVoicePrompt(t);
-  if (t.mode === "native" || (voice && t.innerVoiceNative)) {
+  const native = requestsNativeThinking(thinking);
+  const prompt = voice || (t.mode === "cot" ? t.cotPrompt : "");
+  if (native) {
     let extra = {};
     try { extra = parseExtra(t.extra); } catch {}
-    return { mode: t.mode, format, extras: deepMerge(nativeParams(format, t), extra), systemAppend: [t.nativeStyle, voice].filter(Boolean).join("\n\n") };
+    return { mode: t.mode, format, native: true, extras: deepMerge(nativeParams(format, t), extra), systemAppend: [t.nativeStyle, prompt].filter(Boolean).join("\n\n") };
   }
-  if (voice) return { mode: t.mode, format, extras: {}, systemAppend: voice };
-  if (t.mode === "cot") return { mode: t.mode, format, extras: {}, systemAppend: t.cotPrompt };
-  return { mode: "off", format, extras: {}, systemAppend: "" };
+  if (voice) return { mode: t.mode, format, native: false, extras: {}, systemAppend: voice };
+  if (t.mode === "cot") return { mode: t.mode, format, native: false, extras: {}, systemAppend: t.cotPrompt };
+  return { mode: "off", format, native: false, extras: {}, systemAppend: "" };
 }
 
 // ---------- <think> 拆分：标签可能被切在两段流里；回复可能一开头就是没闭合的 <think> ----------

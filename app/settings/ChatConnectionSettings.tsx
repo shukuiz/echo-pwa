@@ -464,7 +464,10 @@ export default function ChatConnectionSettings() {
         return [{ id: "codex", name: connection.name, model: connection.model || "Codex 默认模型" }];
       })} />
       {config && (
-        <ThinkingSettingsSection config={config} onSaved={(next) => setConfig(next)}
+        <ThinkingSettingsSection config={config} onSaved={(next) => {
+          setConfig(next);
+          set("settings", current => ({ ...current, presets: next.presets, officialThinking: next.officialThinking, codexThinking: next.codex?.thinking }));
+        }}
           targets={connections.filter((c) => c.kind !== "official" || !!c.keyMask || connectionIsCurrent(c, config)).map((c): ThinkTarget => ({
             key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : c.kind,
             id: c.kind === "custom" ? c.id : undefined, model: c.model, current: connectionIsCurrent(c, config),

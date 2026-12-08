@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import Image from "next/image";
 import { ApiError } from "@/lib/api";
 import type { LehuiSceneState } from "@/lib/lehui-types";
 import { cleanDateText, lehuiApi, lehuiErrorMessage, lehuiReply, lehuiSceneOptions, sceneReply, type DateTurn, type RecordChat, type StoryTurn, type WorldDraft } from "@/lib/lehui";
@@ -7,6 +6,7 @@ import type { WindowModel } from "@/lib/window-model";
 import { Entry, Icon, Topbar } from "./Parts";
 import DateMusic from "./DateMusic";
 import { SceneArt } from "./SceneArt";
+import { LehuiImage } from "./LehuiImage";
 import type { DateAudio } from "./useDateAudio";
 
 const trainSpots = [
@@ -323,7 +323,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   return <section className="screen date" aria-label="约会现场" data-reading={reading || undefined}>
     <DateMusic world={world} train={train} audio={audio} />
     <div className="scene" ref={scene}>
-      {world.imageId ? <Image className="date-picture" alt="" src={lehuiApi.image(world.imageId)} fill unoptimized
+      {world.imageId ? <LehuiImage imageId={world.imageId} className="date-picture" alt="乐会约会场景图"
         onLoad={event => {
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (naturalWidth && naturalHeight) setPictureSize({ width: naturalWidth, height: naturalHeight });

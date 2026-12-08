@@ -1578,15 +1578,16 @@ function musicFixture({ expiresIn, activated = false } = {}) {
   let elapsed = 0, now = Date.now();
   let resolveOld, subscribe;
   const globals = {
-    window: new EventTarget(),
+    window: Object.assign(new EventTarget(), { setTimeout, clearTimeout }),
     Date: class extends Date { static now() { return now; } },
-    console: { warn: (...args) => warnings.push(args) },
+    console: { warn: (...args) => warnings.push(args), info() {} },
     MediaMetadata: class { constructor(value) { Object.assign(this, value); } },
     navigator: { userActivation: { isActive: activated }, mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; }, setPositionState() {} } },
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
   };
   const openPlayer = () => loadTypeScript(path.join(__dirname, "../lib/cloud-player.ts"), globals, name => {
     if (name === "react") return { useSyncExternalStore: (listen, read) => { subscribe = listen; return read(); } };
+    if (name === "./background-audio") return { bridgeBackgroundAudio() {}, pauseBackgroundAudio() {}, playBackgroundAudio() {}, primeBackgroundAudio() {} };
     if (name === "./cloud-music" || name === "./cloud-queue") return loadModule(name.slice(2));
     if (name === "./cloud-listening") return loadTypeScript(path.join(__dirname, "../lib/cloud-listening.ts"),
       { ...globals, performance: { now: () => elapsed } }, () => ({ musicPost: async (_route, row) => { history.push(row); } }));
@@ -1796,7 +1797,7 @@ test("后台直接用已预取音源，顺序、随机、房间插队、单曲�
   }
 });
 
-test("后台音频时钟刷新过期前的地址，timeupdate 提前接上且后到的 ended 不重复切歌", async () => {
+test("后台音频时钟提前刷新地址，播放到 ended 才切歌", async () => {
   const { player, audio, song, tick, urls, advanceClock, window } = musicFixture({ expiresIn: 60 });
   const detach = player.bindCloudAudio(audio, () => {});
   try {
@@ -1813,8 +1814,9 @@ test("后台音频时钟刷新过期前的地址，timeupdate 提前接上且后
     const nextLookups = urls.filter(({ id }) => id === 3).length;
     audio.currentTime = 199.7;
     audio.dispatchEvent(new Event("timeupdate"));
-    assert.match(audio.src, /\/3\//);
+    assert.match(audio.src, /\/2\//);
     assert.equal(urls.filter(({ id }) => id === 3).length, nextLookups);
+    audio.ended = true;
     audio.dispatchEvent(new Event("ended"));
     assert.match(audio.src, /\/3\//);
   } finally { detach(); }
@@ -1838,10 +1840,76 @@ test("后台地址未就绪时保留共享音频的真实 src，记录未命中�
     assert.equal(audio.loads, 0);
     assert.equal(audio.pauses, 0);
     assert.match(warnings[0][0], /预取未命中/);
+    audio.dispatchEvent(new Event("ended"));
+    assert.equal(warnings.length, 1, "同一个音源只处理一次曲终");
     resolveOld();
     await tick();
     assert.deepEqual(audio.sources.slice(before.length), [audio.src]);
     assert.match(audio.src, /\/1\//);
+  } finally { detach(); }
+});
+
+test("推送登记失败保留本机订阅，登录补登记复用同一订阅", async () => {
+  const storage = new Map();
+  const localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+  const key = Uint8Array.of(1, 2, 3);
+  const publicKey = Buffer.from(key).toString("base64url");
+  let subscribed = false, registered = false, fail = true;
+  const subscription = {
+    endpoint: "https://push.example/subscription",
+    options: { applicationServerKey: key.buffer },
+    toJSON() { return { endpoint: this.endpoint }; },
+    async unsubscribe() { subscribed = false; return true; },
+  };
+  const registration = { pushManager: {
+    getSubscription: async () => subscribed ? subscription : null,
+    subscribe: async () => { subscribed = true; return subscription; },
+  } };
+  const window = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }), PushManager: {}, Notification: {}, setTimeout, clearTimeout });
+  const serviceWorker = { getRegistration: async () => registration, ready: Promise.resolve(registration) };
+  const Notification = { permission: "granted", requestPermission: async () => "granted" };
+  const { enablePush, getPushState, registerPushIfWanted, disablePush } = loadTypeScript(
+    path.join(__dirname, "../lib/push.ts"), { localStorage, navigator: { userAgent: "iPhone", serviceWorker }, window, Notification }, () => ({
+      ApiError: class ApiError extends Error {},
+      api: {
+        getPushVapid: async () => ({ publicKey }),
+        pushSubscriptionStatus: async () => ({ publicKey, registered }),
+        subscribePush: async () => { if (fail) throw new Error("登记暂时失败"); registered = true; },
+        unsubscribePush: async () => { registered = false; },
+      },
+    }),
+  );
+  await assert.rejects(enablePush(), /登记暂时失败/);
+  assert.deepEqual(await getPushState(), {
+    supported: true, permission: "granted", enabled: true, subscribed: true, registered: false, error: "登记暂时失败",
+  });
+  fail = false;
+  await registerPushIfWanted();
+  assert.equal((await getPushState()).registered, true);
+  await disablePush();
+  await registerPushIfWanted();
+  assert.equal((await getPushState()).subscribed, false);
+});
+
+test("系统中断后续播原曲，手动恢复后也保留下一次系统中断的恢复能力", async () => {
+  const { player, audio, song, tick, window, handlers } = musicFixture();
+  const detach = player.bindCloudAudio(audio, () => {});
+  try {
+    player.playList([song(2), song(3)]);
+    await tick();
+    handlers.pause();
+    handlers.play();
+    audio.currentTime = 37;
+    audio.pause();
+    window.dispatchEvent(new Event("online"));
+    await tick();
+    assert.equal(player.cloudMusicNow().songId, 2);
+    assert.equal(audio.currentTime, 37);
+    assert.equal(audio.paused, false);
   } finally { detach(); }
 });
 
@@ -2335,7 +2403,11 @@ test("聊天卡片和胶囊线性变透，无染色时没有白底，旧卡片�
   assert.equal(neutral, "rgba(128,128,128,0.08)");
   assert.equal(chatWidgetAppearance({ ...appearance, mode: "none" })["--chat-widget-background"], neutral);
   const legacy = cleanChatWidget({ style: "b", showMessages: true });
-  assert.equal(chatWidgetAppearance(legacy.appearance, "#ffffff", [255, 255, 255]), undefined);
+  assert.match(chatWidgetAppearance(legacy.appearance, "#ffffff", [255, 255, 255])["--chat-widget-background"], /^rgba\(/);
+  const follow = cleanChatWidget({ appearance: DEFAULT_CHAT_WIDGET_APPEARANCE }).appearance;
+  const inherited = chatWidgetAppearance(undefined, "#00aa36", [118, 118, 118], 80, 45);
+  assert.deepEqual(chatWidgetAppearance(follow, "#00aa36", [118, 118, 118], 80, 45), inherited);
+  assert.notEqual(chatWidgetAppearance(follow, "#00aa36", [118, 118, 118], 0, 45)["--chat-widget-background"], inherited["--chat-widget-background"]);
 });
 
 test("聊天卡片和胶囊文字按壁纸与底色叠加后的对比度选色", () => {
@@ -2410,18 +2482,21 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
   };
   const { default: MessageBubble } = from("chat/MessageBubble.tsx", resolve);
   const message = { role: "echo", status: "done", at: 1 };
-  const bubble = (id, text, extras) => React.createElement(MessageBubble, {
-    key: id, m: { ...message, id, text, ...extras }, groupFirst: true, quiet: true, translateShow: "off",
+  const bubble = (id, text, extras, showThinkingSummary = true) => React.createElement(MessageBubble, {
+    key: id, m: { ...message, id, text, ...extras }, groupFirst: true, quiet: true, showThinkingSummary, translateShow: "off",
   });
   const markup = renderToStaticMarkup([
     bubble("trace", "第一条回复", { innerVoice: "便签", steps: [
       { id: "think", kind: "thinking", status: "done", durationMs: 1000 },
       { id: "voice", kind: "voice", status: "error", detail: { error: "MiniMax 合成失败（MiniMax 1004）" } },
-    ] }),
+    ] }, false),
     bubble("proactive", "第二条回复", { proactive: true, proactiveThinking: { tags: ["晚安"], summary: "想说晚安" } }),
     bubble("legacy", "第三条回复", { reasoning: "在想些什么" }),
   ]);
-  assert.match(markup, /纸条内容.*ec-message-thoughts.*echo-chat-trace.*第一条回复.*ec-message-thoughts.*查看思考过程.*第二条回复.*ec-message-thoughts.*ec-think.*第三条回复/);
+  assert.match(markup, /纸条内容.*没能发出语音.*第一条回复/);
+  assert.match(markup, /查看思考过程.*第二条回复/);
+  assert.match(markup, /ec-think.*第三条回复/);
+  assert.doesNotMatch(markup, /思考了 1 秒/);
   const sticker = (role, id, groupFirst, stickerImage) => React.createElement(MessageBubble, {
     key: id, m: { ...message, id, role, text: "", sticker: true }, groupFirst, quiet: true, translateShow: "off",
     capture: { showAvatar: true, avatar: "data:image/png;base64,AVATAR", paper: false,

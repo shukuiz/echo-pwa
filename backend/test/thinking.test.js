@@ -193,4 +193,7 @@ test("ThinkSplitter unit cases", () => {
   assert.deepEqual(run(["<thin", "king>流式</thi", "nking>正文"]), ["正文", "流式"]);
   assert.equal(stripThink("<thinking>x</thinking>\n正文"), "正文");
   assert.equal(planThinking(normThinking({ mode: "off" }), { provider: "openai" }).systemAppend, "");
+  assert.equal(planThinking({ mode: "native", format: "openai" }, { provider: "openai" }).native, true, "升级前的原生思考配置继续生效");
+  assert.equal(planThinking({ mode: "innerVoice", innerVoiceNative: true, requestThinking: false }, { provider: "openai" }).native, false, "明确关闭原生推理优先于旧的心声联动字段");
+  assert.equal(planThinking({ mode: "innerVoice", requestThinking: false }, { provider: "openai" }).systemAppend.includes("心声"), true, "心声与原生推理独立");
 });

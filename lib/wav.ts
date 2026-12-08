@@ -1,5 +1,7 @@
 "use client";
 
+import { beginRecordingAudioSession } from "./background-audio";
+
 // 浏览器录音：MediaRecorder 出的是 webm/opus，MiniMax 不认；这里直接拿 PCM 编成 16k 单声道 WAV。
 // 全程不落盘，录完直接 POST 给后端。
 
@@ -57,6 +59,7 @@ export async function startRecording(onLevel?: (level: number) => void, onAutoSt
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
+  const restoreAudioSession = beginRecordingAudioSession();
   const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new Ctx();
   const source = ctx.createMediaStreamSource(stream);
@@ -73,6 +76,7 @@ export async function startRecording(onLevel?: (level: number) => void, onAutoSt
     try { source.disconnect(); } catch {}
     stream.getTracks().forEach((t) => t.stop());
     ctx.close().catch(() => {});
+    restoreAudioSession();
   };
 
   node.onaudioprocess = (e) => {

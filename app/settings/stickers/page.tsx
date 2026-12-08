@@ -24,7 +24,7 @@ export default function StickerSettings() {
     catch (e) { toast((e as Error).message || "操作失败"); }
     finally { setBusy(false); }
   }
-  return <NativePage title="表情" className="ep-settings">
+  return <NativePage title="表情" className="ep-settings" back="/settings" backLabel="设置">
     <section className="ep-page-card ep-surface ep-form">
       <div className="ep-settings-row"><strong>本机占用</strong><span>{library.stickers.length} 张 · {bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`}</span></div>
       <button type="button" className="ep-item" disabled={busy} onClick={() => void transfer(async () => downloadFile(await exportStickers(library), "echo-stickers.json"), "已生成表情包文件")}>导出表情包文件</button>

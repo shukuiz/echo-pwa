@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { lehuiApi, type WorldSong } from "@/lib/lehui";
+import type { WorldSong } from "@/lib/lehui";
 import Link from "next/link";
 import { musicGet, readMusic } from "@/lib/music-api";
 import type { ListenRecord, MusicAccount, Song, SongList } from "@/lib/cloud-music";
 import type { PlotSpot, WorkshopImage } from "@/lib/lehui-types";
 import { Icon } from "./Parts";
+import { LehuiImage } from "./LehuiImage";
 
 export function Vinyl({ sticker, className = "" }: { sticker?: string; className?: string }) {
   return <span className={`work-vinyl ${className}`} aria-hidden="true">
@@ -50,15 +51,15 @@ export function ImageCard({ image, active, selected, locked, draw, accept, cardR
 }) {
   const done = image.status === "done";
   return <article className="work-image" ref={cardRef} aria-label="世界背景">
-    <div className="work-development" style={done ? { backgroundImage: `url("${lehuiApi.image(image.imageId)}")` } : undefined}
-      role={done ? "img" : undefined} aria-label={done ? image.scene : undefined}>
+    <div className="work-development">
+      {done && <LehuiImage imageId={image.imageId} alt={image.scene} />}
       {!done && <span role="status">{imageStatus(image)}</span>}
     </div>
     <p className="work-image-label" title={image.scene}>{image.label} · {image.scene}</p>
     {done && <PlotSpots spots={image.spots} />}
-    {active && <div className="work-image-actions">
-      <button type="button" className="outline" onClick={draw} disabled={locked || developing(image)}>换一张</button>
-      <button type="button" className="solid" onClick={accept} disabled={locked || !done || selected}>{selected ? "已选" : "就用这张"}</button>
+    {(active || done) && <div className="work-image-actions">
+      {active && <button type="button" className="outline" onClick={draw} disabled={locked || developing(image)}>换一张</button>}
+      {done && <button type="button" className="solid" onClick={accept} disabled={locked || selected}>{selected ? "已选" : "就用这张"}</button>}
     </div>}
     {done && image.prompt && <details className="work-prompt">
       <summary>查看这张图的提示词</summary>

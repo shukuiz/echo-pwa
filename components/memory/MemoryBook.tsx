@@ -1,5 +1,6 @@
 "use client";
 
+import { useSettingsReturn } from "@/components/Chrome";
 import type { MemoryItem, PreferenceInfo } from "@/lib/model";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -35,6 +36,7 @@ function toDraft(m?: MemoryItem, kind: MemoryKind = "scene"): Draft {
 }
 
 export default function MemoryBook() {
+  const returnTo = useSettingsReturn();
   const { memory, reminders, messages, files, set, toast } = useStore();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
@@ -167,7 +169,7 @@ export default function MemoryBook() {
   const d = draft;
 
   return (
-    <NativePage title="记忆本" footer={undo.notice}
+    <NativePage title="记忆本" {...returnTo} footer={undo.notice}
       sub={<button className="ios-memory-connection" onClick={() => setRefresh((n) => n + 1)} aria-label={`${connection}，点按刷新`}>
         {counts.all} 条在用{counts.archived ? ` · ${counts.archived} 条归档` : ""} · {connection}
       </button>}

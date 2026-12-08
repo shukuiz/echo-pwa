@@ -105,7 +105,6 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
   voice?: VoiceSettings;
   thoughtTranslationReady?: boolean;
   officialModels?: Record<string, string>;
-  officialThinking?: Record<string, ThinkingSettings>;
   memoryOwner?: "echo" | "serein";
   timeouts?: ReplyTimeouts;
   defaultTimeouts?: ReplyTimeouts;
@@ -120,12 +119,13 @@ export type GenSnapshot = {
   genId: string; messageId: string; windowId?: string; via: "api" | "codex"; model: string;
   status: ReplyStatus; text: string; reasoning: string; note: string; steps?: ChatStep[];
   innerVoice?: string;
+  innerVoiceRequested?: boolean;
   errorKind?: ReplyErrorKind; errorMessage?: string; actions?: ReplyAction[];
   startedAt: number; firstAt: number; lastAt: number; finishedAt: number;
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     status?: ReplyStatus | null;
@@ -329,6 +329,7 @@ async function chatStream(
     onNote?: (text: string) => void;
     onStep?: (step: ChatStep) => void;
     onStepSupport?: () => void;
+    onInnerVoiceRequested?: () => void;
     onInnerVoice?: (text: string, content?: string) => void;
     /** 这一轮的 tokens 用量（回复写完时到） */
     onUsage?: (usage: Usage) => void;
@@ -382,6 +383,7 @@ async function chatStreamInner(
     if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "lehui_scene" && event.data) opts.onLehuiScene?.(event.data);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
+    if (event.type === "inner_voice_mode") opts.onInnerVoiceRequested?.();
     if (event.type === "step") opts.onStep?.(event);
     if (event.type === "note") opts.onNote?.(event.text);
     if (event.type === "album" && event.data) opts.onAlbum?.(event.data);
@@ -421,6 +423,7 @@ export const api = {
   login: async (password: string) => {
     const result = await jsonFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
     resetSessionReads();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("echo-login-success"));
     return result;
   },
   logout: async () => {

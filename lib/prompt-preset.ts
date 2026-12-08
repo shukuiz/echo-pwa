@@ -13,6 +13,7 @@ export type PresetPreview = {
   sections: Record<PresetSection, PreviewEntry[]>;
   builtins: Record<string, string>;
   sources: string[][];
+  innerVoice?: { requested: boolean; included: boolean };
   messages: { role: PresetRole; content: string | { type: string; text?: string }[] }[];
 };
 

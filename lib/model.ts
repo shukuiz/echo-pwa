@@ -34,6 +34,7 @@ export type Msg = {
   reasoning?: string;
   steps?: ChatStep[];
   innerVoice?: string;
+  innerVoiceRequested?: boolean;
   /** 后端的小提示（比如思考参数被接口拒绝后已去掉重试） */
   note?: string;
   at: number;
@@ -105,6 +106,12 @@ export type Settings = {
   model: string;
   models: string[];
   quietThink: boolean;
+  officialThinking?: Record<string, ThinkingSettings>;
+  codexThinking?: ThinkingSettings;
+  showThinkingSummary: boolean;
+  messageBanner: boolean;
+  messageSound: boolean;
+  messageSoundType: "soft" | "bell" | "tap";
   showStatusBar: boolean;
   splitBubbles: boolean;
   /** 展开思考框时自动把英文思考翻成中文（免费接口，失败就显示原文） */
@@ -126,7 +133,7 @@ export type ThinkFormat = "auto" | "openai" | "anthropic" | "gemini" | "deepseek
 export type ThinkEffort = "minimal" | "low" | "medium" | "high";
 export type ThinkingSettings = {
   nativeStyle?: string; mode: ThinkMode; format: ThinkFormat; effort: ThinkEffort; budget: number; extra: string; cotPrompt: string;
-  innerVoicePrompt?: string; innerVoiceAddress?: string; innerVoiceNative?: boolean;
+  innerVoicePrompt?: string; innerVoiceAddress?: string; innerVoiceNative?: boolean; requestThinking?: boolean;
 };
 
 export type ReplyStatus = "streaming" | "done" | "error" | "stopped";

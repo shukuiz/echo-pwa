@@ -1,5 +1,6 @@
 "use client";
 
+import { useSettingsReturn } from "@/components/Chrome";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,6 +51,7 @@ export default function BeautyPage() {
   const { b, setB, ready, dirty, beginDraft, endDraft, save, discard } = useBeauty();
   const { toast } = useStore();
   const router = useRouter();
+  const { back: returnPath, backLabel } = useSettingsReturn();
   const [section, setSection] = useState<Section>();
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -86,7 +88,7 @@ export default function BeautyPage() {
       const result = await save();
       if (!result.local) { toast("保存失败，请检查本机储存空间"); return; }
       toast(result.cloud === "ok" ? "已保存" : "已保存在本机，云端备份稍后再试");
-      if (leave) router.push("/");
+      if (leave) router.push(returnPath);
     } finally { setSaving(false); }
   }
 
@@ -166,7 +168,7 @@ export default function BeautyPage() {
     </div>
   </>);
 
-  return <NativePage title="美化" right={saveButton} onBack={() => dirty ? setLeaving(true) : router.push("/")}>
+  return <NativePage title="美化" right={saveButton} backLabel={backLabel} onBack={() => dirty ? setLeaving(true) : router.push(returnPath)}>
     <div className="ios-beauty-preview" aria-label="聊天预览">
       <p>今天也要好好的</p><p>嗯，会的</p>
     </div>
@@ -195,7 +197,7 @@ export default function BeautyPage() {
     {leaving && <NativeSheet title="改动还没保存" onClose={() => setLeaving(false)}>
       <div className="ios-form">
         <button className="ios-button" disabled={saving} onClick={() => doSave(true)}>保存并返回</button>
-        <button className="ios-text-button" onClick={() => { discard(); router.push("/"); }}>放弃改动并返回</button>
+        <button className="ios-text-button" onClick={() => { discard(); router.push(returnPath); }}>放弃改动并返回</button>
         <button className="ios-text-button" onClick={() => setLeaving(false)}>继续编辑</button>
       </div>
     </NativeSheet>}

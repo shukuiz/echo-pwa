@@ -1,7 +1,7 @@
 import type { Msg } from "./model";
 import type { HistoryMessage } from "./api";
 import { adaptTint, textOnTintSurface } from "./tint-adapt";
-import { hex2rgb, lum, mix, rgb2hex, type RGB } from "./color";
+import { desktopGlassColor, hex2rgb, lum, mix, rgb2hex, type RGB } from "./color";
 import { parseEchoActions } from "./echo-actions";
 
 export const CHAT_WIDGET_STYLES = [
@@ -18,16 +18,17 @@ type SeenMessage = { id: string; at: number; windowId: string | null };
 export type ChatWidgetAppearance = { mode: "desktop" | "custom" | "none"; color: string; strength: number; opacity: number };
 export const DEFAULT_CHAT_WIDGET_APPEARANCE: ChatWidgetAppearance = { mode: "desktop", color: "#A8899A", strength: 0, opacity: 100 };
 
-export function chatWidgetAppearance(appearance?: ChatWidgetAppearance, desktopColor?: string, wallpaper: RGB = [64, 64, 64]) {
-  if (!appearance) return undefined;
-  const { mode, color, strength, opacity } = appearance;
-  const alpha = opacity / 100;
+export function chatWidgetAppearance(appearance?: ChatWidgetAppearance, desktopColor?: string, wallpaper: RGB = [64, 64, 64], desktopStrength = 70, desktopOpacity = 62, solid = false) {
+  const active = appearance ?? DEFAULT_CHAT_WIDGET_APPEARANCE;
+  const { mode, color, strength, opacity } = active;
+  const follows = mode === "desktop";
+  const alpha = (follows ? desktopOpacity : opacity) / 100;
   const tint = mode === "none" ? 0 : strength / 100;
-  const selected = mode === "desktop" ? desktopColor ?? color : color;
-  const tinted = mix(hex2rgb(adaptTint(selected, "light").surface), hex2rgb(selected), .18);
-  const coverage = .08 * (1 - tint) + tint;
-  const base = mix([128, 128, 128], tinted, tint / coverage).map(Math.round) as RGB;
-  const baseAlpha = alpha * coverage;
+  const tinted = mix(hex2rgb(adaptTint(color, "light").surface), hex2rgb(color), .18);
+  const coverage = follows ? 1 : .08 * (1 - tint) + tint;
+  const base = follows ? desktopGlassColor(desktopColor ?? color, desktopStrength)
+    : mix([128, 128, 128], tinted, tint / coverage).map(Math.round) as RGB;
+  const baseAlpha = solid ? 1 : alpha * coverage;
   const surface = mix(wallpaper, base, baseAlpha);
   const card = textOnTintSurface(rgb2hex(surface));
   const bubbleColor: RGB = lum(mix(wallpaper, base, coverage)) < .18 ? [255, 255, 255] : [0, 0, 0];
@@ -37,6 +38,7 @@ export function chatWidgetAppearance(appearance?: ChatWidgetAppearance, desktopC
   const mine = textOnTintSurface(rgb2hex(mix(surface, bubbleColor, mineAlpha)));
   return {
     "--chat-widget-background": `rgba(${base.join(",")},${baseAlpha})`,
+    "--chat-widget-reduced": `rgb(${base.join(",")})`,
     "--chat-widget-ink": card.ink,
     "--chat-widget-shadow": card.shadow,
     "--chat-widget-bubble": `rgba(${bubbleColor.join(",")},${bubbleAlpha})`,

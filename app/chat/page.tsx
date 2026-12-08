@@ -48,7 +48,7 @@ import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
 import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
 import { composerAction, pendingUserMessages } from "@/lib/chat-send";
 import { suggestStickers } from "@/lib/sticker-contract";
-import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
+import { availableWindowModel, currentConnection, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
 import { inlineTr, stripTr, type EchoAction } from "@/lib/echo-actions";
 
 type Confirm = { action: string; onOk: () => void; onNo: () => void };
@@ -81,7 +81,32 @@ function Chat() {
   const recordAction = useChatRecords();
   const params = useSearchParams();
   const router = useRouter();
-  const [input, setInput] = useState("");
+  const draftKey = `echo-chat-draft:${chatWindowId || "local"}`;
+  const [draft, setDraft] = useState({ key: "", text: "" });
+  const draftReady = ready && (!ECHO_AUTH_ENABLED || !!chatWindowId);
+  const input = draft.key === draftKey ? draft.text : "";
+  function setInput(value: string | ((current: string) => string)) {
+    setDraft(current => ({ key: draftKey, text: typeof value === "function" ? value(current.key === draftKey ? current.text : "") : value }));
+  }
+  useEffect(() => {
+    if (!draftReady) return;
+    let text = "";
+    try { text = localStorage.getItem(draftKey) || ""; } catch {}
+    setDraft(current => current.key === draftKey ? current : { key: draftKey, text });
+  }, [draftReady, draftKey]);
+  useLayoutEffect(() => {
+    if (!draftReady || draft.key !== draftKey) return;
+    const save = () => {
+      try { if (draft.text) localStorage.setItem(draftKey, draft.text); else localStorage.removeItem(draftKey); } catch {}
+    };
+    save();
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", save);
+    };
+  }, [draft, draftReady, draftKey]);
   const [dismissedSuggestions, setDismissedSuggestions] = useState("");
   const live = useLiveGen();
   const streamingId = live?.echoId ?? null;
@@ -92,6 +117,7 @@ function Chat() {
   const [anchor, setAnchor] = useState<string | null>(null);
   const [askDel, setAskDel] = useState<string[] | null>(null);
   const model = availableWindowModel(useWindowModel(chatWindowId), settings);
+  const thinking = windowThinking(settings, model?.connection);
   const library = useStickers();
   const [panel, setPanel] = useState<"expression" | "attachment" | null>(null);
   const [keyboardPending, setKeyboardPending] = useState(false);
@@ -222,7 +248,11 @@ function Chat() {
         if (!controller.signal.aborted) void resumeGenerations(setMsgs);
       };
       void open();
-      return () => controller.abort();
+      window.addEventListener("online", open);
+      return () => {
+        controller.abort();
+        window.removeEventListener("online", open);
+      };
     });
   }, [set, ready, fromWidget, boundWindow, refreshChatHistory, router]);
 
@@ -1013,7 +1043,7 @@ function Chat() {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);
               }} />
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={group.first} />}
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={group.first} />}
           </MessageScrollerItem>
           );
         })}

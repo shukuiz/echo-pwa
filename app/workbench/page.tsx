@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { NativePage } from "@/components/NativePage";
+import { useSettingsReturn } from "@/components/Chrome";
 import SkillImport from "@/components/chat/SkillImport";
 import { peekRead } from "@/lib/read-cache";
 import { api, type EchoSkill } from "@/lib/api";
@@ -10,6 +11,7 @@ import { exportSkill } from "@/lib/skill-import";
 import { downloadFile } from "@/lib/stickers";
 
 export default function Workbench() {
+  const returnTo = useSettingsReturn();
   const [skills, setSkills] = useState<EchoSkill[]>(() => peekRead<{ skills: EchoSkill[] }>("/api/skills")?.skills.filter(s => !s.builtin) ?? []);
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<EchoSkill>();
@@ -32,7 +34,7 @@ export default function Workbench() {
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <NativePage title="我的技能" className="ep-settings">
+  return <NativePage title="我的技能" className="ep-settings" {...returnTo}>
     <section className="ep-page-card ep-surface ep-form">
       {importing ? <SkillImport onBack={() => setImporting(false)} onDone={(next) => { setSkills(next); setImporting(false); }} /> : <>
         <button className="ep-item" type="button" onClick={() => setImporting(true)}>＋ 导入技能</button>

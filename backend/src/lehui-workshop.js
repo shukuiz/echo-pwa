@@ -61,7 +61,7 @@ function recentChat(draft) {
     : row.type === "song" ? [{ role: "user", text: `（分享网易云歌曲《${row.song.name}》 · ${row.song.artists}）` }] : []).slice(-12);
 }
 
-export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalizeWorld, imageJob, startImage, resolveSong, songDetail, reviseSpots }) {
+export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalizeWorld, imageJob, startImage, resolveSong, songDetail, reviseSpots, readImage }) {
   const draftPath = key => path.join(root, "workshops", key + ".json");
   const busy = new Set();
   let writes = Promise.resolve();
@@ -186,9 +186,10 @@ export function createWorkshop({ root, ErrorType, getWorld, saveWorld, normalize
           const previous = last ? withProgress(last).imageId || last.previousImageId : "";
           await drawImage(key, draft, input, previous || draft.world.imageId);
         } else if (action === "accept") {
-          const last = lastImage(draft);
-          const image = last && withProgress(last);
-          if (image?.id !== input.cardId || image?.status !== "done") throw new ErrorType(409, "请选这次画好的背景。");
+          const row = draft.messages.find(item => item.type === "image" && item.id === input.cardId);
+          const image = row && withProgress(row);
+          if (image?.status !== "done") throw new ErrorType(409, "请选择工坊里已经画好的背景。");
+          await readImage(image.imageId);
           selectImage(draft, image);
         } else if (action === "clear-image") {
           selectImage(draft);

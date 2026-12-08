@@ -337,6 +337,15 @@ export default function PresetPage() {
       {previewBusy && <p role="status" className="preset-help">正在拼接…</p>}
       {visibleError}
       {preview && <div className="preset-preview">
+        {preview.innerVoice?.requested && <p className="preset-help">
+          {preview.innerVoice.included ? "本轮会发送心声提示词。" : "心声已开启。这套预设需要启用「思考设置」条目。"}
+        </p>}
+        {preview.innerVoice?.requested && !preview.innerVoice.included && effective && <button type="button" className="preset-pill" disabled={busy}
+          onClick={() => update(effective, {
+            entries: effective.entries.some(entry => entry.id === "cot")
+              ? effective.entries.map(entry => entry.id === "cot" ? { ...entry, enabled: true } : entry)
+              : [...effective.entries, { id: "cot", section: "opening", enabled: true }],
+          }, () => void showPreview(previewText))}>启用思考设置条目</button>}
         {preview.channel === "codex" && <p className="preset-help">这里显示交给 Codex 的说明和本轮输入。常驻线程里的历史由 Codex 管理。</p>}
         {preview.messages.map((item, index) => <article className="ios-group" key={index}>
           <header><strong>{presetRoleLabels[item.role]}</strong>{index < preview.openingCount

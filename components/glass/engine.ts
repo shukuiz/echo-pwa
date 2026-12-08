@@ -6,7 +6,7 @@ import { WALL_UV } from "./wall-shader";
 import { watchPageVisibility } from "@/lib/page-visibility";
 import type { Beauty } from "@/lib/beauty";
 import {
-  RGB, Sampler, WP_TSH_D, WP_TSH_L, contrast, hex2rgb, inkOfBands, inkSet, inkSetCustom, isDarkInk, mix,
+  RGB, Sampler, WP_TSH_D, WP_TSH_L, contrast, desktopGlassColor, hex2rgb, inkOfBands, inkSet, inkSetCustom, isDarkInk, mix,
 } from "@/lib/color";
 
 export const MAX = 16;       // 着色器一次最多 16 块
@@ -465,7 +465,7 @@ class GlassEngine {
     const R = document.documentElement.style, tint = hex2rgb(b.tint), me = hex2rgb(b.me);
     this.tint = tint.map((v) => v / 255) as RGB;
     this.me = me.map((v) => v / 255) as RGB;
-    this.textColor = mix(hex2rgb(b.desktop.tint.color), [255, 255, 255], .35);
+    this.textColor = desktopGlassColor(b.desktop.tint.color, b.desktop.tint.strength);
     R.setProperty("--g-tint", tint.join(",")); R.setProperty("--g-amt", (b.P.tint * 0.01).toFixed(3)); R.setProperty("--g-me", me.join(","));
     R.setProperty("--g-fallback-blur", `${Math.min(4, 1 + b.P.blur * 0.75)}px`); // 回退的毛玻璃轻一点，字更清楚
     R.setProperty("--g-icon", hex2rgb(b.icon).join(",")); R.setProperty("--g-ica", (b.iconA / 100).toFixed(2));

@@ -14,6 +14,7 @@ import "./chat-components.css";
 import { earlyThemeScript, THEME_COLORS } from "@/lib/browser-preferences";
 import ShotExportHost from "@/components/chat/ShotExportHost";
 import { StoreProvider } from "@/lib/store";
+import { MessageAlerts } from "@/components/MessageAlerts";
 import PWARegister from "@/components/PWARegister";
 import PushPresence from "@/components/PushPresence";
 import AuthGate from "@/components/AuthGate";
@@ -55,7 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <BeautyProvider>
           <GlassMount />
           <AuthGate><KeychainSync /><StoreProvider><MusicProvider><BeautySync /><BallMusicProvider>
-            {children}<ShotExportHost /><UpdateNotes /><FloatingBall />
+            {children}<ShotExportHost /><UpdateNotes /><FloatingBall /><MessageAlerts />
           </BallMusicProvider></MusicProvider></StoreProvider></AuthGate>
         </BeautyProvider>
         <PWARegister />

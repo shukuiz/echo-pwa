@@ -1,13 +1,23 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.32.2";
+export const APP_VERSION = "0.33.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-06", title: "换个模型聊天，也能接上 Serein 记忆",
+    version: APP_VERSION, date: "2026-12-07", title: "听歌、提醒和聊天都接得更稳了",
+    items: [
+      { t: "歌会放到最后", d: "切歌等这一首真的结束。网易云试听曲会标出来，断网后会尽量从刚才的位置接着听。设置里的「后台连续播放」默认开启，锁屏跨歌仍受 iPhone 后台策略影响，建议真机试一下。" },
+      { t: "提醒不打扰正在看的聊天", d: "在「设置 → 通知」可以分别开关横幅和提示音，也能选声音、先试听。系统推送会显示权限、订阅和服务器登记三项状态。" },
+      { t: "回来能接上刚才的事", d: "草稿按聊天窗保存，重新打开会找回页面和播放进度。设置抽屉能逐层退回，悬浮球日志可以滚到底。美化里改桌面颜色，聊天卡默认一起变，也能单独选色。" },
+      { t: "心声和旧图", d: "「设置 → 思考」会告诉你这扇窗实际用的连接。开着心声时，聊天会收起思考摘要，工具记录照常保留。乐会旧图如果没加载出来，可以点重试，也能从工坊重新选以前的画。" },
+      { t: "需要接上新版服务的功能", d: "网易云试听标识、心声设置和工坊重新选旧图需要新版 Echo 后端。系统推送和乐会读图也要让 Vercel 连上正确的后端隧道。" },
+    ],
+  },
+  {
+    version: "0.32.2", date: "2026-12-06", title: "换个模型聊天，也能接上 Serein 记忆",
     items: [
       { t: "换中转也能带上前情", d: "在「设置 → 聊天连接」可以开关「所有模型都接 Serein 记忆」，默认开着。主聊天用 sixoner、token神或其他直连接口时，也会按当前窗口找前情；Serein 一时连不上，聊天照常。" },
       { t: "这轮带了什么记忆", d: "需要新版 Echo 后端接通 Serein。完整回复后，可以在 Serein 的「召回观察」看交付记录，在原话档案里看双方说过的话。" },

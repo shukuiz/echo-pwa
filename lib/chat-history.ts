@@ -27,6 +27,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     steps: Array.isArray(m.steps) ? m.steps : undefined,
     reasoning: typeof m.reasoning === "string" ? m.reasoning : undefined,
     innerVoice: typeof m.innerVoice === "string" ? m.innerVoice : undefined,
+    innerVoiceRequested: m.innerVoiceRequested === true,
     note: typeof m.note === "string" ? m.note : undefined,
     genId: typeof m.genId === "string" ? m.genId : undefined,
     model: typeof m.model === "string" ? m.model : undefined,
