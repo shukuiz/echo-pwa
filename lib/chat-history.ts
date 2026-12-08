@@ -80,6 +80,9 @@ export function mergeChatHistory(local: Msg[], remote: Msg[], sameWindow: boolea
     if (!saved) return row;
     if (row.genId === saved.genId && saved.status === "streaming") return saved;
     const merged = { ...row, images: saved.images, voice: saved.voice };
+    // 服务端消息编辑只支持正文，保留本机已经补上的表情画面和名称。
+    if (row.sticker && saved.stickerLabel?.sight && !row.stickerLabel?.sight &&
+      (!row.stickerLabel?.id || row.stickerLabel.id === saved.stickerLabel.id)) merged.stickerLabel = saved.stickerLabel;
     if (row.files && saved.files) {
       merged.files = row.files.map((file, index) => {
         const copy = saved.files?.[index];

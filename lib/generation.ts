@@ -13,13 +13,15 @@ import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-a
 import { mergeStep, type ChatStep } from "./chat-steps";
 import { chatInput } from "./chat-input";
 import { pendingUserMessages } from "./chat-send";
-import { expressionContext, forgetStickerMessage, readyStickerLibrary } from "./stickers";
+import { expressionContext, forgetStickerMessage, readyStickerLibrary, recognizeOnSend } from "./stickers";
 import { parseStickerMarkers, stickerKey } from "./sticker-contract";
+import { currentConnection } from "./window-model";
+import type { VisionModel } from "./vision";
 
 export type EchoActionContext = { text: string; echoId: string; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
-export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number };
+export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number; lookingAtSticker?: boolean };
 
 let live: LiveGen | null = null;
 let ac: AbortController | null = null;
@@ -116,6 +118,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 
 export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
+  stickerFallback?: VisionModel;
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onSticker?: (messageId: string, stickerId: string) => Promise<void>;
   onAction?: (action: EchoAction, ctx: EchoActionContext) => Promise<boolean> | boolean;
@@ -140,18 +143,28 @@ export async function startGeneration(opts: {
   const controller = new AbortController();
   ac = controller;
   streamLen = 0;
-  // 按 10 条一块滚动（每次发 20~29 条）：开头 10 轮才变一次，上游缓存才命中得上
-  const library = await readyStickerLibrary();
-  const expressions = expressionContext(library);
   let streamText = "";
   let album: Msg["album"];
   let song: Extract<Msg["card"], { type: "song" }> | undefined;
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
   let stepSupport = false;
   try {
+    const library = await readyStickerLibrary();
     controller.signal.throwIfAborted();
     if (liveGen()?.genId !== genId) return;
-    const input = await chatInput(opts.history, pending, !!opts.replyOnly, library);
+    let settingsFallback: Promise<VisionModel> | undefined;
+    const fallback = opts.stickerFallback ?? (opts.modelConnection
+      ? { connection: opts.modelConnection, model }
+      : () => settingsFallback ??= api.getSettings().then(settings => ({ connection: currentConnection(settings), model: model || settings.model })));
+    const input = await chatInput(opts.history, pending, !!opts.replyOnly, library, {
+      signal: controller.signal,
+      recognize: id => recognizeOnSend(id, { fallback }),
+      onWait: lookingAtSticker => {
+        if (live?.genId === genId) setLive({ ...live, lookingAtSticker });
+      },
+      onLabel: (ids, stickerLabel) => opts.set(ms => ms.map(m => ids.includes(m.id) && m.sticker && m.role === "user" ? { ...m, stickerLabel } : m)),
+    });
+    const expressions = expressionContext(await readyStickerLibrary());
     if (liveGen()?.genId !== genId) return;
     controller.signal.throwIfAborted();
     const userId = latestUser?.id;
@@ -243,7 +256,9 @@ export async function stopGeneration() {
   patchIf(g.echoId, g.genId, () => ({ status: "stopped" }));
   setLive(null);
   if (pollTimer) clearTimeout(pollTimer);
-  try { await api.chatStop(g.genId); } catch { ac?.abort(); }
+  const controller = ac;
+  if (g.lookingAtSticker) { controller?.abort(); return; }
+  try { await api.chatStop(g.genId); } catch { controller?.abort(); }
 }
 
 /**
@@ -282,7 +297,7 @@ export async function resumeGenerations(set: SetMessages, windowId: string | und
 /** 页面切回前台：如果流还开着但已经很久没动静，直接按 genId 拉一次最新进度 */
 export async function refreshLive() {
   const g = live;
-  if (!g) return;
+  if (!g || g.lookingAtSticker) return;
   try {
     const s = await api.chatGeneration(g.genId);
     if (live?.genId !== g.genId) return;

@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.6";
+export const APP_VERSION = "0.33.7";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "心声纸条能用手写字了",
+    version: APP_VERSION, date: "2026-12-08", title: "第一次发的表情，祂会先看懂再回你",
+    items: [
+      { t: "先看表情，再回你", d: "在聊天里第一次发一张表情，祂会先看看画面再回复，最多等 15 秒。识图需要接通能看图的模型，优先用「设置 → 识图」里选的模型。" },
+    ],
+  },
+  {
+    version: "0.33.6", date: "2026-12-09", title: "心声纸条能用手写字了",
     items: [
       { t: "两款字体直接可用", d: "心声纸条的自定义 CSS 里写 font-family: 'QXHardPen'（全新硬笔行书）或 'Pinyon Script'（英文花体）就能用，不用再自己加 @font-face，预览里也看得到。" },
     ],

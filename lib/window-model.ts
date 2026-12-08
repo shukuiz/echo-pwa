@@ -35,7 +35,7 @@ export function setWindowModel(windowId?: string, model?: WindowModel) {
   try { localStorage.setItem(STORAGE, JSON.stringify(next)); } catch {}
   emit();
 }
-export function currentConnection(settings: Settings) {
+export function currentConnection(settings: Pick<Settings, "apiMode" | "activePresetId" | "provider">) {
   if (settings.apiMode === "codex") return "codex";
   return settings.apiMode === "custom" ? "custom:" + settings.activePresetId : "official:" + settings.provider;
 }
