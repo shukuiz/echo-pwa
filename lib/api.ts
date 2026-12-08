@@ -310,6 +310,8 @@ export interface ChatMsgInput {
   stickerImages?: string[];
   letterIds?: string[];
   usedSticker?: boolean;
+  /** 发送时间（毫秒）：后端据此在隔得久的地方标出时间线 */
+  at?: number;
   originals?: { id: string; text: string; at: number }[];
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */

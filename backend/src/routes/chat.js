@@ -4,6 +4,7 @@ import { finishMusicReply, musicQuery, searchMusicPrompt } from "../music-action
 import { getConfig, authHeaders, configForChatModel } from "../config.js";
 import { buildSystemPromptParts } from "../prompt.js";
 import { activePromptPreset } from "../prompt-presets.js";
+import { markTimeGaps, messageTime } from "../time-gaps.js";
 import { codexPresetText, composePresetMessages, presetClock, renderPresetEntries } from "../preset-prompt.js";
 import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
@@ -350,11 +351,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
       .slice(0, 4);
     const recent = incoming.slice(-MAX_HISTORY);
     const stickerPictures = stickerImageContext(recent);
+    const sentAt = (m) => messageTime(m?.at) ?? messageTime(Array.isArray(m?.originals) ? m.originals.at(-1)?.at : null);
+    // 这一轮她刚发的那条一定有时间：前端没带就按现在算
+    const times = recent.map((m) => sentAt(m) ?? (m === lastUserMsg ? Date.now() : null));
     const history = recent.map((m) => ({
       ...(stickerPictures.has(m) ? { stickerImages: stickerPictures.get(m) } : {}),
       role: m.role === "user" ? "user" : "assistant",
       content: m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripThink(m.text ?? m.content ?? ""),
     }));
+    const timeOf = new Map(history.map((m, i) => [m, times[i]]));
 
     // 窗口：Serein 网关按 X-Serein-Window-ID 区分窗口；新窗口的第一条带 /resume（Serein 的开窗续接命令）
     const win = await activeWindow();
@@ -371,6 +376,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
         if (i >= 0) history.splice(i, 1);
         history.unshift({ role: "user", content: "/resume " + anchorText });
       }
+    }
+    // 时间线：隔了一小时以上，在她那条前面标出隔了多久、现在几点（/resume 锚点那条没有时间，不参与）
+    {
+      const marked = markTimeGaps(history, history.map((m) => timeOf.get(m) ?? null));
+      history.splice(0, history.length, ...marked);
     }
 
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）

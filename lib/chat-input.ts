@@ -39,6 +39,7 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
     return {
       role: m.role,
       text: textOf(m, i),
+      ...(m.at ? { at: m.at } : {}),
       ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
       ...(i === lastUser && m.files?.length ? { attachmentMeta: {
         text: m.text, files: m.files.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
