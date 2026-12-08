@@ -465,10 +465,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
       structured, detached, innerVoice, finalContentOnly: initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
-    // 官方 /responses：只有开启原生思考才主动提交推理参数。
+    // 保留未配置连接原有的摘要。原生推理强度只在明确开启时发送。
     const t = cfg.thinking || {};
     const native = plan.native === true;
-    const responsesReasoning = native ? { summary: "auto", effort: t.effort } : undefined;
+    const responsesReasoning = native ? { summary: "auto", effort: t.effort }
+      : t.saved ? undefined : { summary: "auto" };
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
