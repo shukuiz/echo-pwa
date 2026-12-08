@@ -20,6 +20,7 @@ export default function NativeTop({ onEditAvatar }: { onEditAvatar: () => void }
   const cn = charNameOf(settings);
   const [today, setToday] = useState<number | null>(null);
   const [books, setBooks] = useState<number | null>(null);
+  const [savingName, setSavingName] = useState(false);
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
@@ -34,8 +35,12 @@ export default function NativeTop({ onEditAvatar }: { onEditAvatar: () => void }
     setEditing(false);
     v = v.trim();
     if (v === settings.charName) return;
-    set("settings", (s) => ({ ...s, charName: v }));
-    try { await api.saveSettings({ charName: v }); } catch { toast("角色名没存上"); }
+    setSavingName(true);
+    try {
+      const saved = await api.saveSettings({ charName: v });
+      set("settings", (s) => ({ ...s, charName: saved.charName ?? v }));
+    } catch { toast("角色名没存上"); }
+    finally { setSavingName(false); }
   }
 
   const preset = settings.modelPresets.find((p) => p.id === settings.activeModelPresetId)?.name;
@@ -49,12 +54,12 @@ export default function NativeTop({ onEditAvatar }: { onEditAvatar: () => void }
         </button>
         <div className="min-w-0 flex-1">
           {editing ? (
-            <input autoFocus className="ios-profile-name ios-field" aria-label="角色名称" maxLength={20} defaultValue={settings.charName} placeholder="TA"
+            <input autoFocus className="ios-profile-name ios-field" aria-label="角色名称" maxLength={20} defaultValue={settings.charName} placeholder="祂"
               onBlur={(e) => saveName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
           ) : (
-            <button type="button" className="ios-profile-name" onClick={() => setEditing(true)}>{cn}</button>
+            <button type="button" className="ios-profile-name" disabled={savingName} onClick={() => setEditing(true)}>{cn}</button>
           )}
-          <p className="ios-caption">{editing ? "界面上显示的名字，空着就是「TA」" : "点名字可以改"}</p>
+          <p className="ios-caption">{editing ? "界面上显示的名字，空着就是「祂」" : "点名字可以改"}</p>
         </div>
         <Link href="/settings/manual" className="ios-icon-button" aria-label="说明书"><NativeChevron /></Link>
       </div>

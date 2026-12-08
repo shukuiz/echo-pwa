@@ -1,3 +1,5 @@
+import { playerActionText } from "./music-actions.js";
+import { readRoleName } from "./role-name.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { withChatLock } from "./chat-store.js";
@@ -13,6 +15,7 @@ import { MUSIC_MEMORY_CATEGORY } from "./worldbooks.js";
 import { indexFile, validWindowId, windowFile } from "./windows-store.js";
 
 async function roomMessages(dir, { startedAt, endedAt }) {
+  const character = await readRoleName(dir);
   return withChatLock(async () => {
     const index = await readJSON(indexFile(dir), { windows: [] });
     const archives = index.windows.filter(w => validWindowId(w.id) && w.archivedAt >= startedAt && w.createdAt <= endedAt);
@@ -24,9 +27,9 @@ async function roomMessages(dir, { startedAt, endedAt }) {
       for (const row of rows) {
         if (row.room !== "music" || row.at < startedAt || row.at > endedAt || seen.has(row.id)) continue;
         seen.add(row.id);
-        const content = [stripThink(String(row.text || "")), row.card?.label, row.card?.type === "song" && `分享《${row.card.name}》 ${row.card.artists}`]
+        const content = [stripThink(String(row.text || "")), row.card?.type === "player_command" && playerActionText(row.card), row.card?.type === "song" && `分享《${row.card.name}》 ${row.card.artists}`]
           .filter(Boolean).join(" ").trim();
-        if (content) messages.push(`${row.role === "user" ? "用户" : "echo"}：${content}`);
+        if (content) messages.push(`${row.role === "user" ? "用户" : character}：${content}`);
       }
     }
     return messages;

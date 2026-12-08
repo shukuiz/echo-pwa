@@ -1,3 +1,4 @@
+import { readRoleName } from "./role-name.js";
 import path from "node:path";
 import { DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
 
@@ -81,7 +82,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
     },
     async canControl() { const prefs = await account(); return !!prefs.cookie && prefs.allowControl !== false; },
     async roomPlaylists() {
-      if (!(await account()).allowPlaylists) throw new MusicError(403, "请先打开「允许 echo 看我的歌单」");
+      if (!(await account()).allowPlaylists) throw new MusicError(403, `请先打开「允许${await readRoleName(dir)}看我的歌单」`);
       return this.playlists();
     },
     qrKey: async () => ({ key: (await upstream("/login/qr/key", {}, true)).data.unikey }),

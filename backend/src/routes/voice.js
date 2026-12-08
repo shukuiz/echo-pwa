@@ -1,4 +1,5 @@
 // 语音接口：MiniMax 合成（TTS）/ 识别（ASR）。音频只在这一次请求里过，不落盘。
+import { roleName } from "../role-name.js";
 import { getRawConfig } from "../config.js";
 import { synthesize, transcribe, VoiceError, publicVoice, normVoice } from "../voice.js";
 
@@ -61,7 +62,10 @@ export default async function voiceRoute(app) {
   // 试听：用当前设置合成一小句，设置页点「试听」用
   app.post("/api/voice/test", { bodyLimit: 4096 }, async (_req, reply) => {
     try {
-      const audio = await synthesize("你好呀，我是 echo。这样说话，你听着还习惯吗？", await voice());
+      const cfg = await getRawConfig();
+      const character = roleName(cfg, "");
+      const greeting = character ? `你好呀，我是${character}。` : "你好呀。";
+      const audio = await synthesize(greeting + "这样说话，你听着还习惯吗？", normVoice(cfg.voice));
       reply.header("Content-Type", "audio/mpeg");
       reply.header("Cache-Control", "no-store");
       return reply.send(audio);

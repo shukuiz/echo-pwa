@@ -1,5 +1,6 @@
 "use client";
 
+import { CharName } from "@/lib/store";
 import { useEffect, useState } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { songTime, type LyricLine } from "@/lib/cloud-music";
@@ -59,7 +60,7 @@ function WidgetDisplay({ variant, small, cover, title, artist, playing, together
     {open && <button type="button" className="music-widget-open" aria-label={`打开音乐，${title}`} onClick={event => { if (event.detail === 0) open(); }} />}
     <WidgetArtwork cover={cover} full={variant === "f"} />
     <div className="music-widget-info">
-      {together && <span className="music-widget-together"><GIcon n="headphones" s={13} />echo 也在听</span>}
+      {together && <span className="music-widget-together"><GIcon n="headphones" s={13} /><CharName /> 也在听</span>}
       <strong title={title}>{title}</strong>
       {current ? <div className="music-widget-lyrics">
         <span key={current.ms} className="music-widget-lyric-current">{current.text}</span>

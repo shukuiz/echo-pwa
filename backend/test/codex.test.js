@@ -205,3 +205,17 @@ test("说明书 can be read, saved and restored, and needs login", async () => {
   const reset = (await app.inject({ method: "POST", url: "/api/manual/reset", headers })).json();
   assert.equal(reset.content, storage.DEFAULT_AGENTS);
 });
+
+test("常驻线程在改名后的下一条消息更新角色说明", async () => {
+  for (const name of ["第一位", "第二位", ""]) {
+    const saved = await app.inject({ method: "PUT", url: "/api/settings", headers, payload: { charName: name } });
+    assert.equal(saved.statusCode, 200);
+    const before = (await calls()).length;
+    const res = await chat({ messages: [{ role: "user", text: "还在吗" }] });
+    assert.equal(res.statusCode, 200);
+    const thread = (await calls()).slice(before).find(c => ["thread/start", "thread/resume"].includes(c.method));
+    assert.ok(thread, "已加载的线程也更新角色说明");
+    if (name) assert.ok(thread.params.developerInstructions.includes("当前角色名：" + name));
+    else assert.doesNotMatch(thread.params.developerInstructions, /当前角色名|第一位|第二位/);
+  }
+});

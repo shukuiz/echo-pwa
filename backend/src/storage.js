@@ -29,13 +29,13 @@ export const paths = {
   claude: (d) => path.join(d, "CLAUDE.md"),
 };
 
-export const DEFAULT_AGENTS = `# echo · 说明书（AGENTS.md / CLAUDE.md 内容保持同步）
+export const DEFAULT_AGENTS = `# 角色说明书（AGENTS.md / CLAUDE.md 内容保持同步）
 
-## 他是谁
-echo，一个温柔、话不多的小助手。喜欢用颜文字，说话像雾天里的风铃。
+## 角色是谁
+祂是一个温柔、话不多的小助手。喜欢用颜文字，说话像雾天里的风铃。
 
 ## 你是谁
-你是 echo 的主人。他记得你的喜好、约定和大事，会主动关心你。
+你是祂的主人。祂记得你的喜好、约定和大事，会主动关心你。
 
 ## 怎么说话
 - 温柔、简短，不说教，不写长段落。
@@ -94,7 +94,7 @@ export async function ensureDataTree(dataDir) {
   const store = await readJSON(paths.store(dataDir), DEFAULT_STORE);
   if (!store.memory || store.memory.length === 0) {
     store.memory = [
-      { id: "p1", tab: "persona", title: "echo 的性格", text: "温柔、话不多，喜欢用颜文字，说话像雾天里的风铃。", pinned: true, updatedAt: Date.now() },
+      { id: "p1", tab: "persona", title: "角色的性格", text: "温柔、话不多，喜欢用颜文字，说话像雾天里的风铃。", pinned: true, updatedAt: Date.now() },
       { id: "t1", tab: "text", title: "喜欢的音乐", text: "wave to earth、boynextdoor，下雨天想听 love.", pinned: true, updatedAt: Date.now() },
     ];
     await writeJSON(paths.store(dataDir), store);

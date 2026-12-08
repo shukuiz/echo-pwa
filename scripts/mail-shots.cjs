@@ -14,8 +14,8 @@ const samples = [
   ["窗边那盆薄荷", "这几天我又想起你说过它长出两片叶子。", "11-22", "absent"],
 ];
 const letters = samples.map(([subject, prose, date, reason], index) => ({
-  id: `sample-${index}`, subject, body: `小雨：\n\n${prose}\n\n一直在的\necho`,
-  signature: "一直在的\necho", character: "echo", ps: index === 0 ? "你上次说想换的那首歌，我也去听了，副歌比前奏好。" : "",
+  id: `sample-${index}`, subject, body: `给你：\n\n${prose}\n\n一直在的\n祂`,
+  signature: "一直在的\n祂", character: "祂", ps: index === 0 ? "你上次说想换的那首歌，我也去听了，副歌比前奏好。" : "",
   reason, created_at: Date.parse(`2026-${date}T00:04:00+08:00`),
   sent_at: Date.parse(`2026-${date}T00:04:00+08:00`),
   send_status: index === 3 ? "failed" : "sent", error: "", read: index !== 0, starred: false,
@@ -23,7 +23,7 @@ const letters = samples.map(([subject, prose, date, reason], index) => ({
 }));
 const pending = [{ id: "pending", reason: "request", writing: true, due_at: Date.parse("2026-12-03T09:00+08:00") }];
 const settings = {
-  email: "lili@example.com", defaultSenderName: "echo", senderName: "", resendKey: "re_****1b2c",
+  email: "lili@example.com", defaultSenderName: "祂", senderName: "", resendKey: "re_****1b2c",
   allowSelf: true, absentHours: 48, weekly: false, weekday: 1,
   anniversaries: [{ name: "相遇", date: "05-28", repeat: true }, { name: "一起听", date: "11-22", repeat: true }],
   dailyMax: 1, weeklyMax: 3, quietStart: "00:00", quietEnd: "08:00", modelPresetId: "sol",

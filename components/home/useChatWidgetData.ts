@@ -9,7 +9,7 @@ import { whilePageVisible } from "@/lib/page-visibility";
 import { useStore } from "@/lib/store";
 
 const EMPTY_MESSAGES: readonly ChatWidgetMessage[] = [];
-// 平时 20 秒看一次；周屿正在回复时 3 秒一次。页面藏到后台就停（whilePageVisible）。
+// 平时 20 秒看一次；角色正在回复时 3 秒一次。页面藏到后台就停（whilePageVisible）。
 const POLL_MS = 20_000;
 const LIVE_POLL_MS = 3_000;
 const REQUEST_MS = 8_000;

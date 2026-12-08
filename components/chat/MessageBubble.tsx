@@ -1,5 +1,6 @@
 "use client";
 
+import { playerActionText } from "@/lib/cloud-music";
 import { ChatTrace } from "./ChatTrace";
 import { ThoughtText } from "./ThoughtText";
 import { hasTaskTrace } from "@/lib/chat-steps";
@@ -15,7 +16,7 @@ import {
 import { fmtDur, messageBubbleParts } from "@/lib/chat-presentation";
 import { splitTr, stripTr } from "@/lib/echo-actions";
 import { type Card, type Msg, type ReplyAction } from "@/lib/model";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 import { loadVoiceClip, peekVoiceClip, voiceClipKeys } from "@/lib/chat-voice";
 import { playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
 import { ProactiveThinking } from "@/components/ProactiveThinking";
@@ -257,7 +258,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
     mine ? "me float-right rounded-[22px] rounded-br-md" : "ai rounded-[22px] rounded-bl-md"
   }`;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
-    return <>{beforeBubble}<p className="cm-command-note">{m.card.label}</p></>;
+    return <>{beforeBubble}<p className="cm-command-note"><CharName />{playerActionText(m.card)}</p></>;
   if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !m.album?.request && !m.letterIds?.length && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
     return (beforeBubble || paper) && (
       <div className="pt-2">
@@ -348,7 +349,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
       </div>
       {mine && (!capture || capture.showAvatar) && <Avatar mine hidden={!groupFirst} override={capture?.avatar} />}
     </div>
-    {m.card?.type === "player_command" && m.status === "done" && <p className="cm-command-note">{m.card.label}</p>}
+    {m.card?.type === "player_command" && m.status === "done" && <p className="cm-command-note"><CharName />{playerActionText(m.card)}</p>}
     {m.status === "error" && <div className="mt-1.5"><ErrorCard m={m} onAction={onAction} busy={busy} /></div>}
     {zoom && <PhotoViewer src={zoom} label={picture?.caption || "聊天图片"} onClose={() => setZoom(null)} />}
     </div>

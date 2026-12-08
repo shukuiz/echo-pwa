@@ -29,7 +29,7 @@ async function seed(page, rows) {
   await page.addInitScript(({ mine, theirs, rows }) => {
     localStorage.setItem("echo-seen-version", "0.29.0");
     localStorage.setItem("echo-pwa-state-v3", JSON.stringify({
-      theme: "light", settings: { avatarMe: mine, avatarEcho: theirs, charName: "阿宁" }, messages: rows,
+      theme: "light", settings: { avatarMe: mine, avatarEcho: theirs }, messages: rows,
     }));
     localStorage.setItem("echo-beauty-v1", JSON.stringify({ chatWallpaper: { mode: "color", color: "#d9e8e5", dim: 0, blur: 0 } }));
     localStorage.setItem("echo-chat-css-v1", JSON.stringify({ draft: ".ec-page .ec-bubble[data-who=me] { background:#33574f!important;color:white!important; }" }));

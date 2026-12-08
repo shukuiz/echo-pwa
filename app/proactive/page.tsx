@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
 import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
 import { disablePush, enablePush, getPushState, type PushState } from "@/lib/push";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { Skeleton } from "@/components/ui/skeleton";
 import "./proactive.css";
 
@@ -151,7 +151,7 @@ const secondaryButton = "press rounded-capsule bg-sakura/50 px-4 py-2 text-sm fo
 
 export default function ProactivePage() {
   const { settings, toast } = useStore();
-  const charName = settings.charName?.trim() || "TA";
+  const charName = charNameOf(settings);
   const deciderPresets = settings.modelPresets.filter((preset) => preset.mode !== "codex");
   const [push, setPush] = useState<PushState>();
   const [pushError, setPushError] = useState("");

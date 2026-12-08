@@ -6,6 +6,11 @@ export type PlayerCommand = { type: "player_command"; label: string } & (
   | { action: "play_now"; song: Song }
   | { action: "skip" | "pause" | "resume" }
 );
+export function playerActionText(card: PlayerCommand) {
+  if (card.action === "play_now") return `点播了《${card.song.name}》`;
+  if (card.action === "queue_add") return `把《${card.song.name}》加到了${card.position === "next" ? "下一首" : "队尾"}`;
+  return { skip: "切到了下一首", pause: "暂停了播放", resume: "继续播放了音乐" }[card.action];
+}
 export type ListenRecord = { id: number; name: string; artist: string; cover: string; startedAt: number; listenedSec: number; day: string; roomId?: string; repeated?: boolean; segments?: { at: number; seconds: number }[] };
 export const colors = { 黑白灰: "#1c1c1e", 雾玫瑰: "#8a5a6b", 夜蓝: "#4a6380", 苔绿: "#6b7a5a", 奶咖: "#8a7360" };
 export const levels = { standard: "标准", higher: "较高", exhigher: "极高", lossless: "无损" };

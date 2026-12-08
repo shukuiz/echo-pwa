@@ -89,7 +89,7 @@ export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [strin
   glassclock: { n: "玻璃时钟", i: "clock", d: "折射壁纸的窄长大数字", c: ["#efd1e2", "#ad7997"] },
   clock: { n: "时钟", i: "clock", d: "指针、翻页、数字", c: ["#9fd2ff", "#6aa8f0"] },
   photo: { n: "照片", i: "image", d: "多张会自动轮播", c: ["#ffc6a8", "#ff9a7a"] },
-  echo: { n: "TA 的状态", i: "star", d: "头像和最新一条消息", c: ["#ffb6c8", "#ff86a6"] },
+  echo: { n: "祂的状态", i: "star", d: "头像和最新一条消息", c: ["#ffb6c8", "#ff86a6"] },
   remind: { n: "下一个提醒", i: "bell", d: "最近要做的事", c: ["#ffd59e", "#ffae55"] },
   note: { n: "便签", i: "pen", d: "随手写两句", c: ["#ffe79a", "#f7c948"] },
   calendar: { n: "日历", i: "cal", d: "月历，点选日期", c: ["#79797e", "#444448"] },

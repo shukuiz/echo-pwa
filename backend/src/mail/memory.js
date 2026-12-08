@@ -1,12 +1,13 @@
 // 信件进记忆：每封信（双方的）生成 1–2 句总结 + 关键词，写进 echo 的长期记忆（store.json / Serein 共享库）
 // 聊天时：关键词命中或记忆召回命中某封信的总结，就把那封信的完整原文带给模型（最多 2 封）
+import { roleName } from "../role-name.js";
 import { configForModelPreset, getConfig } from "../config.js";
 import { createMemoryRecall } from "../memory-recall.js";
 import { shared, sharedMemory } from "../shared-memory.js";
 import { DATA_DIR, paths, readJSON, uid, writeJSON } from "../storage.js";
 import { stripThink } from "../thinking.js";
 import { codexBridge } from "../codex.js";
-import { ask, roleName } from "./generate.js";
+import { ask } from "./generate.js";
 import { calendar } from "./rules.js";
 
 const cut = (text, max) => Array.from(String(text ?? "")).slice(0, max).join("");
@@ -49,7 +50,7 @@ export function parseSummary(text) {
 /** 用写信的同一个模型总结；Codex 正忙或没配模型就用兜底（不抢她的聊天） */
 export async function summarizeLetter(letter, settings = {}, { allowCodex = true } = {}) {
   const cfg = settings.modelPresetId ? await configForModelPreset(settings.modelPresetId).catch(() => getConfig()) : await getConfig();
-  const character = letter.character || roleName(cfg);
+  const character = roleName(cfg);
   const [from, to] = sides(letter, character);
   const prompt = `下面是一封${from}写给${to}的信。请帮${character}记住它：\n` +
     "1. 用 1–2 句中文写下这封信说了什么：谁写给谁、提到的具体的人事物、约定或心情。不超过 80 字，不评价、不抒情。\n" +
@@ -69,8 +70,8 @@ export async function summarizeLetter(letter, settings = {}, { allowCodex = true
 }
 
 /** 按现有记忆的写法落一条「事件」记忆，来源标成这封信 */
-export async function rememberLetter(letter, { summary, keywords }, { dir = DATA_DIR, character = "TA" } = {}) {
-  const [from, to] = sides(letter, letter.character || character);
+export async function rememberLetter(letter, { summary, keywords }, { dir = DATA_DIR, character = "祂" } = {}) {
+  const [from, to] = sides(letter, character);
   const at = letter.delivered_at || letter.created_at;
   const date = calendar(at).date;
   const now = Date.now();
@@ -134,7 +135,7 @@ export async function recallLetters(letters, query, { vector = true, timeout = 1
 }
 
 export function letterContextText(letter, character) {
-  const [from, to] = sides(letter, letter.character || character);
+  const [from, to] = sides(letter, character);
   const at = calendar(letter.delivered_at || letter.created_at);
   const body = Array.from(letterText(letter));
   return `${from}写给${to} · ${at.date} ${at.weekday}\n${body.length > MAX_LETTER_CHARS ? body.slice(0, MAX_LETTER_CHARS).join("") + "…（后面略）" : body.join("")}`;

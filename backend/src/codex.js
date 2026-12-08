@@ -1,6 +1,7 @@
 // Codex（ChatGPT 订阅）连接：后端常驻一个 `codex app-server`（JSON-RPC over stdio，一行一条 JSON），
 // echo 只用其中一条长期对话（thread），每条消息只把新的那句话发过去，Codex 自己保管上下文。
 // 这是 echo 自己的实现，按 Codex app-server 公开协议（`codex app-server generate-ts`）编写。
+import { readRoleName } from "./role-name.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -60,12 +61,14 @@ const hashText = (s) => createHash("sha256").update(String(s || "")).digest("hex
 const meaningful = (s) => String(s || "").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).join("\n").trim();
 
 /** 给 Codex 的开发者说明：说明书本身由 Codex 从 cwd 的 AGENTS.md 读取，这里只交代「这是聊天」和记忆工具 */
-export async function codexDeveloperInstructions(dir = DATA_DIR, { explicitManual = false, albumEnabled = false } = {}) {
+export async function codexDeveloperInstructions(dir = DATA_DIR, { explicitManual = false, albumEnabled = false, currentName } = {}) {
+  const character = currentName ?? await readRoleName(dir, "");
   const parts = [
-    explicitManual ? "你现在在聊天 App 里和她聊天。" : "你现在在 echo 聊天 App 里和用户聊天。你的身份、性格和说话方式以工作目录里的 AGENTS.md（echo 的说明书）为准。",
+    explicitManual ? "你现在在聊天 App 里和她聊天。" : "你现在在 echo 聊天 App 里和用户聊天。你的身份、性格和说话方式以工作目录里的 AGENTS.md（角色说明书）为准。",
     "这是日常聊天，不是编程任务：不要读写文件、不要运行命令，除非用户明确要求。回复像聊天消息一样自然，不用 Markdown 标题和长列表。",
     "如果有 serein 记忆工具：聊到过去的事、她的喜好或约定时，可以先用 recall_memory 查一查；遇到值得长期记住的事，用 write_scene 记下来。不要把工具的原始结果念给她听。",
   ];
+  if (character) parts.push(`当前角色名：${character}。`);
   if (explicitManual) return parts.join("\n\n");
   const aboutYou = meaningful(await readText(paths.aboutYou(dir)));
   const aboutUs = meaningful(await readText(paths.aboutUs(dir)));
@@ -312,9 +315,14 @@ export class CodexBridge extends EventEmitter {
   async ensureThread(cfg, albumEnabled = false) {
     await this.ensure();
     const state = await this.loadState();
-    if (this.threadId && this.threadLoaded && this.threadAlbumEnabled === albumEnabled) return { threadId: this.threadId, fresh: false };
+    const currentName = await readRoleName(this.dataDir, "");
+    if (this.threadId && this.threadLoaded && this.threadAlbumEnabled === albumEnabled && this.threadRoleName === currentName) {
+      return { threadId: this.threadId, fresh: false };
+    }
+    this.threadLoaded = false;
+    this.threadRoleName = currentName;
     this.threadAlbumEnabled = albumEnabled;
-    const dev = await codexDeveloperInstructions(this.dataDir, { albumEnabled });
+    const dev = await codexDeveloperInstructions(this.dataDir, { albumEnabled, currentName });
     let note = "";
     if (this.threadId) {
       try {
@@ -342,7 +350,8 @@ export class CodexBridge extends EventEmitter {
   async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly, presetOpening, albumEnabled } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
-    const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir, { explicitManual: presetOpening !== undefined, albumEnabled }), presetOpening, systemAppend].filter(Boolean).join("\n\n") : systemAppend;
+    const currentName = usePersona ? await readRoleName(this.dataDir, "") : "";
+    const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir, { explicitManual: presetOpening !== undefined, albumEnabled, currentName }), presetOpening, systemAppend].filter(Boolean).join("\n\n") : systemAppend;
     const res = await this.call("thread/start", {
       ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}),
       ...(textOnly || presetOpening !== undefined ? { config: {
@@ -366,6 +375,7 @@ export class CodexBridge extends EventEmitter {
     this.threadId = threadId;
     this.threadLoaded = true;
     this.threadAlbumEnabled = albumEnabled === true;
+    this.threadRoleName = currentName;
     await this.saveState({ threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: old || undefined, injected: items.length });
     return { threadId, injected: items.length, previous: old };
   }

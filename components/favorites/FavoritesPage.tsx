@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { NativeEmpty, NativePage, NativeSearch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { type Favorite, type FavSource, listFavorites, removeFavorite } from "@/lib/favorites";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -17,7 +17,7 @@ const fmt = (t: number) => {
 };
 
 export default function FavoritesPage() {
-  const { toast } = useStore();
+  const { settings, toast } = useStore();
   const router = useRouter();
   const undo = useUndo();
   const [list, setList] = useState<Favorite[] | null>(null);
@@ -66,7 +66,7 @@ export default function FavoritesPage() {
   const shown = list ?? [];
 
   async function copy(f: Favorite) {
-    const text = f.messages.length === 1 ? f.messages[0].text : f.messages.map((m) => `${m.role === "user" ? "我" : "echo"}：${m.text}`).join("\n");
+    const text = f.messages.length === 1 ? f.messages[0].text : f.messages.map((m) => `${m.role === "user" ? "我" : charNameOf(settings)}：${m.text}`).join("\n");
     try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败"); }
   }
 
@@ -101,7 +101,7 @@ export default function FavoritesPage() {
             <small className="ios-caption">{fmt(f.createdAt)} · 来自聊天 · {f.messages.length} 条</small>
           </button>
           <div className="ios-favorite-messages">
-            {msgs.map((m) => <p key={m.id}><span>{m.role === "user" ? "我" : "echo"}</span><span className={expanded ? "" : "ios-clamp"}>{m.text}</span></p>)}
+            {msgs.map((m) => <p key={m.id}><span>{m.role === "user" ? "我" : charNameOf(settings)}</span><span className={expanded ? "" : "ios-clamp"}>{m.text}</span></p>)}
             {!expanded && f.messages.length > 2 && <button className="ios-text-button" onClick={() => setOpen(f.id)}>查看其余 {f.messages.length - 2} 条</button>}
           </div>
           <div className="ios-actions">

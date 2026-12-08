@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePage";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
 import { chatGroup } from "@/lib/chat-presentation";
 import { prepareShotMedia, shotImage, type ShotMedia } from "@/lib/shot-media";
@@ -77,7 +77,7 @@ function ShotScene({ rows, options, assets, scene, onHide }: {
   const model = availableWindowModel(useWindowModel(chatWindowId), settings);
   const thinking = windowThinking(settings, model?.connection);
   const { media, avatars, wall } = assets;
-  const name = settings.charName?.trim() || "祂";
+  const name = charNameOf(settings);
   const themed = options.theme === "room";
   const style = themed ? { backgroundColor: wall.color || undefined } : undefined;
   return <div className={`shot-scene shot-${options.theme}`} data-shot-theme={options.theme} style={style} ref={scene}>

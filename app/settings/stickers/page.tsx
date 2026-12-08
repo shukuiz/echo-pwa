@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { NativePage } from "@/components/NativePage";
 import { changeStickers, downloadFile, exportStickers, libraryBytes, restoreStickers, useStickers, type StickerPreferences } from "@/lib/stickers";
 import StickerNameManager from "./StickerNameManager";
-import { useStore } from "@/lib/store";
+import { useStore, CharName } from "@/lib/store";
 
 const rates = [["off", "不用"], ["sometimes", "偶尔"], ["often", "常用"]] as const;
 
@@ -38,7 +38,7 @@ export default function StickerSettings() {
           <div className="ep-segments" role="group" aria-label={label}>{rates.map(([id, title]) =>
             <button type="button" key={id} aria-pressed={preferences[field] === id} onClick={() => update({ [field]: id })}>{title}</button>)}</div>
         </div>)}
-      <p className="ep-muted">echo 可以从开启「echo 可用」的分组里挑表情。</p>
+      <p className="ep-muted"><CharName /> 可以从开启「<CharName /> 可用」的分组里挑表情。</p>
     </section>
     <StickerNameManager />
     <a className="ep-item" href="/settings#vision">识图用的接口和模型</a>

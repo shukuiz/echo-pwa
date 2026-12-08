@@ -1,3 +1,4 @@
+import { readRoleName } from "./role-name.js";
 import { shared, sharedMemory } from "./shared-memory.js";
 // 拼接 System Prompt：说明书(AGENTS/CLAUDE) + 文字记忆(about-you/about-us) + 结构化记忆(store)
 import { paths, readText, readJSON, DATA_DIR } from "./storage.js";
@@ -9,6 +10,7 @@ export async function buildSystemPrompt() {
 
 /** 同上，另外分出「说明书」和「记忆」两块原文，tokens 日志按它们估占比 */
 export async function buildSystemPromptParts() {
+  const character = await readRoleName(DATA_DIR, "");
   const agents = await readText(paths.agents(DATA_DIR));
   const aboutYou = await readText(paths.aboutYou(DATA_DIR));
   const aboutUs = await readText(paths.aboutUs(DATA_DIR));
@@ -30,7 +32,7 @@ export async function buildSystemPromptParts() {
     return text ? label + "\n" + text : "";
   };
   const blocks = {
-    manual: "【说明书 · 你是谁 / 怎么说话】\n" + agents.trim(),
+    manual: "【说明书 · 你是谁 / 怎么说话】\n" + agents.trim() + (character ? `\n当前角色名：${character}。` : ""),
     persona: memoryBlock("【人设记忆】", "persona"),
     memory: memoryBlock("【文字记忆】", "text"),
     aboutYou: noteBlock("【关于用户】", aboutYou),

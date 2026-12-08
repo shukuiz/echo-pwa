@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { NativePage } from "@/components/NativePage";
 import { GIcon } from "@/components/glass/Wall";
 import { api, ApiError, type LatestShadow, type ResumeCandidate, type ResumePreview, type ResumeSelection, type WindowList } from "@/lib/api";
-import { useStore, CharName } from "@/lib/store";
+import { useStore, CharName, charNameOf } from "@/lib/store";
 import { useLiveGen } from "@/lib/generation";
 
 const DEFAULT: ResumeSelection = {
@@ -24,7 +24,7 @@ const SECTION: Record<string, string> = {
 type Fail = { stage: string; message: string };
 
 export default function WindowSwitchPage() {
-  const { ready, startChatWindow, toast } = useStore();
+  const { settings, ready, startChatWindow, toast } = useStore();
   const router = useRouter();
   const live = useLiveGen();
   const [list, setList] = useState<WindowList | null>(null);
@@ -137,7 +137,7 @@ export default function WindowSwitchPage() {
               <summary>{SECTION[sec] || sec}<span>{items.length}</span></summary>
               {items.map((it) => (
                 <div key={it.id + it.section} className="pvi">
-                  <b>{it.kind === "raw" ? (it.role === "user" ? "她" : "echo") + (it.createdAt ? ` · ${it.createdAt}` : "") : it.title}</b>
+                  <b>{it.kind === "raw" ? (it.role === "user" ? "她" : charNameOf(settings)) + (it.createdAt ? ` · ${it.createdAt}` : "") : it.title}</b>
                   <p>{(() => { const t = it.body.replace(/^#{1,6}\s+/gm, "").replace(/\n{3,}/g, "\n\n"); return t.length > 260 ? t.slice(0, 260) + "…" : t; })()}</p>
                 </div>
               ))}

@@ -1,5 +1,6 @@
 "use client";
 
+import { playerActionText } from "@/lib/cloud-music";
 import { messageSide } from "@/lib/chat-send";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
@@ -25,7 +26,7 @@ import { showRoomTime, splitRoomReply } from "@/lib/room-bubbles";
 import { inlineTr } from "@/lib/echo-actions";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen } from "@/lib/generation";
 import { uid, type Msg } from "@/lib/model";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
@@ -61,7 +62,7 @@ function RoomMessage({ m, busy, retry }: { m: Msg; busy: boolean; retry: () => v
       </div>
     </div>}
     {m.status === "streaming" && !content && !m.reasoning?.trim() && !hasTaskTrace(m.steps) && <Marker className="cm-room-status">正在想…</Marker>}
-    {m.status === "done" && m.card?.type === "player_command" && <p className="cm-command-note">{m.card.action === "queue_add" ? `echo 把《${m.card.song.name}》加到了队列` : m.card.label}</p>}
+    {m.status === "done" && m.card?.type === "player_command" && <p className="cm-command-note">{charNameOf(settings)}{playerActionText(m.card)}</p>}
     {m.status === "stopped" && <p className="cm-room-status">已停止回复</p>}
     {m.status === "error" && <p className="cm-room-status" role="alert">{m.errorMessage || "这条回复没写完"} <button disabled={busy} onClick={retry}>重试</button></p>}
   </>;
@@ -230,7 +231,7 @@ export default function TogetherRoom() {
         scrollPreviousItemPeek={64} preserveScrollOnPrepend ready={ready} streaming={!!liveHere}
         label="一起听房间消息" contentClassName="cm-room-log">
         {!chatWindowId && <p className="cm-room-status">正在读取当前聊天窗口… <button onClick={() => void refreshChatHistory().catch(e => toast(e.message))}>重新连接</button></p>}
-        {chatWindowId && !history.length && <p className="cm-room-quiet">和 {settings.charName || "echo"} 聊聊这首歌吧</p>}
+        {chatWindowId && !history.length && <p className="cm-room-quiet">和 {charNameOf(settings)} 聊聊这首歌吧</p>}
         {history.map((m, index) => <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={m.role === "user"}>
           {showRoomTime(m.at, history[index - 1]?.at) && <time className="cm-room-time" dateTime={new Date(m.at).toISOString()}>{roomTime(m.at, history[index - 1]?.at)}</time>}
           <RoomMessage m={m} busy={busy || retrying || !player.roomId} retry={() => void retry(m)} />
@@ -248,7 +249,7 @@ export default function TogetherRoom() {
       <input ref={inputRef} aria-label="发条消息" placeholder={busy && !liveHere ? "主聊天正在回复…" : "发条消息"} value={input}
         onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault(); }} enterKeyHint="send" />
       {liveHere ? <button type="button" aria-label="停止回复" onClick={() => void stopGeneration()}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg></button> :
-        <button type="submit" aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} disabled={(sendAction === "reply" && !pendingUserMessages(messages, "music").length) || !chatWindowId || !player.roomId || roomBusy || busy || retrying}>
+        <button type="submit" aria-label={sendAction === "send" ? "发送" : `让${charNameOf(settings)}回复`} disabled={(sendAction === "reply" && !pendingUserMessages(messages, "music").length) || !chatWindowId || !player.roomId || roomBusy || busy || retrying}>
           {sendAction === "send" ? <IconSend size={19} /> : <IconReply size={19} />}</button>}
     </form></footer>
     {sheet && <NativeSheet title={sheet === "more" ? "房间选项" : sheet === "expression" ? "表情" : "添加内容"} onClose={() => setSheet(null)}>

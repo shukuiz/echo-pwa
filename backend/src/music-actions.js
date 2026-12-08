@@ -1,7 +1,11 @@
 const search = /^\s*\[\[echo:music_search:([^\]\n]{1,140})\]\]\s*$/m;
 const send = /^\s*\[\[echo:music_send:(\d+)(?:\|([^\]\n]{0,240}))?\]\]\s*$/m;
 const command = /^[ \t]*\[\[echo:music_(?:(skip|pause|resume)|(play_now):(\d+)|(queue_add):(\d+)(?:\|(next|end))?)\]\][ \t]*$/m;
-const labels = { skip: "echo 切到了下一首", pause: "echo 暂停了播放", resume: "echo 继续播放了音乐" };
+export function playerActionText({ action, song, position }) {
+  if (action === "play_now") return `点播了《${song.name}》`;
+  if (action === "queue_add") return `把《${song.name}》加到了${position === "next" ? "下一首" : "队尾"}`;
+  return { skip: "切到了下一首", pause: "暂停了播放", resume: "继续播放了音乐" }[action];
+}
 
 export function musicQuery(text) { return search.exec(text)?.[1]?.trim(); }
 export async function searchMusicPrompt(service, query, gen) {
@@ -38,7 +42,7 @@ export async function finishMusicReply(service, gen, stream, allowControl = fals
         stream.finalText(clean || "播放器操作已关闭。");
         return;
       }
-      const label = song ? (action === "play_now" ? `echo 点播了《${song.name}》` : `echo 把《${song.name}》加到了${position === "next" ? "下一首" : "队尾"}`) : labels[action];
+      const label = playerActionText({ action, song, position });
       stream.finalText(clean);
       stream.playerCommand({ type: "player_command", action, label, ...(song ? { song } : {}), ...(position ? { position } : {}) });
       gen.endStep(step, {}, { name: song?.name });

@@ -7,15 +7,15 @@ import type { ThinkEffort, ThinkFormat, ThinkMode, ThinkingSettings } from "@/li
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings, type ThinkingPlan } from "@/lib/api";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
 
 export type ThinkTarget = { key: string; name: string; kind: "official" | "custom" | "codex"; provider: string; id?: string; model: string; current: boolean };
 
-const MODES: [ThinkMode, string, string][] = [
+const modeOptions = (name: string): [ThinkMode, string, string][] => [
   ["off", "关", "不额外请求心声或强制思考"],
   ["cot", "强制思考", "用一段提示词请模型先在 <think> 里想，再回复（任何模型都能用）"],
-  ["innerVoice", "心声", "请 echo 在回复旁留一张写给你的小纸条。"],
+  ["innerVoice", "心声", `请${name}在回复旁留一张写给你的小纸条。`],
 ];
 const FORMATS: [ThinkFormat, string][] = [
   ["auto", "自动识别"], ["openai", "OpenAI 兼容"], ["anthropic", "Anthropic"], ["gemini", "Gemini 兼容"], ["deepseek", "DeepSeek"],
@@ -104,7 +104,8 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
   const paper = draft.innerVoicePrompt ?? defaultPaper;
   const paperEmpty = draft.mode === "innerVoice" && !paper.trim();
   const codex = target.kind === "codex";
-  const modes = codex ? MODES.filter(([mode]) => mode === "off" || mode === "innerVoice") : MODES;
+  const allModes = modeOptions(charNameOf(settings));
+  const modes = codex ? allModes.filter(([mode]) => mode === "off" || mode === "innerVoice") : allModes;
   const showNative = !codex && !!(draft.requestThinking ?? (draft.mode === "native" || draft.innerVoiceNative));
   const up = (p: Partial<ThinkingSettings>) => { setDraft((d) => ({ ...d, ...p })); setStatus(null); };
 
@@ -156,7 +157,7 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
                 className={chip(draft.mode === v)}>{l}</button>
             ))}
           </div>
-          <p className="text-[12.5px] text-mute">{codex && draft.mode === "off" ? "Codex 的原生思考在聊天连接里设置。" : MODES.find(([v]) => v === draft.mode)?.[2]}</p>
+          <p className="text-[12.5px] text-mute">{codex && draft.mode === "off" ? "Codex 的原生思考在聊天连接里设置。" : allModes.find(([v]) => v === draft.mode)?.[2]}</p>
         </div>
 
         {draft.mode === "innerVoice" && (

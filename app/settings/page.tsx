@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Hand } from "@/lib/model";
 import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
 import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
-import { useStore, CharName } from "@/lib/store";
+import { useStore, CharName, charNameOf } from "@/lib/store";
 import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
 import ChatConnectionSettings from "./ChatConnectionSettings";
 import NativeTop from "./NativeTop";
@@ -175,7 +175,7 @@ export default function SettingsPage() {
           <SettingsDrawer title="头像">
             <div className="grid grid-cols-2 gap-4 p-4">
               <AvatarPicker label="我的头像" field="avatarMe" />
-              <AvatarPicker label="echo 的头像" field="avatarEcho" />
+              <AvatarPicker label={`${charNameOf(settings)}的头像`} field="avatarEcho" />
             </div>
           </SettingsDrawer>
         </section>

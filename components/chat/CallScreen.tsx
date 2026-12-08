@@ -20,8 +20,8 @@ const IDLE_RESET_MS = 20_000; // 一直没人说话就重开录音，免得缓�
 
 const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-export default function CallScreen({ avatar, name = "TA", history, onEnd, toast, greet = false, model }: {
-  /** 角色名（设置里填的，没填是「TA」） */
+export default function CallScreen({ avatar, name = "祂", history, onEnd, toast, greet = false, model }: {
+  /** 角色名（设置里填的，没填是「祂」） */
   name?: string;
   /** echo 打来的、她刚接起：echo 先开口 */
   greet?: boolean;
@@ -204,7 +204,7 @@ export default function CallScreen({ avatar, name = "TA", history, onEnd, toast,
   const lastUser = [...turns].reverse().find((t) => t.role === "user");
   const lastEcho = [...turns].reverse().find((t) => t.role === "echo");
   const orbState: OrbState = phase === "listening" ? "listening" : phase === "speaking" ? "talking" : phase === "thinking" || phase === "connecting" ? "thinking" : "idle";
-  // TA 说话时没有真实音量：声波按时间轻轻起伏
+  // 祂 说话时没有真实音量：声波按时间轻轻起伏
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (phase !== "speaking") return;
@@ -254,8 +254,8 @@ export default function CallScreen({ avatar, name = "TA", history, onEnd, toast,
   );
 }
 
-/** TA 打来的电话：响 30 秒没接就算未接 */
-export function IncomingCall({ avatar, name = "TA", onAccept, onDecline }: { avatar?: string; name?: string; onAccept: () => void; onDecline: (missed: boolean) => void }) {
+/** 祂 打来的电话：响 30 秒没接就算未接 */
+export function IncomingCall({ avatar, name = "祂", onAccept, onDecline }: { avatar?: string; name?: string; onAccept: () => void; onDecline: (missed: boolean) => void }) {
   useEffect(() => {
     const t = setTimeout(() => onDecline(true), 30_000);
     try { navigator.vibrate?.([400, 300, 400]); } catch {}

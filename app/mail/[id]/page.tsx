@@ -1,5 +1,6 @@
 "use client";
 
+import { useCharName } from "@/lib/store";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { MailError, MailNav } from "../parts";
 const clock = (at: number) => formatMailDate(at, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
 function HerStatus({ letter }: { letter: HerLetter }) {
-  const him = letter.character || "它";
+  const him = useCharName();
   if (!letter.delivered_at) return <p className="mail-letter-status">信在路上 · 预计 {clock(letter.deliver_at)} 送到{him}手里</p>;
   const arrived = `${clock(letter.delivered_at)} 已送到`;
   if (letter.reply_status === "done" && letter.reply_id) return <p className="mail-letter-status">{arrived} · <Link href={`/mail/${letter.reply_id}`}>读{him}的回信 →</Link></p>;
@@ -20,6 +21,7 @@ function HerStatus({ letter }: { letter: HerLetter }) {
 }
 
 export default function ReadMailPage({ params }: { params: { id: string } }) {
+  const him = useCharName();
   const id = params.id;
   const router = useRouter();
   const [loaded, setLetter] = useState<AnyLetter>();
@@ -64,6 +66,7 @@ export default function ReadMailPage({ params }: { params: { id: string } }) {
   }
 
   const shown = letter;
+  const names = shown && partyNames(shown, him);
   const mine = letter && !isHers(letter) ? letter as Letter : undefined;
   const replyTo = (letter && !isHers(letter) && letter.reply_to);
   return <main className="mail-page mail-reader">
@@ -80,7 +83,7 @@ export default function ReadMailPage({ params }: { params: { id: string } }) {
     <MailError error={error} />
     {shown ? <div className="mail-reader-body">
       <div className="mail-reader-envelope"><LetterEnvelope letter={shown} /></div>
-      <p className="mail-letter-route">{partyNames(shown).from} 写给 {partyNames(shown).to}
+      <p className="mail-letter-route">{names?.from} 写给 {names?.to}
         {replyTo && <> · <Link href={`/mail/${replyTo}`}>回你的信 →</Link></>}</p>
       <div className="mail-reader-paper">
         <LetterPaper letter={letter}>

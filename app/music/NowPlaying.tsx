@@ -8,7 +8,7 @@ import { levels, lineAt, songTime, type Level, type Repeat } from "@/lib/cloud-m
 import { configureCloud, playList, seekCloud, useCloudPlayer } from "@/lib/cloud-player";
 import { musicGet, musicPost } from "@/lib/music-api";
 import type { Msg } from "@/lib/model";
-import { useStore } from "@/lib/store";
+import { useStore, charNameOf } from "@/lib/store";
 
 export function Quality() {
   const p = useCloudPlayer();
@@ -20,7 +20,8 @@ export default function NowPlaying({ close }: { close: () => void }) {
   const [sheet, setSheet] = useState<"queue" | "lyrics" | null>(null), [liked, setLiked] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const focus = useRef<HTMLButtonElement>(null);
-  const { set, toast } = useStore();
+  const { settings, set, toast } = useStore();
+  const who = charNameOf(settings);
   useEffect(() => { const ac = new AbortController(); void musicGet<number[]>("likelist", {}, ac.signal).then(setLiked).catch(() => {}); return () => ac.abort(); }, []);
   useEffect(() => { if (sheet === "lyrics") focus.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [sheet, line]);
   async function like() {
@@ -53,8 +54,8 @@ export default function NowPlaying({ close }: { close: () => void }) {
   </main>;
   return <main className="cm-player">
     <header><button onClick={close} aria-label="收起播放器"><GIcon n="chev" /></button>
-    {p.roomId && song && <span className="cm-pill"><GIcon n="headphones" s={15} />echo 也在听</span>}
-    <button onClick={share} disabled={saving || !song} aria-label="分享给 echo" title="分享给 echo"><GIcon n="jump" /></button></header>
+    {p.roomId && song && <span className="cm-pill"><GIcon n="headphones" s={15} />{who} 也在听</span>}
+    <button onClick={share} disabled={saving || !song} aria-label={`分享给${who}`} title={`分享给${who}`}><GIcon n="jump" /></button></header>
     {!song ? <p className="cm-empty">还没有选择歌曲</p> : <>
     <Art src={song.cover} className="cm-album" size={300} eager />
     <section className="cm-player-body"><div className="cm-title"><div><h1>{song.name}{song.trial && <small className="cm-trial-label">试听</small>}</h1><small>{[song.artists, song.album].filter(Boolean).join(" · ")}</small></div>

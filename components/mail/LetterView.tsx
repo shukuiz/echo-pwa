@@ -1,13 +1,13 @@
 "use client";
 
 // 一封信摊开的样子：信封在上、信纸在下，两边写的信都用它
+import { useCharName } from "@/lib/store";
 import type { ReactNode } from "react";
 import { Envelope, Paper, Stamp } from "./Stationery";
 import { stationeryOf } from "@/lib/stationery";
 import { isHers, letterParagraphs, mailPaperDate, type AnyLetter, type LetterRow } from "@/lib/mail";
 
-export const partyNames = (letter: { from?: string; character?: string }) => {
-  const him = letter.character || "它";
+export const partyNames = (letter: { from?: string }, him: string) => {
   return isHers(letter) ? { from: "你", to: him } : { from: him, to: "你" };
 };
 
@@ -19,7 +19,8 @@ function stampDate(at: number) {
 /** 信封：列表、往来、读信页顶部共用 */
 export function LetterEnvelope({ letter, className = "" }: { letter: LetterRow | AnyLetter; className?: string }) {
   const kit = stationeryOf(letter);
-  const names = partyNames(letter);
+  const him = useCharName();
+  const names = partyNames(letter, him);
   const at = isHers(letter) ? letter.delivered_at || letter.created_at : letter.created_at;
   return <Envelope id={kit.envelope} stamp={kit.stamp} from={names.from} to={names.to} date={stampDate(at)} className={className} />;
 }

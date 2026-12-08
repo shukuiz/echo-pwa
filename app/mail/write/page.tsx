@@ -1,10 +1,11 @@
 "use client";
 
+import { useCharName } from "@/lib/store";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { Envelope, Paper, PaperSwatch, Stamp } from "@/components/mail/Stationery";
-import { characterName, mailApi, mailChanged } from "@/lib/mail";
+import { mailApi, mailChanged } from "@/lib/mail";
 import {
   allEnvelopes, allPapers, allStamps, envelopeNames, kitOf, paperNames, setIds, stampNames, stationerySets,
   type Stationery, type StationerySet,
@@ -40,12 +41,11 @@ export default function WriteLetterPage() {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const loaded = useRef(false);
-  const [him, setHim] = useState("他");
+  const him = useCharName();
 
   useEffect(() => {
     try { const saved = JSON.parse(localStorage.getItem(DRAFT) || "null"); if (saved?.kit) setDraft({ ...empty(), ...saved }); } catch {}
     loaded.current = true;
-    setHim(characterName());
   }, []);
   useEffect(() => {
     if (!loaded.current) return;

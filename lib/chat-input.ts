@@ -1,3 +1,4 @@
+import { playerActionText } from "./cloud-music";
 import { fileKey, loadFileText } from "./chat-files";
 import { readyStickerLibrary, stickerImageData, stickerReference, type Sticker } from "./stickers";
 import { needsStickerSight, type StickerRef } from "./sticker-contract";
@@ -91,7 +92,7 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
     return `[表情：${[clean(item?.name || "未命名表情"), ...(item?.tags || []).slice(0, 3).map(clean)].filter(Boolean).join(" / ")}${sight ? `｜画面：${sight}` : ""}]`;
   };
   const textOf = (m: Msg, i: number) => {
-    if (m.card?.type === "player_command") return [m.text, m.card.label].filter(Boolean).join("\n");
+    if (m.card?.type === "player_command") return [m.text, playerActionText(m.card)].filter(Boolean).join("\n");
     if (m.card?.type === "song") return [m.text, `【分享歌曲：《${m.card.name}》 - ${m.card.artists}，ID ${m.card.id}】`].filter(Boolean).join("\n");
     if (m.sticker) return stickerText(m);
     if (m.expression || (m.role === "echo" && library.messages[m.id])) return [m.text, stickerText(m)].filter(Boolean).join("\n");
