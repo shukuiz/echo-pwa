@@ -11,6 +11,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let gray = CGColorSpaceCreateDeviceGray()
     private let uploadSlot = DispatchSemaphore(value: 1)
     private var activeUpload: URLSessionDataTask?
+    private var audio: CowatchAudio?
     private var previousThumbnail: [UInt8]?
     private var config = CowatchConfig(server: "", token: "")
     private var appGroupOK = false
@@ -22,6 +23,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let defaults = CowatchConfig.groupDefaults
         config = CowatchConfig.load(from: defaults)
+        audio = CowatchAudio(config: config)
         appGroupOK = defaults != nil
         previousThumbnail = nil
         nextFrameAt = 0
@@ -38,7 +40,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        guard broadcasting, sampleBufferType == .video, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+        guard broadcasting else { return }
+        if sampleBufferType == .audioApp {
+            audio?.enqueue(sampleBuffer)
+            return
+        }
+        guard sampleBufferType == .video, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -53,7 +60,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 image = image.oriented(orientation)
             }
             let extent = image.extent
-            let scale = min(1, 384 / max(extent.width, extent.height))
+            let scale = min(1, 720 / max(extent.width, extent.height))
             let width = max(1, Int((extent.width * scale).rounded()))
             let height = max(1, Int((extent.height * scale).rounded()))
             let resized = image
@@ -61,6 +68,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / extent.width,
                                                    y: CGFloat(height) / extent.height))
                 .cropped(to: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            let thumbnail = grayscaleThumbnail(resized)
+            let changed = frameDifference(thumbnail)
+            let lastStatus = (activeUpload?.response as? HTTPURLResponse)?.statusCode ?? 0
+            if previousThumbnail != nil, changed < 0.01, activeUpload?.error == nil, (200..<300).contains(lastStatus) {
+                activeUpload = upload(heartbeat(width: width, height: height, changed: changed)) {
+                    [uploadSlot] in uploadSlot.signal()
+                }
+                return
+            }
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             guard let jpeg = context.jpegRepresentation(of: resized, colorSpace: rgb, options: [quality: 0.6]) else {
                 uploadSlot.signal()
@@ -73,7 +89,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                                                hasServer: !config.server.isEmpty, hasToken: !config.token.isEmpty,
                                                note: "\(width)x\(height) \(jpeg.count)B"), server: config.server)
             }
-            let changed = frameDifference(resized)
+            previousThumbnail = thumbnail
             activeUpload = upload(heartbeat(width: width, height: height, jpeg: jpeg, changed: changed)) {
                 [uploadSlot] in uploadSlot.signal()
             }
@@ -82,6 +98,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         broadcasting = false
+        let audioDeadline = DispatchTime.now() + 3
+        let audioStopped = DispatchSemaphore(value: 0)
+        audio?.finish { audioStopped.signal() }
         if uploadSlot.wait(timeout: .now() + .milliseconds(500)) == .success {
             uploadSlot.signal()
         } else {
@@ -89,12 +108,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         activeUpload = nil
         // ReplayKit may end the extension soon after this callback returns.
+        if audio != nil { _ = audioStopped.wait(timeout: audioDeadline) }
         let stopped = DispatchSemaphore(value: 0)
         _ = upload(heartbeat(event: "stop")) { stopped.signal() }
         _ = stopped.wait(timeout: .now() + 2)
+        audio = nil
     }
 
-    private func frameDifference(_ image: CIImage) -> Double {
+    private func grayscaleThumbnail(_ image: CIImage) -> [UInt8] {
         let thumbnail = image.transformed(by: CGAffineTransform(
             scaleX: 16 / image.extent.width, y: 16 / image.extent.height
         ))
@@ -105,7 +126,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
                                bounds: CGRect(x: 0, y: 0, width: 16, height: 16), format: .L8, colorSpace: gray)
             }
         }
-        defer { previousThumbnail = pixels }
+        return pixels
+    }
+
+    private func frameDifference(_ pixels: [UInt8]) -> Double {
         guard let previousThumbnail else { return 0 }
         let total = zip(pixels, previousThumbnail).reduce(0) { sum, pair in
             sum + abs(Int(pair.0) - Int(pair.1))
@@ -118,7 +142,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         defer { seq += 1 }
         return Heartbeat(
             seq: seq, w: width, h: height, bytes: jpeg?.count ?? 0, changed: changed,
-            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString()
+            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString(), audioChunks: audio?.sentChunks
         )
     }
 

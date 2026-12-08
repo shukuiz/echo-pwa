@@ -63,6 +63,14 @@ struct CowatchConfig {
     }
 
     func request(for heartbeat: Heartbeat) throws -> URLRequest {
+        try request(path: "heartbeat", contentType: "application/json", body: JSONEncoder().encode(heartbeat))
+    }
+
+    func request(forWAV wav: Data) throws -> URLRequest {
+        try request(path: "audio", contentType: "audio/wav", body: wav)
+    }
+
+    private func request(path: String, contentType: String, body: Data) throws -> URLRequest {
         guard let url = URL(string: server), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, !token.isEmpty else {
@@ -70,12 +78,12 @@ struct CowatchConfig {
         }
 
         let endpoint = url.appendingPathComponent("api").appendingPathComponent("cowatch")
-            .appendingPathComponent("heartbeat")
+            .appendingPathComponent(path)
         var request = URLRequest(url: endpoint, timeoutInterval: 10)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue(token, forHTTPHeaderField: "X-Cowatch-Token")
-        request.httpBody = try JSONEncoder().encode(heartbeat)
+        request.httpBody = body
         return request
     }
 }
@@ -125,6 +133,7 @@ struct Heartbeat: Encodable {
     let bundleId: String = CowatchConfig.bundleID
     let event: String?
     let frame: String?
+    var audioChunks: Int? = nil
 }
 
 enum CowatchHTTP {
