@@ -126,6 +126,8 @@ export type Settings = {
   /** 模型预设（连接 + 模型 + 备注 + 测速结果），存在后端 */
   modelPresets: ModelPreset[];
   activeModelPresetId: string;
+  /** 全局温度：null = 跟随模型默认；0~2 = 所有模型都用这个（存在后端） */
+  temperature: number | null;
 };
 
 export type ThinkMode = "off" | "native" | "cot" | "innerVoice";

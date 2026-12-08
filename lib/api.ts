@@ -657,6 +657,7 @@ export const api = {
 
   // 模型预设
   saveModelPresets: (modelPresets: ModelPreset[]) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ modelPresets }) }),
+  saveTemperature: (temperature: number | null) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ temperature }) }),
   useModelPreset: (id: string) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify({ useModelPreset: id }) }),
   testModelPreset: (id: string) => jsonFetch<SpeedResult>(`/api/model-presets/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" }),
 };

@@ -24,6 +24,7 @@ import { useLyricPreferences } from "@/lib/lyric-preferences";
 import ModelTab from "./ModelTab";
 import { useBallMusic } from "./BallMusicSlot";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
+import { applyModelPreset } from "@/lib/settings-sync";
 
 type Tab = "log" | "preset" | "book" | "model";
 type DateTab = Tab | "music";
@@ -346,7 +347,7 @@ function LogTab({ onClose }: { onClose: () => void }) {
 }
 
 function PresetTab({ onClose }: { onClose: () => void }) {
-  const { settings, toast, chatWindowId } = useStore();
+  const { settings, set, toast, chatWindowId } = useStore();
   const selected = useWindowModel(chatWindowId);
   const chosen = selected ?? { model: settings.model, connection: currentConnection(settings) };
   function use(preset: ModelPreset) {
@@ -355,10 +356,11 @@ function PresetTab({ onClose }: { onClose: () => void }) {
     if (preset.mode === "custom" && !saved) { toast("这个预设用的连接已经删掉了"); return; }
     setWindowModel(chatWindowId, { connection, model: preset.model || saved?.model || "" });
     toast(`换成「${preset.name}」了`);
+    api.useModelPreset(preset.id).then((cfg) => set("settings", (s) => applyModelPreset(s, cfg))).catch(() => {});
   }
   return (
     <>
-      <div className="ball-sec">点一下就换<small>这一窗生效</small></div>
+      <div className="ball-sec">点一下就换<small>同时设为当前连接</small></div>
       {settings.modelPresets.length === 0 && <p className="tk-empty">还没有模型预设，去「管理预设」存几个常用的</p>}
       {settings.modelPresets.map((p) => {
         const on = chosen.connection === connectionForPreset(p) && (p.model ? chosen.model === p.model : selected ? !chosen.model : p.id === settings.activeModelPresetId);

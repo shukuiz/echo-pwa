@@ -1,8 +1,8 @@
 "use client";
 // 模型预设：把「哪个连接 + 哪个模型 + 一句备注」存成一个名字，悬浮球里一点就换；每个预设可以测速
 import { uid, type ModelPreset } from "@/lib/model";
-import { useRef, useState } from "react";
-import { NativePage, NativeSheet } from "@/components/NativePage";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { NativePage, NativeSheet, NativeSwitch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { api } from "@/lib/api";
 import { OFFICIAL_LABEL, sourceLabel } from "@/lib/presets";
@@ -92,6 +92,7 @@ export default function PresetsPage() {
 
   return (
     <NativePage title="模型预设" sub="保存常用的模型组合" back={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("from") === "/settings/ball" ? "/settings/ball" : "/settings"} backLabel={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("from") === "/settings/ball" ? "悬浮球" : "设置"} footer={undo.notice}>
+      <TemperatureCard />
       {list.length === 0 && <div className="tk-card tk-empty">还没有预设。把常用的「连接 + 模型」存下来，聊天时在悬浮球里一点就换</div>}
       {list.map((p) => {
         const on = p.id === settings.activeModelPresetId;
@@ -150,5 +151,54 @@ export default function PresetsPage() {
         </NativeSheet>
       )}
     </NativePage>
+  );
+}
+
+/** 全局温度：所有模型、所有窗口共用；关掉 = 跟随模型默认（不发 temperature） */
+function TemperatureCard() {
+  const { settings, set, toast } = useStore();
+  const saved = typeof settings.temperature === "number" ? settings.temperature : null;
+  const [value, setValue] = useState(saved ?? 1);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const on = saved !== null;
+  // 别的设备改了 / 启动时才读到服务端的值：没在拖的时候跟上
+  useEffect(() => { if (saved !== null && !timer.current) setValue(saved); }, [saved]);
+
+  async function commit(next: number | null) {
+    const before = settings.temperature ?? null;
+    set("settings", (s) => ({ ...s, temperature: next }));
+    try {
+      const cfg = await api.saveTemperature(next);
+      set("settings", (s) => applyModelPreset(s, cfg));
+    } catch (e) {
+      set("settings", (s) => ({ ...s, temperature: before }));
+      toast((e as Error).message || "温度没存上");
+    }
+  }
+  function slide(v: number) {
+    setValue(v);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { timer.current = undefined; commit(v); }, 450);
+  }
+
+  return (
+    <div className="tk-card">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[16px] font-semibold">温度</p>
+          <p className="tk-sub mt-0.5">{on ? "所有模型都用这个温度" : "跟随模型默认，不额外设置"}</p>
+        </div>
+        <NativeSwitch label="自定义温度" checked={on} onChange={(v) => commit(v ? value : null)} />
+      </div>
+      {on && <>
+        <label className="ios-range-row mt-2 flex items-center">
+          <input type="range" aria-label="温度" aria-valuetext={value.toFixed(2)} min={0} max={2} step={0.05} value={value}
+            onChange={(e) => slide(+e.target.value)}
+            style={{ "--ios-range-value": `${value / 2 * 100}%` } as CSSProperties} />
+          <output className="tabular-nums">{value.toFixed(2)}</output>
+        </label>
+        <p className="tk-sub mt-1">越低越稳、越像他平时说话；越高越跳脱、越有惊喜，太高容易胡言乱语。聊天一般 0.7~1.1。推理模型不认温度时会自动跳过不报错，Codex 连接用不了温度</p>
+      </>}
+    </div>
   );
 }

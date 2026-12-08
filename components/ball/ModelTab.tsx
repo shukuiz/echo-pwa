@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api, type EchoSettings } from "@/lib/api";
 import { OFFICIAL_LABEL, speedText } from "@/lib/presets";
 import { useStore } from "@/lib/store";
-import { availableWindowModel, connectionForPreset, currentConnection, setWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
+import { applyChatConnection } from "@/lib/settings-sync";
+import { availableWindowModel, connectionForPreset, currentConnection, globalModelPatch, setWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { useHold } from "@/components/chat/useHold";
 
@@ -14,7 +15,7 @@ const rowKey = ({ connection, model }: WindowModel) => JSON.stringify([connectio
 const pinKey = "echo-pinned-models";
 
 export default function ModelTab() {
-  const { settings, toast, chatWindowId } = useStore();
+  const { settings, set, toast, chatWindowId } = useStore();
   const saved = useWindowModel(chatWindowId);
   const connection = currentConnection(settings);
   const chosen = availableWindowModel(saved, settings) || { connection, model: settings.model === "Codex 默认模型" ? "" : settings.model };
@@ -85,8 +86,10 @@ export default function ModelTab() {
   }
   const row = (item: Row, pinnedRow = false) => <ModelRow key={rowKey(item)} row={item} pinned={pinnedRow}
     active={rowKey(item) === rowKey(chosen)} pin={() => togglePin(item)} select={() => {
-      setWindowModel(chatWindowId, { model: item.model, connection: item.connection });
+      const choice = { model: item.model, connection: item.connection };
+      setWindowModel(chatWindowId, choice);
       toast(`已切到 ${item.model || "Codex 默认模型"}`);
+      api.saveSettings(globalModelPatch(choice)).then((cfg) => set("settings", (s) => applyChatConnection(s, cfg))).catch(() => {});
     }} />;
   return <div className="ep-models">
     <label className="ep-search"><ExpressionIcon name="search" size={17} /><input type="search" aria-label="搜索模型" placeholder="搜索模型名或备注" value={q} onChange={(e) => setQ(e.target.value)} /></label>

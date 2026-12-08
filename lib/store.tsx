@@ -55,6 +55,7 @@ const defaultState: State = {
     charName: "",
     modelPresets: [],
     activeModelPresetId: "",
+    temperature: null,
   },
 };
 
