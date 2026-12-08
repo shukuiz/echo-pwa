@@ -90,4 +90,30 @@ test("邮件使用独立的模型预设，回信引用只进模型上下文，�
   const [pending] = await postOffice.pending();
   assert.equal(pending.reason, "self");
   assert.ok(pending.due_at > Date.now());
+  const letterSteps = response => response.body.trim().split("\n").map(line => JSON.parse(line))
+    .filter(frame => frame.type === "step" && frame.kind === "write_letter");
+  assert.equal(letterSteps(reply).at(-1).status, "done");
+  for (const [genId, echo] of [["mail-second-generation", "echo2"], ["mail-chat-generation", "echo1"]]) {
+    const repeated = await app.inject({ method: "POST", url: "/api/chat", headers, payload: {
+      messages: [{ role: "user", text: "嗯，我在。" }], ids: { echo }, replyOnly: true, streamFormat: "ndjson", genId,
+    } });
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.deepEqual(letterSteps(repeated), [], "已有待寄的信时，后续消息和重试都不再提示登记");
+  }
+  assert.deepEqual(await postOffice.pending(), [pending]);
+
+  await postOffice.cancel(pending.id);
+  const results = await Promise.all(["race-a", "race-b"].map(id => postOffice.enqueue("晚点写信", id)));
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal((await postOffice.pending()).length, 1);
+
+  t.mock.method(postOffice, "enqueue", async () => { throw new Error("磁盘写入失败"); });
+  const failed = await app.inject({ method: "POST", url: "/api/chat", headers, payload: {
+    messages: [{ role: "user", text: "你接着说。" }], ids: { echo: "echo3" }, replyOnly: true,
+    streamFormat: "ndjson", genId: "mail-real-failure",
+  } });
+  assert.equal(failed.statusCode, 200);
+  const failure = letterSteps(failed).at(-1);
+  assert.equal(failure.status, "error");
+  assert.equal(failure.detail.error, "磁盘写入失败");
 });

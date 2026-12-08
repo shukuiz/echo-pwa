@@ -12,11 +12,12 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
-import { fmtDur, splitTextIntoBubbles } from "@/lib/chat-presentation";
+import { fmtDur, messageBubbleParts } from "@/lib/chat-presentation";
 import { splitTr, stripTr } from "@/lib/echo-actions";
 import { type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { useStore } from "@/lib/store";
-import { getVoiceBlob, playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
+import { loadVoiceClip, peekVoiceClip, voiceClipKeys } from "@/lib/chat-voice";
+import { playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
 import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "./FilePreview";
@@ -50,17 +51,24 @@ export function Avatar({ mine = false, hidden = false, override }: { mine?: bool
   );
 }
 
-/** 语音条：一条可反复播放的语音；音频在内存里，刷新后失效可重新生成 */
+/** 语音条：一条可反复播放的语音 */
 const voicePeaks = new Map<string, number[]>();
 const fallbackPeaks = (id: string) => Array.from({ length: 28 }, (_, i) => 5 + ((id.charCodeAt(i % id.length) * 17 + i * 29) % 15));
 
-function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticView, picked }: { m: Msg; text: string; part?: number; onRegen: (m: Msg) => void; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean; picked?: boolean }) {
+function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press, staticView, picked }: { m: Msg; text: string; part?: number; clipKey: string; onRegen: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean; picked?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [peaks, setPeaks] = useState(() => voicePeaks.get(`${m.id}:${part}`) || fallbackPeaks(`${m.id}:${part}`));
-  const blob = getVoiceBlob(m.id, part);
+  const [peaks, setPeaks] = useState(() => voicePeaks.get(clipKey) || fallbackPeaks(`${m.id}:${part}`));
+  const [restored, setRestored] = useState(() => peekVoiceClip(clipKey));
+  const clip = peekVoiceClip(clipKey) ?? restored;
+  const blob = clip?.blob;
   useEffect(() => {
-    if (staticView || !blob || voicePeaks.has(`${m.id}:${part}`)) return;
+    let active = true;
+    if (!staticView && !peekVoiceClip(clipKey)) void loadVoiceClip(clipKey).then(found => { if (active) setRestored(found); });
+    return () => { active = false; };
+  }, [clipKey, staticView]);
+  useEffect(() => {
+    if (staticView || !blob || voicePeaks.has(clipKey)) return;
     let live = true;
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
@@ -71,11 +79,11 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticVi
         return peak;
       });
       const max = Math.max(...out, 0.01); const normalized = out.map((v) => Math.max(5, Math.round(5 + v / max * 17)));
-      voicePeaks.set(`${m.id}:${part}`, normalized); if (live) setPeaks(normalized);
+      voicePeaks.set(clipKey, normalized); if (live) setPeaks(normalized);
       void ctx.close().catch(() => {});
     }).catch(() => { void ctx.close().catch(() => {}); });
     return () => { live = false; };
-  }, [blob, m.id, part, staticView]);
+  }, [blob, clipKey, staticView]);
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
@@ -83,23 +91,20 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticVi
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [playing]);
-  if (m.voice?.pending) {
+  if (m.voices?.[part]?.pending) {
     return <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div></div>;
   }
-  if (!blob && !staticView) {
-    return (
-      <button type="button" onClick={() => onRegen(m)} className="press mt-1.5 flex items-center gap-1.5 pl-1 text-[12px] text-rose underline underline-offset-2" data-onwp>
-        <IconSpeaker size={13} /> 语音条失效，点此重新生成
-      </button>
-    );
-  }
-  const dur = m.voice?.dur || 0;
-  const toggle = () => {
-    if (!blob) return;
+  const dur = clip?.dur || m.voices?.[part]?.dur || 0;
+  const toggle = async () => {
+    if (staticView) return;
     unlockAudio();
     if (playing) { stopPlaying(); setPlaying(false); return; }
     setProgress(0); setPlaying(true);
-    void playBlob(blob).catch((e) => toast((e as Error).message || "播放失败")).finally(() => setPlaying(false));
+    try {
+      const audio = blob ?? (await loadVoiceClip(clipKey))?.blob ?? await onRegen(m, part);
+      if (audio) await playBlob(audio);
+    } catch (e) { toast((e as Error).message || "播放失败"); }
+    finally { setPlaying(false); }
   };
   // 宽度 = 播放键 + 波纹 + 时长；波纹条数按剩下的空间算，不再压到「0:01」上
   const width = Math.max(150, Math.min(260, 140 + Math.round(dur) * 8));
@@ -118,7 +123,7 @@ function VoiceBar({ m, text, part = 0, onRegen, toast, textOpen, press, staticVi
         </button>
         <span className="voice-dur">{dur ? fmtDur(dur * 1000) : "语音"}</span>
       </div>
-      {textOpen && text && <div className="voice-text">{stripTr(text)}{splitTr(text).trs.map((t, i) => <div key={i} className="voice-tr">{t}</div>)}</div>}
+      {textOpen && text && <div className="voice-text">{stripTr(text)}</div>}
     </div>
   );
 }
@@ -213,7 +218,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
 }
 
 type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
-function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, showThinkingSummary, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: boolean; m: Msg; quiet: boolean; showThinkingSummary: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg) => void; toast: (message: string) => void; groupFirst: boolean }) {
+function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, showThinkingSummary, latest, selecting, pickedParts, split, translateThink, translateShow, onMenu, onAction, busy, onSpeak, speaking, onVoice, toast, groupFirst }: { capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: string[] | false; m: Msg; quiet: boolean; showThinkingSummary: boolean; latest: boolean; selecting: boolean; pickedParts?: number[]; split: boolean; translateThink: boolean; translateShow: "below" | "tap" | "off"; onMenu: (el: HTMLElement, m: Msg, part?: number) => void; onAction: (a: ReplyAction) => void; busy: boolean; onSpeak: (m: Msg) => void; speaking: string | null; onVoice: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; groupFirst: boolean }) {
   const mine = messageSide(m.role) === "me";
   const liveExpression = useMessageExpression(m, stickerChatModel, !!capture);
   const expression = capture ? { ...capture.media.expression, unavailable: !!capture.media.expression.name && !capture.media.expression.sticker }
@@ -231,7 +236,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
     : !mine && canShowSummary && m.reasoning?.trim() ? <ThinkLine think={{ text: m.reasoning, tags: [] }} defaultOpen={!quiet} live={m.status === "streaming" && !m.text} translate={translateThink} />
     : !mine && canShowSummary && m.think ? <ThinkLine think={m.think} defaultOpen={!quiet} translate={translateThink} />
     : null;
-  const paper = (!capture || capture.paper) && !mine && m.status !== "streaming" && m.innerVoice?.trim()
+  const paper = (!capture || capture.paper) && !mine && m.innerVoice?.trim()
     ? <div className="pl-10"><InnerVoiceNote expanded={!!capture} text={m.innerVoice} at={m.at} /></div>
     : !capture && latest && m.innerVoiceRequested && m.status === "done"
       ? <p className="pl-10 text-[12px]" data-onwp>这条回复没有附心声纸条</p> : null;
@@ -241,9 +246,13 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
       {canShowSummary && m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
     </div>
   );
-  const parts = expression.text ? (!mine && split ? splitTextIntoBubbles(expression.text) : [expression.text]) : [];
+  const parts = expression.text ? messageBubbleParts({ ...m, text: expression.text }, split) : [];
+  const clipKeys = m.voices ? voiceClipKeys(m, parts) : [];
   const translation = !mine && m.card?.type === "translate" ? m.card.target : null;
   const [showTranslation, setShowTranslation] = useState(translateShow === "below");
+  const [openParts, setOpenParts] = useState<number[]>([]);
+  const toggleTranslation = (part: number) => setOpenParts(previous => previous.includes(part)
+    ? previous.filter(index => index !== part) : [...previous, part]);
   const bubbleClass = `g bub ec-bubble inline-block whitespace-pre-wrap break-words px-4 py-2.5 text-[15px] leading-[22px] transition ${selecting ? "" : "active:scale-[0.98]"} ${
     mine ? "me float-right rounded-[22px] rounded-br-md" : "ai rounded-[22px] rounded-bl-md"
   }`;
@@ -300,7 +309,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
             <Fragment key={i}>
-            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <div
+            {!mine && m.voices?.[i] ? <VoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <div
               {...press}
               data-part={i}
               data-cssg
@@ -313,9 +322,9 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
               {!capture && m.status === "streaming" && i === parts.length - 1 && <span className="ec-stream-caret animate-blink" aria-hidden />}
             </div>}
             {trs.length > 0 && translateShow !== "off" && (
-              translateShow === "tap" && !showTranslation
-                ? <button type="button" onClick={() => setShowTranslation(true)} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
-                : <div className="ec-tr px-2 pt-0.5 text-[13px] leading-5" data-onwp onClick={translateShow === "tap" ? () => setShowTranslation(false) : undefined}>{trs.join(" ")}</div>
+              translateShow === "tap" && !openParts.includes(i)
+                ? <button type="button" onClick={() => toggleTranslation(i)} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
+                : <div className="ec-tr px-2 pt-0.5 text-[13px] leading-5" data-onwp onClick={translateShow === "tap" ? () => toggleTranslation(i) : undefined}>{trs.join(" ")}</div>
             )}
             </Fragment>
           ); })}

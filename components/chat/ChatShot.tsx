@@ -98,7 +98,7 @@ function ShotScene({ rows, options, assets, scene, onHide }: {
                 avatar: avatars?.[m.role === "user" ? 0 : 1] ?? "", showAvatar: options.avatar, paper: options.paper }}
               m={m} split={!!settings.splitBubbles} voiceTextOpen={false} quiet showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={false} selecting={false}
               translateThink={false} translateShow={options.translation ? "below" : "off"} onMenu={noop} onAction={noop}
-              busy={false} onSpeak={noop} speaking={null} onVoice={noop} toast={noop} groupFirst={first} />}
+              busy={false} onSpeak={noop} speaking={null} onVoice={async () => undefined} toast={noop} groupFirst={first} />}
           </div>
           {onHide && <button type="button" className="shot-hide" data-shot-control aria-label={`隐藏第 ${index + 1} 条消息`}
             onClick={() => onHide(m.id)}>隐藏</button>}

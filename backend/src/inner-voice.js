@@ -28,6 +28,7 @@ export function innerVoicePrompt(settings) {
 }
 
 const OPEN = "<inner_voice>";
+const CLOSE = "</inner_voice>";
 
 function partialTagLength(text) {
   const tail = text.slice(-(OPEN.length - 1)).toLowerCase();
@@ -50,19 +51,44 @@ export function extractInnerVoice(text) {
 export class InnerVoiceStream {
   #raw = "";
   #end = 0;
-  #afterTag = false;
+  #voiceStart = -1;
+  #closeScan = 0;
+  #closed = false;
+  voice = null;
 
   push(text) {
     this.#raw += text;
-    if (this.#afterTag) return "";
+    if (this.#voiceStart >= 0) {
+      this.#readVoice();
+      return "";
+    }
     const unseen = this.#raw.slice(this.#end);
     const start = unseen.toLowerCase().indexOf(OPEN);
-    this.#afterTag = start >= 0;
-    const until = this.#afterTag ? start : unseen.length - partialTagLength(unseen);
+    if (start >= 0) {
+      this.#voiceStart = this.#end + start + OPEN.length;
+      this.#closeScan = this.#voiceStart;
+      this.#readVoice();
+    }
+    const until = start >= 0 ? start : unseen.length - partialTagLength(unseen);
     // 留住标签前的空白，结束时按完整回复的规则处理换行。
     const visible = unseen.slice(0, until).trimEnd();
     this.#end += visible.length;
     return visible;
+  }
+
+  #readVoice() {
+    if (this.#closed) return;
+    const close = this.#raw.slice(this.#closeScan).toLowerCase().indexOf(CLOSE);
+    if (close >= 0) {
+      this.voice = this.#raw.slice(this.#voiceStart, this.#closeScan + close).trim();
+      this.#closed = true;
+    } else {
+      this.#closeScan = Math.max(this.#voiceStart, this.#raw.length - CLOSE.length + 1);
+      const tail = this.#raw.slice(this.#closeScan).toLowerCase();
+      const start = tail.lastIndexOf("<");
+      const end = start >= 0 && CLOSE.startsWith(tail.slice(start)) ? this.#closeScan + start : this.#raw.length;
+      this.voice = this.#raw.slice(this.#voiceStart, end).trim();
+    }
   }
 
   finish() {

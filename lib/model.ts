@@ -50,8 +50,9 @@ export type Msg = {
   /** 原文件在本机 IndexedDB，聊天历史仅保存附件信息。 */
   files?: ChatFile[];
   think?: { text: string; tags: { kind: "memory" | "tool" | "hand"; label: string }[] };
-  /** 语音条：这条回复带一条可反复播放的语音；音频在内存缓存（不落盘），刷新后需重新生成 */
-  voice?: { dur: number; pending?: boolean; part?: number };
+  /** 语音条：逐段记录生成状态，固定分段供播放、翻译和长按操作使用 */
+  voiceParts?: string[];
+  voices?: Record<number, { dur?: number; pending?: boolean }>;
   /** 通话记录：聊天里显示「通话 3:12」，点开看文字 */
   call?: { dur: number; turns: { role: Role; text: string }[]; dir?: "in" | "out"; missed?: boolean };
   /** 这一轮花了多少 tokens（后端算好随回复一起回来） */

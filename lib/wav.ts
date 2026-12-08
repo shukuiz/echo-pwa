@@ -169,21 +169,6 @@ export function stopPlaying(owner?: object) {
   track.done();
 }
 
-/* ---------- 语音条缓存 ---------- */
-// 合成的语音条 Blob 只放在内存里（跟后端「音频不落盘」一致）：刷新页面就没了，
-// 前端会保留消息上的 voice 标记，找不到 Blob 时提示重新生成。
-
-const voiceCache = new Map<string, Blob>();
-
-export function cacheVoice(id: string, blob: Blob, part = 0) {
-  voiceCache.set(`${id}:${part}`, blob);
-  return blob;
-}
-
-export function getVoiceBlob(id: string, part = 0): Blob | undefined {
-  return voiceCache.get(`${id}:${part}`) || (part === 0 ? voiceCache.get(id) : undefined);
-}
-
 export function blobDuration(blob: Blob): Promise<number> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);

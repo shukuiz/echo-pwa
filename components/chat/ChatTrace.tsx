@@ -40,7 +40,8 @@ export function ChatTrace({ steps, reasoning, streaming, translate = true }: {
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
-  const ordered = [...steps.filter(step => step.kind !== "sources"), ...steps.filter(step => step.kind === "sources")];
+  const visible = steps.filter(step => !(step.kind === "write_letter" && step.status === "error" && step.detail?.error === "邮局没有新增待寄信件"));
+  const ordered = [...visible.filter(step => step.kind !== "sources"), ...visible.filter(step => step.kind === "sources")];
   const complete = !streaming && steps.every(step => step.status !== "running");
   const anyOpen = ordered.some(step => choices[step.id]);
 
@@ -61,6 +62,7 @@ export function ChatTrace({ steps, reasoning, streaming, translate = true }: {
     timers.current.push(setTimeout(() => { setReplay(undefined); timers.current = []; }, offset + 180));
   }
 
+  if (!ordered.length) return null;
   return <div className="echo-chat-trace" data-onwp>
     {complete && (anyOpen || replay) && <button type="button" onClick={play} disabled={!!replay} className="echo-trace-replay">
       <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -70,6 +72,8 @@ export function ChatTrace({ steps, reasoning, streaming, translate = true }: {
     </button>}
     <Trace>
       {ordered.map((step, index) => {
+        if (step.kind === "write_letter" && step.status === "error")
+          return <li key={step.id} hidden={!!replay && index > replay.index} className="text-mute"><small role="status">{stepTitle(step)}</small></li>;
         const playing = !!replay?.running && replay.index === index;
         const display = playing ? { ...step, status: "running" as const } : step;
         const open = choices[step.id] ?? display.status === "running";

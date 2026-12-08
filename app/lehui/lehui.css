@@ -89,7 +89,9 @@
 .lehui .scene{background:#252033;pointer-events:none}
 .lehui .date-picture{object-fit:cover}
 .lehui .date-view {
-  --date-reader-top: max(calc(var(--date-topbar-height) + 48px), 49%);
+  --date-story-min-height: min(128px, 28dvh);
+  --date-reader-top: clamp(var(--date-topbar-height), calc(100% - var(--date-composer-height, 0px) - var(--date-story-min-height)), var(--date-reader-preferred-top));
+  --date-reader-preferred-top: max(calc(var(--date-topbar-height) + 48px), 49%);
   position: absolute;
   inset: var(--lehui-offset, 0px) 0 auto;
   height: var(--lehui-visible-height, 100%);
@@ -99,7 +101,7 @@
 }
 .lehui .date[data-reading] .date-view { --date-reader-top: var(--date-topbar-height); }
 .lehui[data-kb] .date:not([data-reading]) .date-view {
-  --date-reader-top: max(var(--date-topbar-height), min(49%, 100% - 140px));
+  --date-reader-preferred-top: max(var(--date-topbar-height), min(49%, 100% - 140px));
 }
 .lehui .date-shade, .lehui .date-shade::before, .lehui .date-shade::after {
   position: absolute;
@@ -230,6 +232,9 @@
 .lehui .dialogue .icon { display: inline-block; width: 13px; height: 13px; margin-inline-start: 5px; vertical-align: baseline; }
 .lehui .voice-hint { color: #e5e5e5; font-size: 13px; line-height: 1.45; }
 .lehui .date-composer {
+  max-height: max(44px, calc(100cqh - var(--date-topbar-height) - var(--date-story-min-height)));
+  overflow-y: auto;
+  pointer-events: auto;
   position: relative;
   flex: none;
   display: grid;

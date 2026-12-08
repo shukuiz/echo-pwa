@@ -102,6 +102,9 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   const [spotHint, setSpotHint] = useState(false);
   const check = useRef<Attempt & { count: number; message: string }>();
   const story = useRef<HTMLDivElement>(null);
+  const view = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const storyCopy = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
   const hotspotArea = useRef<HTMLDivElement>(null);
   const stickToEnd = useRef(true);
@@ -232,10 +235,17 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
   }, [turns, pending, restoring, reconnecting, error, reading]);
 
   // 键盘弹起、剧情区变矮时，原来在底部就继续贴着最新一句。
-  useEffect(() => {
-    const node = story.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => { if (stickToEnd.current) node.scrollTop = node.scrollHeight; });
+  useLayoutEffect(() => {
+    const node = story.current, footer = composer.current, copy = storyCopy.current;
+    if (!node || !footer || !copy) return;
+    const measure = () => {
+      view.current?.style.setProperty("--date-composer-height", `${footer.getBoundingClientRect().height}px`);
+      if (stickToEnd.current) node.scrollTop = node.scrollHeight;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    observer.observe(copy);
+    measure();
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
@@ -330,7 +340,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
         }} /> : <SceneArt animated />}
       {spark && <Notes key={spark.id} spark={spark} />}
     </div>
-    <div className="date-view">
+    <div className="date-view" ref={view}>
       <div className="date-shade" aria-hidden="true" />
       <Topbar title={world.name} back={back} dark right={!worldId && <span className="preview-tag">试听</span>} />
       <div className="hotspots" ref={hotspotArea} hidden={reading}>
@@ -351,7 +361,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
           const node = event.currentTarget;
           stickToEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
         }} aria-label="约会剧情">
-          <div className="story-copy">
+          <div className="story-copy" ref={storyCopy}>
             {reconnecting ? <p className="feedback" role="status">连接晃了一下，正在接回…</p>
               : restoring && <p className="feedback" role="status">正在接回上次的约会…</p>}
             {spotHint && spots.length > 0 && !restoring && !reading && <p className="spot-hint">点画面里的亮点，看看能做什么</p>}
@@ -371,7 +381,7 @@ export default function DateScene({ world, worldId, train, model, who, audio, ba
             </div>}
           </div>
         </div>
-        <div className="date-composer">
+        <div className="date-composer" ref={composer}>
           {voiceHint && !audio.voiceReady && <small className="voice-hint" role="status">到「设置 → 语音」接通 MiniMax 后，就能听台词</small>}
           {options.length > 0 ? <div className="date-options" role="group" aria-label="可选行动">{options.map(option =>
             <button key={option} type="button" disabled={busy} onClick={() => void send(option, optionSpot)}>{option}</button>)}</div>

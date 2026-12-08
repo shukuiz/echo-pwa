@@ -3,8 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { EventEmitter } from "node:events";
 import Fastify from "fastify";
 import { extractInnerVoice, InnerVoiceStream } from "../src/inner-voice.js";
+import { createChatReply } from "../src/chat-reply.js";
 
 test("心声解析只保留首张纸条，正文中的剩余片段按原规则拼接", () => {
   const stream = new InnerVoiceStream();
@@ -18,6 +20,35 @@ test("心声解析只保留首张纸条，正文中的剩余片段按原规则�
   const literal = new InnerVoiceStream();
   assert.equal(literal.push("正文<in"), "正文");
   assert.equal(literal.push("line>"), "<inline>");
+});
+
+test("心声第一段到达就发送纸条，流结束时不重复发送", () => {
+  const frames = [];
+  const raw = Object.assign(new EventEmitter(), {
+    writeHead() {}, write(line) { frames.push(JSON.parse(line)); }, end() {},
+  });
+  const gen = {
+    genId: "paper-live", text: "", listeners: new Set(), touch() {},
+    push(type, text) {
+      if (type === "content") this.text += text;
+      if (type === "inner_voice") this.innerVoice = text;
+    },
+  };
+  const stream = createChatReply({ raw, header() {}, hijack() {}, getHeaders: () => ({}) }, gen, {
+    structured: true, innerVoice: true,
+  });
+  stream.delta("content", "正文 <INNER_voice>想");
+  assert.deepEqual(frames.map(frame => frame.type), ["inner_voice_mode", "content", "inner_voice"]);
+  assert.equal(frames.at(-1).text, "想");
+  stream.delta("content", "你 </inner_");
+  stream.delta("content", "voice>");
+  assert.deepEqual(frames.at(-1), { type: "inner_voice", text: "想你" });
+  assert.equal(gen.innerVoice, "想你");
+  stream.delta("content", "<inner_voice>忽略第二张</inner_voice>");
+  stream.finishInnerVoice();
+  stream.finish();
+  assert.equal(frames.filter(frame => frame.type === "inner_voice").length, 2);
+  assert.equal(gen.text, "正文");
 });
 
 test("普通 API 与 Codex 分离心声、保留原生摘要，下一轮只读取历史正文", async (t) => {

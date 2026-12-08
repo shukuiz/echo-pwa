@@ -1,3 +1,6 @@
+import { stripTr, type EchoAction } from "./echo-actions";
+import type { Msg } from "./model";
+
 /** 同一套规则用于流式和已完成的回复，后面的文字不会把已经断开的句子合回去。 */
 export function splitTextIntoBubbles(text: string): string[] {
   const s = String(text ?? "");
@@ -23,10 +26,75 @@ export function splitTextIntoBubbles(text: string): string[] {
     let first = true;
     for (const piece of line.split(/(?<=[。！？!?])|(?<=\.)(?![0-9a-zA-Z])/)) {
       const p = restore(piece);
-      if (p) { add(p, first); first = false; }
+      if (!p) continue;
+      const leading = p.match(/^(?:\[\[tr:[^\]]*\]\][ \t]*)+/)?.[0]?.trimEnd();
+      if (leading && parts.length) {
+        const indent = piece.match(/^[ \t]+/)?.[0] ?? "";
+        add(indent + leading, first);
+        const rest = p.slice(leading.length).trimStart();
+        if (rest) parts.push(rest);
+      } else add(p, first);
+      first = false;
     }
   }
   return parts.length ? parts : [s];
+}
+
+/** 显式暗号占自己的原文，连续的无参暗号依次念末尾尚未选中的句子。 */
+export function planVoiceReply(text: string, actions: readonly EchoAction[]) {
+  const voices = actions.filter((a): a is Extract<EchoAction, { kind: "voice" }> => a.kind === "voice");
+  const explicit = voices.flatMap(a => a.text ? [a.text] : []);
+  const body = text === explicit.join("\n") ? "" : text;
+  const matches: { start: number; end: number; index: number; part: string }[] = [];
+  const targets: number[] = [];
+  const parts: string[] = [];
+  voices.forEach(({ text: voice }, index) => {
+    if (!voice) return;
+    const spoken = stripTr(voice);
+    if (!spoken) return;
+    let start = body.indexOf(spoken);
+    while (start >= 0 && matches.some(m => start < m.end && start + spoken.length > m.start)) {
+      start = body.indexOf(spoken, start + spoken.length);
+    }
+    if (start < 0) return;
+    const after = start + spoken.length;
+    const translation = body.slice(after).match(/^\s*\[\[tr:[^\]]*\]\]/)?.[0] || "";
+    matches.push({ start, end: after + translation.length, index, part: translation ? spoken + translation : voice });
+  });
+  let offset = 0;
+  const addText = (value: string) => { if (value.trim()) parts.push(...splitTextIntoBubbles(value)); };
+  for (const match of matches.sort((a, b) => a.start - b.start)) {
+    addText(body.slice(offset, match.start));
+    targets[match.index] = parts.length;
+    parts.push(match.part);
+    offset = match.end;
+  }
+  addText(body.slice(offset));
+  voices.forEach((voice, index) => {
+    if (voice.text && targets[index] === undefined) {
+      targets[index] = parts.length;
+      parts.push(voice.text);
+    }
+  });
+  const used = new Set(targets);
+  const remaining = parts.map((_, i) => i).filter(i => !used.has(i));
+  const bare = voices.filter(a => !a.text).length;
+  const tail = bare ? remaining.slice(-bare) : [];
+  voices.forEach((voice, index) => {
+    if (voice.text || !parts.length) return;
+    targets[index] = tail.shift() ?? parts.push(parts[parts.length - 1]) - 1;
+  });
+  return { parts, targets };
+}
+
+export function messageBubbleParts(m: Pick<Msg, "role" | "text" | "voiceParts">, split: boolean) {
+  return m.voiceParts ?? (m.role === "echo" && split ? splitTextIntoBubbles(m.text) : [m.text]);
+}
+
+export function voiceLayout(text: string, actions: readonly EchoAction[]) {
+  if (!actions.some(a => a.kind === "voice")) return {};
+  const { parts, targets } = planVoiceReply(text, actions);
+  return { voiceParts: parts, voices: Object.fromEntries(targets.map(i => [i, {}])) };
 }
 
 export const fmtDur = (ms: number) => {
@@ -46,9 +114,8 @@ export function chatGroup(previous: { role: string; at: number } | undefined, me
 }
 
 /** 删掉拆好的第几个气泡，其余原文（换行、空行、译文暗号）不动 */
-export function removeBubbleParts(text: string, drop: number[]): string {
+export function removeBubbleParts(text: string, drop: number[], parts = splitTextIntoBubbles(text)): string {
   const s = String(text ?? "");
-  const parts = splitTextIntoBubbles(s);
   const gone = new Set(drop);
   const cuts: [number, number][] = [];
   let cursor = 0;

@@ -9,7 +9,6 @@ import AlbumThumb from "@/components/album/AlbumThumb";
 import { albumDay, albumSource, downloadPhonePhoto, loadPhonePhoto, resizeAlbumUpload, savePhonePhotos } from "@/lib/album";
 import { ECHO_AUTH_ENABLED, albumDelete, albumFileUrl, albumList, albumSave, albumShare, albumUpdate,
   type AlbumItem, type AlbumList, type AlbumWho } from "@/lib/api";
-import { peekRead } from "@/lib/read-cache";
 import { useStore } from "@/lib/store";
 import { Skeleton } from "@/components/ui/skeleton";
 import "./album-page.css";
@@ -27,7 +26,7 @@ export default function AlbumPage() {
   const { chatWindowId } = useStore();
   const [who, setWho] = useState<AlbumWho>("mine");
   const [filter, setFilter] = useState<Filter>("all");
-  const [data, setData] = useState(() => peekRead<AlbumList>("/api/album/list?who=all") || empty);
+  const [data, setData] = useState(empty);
   const [loading, setLoading] = useState(!data.items.length);
   const [pickId, setPick] = useState("");
   const [selecting, setSelecting] = useState(false);

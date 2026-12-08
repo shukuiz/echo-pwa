@@ -25,7 +25,17 @@ function loadModule(name, globals = {}) {
 
 function mountTheme(script, state, beauty) {
   const values = { "echo-pwa-state-v3": state, "echo-beauty-v1": beauty };
-  const classes = [];
+  const classes = new Set();
+  const root = { classList: {
+    add: (...args) => args.forEach(name => classes.add(name)),
+    contains: name => classes.has(name),
+    toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name),
+  }, style: {} };
+  const document = Object.assign(new EventTarget(), {
+    documentElement: root, hidden: false, querySelector: () => meta,
+  });
+  const window = new EventTarget();
+  const meta = { setAttribute(name, value) { this[name] = value; } };
   vm.runInNewContext(script, {
     localStorage: {
       getItem(key) {
@@ -35,9 +45,9 @@ function mountTheme(script, state, beauty) {
         return value ?? null;
       },
     },
-    document: { documentElement: { classList: { add: (...args) => classes.push(...args) } } },
+    document, window,
   });
-  return classes;
+  return { classes: [...classes], document, window, root, meta };
 }
 
 test("聊天小组件的四种样式只接受各自尺寸，并清理无效绑定和已读游标", () => {
@@ -234,15 +244,33 @@ test("世界书使用量标签展示全部、截断和超限未注入", () => {
 
 test("首屏使用旧存储 key 与主题、字体类名", () => {
   const { earlyThemeScript } = loadModule("browser-preferences");
-  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', '{"theme":"real","font":"song"}'), ["dark", "th-real", "f-song"]);
-  assert.deepEqual(mountTheme(earlyThemeScript, null, '{"font":"song","songOrig":true}'), ["th-glass", "f-ipa"]);
-  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"light"}', null), ["th-glass"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', '{"theme":"real","font":"song"}').classes, ["dark", "th-real", "f-song"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, null, '{"font":"song","songOrig":true}').classes, ["th-glass", "f-ipa"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"light"}', null).classes, ["th-glass"]);
 });
 
 test("首屏的两次读取分别处理错误", () => {
   const { earlyThemeScript } = loadModule("browser-preferences");
-  assert.deepEqual(mountTheme(earlyThemeScript, "{broken", '{"theme":"real"}'), ["th-real"]);
-  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', new Error("denied")), ["dark"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, "{broken", '{"theme":"real"}').classes, ["th-real"]);
+  assert.deepEqual(mountTheme(earlyThemeScript, '{"theme":"dark"}', new Error("denied")).classes, ["dark"]);
+});
+
+test("主题在 React 和样式加载前就设置画布颜色，恢复页面时沿用当前选择", () => {
+  const { earlyThemeScript, THEME_COLORS } = loadModule("browser-preferences");
+  for (const theme of ["light", "dark"]) {
+    const { document, window, root, meta } = mountTheme(earlyThemeScript, JSON.stringify({ theme }), null);
+    assert.equal(root.style.colorScheme, theme);
+    assert.equal(root.style.backgroundColor, THEME_COLORS[theme]);
+    assert.equal(meta.content, THEME_COLORS[theme]);
+    for (const [target, type] of [[window, "pageshow"], [document, "visibilitychange"]]) {
+      root.style.colorScheme = "";
+      root.classList.toggle("dark", theme === "light");
+      target.dispatchEvent(new Event(type));
+      assert.equal(root.style.colorScheme, theme);
+      assert.equal(root.classList.contains("dark"), theme === "dark");
+    }
+  }
+  assert.equal(mountTheme(earlyThemeScript, new Error("denied"), null).root.style.colorScheme, "light");
 });
 
 const settings = {
@@ -304,7 +332,7 @@ test("预设切换接受空选项和空列表，保留连接详情及本地显�
 test("聊天分气泡按已有规则保护翻译、数字与省略号", () => {
   const { splitTextIntoBubbles } = loadModule("chat-presentation");
   assert.deepEqual(splitTextIntoBubbles("先等……再走。晚安！"), ["先等……再走。", "晚安！"]);
-  assert.deepEqual(splitTextIntoBubbles("English.[[tr:中文！]] Next."), ["English.", "[[tr:中文！]] Next."]);
+  assert.deepEqual(splitTextIntoBubbles("English.[[tr:中文！]] Next.[[tr:下一句。]]"), ["English.[[tr:中文！]]", "Next.[[tr:下一句。]]"]);
   assert.deepEqual(splitTextIntoBubbles("值是 3.14。下一句"), ["值是 3.14。", "下一句"]);
 });
 
@@ -2457,6 +2485,39 @@ test("旧后端没有步骤时保留原思考，新历史能读回步骤", () =>
   assert.deepEqual(updated.steps, steps);
 });
 
+test("悬浮球只显示当前连接的模型，按名称自然排序并高亮当前模型", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const settings = {
+    apiMode: "custom", activePresetId: "a", provider: "openai", officialKeyMasks: {},
+    model: "model-10", models: ["old-account-model", "gpt-4o"],
+    presets: [{ id: "a", name: "接口 A", model: "model-10", url: "https://a.example/v1" },
+      { id: "b", name: "接口 B", model: "other-model", url: "https://b.example/v1" }],
+    modelPresets: [
+      { mode: "custom", presetId: "a", model: "model-2" },
+      { mode: "custom", presetId: "a", model: "model-1" },
+      { mode: "custom", presetId: "b", model: "other-preset" },
+    ],
+  };
+  const resolve = (name) => {
+    if (name === "@/lib/store") return { useStore: () => ({ settings }) };
+    if (name === "@/lib/window-model") return loadTypeScript(path.join(__dirname, "../lib/window-model.ts"), {}, require);
+    if (name === "@/components/chat/ExpressionIcons") return { ExpressionIcon: () => null };
+    if (name === "@/components/chat/useHold") return { useHold: () => ({ held: { current: false }, handlers: {} }) };
+    if (name.startsWith("@/lib/")) return loadModule(name.slice(6));
+    return require(name);
+  };
+  const { default: ModelTab } = loadTypeScript(path.join(__dirname, "../components/ball/ModelTab.tsx"), {}, resolve);
+  const render = () => renderToStaticMarkup(React.createElement(ModelTab));
+  let markup = render();
+  const models = () => [...markup.matchAll(/<strong>([^<]+)<\/strong>/g)].map(match => match[1]);
+  assert.deepEqual(models(), ["model-1", "model-2", "model-10"]);
+  assert.match(markup, /aria-pressed="true"[^>]*><span><strong>model-10<\/strong>/);
+  Object.assign(settings, { activePresetId: "b", model: "other-model" });
+  markup = render();
+  assert.deepEqual(models(), ["other-model", "other-preset"]);
+});
+
 test("普通回复和主动消息的思考显示在自己的气泡上方，语音失败保留可展开详情", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -2465,6 +2526,7 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
   const resolve = name => {
     if (name.startsWith("@/lib/")) {
       if (name === "@/lib/store") return { useStore: () => ({ settings: {} }) };
+      if (name === "@/lib/chat-voice") return loadTypeScript(path.join(__dirname, "../lib/chat-voice.ts"), {}, n => n === "./idb" ? {} : loadModule(n.slice(2)));
       if (name === "@/lib/chat-files" || name === "@/lib/chat-photos") return {};
       if (name === "@/lib/idb") return { useBlobUrls: () => [] };
       return loadModule(name.slice(6));
@@ -2487,17 +2549,34 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
     key: id, m: { ...message, id, text, ...extras }, groupFirst: true, quiet: true, showThinkingSummary, translateShow: "off",
   });
   const markup = renderToStaticMarkup([
-    bubble("trace", "第一条回复", { innerVoice: "便签", steps: [
+    bubble("trace", "第一条回复", { status: "streaming", innerVoice: "便签", steps: [
       { id: "think", kind: "thinking", status: "done", durationMs: 1000 },
       { id: "voice", kind: "voice", status: "error", detail: { error: "MiniMax 合成失败（MiniMax 1004）" } },
     ] }, false),
     bubble("proactive", "第二条回复", { proactive: true, proactiveThinking: { tags: ["晚安"], summary: "想说晚安" } }),
     bubble("legacy", "第三条回复", { reasoning: "在想些什么" }),
+    bubble("mail-duplicate", "这轮已经有信在等", { steps: [
+      { id: "mail-duplicate", kind: "write_letter", status: "error", detail: { error: "邮局没有新增待寄信件" } },
+    ] }),
+    bubble("mail-error", "这轮邮箱写入失败", { steps: [
+      { id: "mail-error", kind: "write_letter", status: "error", detail: { error: "磁盘写入失败" } },
+    ] }),
   ]);
   assert.match(markup, /纸条内容.*没能发出语音.*第一条回复/);
   assert.match(markup, /查看思考过程.*第二条回复/);
   assert.match(markup, /ec-think.*第三条回复/);
   assert.doesNotMatch(markup, /思考了 1 秒/);
+  assert.doesNotMatch(markup, /邮局没有新增待寄信件|磁盘写入失败/);
+  assert.equal((markup.match(/没能登记待寄信件/g) || []).length, 1);
+  assert.match(markup, /<small role="status">没能登记待寄信件<\/small>/);
+  const texts = ["Hello![[tr:你好！]]", "Bye![[tr:再见！]]"];
+  const bars = renderToStaticMarkup(React.createElement(MessageBubble, {
+    m: { ...message, id: "multi", text: texts.join("\n"), voiceParts: texts, voices: { 0: {}, 1: {} } },
+    split: false, voiceTextOpen: ["multi:1"], translateShow: "below", groupFirst: true,
+  }));
+  assert.equal((bars.match(/aria-label="播放"/g) || []).length, 2);
+  assert.match(bars, /aria-label="播放".*你好！.*aria-label="播放".*class="voice-text">Bye!<.*再见！/);
+  assert.doesNotMatch(bars, /class="voice-text">Hello!|语音条失效/);
   const sticker = (role, id, groupFirst, stickerImage) => React.createElement(MessageBubble, {
     key: id, m: { ...message, id, role, text: "", sticker: true }, groupFirst, quiet: true, translateShow: "off",
     capture: { showAvatar: true, avatar: "data:image/png;base64,AVATAR", paper: false,
@@ -2522,6 +2601,67 @@ test("语音暗号单独成行时保留要念的文字，历史也能显示", ()
   const raw = "[[echo:voice:晚安，明天见。]]";
   assert.deepEqual(parseEchoActions(raw), { text: "晚安，明天见。", actions: [{ kind: "voice", text: "晚安，明天见。" }] });
   assert.equal(hydrateHistoryMessage({ id: "voice", role: "echo", text: raw }).text, "晚安，明天见。");
+});
+
+test("同一轮里的语音暗号重复出现时，各自保留原文和译文", () => {
+  const { parseEchoActions, splitTr } = loadModule("echo-actions");
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const { planVoiceReply, messageBubbleParts } = loadModule("chat-presentation");
+  const raw = "Hello![[tr:你好！]] See you![[tr:再见！]]\n[[echo:voice:Hello!]]\n[[echo:voice:See you!]]\n[[echo:voice:Good night.[[tr:晚安。]]]]\n[[echo:voice:Good morning.]]\n[[tr:早上好。]]";
+  const parsed = parseEchoActions(raw);
+  const planned = planVoiceReply(parsed.text, parsed.actions);
+  const parts = ["Hello![[tr:你好！]]", "See you![[tr:再见！]]", "Good night.[[tr:晚安。]]", "Good morning.[[tr:早上好。]]"];
+  assert.deepEqual(planned.parts, parts);
+  assert.deepEqual(planned.targets, [0, 1, 2, 3]);
+  const row = hydrateHistoryMessage({ id: "voice", role: "echo", text: raw });
+  assert.deepEqual(messageBubbleParts(row, false).map(splitTr), parts.map(splitTr));
+  const bare = parseEchoActions("Hello![[tr:你好！]] Bye![[tr:再见！]]\n[[echo:voice]]\n[[echo:voice]]");
+  assert.deepEqual(planVoiceReply(bare.text, bare.actions).targets, [0, 1]);
+  const only = parseEchoActions("[[echo:voice:Good night. See you.[[tr:晚安，再见。]]]]\n[[echo:voice:Good night. See you.[[tr:又说了一遍。]]]]");
+  assert.deepEqual(planVoiceReply(only.text, only.actions).parts,
+    ["Good night. See you.[[tr:晚安，再见。]]", "Good night. See you.[[tr:又说了一遍。]]"]);
+});
+
+test("重开聊天后只回放当前服务器消息匹配的音频，每条语音独立恢复", async () => {
+  const data = new Map();
+  const open = () => loadTypeScript(path.join(__dirname, "..", "lib", "chat-voice.ts"), {}, name => {
+    if (name === "./idb") return {
+      getBlob: async key => data.get(key) ?? null,
+      putBlob: async (key, blob) => { data.set(key, blob); },
+      listBlobKeys: async () => new Set(data.keys()),
+      delBlob: async key => { data.delete(key); },
+      rememberMissingBlob: async key => { if (!data.has(key)) data.set(key, null); },
+    };
+    if (name === "./wav") return { blobDuration: async () => 3 };
+    return loadModule(name.slice(2));
+  });
+  const first = open();
+  const message = { id: "msg", genId: "g-new" };
+  const parts = ["Hello![[tr:你好！]]", "Bye![[tr:再见！]]", "Hello![[tr:你好！]]"];
+  const keys = first.voiceClipKeys(message, parts);
+  assert.equal(new Set(keys).size, 3);
+  await Promise.all(keys.map((key, index) => first.makeVoiceClip(key, async () => new Blob([String(index)]))));
+  const reopened = open();
+  const [a, b, c] = await Promise.all(keys.map(key => reopened.loadVoiceClip(key)));
+  assert.deepEqual(await Promise.all([a, b, c].map(clip => clip.blob.text())), ["0", "1", "2"]);
+  const serverRow = { ...message, role: "echo", text: parts.join("\n") };
+  const restored = reopened.restoreVoiceBars(serverRow, await reopened.savedVoiceKeys());
+  assert.deepEqual(Object.keys(restored.voices), ["0", "1", "2"]);
+  assert.deepEqual(restored.voiceParts, parts);
+  const mixed = { ...serverRow, voiceParts: parts, voices: { 0: { dur: 5 } } };
+  assert.deepEqual(reopened.restoreVoiceBars(mixed, await reopened.savedVoiceKeys()).voices, { 0: { dur: 5 }, 1: {}, 2: {} });
+  assert.equal(reopened.restoreVoiceBars({ ...serverRow, genId: "edited" }, await reopened.savedVoiceKeys()).voices, undefined);
+  const legacyRow = { role: "echo", id: "legacy", text: "一句。第二句。", voice: { part: 1, dur: 2 } };
+  await reopened.migrateVoiceMarks([legacyRow], true);
+  assert.deepEqual(Object.keys(reopened.restoreVoiceBars(legacyRow, await reopened.savedVoiceKeys()).voices), ["1"]);
+  assert.equal(reopened.restoreVoiceBars({ ...legacyRow, text: "已编辑。" }, await reopened.savedVoiceKeys()).voices, undefined);
+  assert.equal(await reopened.loadVoiceClip(reopened.voiceClipKeys({ ...message, genId: "edited" }, parts)[0]), undefined);
+  assert.equal(await reopened.loadVoiceClip(reopened.voiceClipKeys(message, ["A different sentence."])[0]), undefined);
+  await reopened.removeVoiceParts(restored, parts, [0]);
+  const remaining = open();
+  const remainingKeys = remaining.voiceClipKeys(message, parts.slice(1));
+  assert.deepEqual(await Promise.all(remainingKeys.map(async key => (await remaining.loadVoiceClip(key)).blob.text())), ["1", "2"]);
+  assert.equal(await remaining.loadVoiceClip(keys[2]), undefined);
 });
 
 test("回复流忽略穿插的心跳，首段错误帧仍带说明和重试动作", async () => {
@@ -3018,7 +3158,7 @@ test("保留已有表情名称和导入标签，只识别缺失字段并标记�
   assert.equal(applyRecognition(seen, result).sight, "一只橘猫捂嘴偷笑");
 });
 
-function stickerReplyFixture(stickers, chatConnection) {
+function stickerReplyFixture(stickers, chatConnection, replyText = "看到了") {
   let library = {
     catalogConfigured: true, vision: { connection: "", model: "" },
     groups: [], messages: {}, favoriteKaomoji: [], customKaomoji: [],
@@ -3036,7 +3176,7 @@ function stickerReplyFixture(stickers, chatConnection) {
       chatStream: async (input, opts) => {
         sent.push(input);
         waitAtSend.push(useLiveGen().lookingAtSticker);
-        opts.onDelta("看到了");
+        opts.onDelta(replyText);
       },
     } }],
     ["./cloud-player", { cloudMusicNow: () => undefined }],
@@ -3059,10 +3199,10 @@ function stickerReplyFixture(stickers, chatConnection) {
   let rows;
   return {
     requests, sent, waitAtSend, image, recognizeOnSend, useLiveGen, rows: () => rows,
-    reply(history) {
+    reply(history, onAction) {
       rows = history;
       return startGeneration({ history, set: update => { rows = update(rows); },
-        replyOnly: true, model: "chat-model", modelConnection: chatConnection });
+        replyOnly: true, model: "chat-model", modelConnection: chatConnection, onAction });
     },
     advance(ms) {
       now += ms;
@@ -3070,6 +3210,22 @@ function stickerReplyFixture(stickers, chatConnection) {
     },
   };
 }
+
+test("流结束后每个语音动作拿到自己的段号和译文，和重读服务器历史一致", async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `[[echo:voice:Line ${i}.[[tr:第${i}句。]]]]`);
+  const raw = lines.join("\n");
+  const fixture = stickerReplyFixture([], "custom:relay", raw);
+  const played = [];
+  await fixture.reply([{ id: "user", role: "user", text: "想听你说", at: 1 }], (_action, ctx) => {
+    played.push([ctx.voicePart, ctx.parts[ctx.voicePart]]);
+    return true;
+  });
+  const row = fixture.rows().at(-1);
+  const history = loadModule("chat-history").hydrateHistoryMessage({ id: row.id, genId: row.genId, role: "echo", text: raw });
+  assert.deepEqual(played, history.voiceParts.map((p, i) => [i, p]));
+  assert.equal(played.length, 12);
+  assert.equal(row.text, history.text);
+});
 
 const stickerTurn = (id, stickerId = id) => ({ id, role: "user", text: "", sticker: true,
   stickerLabel: { id: stickerId, name: "未命名表情", tags: [] } });
@@ -3252,10 +3408,27 @@ test("约会首组选项和回复更新用同一个流协议，保存后的选�
   assert.deepEqual(requests.map(({ turn }) => turn?.mode), ["spot-options", "date", undefined]);
 });
 
-test("约会默认显示一组行动，点选即发送净文本，回复中也可切点", async () => {
-  const effects = [], hooks = [];
+test("约会点选后为变高的行动区让位，跟随最新正文并保留主动上翻的位置", async () => {
+  const effects = [], layoutEffects = [], hooks = [];
   let index = 0;
   const element = { left: 0, top: 0, width: 400, height: 300 };
+  const observed = new Map(), properties = new Map();
+  let footerHeight = 96, scrollTop = 0;
+  const story = {
+    clientHeight: 160, scrollHeight: 760,
+    get scrollTop() { return scrollTop; },
+    set scrollTop(value) { scrollTop = Math.min(value, this.scrollHeight - this.clientHeight); },
+  };
+  const footer = { getBoundingClientRect: () => ({ height: footerHeight }) };
+  const nodes = {
+    story, "story-copy": {}, "date-composer": footer,
+    "date-view": { style: { setProperty: (key, value) => properties.set(key, value) } },
+  };
+  class ResizeObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { observed.set(target, this.callback); }
+    disconnect() {}
+  }
   const react = {
     useRef(value) {
       const slot = index++;
@@ -3267,7 +3440,7 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
       return [hooks[slot], update => { hooks[slot] = typeof update === "function" ? update(hooks[slot]) : update; }];
     },
     useEffect(fn) { if (!mounted) effects.push(fn); },
-    useLayoutEffect() {},
+    useLayoutEffect(fn) { if (!mounted) layoutEffects.push(fn); },
   };
   let mounted = false;
   let restoreCalls = 0, optionRequests = 0, replyRequests = 0;
@@ -3285,7 +3458,7 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
       return new Promise(resolve => { finish = resolve; });
     },
   };
-  const { default: DateScene } = loadTypeScript(path.join(__dirname, "../app/lehui/DateScene.tsx"), {}, specifier => {
+  const { default: DateScene } = loadTypeScript(path.join(__dirname, "../app/lehui/DateScene.tsx"), { ResizeObserver }, specifier => {
     if (specifier === "react") return react;
     if (specifier === "@/lib/lehui") return helpers;
     if (specifier === "@/lib/api") return { ApiError: Error };
@@ -3298,7 +3471,15 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
   const audio = { unlock() {}, stopVoice() {}, status: "paused", say() {} };
   const render = () => {
     index = 0;
-    return DateScene({ world, worldId: "last-train", train: true, who: "小树", audio, back() {} });
+    const tree = DateScene({ world, worldId: "last-train", train: true, who: "小树", audio, back() {} });
+    function bindRefs(node) {
+      if (Array.isArray(node)) return node.forEach(bindRefs);
+      if (!node?.props) return;
+      if (node.ref && Object.hasOwn(nodes, node.props.className)) node.ref.current = nodes[node.props.className];
+      bindRefs(node.props.children);
+    }
+    bindRefs(tree);
+    return tree;
   };
   function find(node, match) {
     if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean);
@@ -3308,11 +3489,21 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
   }
   render();
   mounted = true;
+  layoutEffects.map(effect => effect());
   effects.map(effect => effect());
   await new Promise(setImmediate);
   assert.equal(restoreCalls, 1);
   const tap = { detail: 0, currentTarget: { getBoundingClientRect: () => element } };
   let tree = render();
+  assert.equal(properties.get("--date-composer-height"), "96px");
+  assert.ok(observed.has(nodes["story-copy"]));
+  story.scrollTop = 120;
+  find(tree, props => props.id === "lehui-date-story").onScroll({ currentTarget: story });
+  footerHeight = 135;
+  story.clientHeight = 121;
+  observed.get(footer)();
+  assert.equal(properties.get("--date-composer-height"), "135px");
+  assert.equal(story.scrollTop, 120);
   find(tree, props => props["aria-label"] === "放大正文").onClick();
   tree = render();
   assert.equal(tree.props["data-reading"], true);
@@ -3329,6 +3520,14 @@ test("约会默认显示一组行动，点选即发送净文本，回复中也�
   assert.equal(signal.aborted, false);
   assert.equal(replyRequests, 1);
   assert.equal(optionRequests, 0);
+  footerHeight = 158;
+  story.clientHeight = 98;
+  observed.get(footer)();
+  assert.equal(properties.get("--date-composer-height"), "158px");
+  assert.equal(story.scrollTop, 662);
+  story.scrollHeight = 900;
+  observed.get(nodes["story-copy"])();
+  assert.equal(story.scrollTop, 802);
   finish("「再坐一站。」");
   await new Promise(setImmediate);
   assert.equal(find(render(), props => props.children === spotOptions.耳机[0]).disabled, false);
@@ -3344,6 +3543,8 @@ test("乐会各页默认按动态屏高铺满，约会和工坊各自只用一�
   assert.match(css, /\.lehui\[data-kb\] \{[^}]*height: var\(--lehui-height\);[^}]*--lehui-safe-bottom: 0px;/);
   assert.match(css, /body:has\(\.lehui:is\(\[data-view="prelude"\], \[data-view="date"\]\)\) \{ background: #171717; \}/);
   assert.match(css, /\.date-composer\s*\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
+  assert.match(css, /--date-reader-top:\s*clamp\(var\(--date-topbar-height\),\s*calc\(100% - var\(--date-composer-height, 0px\) - var\(--date-story-min-height\)\),\s*var\(--date-reader-preferred-top\)\)/);
+  assert.match(css, /\.date-composer\s*\{[^}]*max-height:[^}]*var\(--date-story-min-height\)[^}]*overflow-y:\s*auto/);
   assert.match(workshop, /\.work-bottom \{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-finish button \{[^}]*min-height: 44px/);
 });
@@ -3358,24 +3559,12 @@ test("流式分气泡保留已经写完的句子，长句和代码各自成块",
   assert.deepEqual(splitTextIntoBubbles("先等等.."), ["先等等.."]);
 });
 
-test("聊天冷启动缓存只留最近的实际消息，移除附件正文并静态恢复", () => {
-  const { cachedChatMessages, restoreChatMessages } = loadModule("chat-history");
-  const rows = Array.from({ length: 70 }, (_, i) => ({ id: String(i), role: "echo", text: String(i), at: i }));
-  rows.push({ id: "live", role: "echo", text: "写了一半", status: "streaming", at: 70,
-    images: ["data:image/png;base64,secret"], files: [{ name: "a", text: "全文" }], expression: "wink" });
-  const cache = cachedChatMessages(rows);
-  assert.equal(cache.length, 60);
-  assert.equal(cache[0].id, "11");
-  assert.equal(cache.at(-1).images, undefined);
-  assert.equal(cache.at(-1).files[0].text, "");
-  assert.equal(cache.at(-1).expression, "wink");
-  assert.equal(restoreChatMessages(cache).at(-1).status, "stopped");
-  assert.equal(restoreChatMessages([{ id: "m3", role: "echo", text: "记好啦，今晚 21:00 提醒你洗衣服 ₍ᐢ•ﻌ•ᐢ₎" }]).length, 0);
-  const withOversize = cachedChatMessages([...rows, {
-    id: "huge", role: "echo", text: "字".repeat(600_000) + "最后一句", status: "done", at: 71,
-  }]);
-  assert.equal(withOversize.length, 60);
-  assert.ok(withOversize.at(-1).text.endsWith("最后一句"));
+test("聊天和来信冷启动都等服务器，不拿设备上的旧正文画首屏", () => {
+  const store = fs.readFileSync(path.join(__dirname, "../lib/store.tsx"), "utf8");
+  const reader = fs.readFileSync(path.join(__dirname, "../app/mail/[id]/page.tsx"), "utf8");
+  assert.doesNotMatch(store, /messages: (?:saved|old|cache)\.messages|restoreChatMessages/);
+  assert.doesNotMatch(reader, /cachedLetter|peekRow/);
+  assert.match(reader, /mailApi.get\(id\)/);
 });
 
 test("后台历史同步沿用旧消息，只追加新消息并保留本机正在生成的回复", () => {

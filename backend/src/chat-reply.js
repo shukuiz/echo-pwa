@@ -113,13 +113,19 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (type === "content") endThought();
       if (paper && type === "content") {
         gen.touch(true);
-        text = paper.push(text);
-        if (!text) return;
+        const visible = paper.push(text);
+        if (visible) delta(type, visible);
+        if (paper.voice && gen.innerVoice !== paper.voice) delta("inner_voice", paper.voice);
+        return;
       }
       delta(type, text);
     },
     nextMusicRound() {
       paper = innerVoice ? new InnerVoiceStream() : null;
+      if (gen.innerVoice) {
+        gen.innerVoice = undefined;
+        if (structured && live()) writeFrame({ type: "inner_voice", text: "" });
+      }
       this.finalText("");
     },
     finishInnerVoice() {
@@ -128,9 +134,10 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (suffix) delta("content", suffix);
       const corrected = gen.text !== text;
       gen.text = text;
-      if (voice) gen.push("inner_voice", voice);
-      if (!structured || (!voice && !corrected)) return;
-      if (live()) writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
+      const changed = (gen.innerVoice || null) !== voice;
+      if (changed) gen.innerVoice = voice || undefined;
+      if (structured && live() && (corrected || changed || (finalContentOnly && voice)))
+        writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
     },
     finalText(text) {
       if (gen.text === text && !finalContentOnly) return;

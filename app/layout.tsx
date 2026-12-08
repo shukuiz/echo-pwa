@@ -40,13 +40,13 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: THEME_COLORS.light,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN" style={desktopColors(defaultTint()) as React.CSSProperties} suppressHydrationWarning>
       <head>
+        <meta name="theme-color" content={THEME_COLORS.light} />
         {/* 首屏前读取主题，避免闪烁 */}
         <script
           dangerouslySetInnerHTML={{ __html: earlyThemeScript }}

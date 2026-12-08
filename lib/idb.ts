@@ -44,6 +44,17 @@ export async function putBlob(key: string, blob: Blob) {
 export async function getBlob(key: string): Promise<Blob | null> {
   try { return ((await tx("readonly", (s) => s.get(key))) as Blob | undefined) ?? null; } catch { return null; }
 }
+/** 旧版只有语音标记，保留键供点播放时补合成，不覆盖已有音频。 */
+export async function rememberMissingBlob(key: string) {
+  try { await tx("readwrite", s => s.add(null, key)); }
+  catch (error) { if (!(error instanceof DOMException && error.name === "ConstraintError")) throw error; }
+}
+export async function listBlobKeys(prefix: string): Promise<Set<string>> {
+  try {
+    const keys = await tx("readonly", s => s.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff")));
+    return new Set(keys.filter((key): key is string => typeof key === "string"));
+  } catch { return new Set(); }
+}
 export async function delBlob(key: string) {
   try { await tx("readwrite", (s) => s.delete(key)); } catch {}
   const old = urls.get(key);

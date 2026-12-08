@@ -10,7 +10,7 @@ import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { chatGroup, fmtDur, removeBubbleParts, splitTextIntoBubbles } from "@/lib/chat-presentation";
+import { chatGroup, fmtDur, removeBubbleParts, messageBubbleParts } from "@/lib/chat-presentation";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,7 +28,8 @@ import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
 import { useChatRecords } from "@/components/chat/useChatRecords";
 import { GIcon } from "@/components/glass/Wall";
-import { blobDuration, cacheVoice, getVoiceBlob, playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
+import { makeVoiceClip, removeVoiceParts, voiceClipKeys } from "@/lib/chat-voice";
+import { playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { saveChatShot } from "@/lib/shot";
 import { chatPhotoKey, keepChatPhotos } from "@/lib/chat-photos";
 import ChatShotPanel, { type ShotSelection } from "@/components/chat/ChatShot";
@@ -489,37 +490,41 @@ function Chat() {
     setSel(null); setAnchor(null);
   }
 
-  /** 合成一条语音并挂到消息上，变成可反复播放的语音条（音频只在内存，不落盘） */
-  async function voiceToBar(id: string, text: string, part = 0) {
-    const t = stripTr(text).slice(0, 900);
+  async function voiceToBar(message: Pick<Msg, "id" | "genId" | "text" | "voices">, parts: string[], part: number) {
+    const text = stripTr(parts[part]);
     if (settings.mute) return false;
-    if (!t) return "这条回复里没有可以念的文字";
-    set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur: 0, pending: true, part } } : m)));
+    if (!text) return "这条回复里没有可以念的文字";
+    const key = voiceClipKeys(message, parts)[part];
+    const update = (value?: { dur?: number; pending?: boolean }) =>
+      set("messages", ms => ms.map(m => {
+        if (m.id !== message.id || m.genId !== message.genId || m.text !== message.text) return m;
+        const voices = { ...m.voices };
+        if (value) voices[part] = value;
+        else delete voices[part];
+        return { ...m, voiceParts: parts, voices };
+      }));
+    update({ pending: true });
     try {
-      const blob = await api.speak(t);
-      const dur = await blobDuration(blob);
-      cacheVoice(id, blob, part);
-      set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: { dur, pending: false, part } } : m)));
-      return true;
+      const clip = await makeVoiceClip(key, () => api.speak(text));
+      update({ dur: clip.dur });
+      return clip.blob;
     } catch (e) {
-      set("messages", (ms) => ms.map((m) => (m.id === id ? { ...m, voice: undefined } : m)));
-      const message = (e as Error).message || "语音没生成出来";
-      toast(message);
-      return message;
+      update(message.voices?.[part]);
+      const error = (e as Error).message || "语音没生成出来";
+      toast(error);
+      return error;
     }
   }
 
   /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
-  async function runEchoAction(a: EchoAction, { text, echoId, expression, card, album }: EchoActionContext, wall: ShotWall) {
+  async function runEchoAction(a: EchoAction, { text, echoId, genId, parts, voicePart, expression, card, album }: EchoActionContext, wall: ShotWall) {
     if (a.kind === "voice") {
       if (settings.mute) throw new Error("聊天当前处于静音状态，无法发语音");
       if (settings.proactiveVoice === false) throw new Error("「主动语音」已关闭，可以在设置 → 语音里打开");
-      const parts = bubbleParts(text);
-      const found = a.text ? parts.findIndex(part => stripTr(part).includes(stripTr(a.text!))) : -1;
-      const part = found >= 0 ? found : Math.max(0, parts.length - 1);
-      const result = await voiceToBar(echoId, parts[part] || text, part);
+      if (!parts || voicePart === undefined) throw new Error("这条回复里没有可以念的文字");
+      const result = await voiceToBar({ id: echoId, genId, text }, parts, voicePart);
       if (typeof result === "string") throw new Error(result);
-      return result;
+      return !!result;
     }
     if (a.kind === "shot") {
       const before = (a.count ?? 11) - 1;
@@ -590,9 +595,9 @@ function Chat() {
   }
 
   /** 和气泡显示一致的拆分（没开拆气泡时整条算一个） */
-  const bubbleParts = (t: string) => (settings.splitBubbles ? splitTextIntoBubbles(t) : [t]);
+  const bubbleParts = (m: Msg) => messageBubbleParts(m, !!settings.splitBubbles);
   /** 一条消息有几个可单独选的气泡（没字的表情、图片、通话算一个） */
-  const partCount = (m: Msg) => (m.role === "echo" && m.text?.trim() && !m.call ? bubbleParts(m.text).length : 1);
+  const partCount = (m: Msg) => (m.role === "echo" && m.text?.trim() && !m.call ? bubbleParts(m).length : 1);
   const keyOf = (id: string, part = 0) => `${id}#${part}`;
   const keysOf = (m: Msg, from = 0) => Array.from({ length: partCount(m) }, (_, i) => keyOf(m.id, i)).slice(from);
   const parseKey = (key: string) => { const at = key.lastIndexOf("#"); return at < 0 ? { id: key, part: -1 } : { id: key.slice(0, at), part: Number(key.slice(at + 1)) }; };
@@ -610,7 +615,7 @@ function Chat() {
       const n = partCount(m);
       const parts = set.has(-1) ? Array.from({ length: n }, (_, i) => i) : [...set].filter((i) => i < n).sort((a, b) => a - b);
       const whole = parts.length >= n;
-      const text = whole ? m.text : (() => { const all = bubbleParts(m.text); return parts.map((i) => all[i]).join("\n"); })();
+      const text = whole ? m.text : (() => { const all = bubbleParts(m); return parts.map((i) => all[i]).join("\n"); })();
       return { m, parts, whole, text };
     });
   }
@@ -619,7 +624,7 @@ function Chat() {
   function openMenu(el: HTMLElement, m: Msg, part = 0) {
     if (m.status === "streaming" || sel) return;
     const r = el.getBoundingClientRect();
-    const shown = partCount(m) > 1 ? stripTr(bubbleParts(m.text)[part] ?? m.text) : m.text;
+    const shown = partCount(m) > 1 ? stripTr(bubbleParts(m)[part] ?? m.text) : m.text;
     setMenu({ id: m.id, part, mine: m.role === "user", rect: { top: r.top, left: r.left, width: r.width, height: r.height }, text: shown, cls: el.className });
   }
 
@@ -633,7 +638,7 @@ function Chat() {
 
   async function copyMsg(id: string, part = 0) {
     const m = messages.find((x) => x.id === id);
-    const text = m ? (bubbleParts(m.text)[part] ?? m.text) : "";
+    const text = m ? (bubbleParts(m)[part] ?? m.text) : "";
     try { await navigator.clipboard.writeText(inlineTr(text)); toast("已复制"); } catch { toast("复制失败了 (；´д｀)"); }
     setMenu(null);
   }
@@ -643,7 +648,7 @@ function Chat() {
     setAskDel(null);
     const groups = groupKeys(keys);
     const ids = groups.filter((g) => g.whole).map((g) => g.m.id);
-    const edits = groups.filter((g) => !g.whole).map((g) => ({ m: g.m, parts: g.parts, text: removeBubbleParts(g.m.text, g.parts) }));
+    const edits = groups.filter((g) => !g.whole).map((g) => ({ m: g.m, parts: g.parts, text: removeBubbleParts(g.m.text, g.parts, bubbleParts(g.m)) }));
     const offline = (e: unknown) => !ECHO_AUTH_ENABLED && e instanceof ApiError && e.status === 0;
     try {
       if (ids.length) await api.deleteMessages(ids);
@@ -655,26 +660,18 @@ function Chat() {
         if (!offline(e)) { toast((e as Error).message || "删除失败"); return; }
       }
     }
+    await Promise.all(groups.map(g => removeVoiceParts(g.m, bubbleParts(g.m), g.parts)));
     void delBlobs(byIds(ids).flatMap(m => [
       ...(m.files?.flatMap((_file, index) => { const key = fileKey(m.id, index); return [key, fileBlobKey(key)]; }) ?? []),
       ...Array.from({ length: m.images?.length ?? m.imageCount ?? 0 }, (_, index) => chatPhotoKey(m.id, index)),
     ]));
     const edited = new Map(edits.map((edit) => {
-      const v = edit.m.voice;
-      let voice = v;
-      if (v) {
-        const at = v.part ?? 0;
-        if (edit.parts.includes(at)) voice = undefined;
-        else {
-          const next = at - edit.parts.filter((i) => i < at).length;
-          const blob = getVoiceBlob(edit.m.id, at);
-          if (blob && next !== at) cacheVoice(edit.m.id, blob, next);
-          voice = { ...v, part: next };
-        }
-      }
-      return [edit.m.id, { text: edit.text, voice }];
+      const kept = bubbleParts(edit.m).map((text, index) => ({ text, voice: edit.m.voices?.[index] }))
+        .filter((_, index) => !edit.parts.includes(index));
+      return [edit.m.id, { text: edit.text, voiceParts: edit.m.voiceParts && kept.map(p => p.text),
+        voices: Object.fromEntries(kept.flatMap((p, i) => p.voice && !p.voice.pending ? [[i, p.voice]] : [])) }];
     }));
-    set("messages", (ms) => ms.filter((m) => !ids.includes(m.id)).map((m) => { const e = edited.get(m.id); return e ? { ...m, text: e.text, voice: e.voice } : m; }));
+    set("messages", ms => ms.filter(m => !ids.includes(m.id)).map(m => edited.has(m.id) ? { ...m, ...edited.get(m.id) } : m));
     setSel(null); setAnchor(null);
     const n = groups.reduce((sum, g) => sum + g.parts.length, 0);
     toast(n > 1 ? `已删除 ${n} 句` : "已删除");
@@ -797,10 +794,10 @@ function Chat() {
   bubbleHandlers.current = { openMenu, onErrorAction, speak, voiceToBar, bubbleParts };
   const onBubbleMenu = useCallback((el: HTMLElement, m: Msg, part?: number) => bubbleHandlers.current.openMenu(el, m, part), []);
   const onBubbleSpeak = useCallback((m: Msg) => { void bubbleHandlers.current.speak(m); }, []);
-  const onBubbleVoice = useCallback((mm: Msg) => {
-    const part = mm.voice?.part ?? 0;
+  const onBubbleVoice = useCallback(async (mm: Msg, part: number) => {
     const h = bubbleHandlers.current;
-    void h.voiceToBar(mm.id, h.bubbleParts(mm.text)[part] || mm.text, part);
+    const result = await h.voiceToBar(mm, h.bubbleParts(mm), part);
+    return result instanceof Blob ? result : undefined;
   }, []);
   const bubbleActions = useRef(new Map<string, (a: ReplyAction) => void>());
   const bubbleActionFor = (id: string) => {
@@ -1064,7 +1061,7 @@ function Chat() {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);
               }} />
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText.includes(`${m.id}:${m.voice?.part ?? 0}`)} m={m} quiet={quiet} showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={group.first} />}
+            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText} m={m} quiet={quiet} showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={group.first} />}
           </MessageScrollerItem>
           );
         })}
@@ -1121,13 +1118,12 @@ function Chat() {
             const mm = messages.find((x) => x.id === menu.id);
             if (!mm || mm.role === "user" || !mm.text || mm.status === "streaming") return [];
             const out: [string, string, () => void][] = [];
-            const voicePart = mm.voice?.part ?? 0;
-            if (mm.voice && voicePart === menu.part) {
+            if (mm.voices?.[menu.part]) {
               out.push(["type", voiceText.includes(`${mm.id}:${menu.part}`) ? "收起文字" : "转文字", () => setVoiceText((v) => v.includes(`${mm.id}:${menu.part}`) ? v.filter((x) => x !== `${mm.id}:${menu.part}`)  : [...v, `${mm.id}:${menu.part}`])]);
-              out.push(["retry", "重做语音", () => void voiceToBar(mm.id, bubbleParts(mm.text)[menu.part] || mm.text, menu.part)]);
+              out.push(["retry", "重做语音", () => void voiceToBar(mm, bubbleParts(mm), menu.part)]);
             } else {
-              out.push(["play", speaking === mm.id ? "停止朗读" : "朗读", () => void speak({ ...mm, text: bubbleParts(mm.text)[menu.part] || mm.text })]);
-              out.push(["mic", "转语音", () => void voiceToBar(mm.id, bubbleParts(mm.text)[menu.part] || mm.text, menu.part)]);
+              out.push(["play", speaking === mm.id ? "停止朗读" : "朗读", () => void speak({ ...mm, text: bubbleParts(mm)[menu.part] || mm.text })]);
+              out.push(["mic", "转语音", () => void voiceToBar(mm, bubbleParts(mm), menu.part)]);
             }
             return out;
           })(),

@@ -1,6 +1,5 @@
 import { jsonFetch, readJson } from "./api";
 import { invalidateReads } from "./read-cache";
-import { dropCached, peekCached, readCached, writeCached } from "./mail-cache";
 import type { Stationery } from "./stationery";
 
 export const mailReasons = { self: "自己想写", absent: "久未见", anniversary: "纪念日", request: "你要的", reply: "回你的信" };
@@ -52,9 +51,8 @@ const get = <T,>(path: string) => jsonFetch<T>(path, { cache: "no-store" });
 const write = <T,>(path: string, method: string, body?: unknown) =>
   jsonFetch<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-// 最近一次列表：点开信时先用它画信封和标题，不等网络
+// 用最近一次服务器列表里的署名显示角色名。
 const rows = new Map<string, LetterRow>();
-export const peekRow = (id: string) => rows.get(id);
 /** 角色名：取最近一封信上的署名，没有就叫「他」 */
 export function characterName() {
   for (const row of rows.values()) if (row.character) return row.character;
@@ -67,25 +65,12 @@ function rowOf(letter: AnyLetter): LetterRow {
   return { ...(row as LetterRow), from: isHers(letter) ? "user" : "echo", preview: letterPreview(letter, 40) };
 }
 
-/** 缓存里的正文 + 最新的状态（已读、收藏、寄送、回信进度） */
-function fresh<T extends AnyLetter>(letter: T): T {
-  const row = rows.get(letter.id);
-  if (!row) return letter;
-  const { preview: _preview, ...state } = row;
-  return { ...letter, ...state } as T;
-}
-function keep<T extends AnyLetter>(letter: T): T {
-  writeCached(letter.id, letter);
-  return letter;
-}
-export const cachedLetter = (id: string) => { const hit = peekCached<AnyLetter>(id); return hit && fresh(hit); };
-
 const inflight = new Map<string, Promise<AnyLetter>>();
 function fetchLetter(id: string) {
   let task = inflight.get(id);
   if (!task) {
     // 点开会把信标成已读：作废信箱的共用读取，回到列表拿到的是新的
-    task = get<AnyLetter>(path(id)).then(keep).finally(() => { inflight.delete(id); invalidateReads(base); });
+    task = get<AnyLetter>(path(id)).finally(() => { inflight.delete(id); invalidateReads(base); });
     inflight.set(id, task);
   }
   return task;
@@ -100,9 +85,8 @@ export const mailApi = {
     if (data.summary) inbox = { letters: data.letters as LetterRow[], sent: data.sent || [], pending: data.pending || [], quota: data.quota,
       writing: data.writing || null, unread: data.unread || null, legacy: false };
     else {
-      // 旧后端：列表里本来就有正文，顺手存进缓存，点开就不用再等
+      // 旧后端的列表直接带正文。
       const full = data.letters as Letter[];
-      full.forEach(keep);
       const [pending, quota] = await Promise.all([mailApi.pending(), mailApi.quota().catch(() => undefined)]);
       inbox = { letters: full.map(rowOf), sent: [], pending, quota, writing: data.writing || null, unread: data.unread || null, legacy: true };
     }
@@ -111,32 +95,20 @@ export const mailApi = {
     return inbox;
   },
   unread: () => get<{ unread: string | null }>(base + "?unread=1"),
-  /** 有缓存直接给缓存（正文不会变），没有才走网络；同一封并发只请求一次 */
-  async get(id: string): Promise<Letter> {
-    const hit = await readCached<AnyLetter>(id);
-    return (hit ? fresh(hit) : await fetchLetter(id)) as Letter;
-  },
-  /** 强制走网络（重发、等回信时刷新状态） */
+  get: (id: string) => fetchLetter(id) as Promise<Letter>,
   refresh: (id: string) => fetchLetter(id),
-  /** 列表出来后，闲时把还没读过的几封先拿下来 */
-  prefetch(ids: string[]) {
-    const run = async () => { for (const id of ids.slice(0, 4)) if (!(await readCached(id))) await fetchLetter(id).catch(() => {}); };
-    const idle = (window as Window & { requestIdleCallback?: (fn: () => void) => void }).requestIdleCallback;
-    if (idle) idle(() => void run()); else window.setTimeout(() => void run(), 600);
-  },
   async patch(id: string, patch: Partial<Pick<Letter, "read" | "starred">>) {
     const row = rows.get(id);
     if (row) rows.set(id, { ...row, ...patch });
-    return keep(await write<Letter>(path(id), "PATCH", patch));
+    return write<Letter>(path(id), "PATCH", patch);
   },
   async remove(id: string) {
     const result = await write(path(id), "DELETE");
-    dropCached(id);
     rows.delete(id);
     return result;
   },
-  resend: (id: string) => write<Letter>(path(id) + "/resend", "POST").then(keep),
-  send: (input: PostInput) => write<{ letter: HerLetter }>(base + "/send", "POST", input).then(result => ({ letter: keep(result.letter) })),
+  resend: (id: string) => write<Letter>(path(id) + "/resend", "POST"),
+  send: (input: PostInput) => write<{ letter: HerLetter }>(base + "/send", "POST", input),
   pending: () => get<PendingLetter[]>(base + "/pending"),
   cancel: (id: string) => write(base + "/pending/" + encodeURIComponent(id), "DELETE"),
   request: (input: { letter_request?: string; length?: MailLength; sendEmail?: boolean; pendingId?: string }) =>
