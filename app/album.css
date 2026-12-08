@@ -37,14 +37,20 @@ html.dark .album-sheet-body textarea { background: #232325; }
 .shot-scene { position: relative; isolation: isolate; width: 100%; max-width: 430px; margin-inline: auto; overflow: hidden; background: #f3f3f4; }
 .shot-scene *, .shot-scene *::before, .shot-scene *::after { animation: none !important; transition: none !important; }
 .shot-offscreen { position: fixed; top: 0; left: -10000px; width: min(100vw, 430px); pointer-events: none; }
-.shot-list { position: relative; padding-bottom: 12px; padding-top: 5px; }
+html .ec-page .shot-scene .shot-list { position: relative; padding-block: 4px 12px; scroll-padding-top: 0; }
+.shot-scene .shot-list > :first-child .chat-group-time { margin-top: 0; }
 .shot-list .msgrow { position: relative; }
 .shot-wall { position: absolute; inset: 0; background-position: top center; background-size: auto var(--shot-wall-height); background-repeat: repeat-y; pointer-events: none; }
 .shot-top { position: relative; padding: 8px 10px 2px; }
 .shot-top .wbar { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 7px 12px; min-height: 44px; }
-.shot-hide { position: absolute; right: 2px; top: 1px; border-radius: 7px; min-height: 26px; padding: 2px 5px; color: #222; background: #f5f5f5; border: 1px solid #d0d0d0; font-size: 10px; }
-.shot-item[data-who="me"] .shot-hide { right: auto; left: 2px; }
-.shot-scene [data-shot-hidden] { filter: blur(8px); clip-path: inset(0); pointer-events: none; }
+.shot-hide { position: absolute; right: 0; top: 0; min-height: 44px; padding-inline: 6px; color: #191919; font-size: 12px; isolation: isolate; }
+.shot-hide::before { content: ""; position: absolute; inset: 9px -2px; z-index: -1; border-radius: 12px; background: #ececec; }
+html.dark .shot-hide { color: #fff; }
+html.dark .shot-hide::before { background: #393939; }
+.shot-item[data-who="me"] .shot-hide { right: auto; left: 0; }
+.shot-undo { min-height: 44px; color: var(--ios-text); text-align: left; padding-inline: 4px; }
+.shot-download { padding: 6px 14px; }
+.shot-result img { display: block; width: 100%; max-width: 430px; height: auto; margin-inline: auto; }
 .shot-scene :is(.ec-avatar, .ep-sticker-art, .ec-image) img { display: block; }
 .shot-scene .ep-message-sticker-missing { display: table; padding: 8px 10px; border-radius: 9px; background: #e6e6e8; color: #29292b; }
 .shot-scene .ep-message-sticker-missing[data-who="me"] { margin-left: auto; }
@@ -64,3 +70,26 @@ html .ec-page .shot-white {
   --ec-bubble-r: 22px; --ec-bubble-py: 10px; --ec-bubble-px: 16px; --ec-bubble-fs: 15px; --ec-bubble-lh: 22px;
   --ec-bubble-gap: 12px; --ec-bubble-gap-in: 6px; --ec-avatar-size: 36px; --ec-avatar-r: 9999;
 }
+
+/* 截图是独立画面，避开聊天固定顶栏的占位和液态玻璃效果。 */
+html .ec-page .shot-oval {
+  --shot-bg: #ededed; --shot-ink: #191919; --shot-mute: #505050;
+  --shot-other: #fff; --shot-other-ink: #111; --shot-mine: #111; --shot-mine-ink: #fff;
+  --hl: var(--shot-ink); --hl-ink: var(--shot-bg); --ec-accent: var(--shot-ink);
+  --ec-ink: var(--shot-ink); --g-ink: var(--shot-ink); --g-mute: var(--shot-mute);
+  --ec-bubble-px: 17px; --ec-bubble-py: 10px; --ec-bubble-fs: 15px; --ec-bubble-lh: 22px;
+  background: var(--shot-bg); color: var(--shot-ink);
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+html.dark .ec-page .shot-oval {
+  --shot-bg: #272727; --shot-ink: #f5f5f5; --shot-mute: #ccc;
+  --shot-other: #111; --shot-other-ink: #fff; --shot-mine: #fff; --shot-mine-ink: #111;
+}
+html .ec-page .shot-oval :is(.shot-top .wbar, .ec-bubble, .ec-avatar-empty, .ec-callcard, .ec-letter-card, .ec-ci, .voice-bubble) {
+  background: var(--shot-other) !important; color: var(--shot-other-ink) !important; border-color: transparent !important;
+  box-shadow: none !important; text-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+html .ec-page .shot-oval .ec-msg .ec-bubble[data-who] { border-radius: 24px !important; }
+html .ec-page .shot-oval .ec-msg .ec-bubble.me[data-who="me"] { background: var(--shot-mine) !important; color: var(--shot-mine-ink) !important; }
+html .ec-page .shot-oval :is(.ec-tr, .chat-group-time, [data-onwp], .ec-callback, .ec-cc small.miss) { color: var(--shot-mute) !important; text-shadow: none !important; }
+html .ec-page .shot-oval .g::before, html .ec-page .shot-oval .g::after { display: none !important; }
