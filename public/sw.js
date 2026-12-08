@@ -2,11 +2,11 @@
 // - App 本身的壳（页面 HTML、RSC、/_next/static 代码、图标壁纸字体）：缓存优先，后台再更新。
 // - 所有数据接口（/api、/eapi）：一律直连网络，绝不进缓存。
 // - 后台发现页面换了新版（引用的代码文件变了）就告诉页面，页面在桌面空闲时无感刷新一次。
-const CACHE = "echo-v90"; // 跟 lib/version.ts 的 APP_VERSION 一起改
+const CACHE = "echo-v91"; // 跟 lib/version.ts 的 APP_VERSION 一起改
 const COVERS = CACHE + "-music-covers";
 const PAGES = ["/", "/chat", "/chat/windows", "/music", "/mail", "/mail/write", "/keychain", "/tokens", "/server", "/lehui",
   "/beauty", "/workbench", "/memory", "/reminders", "/settings", "/files", "/album", "/favorites", "/worldbook", "/preset", "/proactive"];
-const ASSETS = ["/manifest.webmanifest", "/icon-192.png", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
+const ASSETS = ["/manifest.webmanifest", "/icon-192.png", "/wallpapers/default.jpg", "/wallpapers/desktop.jpg", "/wallpapers/desktop-photo.jpg", "/fonts/oswald-digits.woff2"];
 
 const isApiPath = (path) => path === "/api" || path === "/eapi" || path.startsWith("/api/") || path.startsWith("/eapi/");
 const pageKey = (url) => new Request(new URL(url.pathname, url.origin).href);

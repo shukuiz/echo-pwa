@@ -194,7 +194,7 @@ const KIND_ACTIONS: Record<string, ReplyAction[]> = {
 function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) => void; busy: boolean }) {
   const acts = (m.actions?.length ? m.actions : KIND_ACTIONS[m.errorKind || "other"] || ["retry"]).filter((a) => a !== "continue");
   return (
-    <div className="flex items-end gap-2 animate-rise">
+    <div className="flex items-end gap-2">
       {!m.text && <Avatar />}
       <div className={`g ec-error reply-err ${m.text ? "ml-10" : ""}`} data-cssg data-tint="0.12" role="alert">
         <p className="t">{m.text ? "这条没写完 (；´д｀)" : "回复失败了 (；´д｀)"}</p>
@@ -241,15 +241,12 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
       {canShowSummary && m.proactive && <ProactiveThinking thinking={m.proactiveThinking} />}
     </div>
   );
-  // 只拆「echo 的、生成完成的、开关打开的、短回复」；流式/我方/小作文都保持单气泡
-  const parts = expression.text ? (!mine && split && m.status === "done" ? splitTextIntoBubbles(expression.text) : [expression.text]) : [];
-  const multi = parts.length > 1;
+  const parts = expression.text ? (!mine && split ? splitTextIntoBubbles(expression.text) : [expression.text]) : [];
   const translation = !mine && m.card?.type === "translate" ? m.card.target : null;
   const [showTranslation, setShowTranslation] = useState(translateShow === "below");
   const bubbleClass = `g bub ec-bubble inline-block whitespace-pre-wrap break-words px-4 py-2.5 text-[15px] leading-[22px] transition ${selecting ? "" : "active:scale-[0.98]"} ${
     mine ? "me float-right rounded-[22px] rounded-br-md" : "ai rounded-[22px] rounded-bl-md"
-  }${multi ? " animate-rise" : ""}`;
-  const bubbleStyle = (i: number) => multi ? { animationDelay: `${i * 0.28}s`, animationFillMode: "both" as const } : undefined;
+  }`;
   if (m.card?.type === "player_command" && !expression.text && m.status === "done")
     return <>{beforeBubble}<p className="cm-command-note">{m.card.label}</p></>;
   if (!expression.text && !expression.sticker && !expression.unavailable && !m.card && !m.album?.request && !m.letterIds?.length && !hasImages && !m.imageCount && !m.files?.length && m.status !== "error") {
@@ -272,7 +269,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
     );
   }
   return (
-    <div className="pt-2 animate-rise">
+    <div className="pt-2">
     {m.room === "music" && groupFirst && <small className={`cm-room-tag ${mine ? "text-right" : ""}`}>一起听</small>}
     {paper}
     {beforeBubble}
@@ -300,7 +297,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
             ))}
           </div>
         )}
-        {<div className={`ec-bubbles${multi ? ` flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}` : ""}`}>
+        {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
             <Fragment key={i}>
             {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <div
@@ -311,10 +308,9 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
               data-hue={mine ? "me" : undefined}
               data-tint={mine ? "0.22" : undefined}
               className={`${bubbleClass}${pickedParts?.includes(i) ? " part-picked" : ""}`}
-              style={bubbleStyle(i)}
             >
               {splitTr(p).text}
-              {m.status === "streaming" && i === parts.length - 1 && <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-blink bg-rose" />}
+              {!capture && m.status === "streaming" && i === parts.length - 1 && <span className="ec-stream-caret animate-blink" aria-hidden />}
             </div>}
             {trs.length > 0 && translateShow !== "off" && (
               translateShow === "tap" && !showTranslation
@@ -355,7 +351,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
 function ResultCard({ card }: { card: Exclude<Card, { type: "player_command" }> }) {
   const [playing, setPlaying] = useState<number | null>(null);
   const [big, setBig] = useState<number | null>(null);
-  const shell = "mt-2 animate-pop overflow-hidden rounded-[22px] bg-tile shadow-soft";
+  const shell = "mt-2 overflow-hidden rounded-[22px] bg-tile shadow-soft";
 
   if (card.type === "song") return <SongCard song={card} />;
   if (card.type === "images")

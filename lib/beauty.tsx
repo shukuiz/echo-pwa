@@ -4,7 +4,7 @@
 // 本地存 localStorage（带版本号的独立 key），图片放 IndexedDB（见 lib/idb.ts）；
 // 保存时再备份一份到后端 /api/beauty（不含图片）：iOS 每次「添加到主屏幕」都是全新的本地存储，只靠 localStorage 会整套丢掉。
 // 美化页用「草稿」：改动立刻预览，点「保存」才落盘；桌面编辑、设置页的重点色仍是自动保存。
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
 import { accentFamily } from "./color";
@@ -52,6 +52,8 @@ type Ctx = {
 };
 const BeautyCtx = createContext<Ctx | null>(null);
 
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export function BeautyProvider({ children }: { children: React.ReactNode }) {
   const [b, setState] = useState<Beauty>(defaultBeauty);
   const [ready, setReady] = useState(false);
@@ -62,7 +64,7 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
   const savedRef = useRef<Beauty>(b);   // 上次保存（落盘）的样子
   const draft = useRef(0);              // >0：美化页开着，改动先不落盘
 
-  useEffect(() => {
+  useBeforePaint(() => {
     const loaded = loadBeauty();
     savedRef.current = loaded;
     setState(loaded);
@@ -104,7 +106,8 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
   }, [ready, persist]);
 
   // 重点色：默认色也一样写进变量（以前默认色会把变量删掉，各处退回各自写死的粉色）
-  useEffect(() => {
+  useBeforePaint(() => {
+    if (!ready) return;
     const root = document.documentElement.style;
     const accent = isHex(b.accent) ? b.accent.toLowerCase() : DEFAULT_ACCENT;
     const fam = accentFamily(accent);
@@ -113,13 +116,14 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
     root.setProperty("--accent-ink", fam["--hl-ink"]);
     root.setProperty("--desktop-accent", accent);
     root.setProperty("--desktop-accent-ink", fam["--hl-ink"]);
-  }, [b.accent]);
+  }, [b.accent, ready]);
 
-  useEffect(() => {
+  useBeforePaint(() => {
+    if (!ready) return;
     for (const [key, value] of Object.entries(tintVariables(b.desktop.tint.color, b.desktop.tint.strength))) {
       document.documentElement.style.setProperty(key, value);
     }
-  }, [b.desktop.tint.color, b.desktop.tint.strength]);
+  }, [b.desktop.tint.color, b.desktop.tint.strength, ready]);
 
   const setB: Ctx["setB"] = useCallback((patch) => {
     setState((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));

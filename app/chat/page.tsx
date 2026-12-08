@@ -3,6 +3,7 @@
 import { useUnreadLetter } from "@/components/useUnreadLetter";
 import { letterPreview, mailApi, type Letter } from "@/lib/mail";
 import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
+import { useBeauty } from "@/lib/beauty";
 import { whilePageVisible } from "@/lib/page-visibility";
 
 import { ListeningPill } from "@/components/music/CloudControls";
@@ -78,6 +79,7 @@ export default function ChatPage() {
 function Chat() {
   const { messages, set, toast, settings, ready, chatWindowId, refreshChatHistory } = useStore();
   const cn = charNameOf(settings);
+  const { ready: beautyReady } = useBeauty();
   const recordAction = useChatRecords();
   const params = useSearchParams();
   const router = useRouter();
@@ -88,7 +90,7 @@ function Chat() {
   function setInput(value: string | ((current: string) => string)) {
     setDraft(current => ({ key: draftKey, text: typeof value === "function" ? value(current.key === draftKey ? current.text : "") : value }));
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftReady) return;
     let text = "";
     try { text = localStorage.getItem(draftKey) || ""; } catch {}
@@ -212,11 +214,11 @@ function Chat() {
       field.setSelectionRange(pendingCaret.current, pendingCaret.current);
       pendingCaret.current = null;
     }
-  }, [input]);
+  }, [input, ready, beautyReady]);
 
   useLayoutEffect(() => {
-    if (reply) focusWidgetReply(inputRef.current);
-  }, [reply]);
+    if (reply && ready && beautyReady) focusWidgetReply(inputRef.current);
+  }, [reply, ready, beautyReady]);
 
   useEffect(() => {
     if (!work) return;
@@ -237,24 +239,29 @@ function Chat() {
     return whilePageVisible(() => {
       const controller = new AbortController();
       const open = async () => {
-        if (liveRef.current) void refreshLive();
-        else {
-          const active = await refreshChatHistory(controller.signal).catch(() => undefined);
-          if (fromWidget && active && boundWindow && active !== boundWindow) {
-            router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
-            return;
-          }
+        if (liveRef.current) { void refreshLive(); return; }
+        const active = await refreshChatHistory(controller.signal).catch(() => undefined);
+        if (controller.signal.aborted) return;
+        if (fromWidget && active && boundWindow && active !== boundWindow) {
+          router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
+          return;
         }
-        if (!controller.signal.aborted) void resumeGenerations(setMsgs);
+        if (active || chatWindowId || !ECHO_AUTH_ENABLED) {
+          void resumeGenerations(setMsgs, active ?? chatWindowId, controller.signal, () => messagesRef.current);
+        }
       };
       void open();
+      const timer = window.setInterval(() => {
+        if (!liveRef.current) void refreshChatHistory(controller.signal).catch(() => {});
+      }, 10_000);
       window.addEventListener("online", open);
       return () => {
         controller.abort();
+        window.clearInterval(timer);
         window.removeEventListener("online", open);
       };
     });
-  }, [set, ready, fromWidget, boundWindow, refreshChatHistory, router]);
+  }, [set, ready, fromWidget, boundWindow, chatWindowId, refreshChatHistory, router]);
 
   // 从工作台带入的预设指令：自动发送
   useEffect(() => {
@@ -575,7 +582,7 @@ function Chat() {
   /** 和气泡显示一致的拆分（没开拆气泡时整条算一个） */
   const bubbleParts = (t: string) => (settings.splitBubbles ? splitTextIntoBubbles(t) : [t]);
   /** 一条消息有几个可单独选的气泡（没字的表情、图片、通话算一个） */
-  const partCount = (m: Msg) => (m.text?.trim() && !m.call ? bubbleParts(m.text).length : 1);
+  const partCount = (m: Msg) => (m.role === "echo" && m.text?.trim() && !m.call ? bubbleParts(m.text).length : 1);
   const keyOf = (id: string, part = 0) => `${id}#${part}`;
   const keysOf = (m: Msg, from = 0) => Array.from({ length: partCount(m) }, (_, i) => keyOf(m.id, i)).slice(from);
   const parseKey = (key: string) => { const at = key.lastIndexOf("#"); return at < 0 ? { id: key, part: -1 } : { id: key.slice(0, at), part: Number(key.slice(at + 1)) }; };
@@ -927,7 +934,9 @@ function Chat() {
                 <IconStop size={18} />
               </button>
             ) : (
-              <button aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} data-state={sendAction} onClick={send} disabled={!!confirm || (sendAction === "reply" && !pendingUserMessages(messages).length)} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
+              <button aria-label={sendAction === "send" ? "发送" : "让 echo 回复"} data-state={sendAction}
+                onPointerDown={e => { if (document.activeElement === inputRef.current) e.preventDefault(); }}
+                onClick={send} disabled={!!confirm || (sendAction === "reply" && !pendingUserMessages(messages).length)} className="ec-send press ep-composer-button bg-rose text-[color:var(--accent-ink)] disabled:bg-orb/45">
                 {sendAction === "send" ? <IconSend size={18} /> : <IconReply size={18} />}
               </button>
             )}
@@ -945,6 +954,8 @@ function Chat() {
       {keyboardPending && !panel && <div className="ep-keyboard-spacer" aria-hidden="true" />}
     </div>
   );
+
+  if (!ready || !beautyReady || (fromWidget && boundWindow && boundWindow !== chatWindowId)) return null;
 
   return (
     <PageShell

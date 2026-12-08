@@ -1,5 +1,5 @@
 // 液态玻璃引擎：一张全屏 WebGL 画布画壁纸和所有玻璃块（折射、边缘光、波动、染色、逐块裁剪/透明度/字色）
-// 只在浏览器里 import（GlassRoot 用 dynamic ssr:false 挂载）。
+// 所有画布操作都在客户端执行。
 import { TextGlassPass, type TextLook } from "./text-pass";
 import type { TextMask } from "./text-mask";
 import { WALL_UV } from "./wall-shader";
@@ -504,23 +504,24 @@ class GlassEngine {
     h.toggle("wall-gl", this.glWalls > 0 && !!this.uploaded && !this.cssMode && b?.theme === "glass");
   }
 
-  setWallpaper(url: string) {
+  setWallpaper(url: string, decoded?: HTMLImageElement) {
     if (url !== this.wpUrl) {
       this.wpUrl = url;
       if (this.wallpaperLoad) this.wallpaperLoad.onload = this.wallpaperLoad.onerror = null;
       this.wallpaperLoad = null;
       document.documentElement.style.setProperty("--g-wpimg", `url("${url}")`);
     }
+    if (decoded) {
+      if (this.wallpaperLoad) this.wallpaperLoad.onload = this.wallpaperLoad.onerror = null;
+      this.useWallpaperImage(url, decoded);
+      return;
+    }
     if (!this.canvas || this.wallpaperLoad || this.loadedUrl === url) return;
     const img = this.wallpaperLoad = new Image();
     img.decoding = "async";
     img.onload = () => {
       if (this.wallpaperLoad !== img) return;
-      this.wallpaperLoad = null;
-      this.img = img;
-      this.loadedUrl = url;
-      this.imgReady = true;
-      this.invalidate();
+      this.useWallpaperImage(url, img);
     };
     img.onerror = () => {
       if (this.wallpaperLoad !== img) return;
@@ -528,6 +529,21 @@ class GlassEngine {
       console.warn("壁纸加载失败", url);
     };
     img.src = url;
+  }
+
+  private useWallpaperImage(url: string, image: HTMLImageElement) {
+    this.wallpaperLoad = null;
+    this.img = image;
+    this.loadedUrl = url;
+    this.imgReady = true;
+    this.invalidate();
+  }
+
+  /** 聊天只走 CSS 玻璃。先按这张壁纸定好字色，再显示整个聊天页。 */
+  prepareChatAppearance() {
+    this.resize();
+    this.prepareWallpaper();
+    this.adapt();
   }
 
   watchWallpaper(listener: (image: HTMLImageElement) => void) {

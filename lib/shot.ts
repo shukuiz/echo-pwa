@@ -81,8 +81,8 @@ async function paintDom(ctx: CanvasRenderingContext2D, root: HTMLElement, frame:
   clone.style.left = "0";
   const height = slice.end - slice.start;
   const width = Math.ceil(frame.width);
-  const image = await svgImage(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><style>${fontRule}</style><foreignObject width="100%" height="100%">${serializer().serializeToString(clone)}</foreignObject></svg>`);
-  ctx.drawImage(image, 0, 0);
+  const image = await svgImage(`<svg xmlns="http://www.w3.org/2000/svg" width="${width * SCALE}" height="${height * SCALE}" viewBox="0 0 ${width} ${height}"><style>${fontRule}</style><foreignObject width="100%" height="100%">${serializer().serializeToString(clone)}</foreignObject></svg>`);
+  ctx.drawImage(image, 0, 0, width, height);
   const pixel = ctx.getImageData(2, (height - 2) * SCALE, 1, 1).data;
   if (!pixel[3]) throw new Error("浏览器没有输出聊天画面");
 }
@@ -173,7 +173,7 @@ async function paintCanvas(ctx: CanvasRenderingContext2D, node: Element, frame: 
     ctx.stroke();
   }
   const wall = node instanceof HTMLElement && node.dataset.shotWallpaper !== undefined;
-  if (wall || node.hasAttribute("data-shot-hidden") || node instanceof HTMLImageElement || /hidden|clip/.test(style.overflowX + style.overflowY)) {
+  if (wall || node instanceof HTMLImageElement || /hidden|clip/.test(style.overflowX + style.overflowY)) {
     rounded(ctx, x, y, width, height, style);
     ctx.clip();
   }
@@ -207,28 +207,6 @@ async function paintCanvas(ctx: CanvasRenderingContext2D, node: Element, frame: 
   ctx.restore();
 }
 
-function blurHidden(ctx: CanvasRenderingContext2D, root: HTMLElement, frame: DOMRect, slice: ShotSlice) {
-  for (const hidden of root.querySelectorAll("[data-shot-hidden]")) {
-    const rect = hidden.getBoundingClientRect();
-    if (!overlap(rect, frame.top + slice.start, frame.top + slice.end)) continue;
-    const top = Math.max(slice.start, rect.top - frame.top);
-    const bottom = Math.min(slice.end, rect.bottom - frame.top);
-    const first = Math.max(0, Math.floor(rect.left - frame.left));
-    const w = Math.min(Math.ceil(rect.width), Math.ceil(frame.width) - first);
-    const h = Math.ceil(bottom - top);
-    const y = Math.floor(top - slice.start);
-    if (w <= 0 || h <= 0) continue;
-    const tiny = document.createElement("canvas");
-    tiny.width = Math.max(1, Math.floor(w / 35));
-    tiny.height = Math.max(1, Math.floor(h / 45));
-    const small = tiny.getContext("2d");
-    if (!small) throw new Error("无法遮住这条消息");
-    small.drawImage(ctx.canvas, first * SCALE, y * SCALE, w * SCALE, h * SCALE, 0, 0, tiny.width, tiny.height);
-    ctx.drawImage(tiny, first, y, w, h);
-    tiny.width = tiny.height = 1;
-  }
-}
-
 async function exportFont(root: HTMLElement) {
   if (root.dataset.shotTheme !== "room" || !getComputedStyle(root).fontFamily.includes("ZhiSong")) return "";
   try {
@@ -243,12 +221,11 @@ export async function renderChatShot(root: HTMLElement, forceCanvas = false): Pr
   await Promise.all(Array.from(root.querySelectorAll("img")).map(image => image.decode().catch(() => {})));
   const frame = root.getBoundingClientRect();
   if (!frame.width || !frame.height) throw new Error("截图还没准备好");
-  const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-shot-row]")).map(node => ({ id: node.dataset.shotRow!, rect: node.getBoundingClientRect() }));
+  const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-shot-row]")).map(node => ({ id: node.dataset.shotRow!, rect: node.getBoundingClientRect(), node }));
   const breaks = rows.map(row => row.rect.bottom - frame.top + 2);
   // A single very long message can span sheets. Prefer a gap below a wrapped line in that case.
   for (const row of rows.filter(row => row.rect.height >= SHOT_MAX_HEIGHT)) {
-    const element = Array.from(root.querySelectorAll<HTMLElement>("[data-shot-row]")).find(node => node.dataset.shotRow === row.id)!;
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(row.node, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       for (const line of textLines(node as Text)) breaks.push(line.rect.bottom - frame.top + 1);
     }
@@ -278,7 +255,6 @@ export async function renderChatShot(root: HTMLElement, forceCanvas = false): Pr
         ctx.clearRect(0, 0, frame.width + 1, slice.end - slice.start);
         await paintCanvas(ctx, root, frame, slice);
       }
-      blurHidden(ctx, root, frame, slice);
       let dataUrl = canvas.toDataURL("image/png");
       if (dataUrl.length > 4_000_000) dataUrl = canvas.toDataURL("image/jpeg", 0.88);
       if (!dataUrl.startsWith("data:image/")) throw new Error("这张截图没能生成");
@@ -290,13 +266,13 @@ export async function renderChatShot(root: HTMLElement, forceCanvas = false): Pr
 }
 
 export async function saveChatShot(parts: ChatShot[], rows: readonly Msg[], {
-  who, windowId, caption, hidden = [], savedBy = "mine",
-}: { who: AlbumWho; windowId?: string; caption?: string; hidden?: readonly string[]; savedBy?: AlbumWho }) {
+  who, windowId, caption, savedBy = "mine",
+}: { who: AlbumWho; windowId?: string; caption?: string; savedBy?: AlbumWho }) {
   const span = (ids: string[]): AlbumChatRange | undefined => {
     if (!ids.length) return;
     const summary = who === "echo" ? ids.map(id => {
       const row = rows.find(m => m.id === id);
-      if (!row || hidden.includes(id)) return "";
+      if (!row) return "";
       const text = stripTr(row.text).trim().slice(0, 56) || (row.sticker || row.expression ? "表情" : row.call ? "通话" : row.files?.length ? "文件" : "图片");
       return (row.role === "user" ? "她" : "你") + "：" + text;
     }).filter(Boolean).join(" / ").slice(0, 240) : undefined;

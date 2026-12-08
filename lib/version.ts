@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.4";
+export const APP_VERSION = "0.33.5";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-08", title: "划掉后台不再被当成闪退",
+    version: APP_VERSION, date: "2026-12-08", title: "打开就能接着聊，截图也好分享了",
+    items: [
+      { t: "打开聊天，直接接上次", d: "聊天页会先显示这台设备上次看到的消息。旧回复直接显示，新回复边写边分气泡，往上翻时也不会被新消息拽到底。" },
+      { t: "聊天截图换了新样子", d: "长按消息 → 截成图片，默认是黑白椭圆气泡。可以隐藏不用的消息，先看成品，再分享到手机或存进 Echo 相册。手机分享用本机功能，存进 Echo 相册仍需要连上后端。" },
+    ],
+  },
+  {
+    version: "0.33.4", date: "2026-12-08", title: "划掉后台不再被当成闪退",
     items: [
       { t: "玻璃提示不再反复弹", d: "从后台划掉 App 不算液态玻璃闪退了；之前被误判锁成省电玻璃的，这次会自动解开，提示也只在真闪退时弹一次。" },
       { t: "久了重开回桌面", d: "离开不到 10 分钟重开，还接回刚才那页；离开更久就回桌面，新版本也能顺手刷新。" },

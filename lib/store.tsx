@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CHAT_CACHE_KEY, STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
 import { hydrateSettings } from "./settings-sync";
-import { seedFiles, seedMemory, seedMessages, seedReminders } from "./mock";
-import { hydrateHistoryMessage } from "./chat-history";
-import { api, ECHO_AUTH_ENABLED } from "./api";
+import { seedFiles, seedMemory, seedReminders } from "./mock";
+import { cachedChatMessages, hydrateHistoryMessage, mergeChatHistory, restoreChatMessages } from "./chat-history";
+import { api, ECHO_AUTH_ENABLED, hasVerifiedSession } from "./api";
 import type { FileItem, MemoryItem, Msg, Reminder, Settings } from "./model";
 
 type State = {
@@ -20,7 +20,7 @@ type State = {
 
 const defaultState: State = {
   theme: "light",
-  messages: seedMessages,
+  messages: [],
   memory: seedMemory,
   reminders: seedReminders,
   files: seedFiles,
@@ -69,6 +69,8 @@ type Ctx = State & {
   resetAll: () => void;
 };
 
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 const StoreCtx = createContext<Ctx | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
@@ -83,9 +85,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const settingsVersion = useRef(0);
 
   // 读取本地存储
-  useEffect(() => {
+  useBeforePaint(() => {
     if (ECHO_AUTH_ENABLED) {
-      // 登录模式下保留主题和头像供首屏使用，聊天及记忆由后端同步
+      // 先还原同一设备的最后聊天，再去后台同步。
+      try {
+        const cache = JSON.parse(localStorage.getItem(CHAT_CACHE_KEY) || "{}");
+        if (typeof cache.windowId === "string") {
+          setState(prev => ({ ...prev, chatWindowId: cache.windowId, messages: restoreChatMessages(cache.messages) }));
+        }
+      } catch {}
       try {
         const saved = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || "{}") as Partial<State>;
         const { avatarMe, avatarEcho } = saved.settings || {};
@@ -93,6 +101,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
           settings: {
             ...p.settings,
+            ...(typeof saved.settings?.charName === "string" ? { charName: saved.settings.charName } : {}),
+            ...(typeof saved.settings?.splitBubbles === "boolean" ? { splitBubbles: saved.settings.splitBubbles } : {}),
+            ...(typeof saved.settings?.quietThink === "boolean" ? { quietThink: saved.settings.quietThink } : {}),
+            ...(typeof saved.settings?.showStatusBar === "boolean" ? { showStatusBar: saved.settings.showStatusBar } : {}),
+            ...(["below", "tap", "off"].includes(saved.settings?.translateShow ?? "") ? { translateShow: saved.settings!.translateShow } : {}),
             ...(typeof saved.settings?.showThinkingSummary === "boolean" ? { showThinkingSummary: saved.settings.showThinkingSummary } : {}),
             ...(typeof saved.settings?.messageBanner === "boolean" ? { messageBanner: saved.settings.messageBanner } : {}),
             ...(typeof saved.settings?.messageSound === "boolean" ? { messageSound: saved.settings.messageSound } : {}),
@@ -109,10 +122,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem(STATE_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
-        // 正在生成中的消息刷新后标记为已停止
-        const messages = (saved.messages ?? defaultState.messages).map((m) =>
-          m.status === "streaming" ? { ...m, status: "stopped" as const } : m
-        );
+        const messages = restoreChatMessages(saved.messages);
         setState({ ...defaultState, ...saved, messages, settings: { ...defaultState.settings, ...saved.settings, tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
       }
     } catch {}
@@ -130,6 +140,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       };
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
+          charName: state.settings.charName, splitBubbles: state.settings.splitBubbles,
+          quietThink: state.settings.quietThink, showStatusBar: state.settings.showStatusBar, translateShow: state.settings.translateShow,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
           messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
         : { ...state, messages: state.messages.map(strip) };
@@ -137,28 +149,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [state, ready]);
 
+  useEffect(() => {
+    if (!ready || !ECHO_AUTH_ENABLED || !state.chatWindowId) return;
+    const save = () => {
+      if (!hasVerifiedSession()) return;
+      try {
+        localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify({
+          windowId: state.chatWindowId, messages: cachedChatMessages(state.messages),
+        }));
+      } catch {}
+    };
+    const timer = window.setTimeout(save, 200);
+    window.addEventListener("pagehide", save);
+    const onVisibility = () => { if (document.hidden) save(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [ready, state.chatWindowId, state.messages]);
+
   const refreshChatHistory = useCallback(async (signal?: AbortSignal) => {
     const version = messageVersion.current;
     const request = ++historyRequest.current;
     const history = await api.getHistory(signal);
     if (signal?.aborted || request < appliedHistoryRequest.current) return;
     appliedHistoryRequest.current = request;
-    const messages = (history.messages || []).map(hydrateHistoryMessage);
+    const incoming = (history.messages || []).map(hydrateHistoryMessage);
     setState((prev) => {
       if (messageVersion.current !== version) return prev;
-      // 在同一窗口重新读取时保留这台设备的临时附件和语音。
-      const local = (!prev.chatWindowId || prev.chatWindowId === history.windowId)
-        ? new Map(prev.messages.map((message) => [message.id, message])) : null;
-      const serverIds = new Set(messages.map(message => message.id));
-      const inProgress = prev.chatWindowId === history.windowId
-        ? prev.messages.filter(message => message.status === "streaming" && !serverIds.has(message.id)) : [];
-      return {
-        ...prev, chatWindowId: history.windowId,
-        messages: messages.map((message) => {
-          const saved = local?.get(message.id);
-          return saved ? { ...message, images: saved.images, files: saved.files ?? message.files, voice: saved.voice } : message;
-        }).concat(inProgress),
-      };
+      const messages = mergeChatHistory(prev.messages, incoming, prev.chatWindowId === history.windowId);
+      return messages === prev.messages && prev.chatWindowId === history.windowId
+        ? prev : { ...prev, chatWindowId: history.windowId, messages };
     });
     return history.windowId;
   }, []);
@@ -191,11 +214,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [ready]);
 
   // 主题
-  useEffect(() => {
+  useBeforePaint(() => {
+    if (!ready) return;
     document.documentElement.classList.toggle("dark", state.theme === "dark");
     const meta = document.querySelector('meta[name="theme-color"]');
     meta?.setAttribute("content", THEME_COLORS[state.theme === "dark" ? "dark" : "light"]);
-  }, [state.theme]);
+  }, [ready, state.theme]);
 
   const set: Ctx["set"] = useCallback((key, value) => {
     if (key === "messages") messageVersion.current++;
@@ -215,6 +239,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const resetAll = useCallback(() => {
     messageVersion.current++;
     settingsVersion.current++;
+    try { localStorage.removeItem(CHAT_CACHE_KEY); } catch {}
     setState(defaultState);
   }, []);
 

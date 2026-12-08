@@ -1,13 +1,10 @@
-/** 长段的门槛：一行（不换行的一整段）超过这么多字就整段一个气泡 */
-export const LONG_PARAGRAPH = 80;
-
-/** 把回复拆成气泡：每行、每句各一个；只有一整段很长的才原样留成一个。纯函数，方便测试。 */
+/** 同一套规则用于流式和已完成的回复，后面的文字不会把已经断开的句子合回去。 */
 export function splitTextIntoBubbles(text: string): string[] {
   const s = String(text ?? "");
-  if (!s.trim() || s.includes("```")) return [s];
+  if (!s.trim()) return [s];
   const ellipses: string[] = [];
   // 译文暗号和省略号一样先遮住，别在里面断句
-  const masked = s.replace(/\[\[tr:[^\]]*\]\]|\.\.\.|……|···/g, (m) => {
+  const masked = s.replace(/```[^\n]*(?:[\s\S]*?\n[ \t]*```[^\n]*|[\s\S]*$)|\[\[tr:[^\]]*\]\]|\.{2,}|……|···/g, (m) => {
     ellipses.push(m);
     return `\uE000${ellipses.length - 1}\uE001`;
   });
@@ -23,7 +20,6 @@ export function splitTextIntoBubbles(text: string): string[] {
   for (const line of masked.split("\n")) {
     const plain = restore(line);
     if (!plain) continue;
-    if ([...plain].length > LONG_PARAGRAPH) { add(plain, true); continue; }
     let first = true;
     for (const piece of line.split(/(?<=[。！？!?])|(?<=\.)(?![0-9a-zA-Z])/)) {
       const p = restore(piece);
