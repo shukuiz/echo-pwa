@@ -1,23 +1,23 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { usePathname } from "next/navigation";
 import { loadActiveCss, subscribeChatCss } from "@/lib/chat-css";
 
-const emptyCss = () => "";
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export default function ChatCss() {
   const pathname = usePathname();
-  const css = useSyncExternalStore(subscribeChatCss, loadActiveCss, emptyCss);
-
-  useEffect(() => {
-    if (pathname !== "/chat" || !css.trim()) return;
+  useBeforePaint(() => {
+    if (pathname !== "/chat") return;
     const el = document.createElement("style");
     el.id = "echo-user-css";
-    el.textContent = css.replace(/<\/style/gi, "<\\/style");
+    const apply = () => { el.textContent = loadActiveCss(); };
+    apply();
     document.head.appendChild(el);
-    return () => el.remove();
-  }, [css, pathname]);
+    const unsubscribe = subscribeChatCss(apply);
+    return () => { unsubscribe(); el.remove(); };
+  }, [pathname]);
 
   return (
     <style jsx global>{`

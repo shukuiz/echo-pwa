@@ -263,6 +263,7 @@ const settings = {
   quietThink: true,
   splitBubbles: true,
   avatarMe: "local",
+  temperature: null,
 };
 
 test("启动同步读取头像并保留缺省字段的本地值", () => {
@@ -313,7 +314,7 @@ test("句子再多也拆开，只有超长整段和代码保持一个气泡", ()
   assert.deepEqual(splitTextIntoBubbles("真气着了?\n\n不写报告了\n快四点了都"), ["真气着了?", "不写报告了", "快四点了都"]);
   const long = "🌸".repeat(120) + "。";
   assert.deepEqual(splitTextIntoBubbles("短的一句\n" + long), ["短的一句", long]);
-  for (const text of [long, "  ", "看这个\n```js\nx()\n```"]) {
+  for (const text of [long, "  ", "```js\nx()\n```"]) {
     assert.deepEqual(splitTextIntoBubbles(text), [text]);
   }
 });
@@ -2817,6 +2818,7 @@ test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部�
   } : require(specifier));
   const viewport = {
     scrollTop: 0, clientHeight: 300, getBoundingClientRect: () => ({ top: 0 }),
+    style: { setProperty() {}, removeProperty() {} },
     addEventListener: (name, handler) => events.set(name, handler),
     removeEventListener: (name) => events.delete(name),
   };
@@ -2845,6 +2847,8 @@ test("主聊天发送后滚到底，流式增加高度时只跟随靠近底部�
   rows.push(row(600, true));
   height = 700;
   mutation();
+  assert.equal(viewport.scrollTop, 40);
+  events.get("message-scroller:end")();
   assert.equal(viewport.scrollTop, 400);
   events.get("scroll")();
   height = 900;
@@ -3212,4 +3216,68 @@ test("乐会各页默认按动态屏高铺满，约会和工坊各自只用一�
   assert.match(css, /\.date-composer\s*\{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-bottom \{[^}]*padding:[^}]*var\(--lehui-safe-bottom\)/);
   assert.match(workshop, /\.work-finish button \{[^}]*min-height: 44px/);
+});
+
+test("流式分气泡保留已经写完的句子，长句和代码各自成块", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  const long = "长".repeat(120);
+  assert.deepEqual(splitTextIntoBubbles("第一句。第二"), ["第一句。", "第二"]);
+  assert.deepEqual(splitTextIntoBubbles("第一句。第二" + long + "。"), ["第一句。", "第二" + long + "。"]);
+  assert.deepEqual(splitTextIntoBubbles("第一句。\n```js\nx()\n```\n最后一句。"),
+    ["第一句。", "```js\nx()\n```", "最后一句。"]);
+  assert.deepEqual(splitTextIntoBubbles("先等等.."), ["先等等.."]);
+});
+
+test("聊天冷启动缓存只留最近的实际消息，移除附件正文并静态恢复", () => {
+  const { cachedChatMessages, restoreChatMessages } = loadModule("chat-history");
+  const rows = Array.from({ length: 70 }, (_, i) => ({ id: String(i), role: "echo", text: String(i), at: i }));
+  rows.push({ id: "live", role: "echo", text: "写了一半", status: "streaming", at: 70,
+    images: ["data:image/png;base64,secret"], files: [{ name: "a", text: "全文" }], expression: "wink" });
+  const cache = cachedChatMessages(rows);
+  assert.equal(cache.length, 60);
+  assert.equal(cache[0].id, "11");
+  assert.equal(cache.at(-1).images, undefined);
+  assert.equal(cache.at(-1).files[0].text, "");
+  assert.equal(cache.at(-1).expression, "wink");
+  assert.equal(restoreChatMessages(cache).at(-1).status, "stopped");
+  assert.equal(restoreChatMessages([{ id: "m3", role: "echo", text: "记好啦，今晚 21:00 提醒你洗衣服 ₍ᐢ•ﻌ•ᐢ₎" }]).length, 0);
+  const withOversize = cachedChatMessages([...rows, {
+    id: "huge", role: "echo", text: "字".repeat(600_000) + "最后一句", status: "done", at: 71,
+  }]);
+  assert.equal(withOversize.length, 60);
+  assert.ok(withOversize.at(-1).text.endsWith("最后一句"));
+});
+
+test("后台历史同步沿用旧消息，只追加新消息并保留本机正在生成的回复", () => {
+  const { mergeChatHistory } = loadModule("chat-history");
+  const old = { id: "old", role: "echo", text: "上次的聊天", status: "done", at: 1 };
+  const live = { id: "live", role: "echo", text: "这一条正在写", status: "streaming", genId: "g", at: 3 };
+  const added = { id: "new", role: "user", text: "下一条", status: "done", at: 2 };
+  const current = [old, live];
+  assert.equal(mergeChatHistory(current, [{ ...old }], true), current);
+  assert.deepEqual(mergeChatHistory(current, [{ ...old }, added], true), [old, added, live]);
+  assert.equal(mergeChatHistory(current, [{ ...old }, { ...live, status: "stopped" }], true), current);
+  assert.deepEqual(mergeChatHistory(current, [added], false), [added]);
+  assert.deepEqual(mergeChatHistory([old], [], true), []);
+});
+
+test("接续生成只接受当前窗口仍在写的那条，已完成的回复保持静态", async () => {
+  const active = (messageId, windowId, status = "streaming") =>
+    ({ messageId, windowId, status, genId: "gen-" + messageId, text: "今天。明天", startedAt: 3 });
+  const done = { id: "done", role: "echo", text: "已写好", status: "done", genId: "gen-done", at: 2 };
+  const current = active("current", "w1");
+  let rows = [done];
+  const { resumeGenerations } = loadTypeScript(path.join(__dirname, "..", "lib", "generation.ts"), {
+    setTimeout() { return 1; },
+    clearTimeout() {},
+  }, name => {
+    if (name === "./api") return { api: { chatActive: async () => ({
+      generations: [active("elsewhere", "w2"), active("expired", "w1", "done"), active("done", "w1"), current],
+    }) } };
+    if (name === "./sticker-contract") return { parseStickerMarkers: text => ({ text }) };
+    return {};
+  });
+  await resumeGenerations(update => { rows = update(rows); }, "w1", new AbortController().signal, () => rows);
+  assert.deepEqual(rows.map(row => [row.id, row.status]), [["done", "done"], ["current", "streaming"]]);
+  assert.equal(rows[0], done);
 });

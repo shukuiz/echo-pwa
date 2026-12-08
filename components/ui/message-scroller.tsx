@@ -61,6 +61,7 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       tail.style.height = "0px";
       move(bottom());
       mode = autoScroll ? "follow" : "free";
+      el.style.setProperty("overflow-anchor", autoScroll ? "none" : "auto");
     }
     function sync() {
       if (mode === "anchor" && anchor && el.clientHeight) {
@@ -89,18 +90,24 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
         if (defaultScrollPosition === "start") move(0);
         else if (defaultScrollPosition === "last-anchor" && anchor && bottom() - top(anchor) > EDGE) move(target);
         else followEnd();
-      } else if (prepended && preserveScrollOnPrepend && saved?.row.isConnected) {
+      } else if (mode === "free" && prepended && preserveScrollOnPrepend && saved?.row.isConnected) {
         move(top(saved.row) - saved.offset);
         remember();
         return;
       } else if (appended && autoScroll) {
-        if (followOnAppend) followEnd();
-        else if (mode !== "free") mode = "anchor";
+        if (mode !== "free") {
+          if (followOnAppend) followEnd();
+          else {
+            mode = "anchor";
+            el.style.setProperty("overflow-anchor", "none");
+          }
+        }
       }
       sync();
     }
     function release() {
       mode = "free";
+      el.style.setProperty("overflow-anchor", "auto");
       appliedTop = undefined;
     }
     function onScroll() {
@@ -148,6 +155,7 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       el.removeEventListener("keydown", keydown);
       el.removeEventListener("message-scroller:release", release);
       jump.current = undefined;
+      el.style.removeProperty("overflow-anchor");
     };
   }, [autoScroll, defaultScrollPosition, followOnAppend, preserveScrollOnPrepend, ready, scrollPreviousItemPeek]);
 

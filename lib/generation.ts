@@ -63,7 +63,7 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function streamDisplay(text: string) {
-  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:[^\n]*$/gm, ""), true).text;
+  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:[^\n]*$/gm, "").replace(/\[\[tr:[^\]]*\]?$/, ""), true).text;
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
@@ -249,28 +249,33 @@ export async function stopGeneration() {
 /**
  * 回到聊天页 / 从后台切回来：问后端有没有进行中的回复，有就接上；刚结束的把最终结果补上
  */
-export async function resumeGenerations(set: SetMessages) {
-  setMsgs = set;
+export async function resumeGenerations(set: SetMessages, windowId: string | undefined, signal: AbortSignal, getMessages: () => readonly Msg[]) {
   let list: GenSnapshot[];
-  try { list = (await api.chatActive()).generations; } catch { return; }
+  try { list = (await api.chatActive(signal)).generations; } catch { return; }
+  if (signal.aborted || live) return;
+  setMsgs = set;
   for (const s of list) {
-    finishPlayerTurn(s.genId, s.status, s.card);
-    let known = false;
-    set((ms) => {
-      known = ms.some((m) => m.id === s.messageId || m.genId === s.genId);
-      if (!known && s.status === "streaming") {
-        return [...ms, { id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text), reasoning: s.reasoning || undefined, steps: s.steps, innerVoice: s.innerVoice, innerVoiceRequested: s.innerVoiceRequested, status: "streaming", genId: s.genId, model: s.model, at: s.startedAt }];
-      }
-      // 本机这条还在转圈，但后端已经写完：补上结果
-      return ms.map((m) => (m.genId === s.genId && m.status === "streaming" && s.status !== "streaming") || (m.genId === s.genId && s.status === "streaming")
-        ? { ...m, ...(s.card ? { card: s.card } : {}), album: s.album, text: s.status === "streaming" ? streamDisplay(s.text) : s.text, reasoning: s.reasoning || m.reasoning, steps: s.steps ?? m.steps, innerVoice: s.innerVoice, innerVoiceRequested: s.innerVoiceRequested ?? m.innerVoiceRequested, note: s.note || m.note, status: s.status, errorMessage: s.errorMessage, errorKind: s.errorKind, actions: s.actions }
-        : m);
-    });
-    if (s.status === "streaming" && (!live || live.genId === s.genId) && !(live && !live.polling && ac)) {
-      const echoId = s.messageId;
-      setLive({ genId: s.genId, echoId, model: s.model, polling: true, startedAt: s.startedAt });
-      poll(echoId, s.genId);
+    if ((s.windowId || undefined) !== windowId) continue;
+    if (s.status !== "streaming") {
+      finishPlayerTurn(s.genId, s.status, s.card);
+      // 已经结束的回复由历史接口恢复，不能当成一次新的生成来播放。
+      continue;
     }
+    const shouldResume = (m: Msg) => m.id === s.messageId && (m.status === "done" || (!!m.genId && m.genId !== s.genId));
+    if (live || getMessages().some(shouldResume)) continue;
+    set(ms => {
+      const known = ms.find(m => m.id === s.messageId);
+      if (known && shouldResume(known)) return ms;
+      const row: Msg = {
+        ...known, id: s.messageId, room: s.room, role: "echo", text: streamDisplay(s.text),
+        reasoning: s.reasoning || undefined, steps: s.steps, innerVoice: s.innerVoice,
+        innerVoiceRequested: s.innerVoiceRequested, status: "streaming", genId: s.genId,
+        model: s.model, at: known?.at ?? s.startedAt,
+      };
+      return known ? ms.map(m => m === known ? row : m) : [...ms, row];
+    });
+    setLive({ genId: s.genId, echoId: s.messageId, model: s.model, polling: true, startedAt: s.startedAt });
+    poll(s.messageId, s.genId);
   }
 }
 

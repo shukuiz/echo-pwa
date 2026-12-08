@@ -114,23 +114,27 @@ export default function TogetherRoom() {
   useEffect(() => { void joinRoom(); }, []);
   const roomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const history = messages.filter(m => m.room === "music");
   const liveHere = !!live && history.some(m => m.id === live.echoId);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !chatWindowId) return;
+    const controller = new AbortController();
     const recover = () => {
       if (document.hidden) return;
       void refreshLive();
-      void resumeGenerations(fn => set("messages", fn));
+      void resumeGenerations(fn => set("messages", fn), chatWindowId, controller.signal, () => messagesRef.current);
     };
     recover();
     window.addEventListener("pageshow", recover);
     document.addEventListener("visibilitychange", recover);
     return () => {
+      controller.abort();
       window.removeEventListener("pageshow", recover);
       document.removeEventListener("visibilitychange", recover);
     };
-  }, [ready, set]);
+  }, [ready, chatWindowId, set]);
   useEffect(() => {
     const viewport = window.visualViewport, el = roomRef.current;
     if (!viewport || !el) return;

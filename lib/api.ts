@@ -1,3 +1,4 @@
+import { CHAT_CACHE_KEY } from "./browser-preferences";
 import type { PresetPreview, PromptPresetState } from "./prompt-preset";
 import type { LehuiSceneState, LehuiTurn } from "./lehui-types";
 import type { ChatStep } from "./chat-steps";
@@ -29,7 +30,7 @@ export function rememberVerifiedSession() {
   try { if (!hasVerifiedSession()) localStorage.setItem(ECHO_AUTH_VERIFIED_KEY, String(Date.now())); } catch {}
 }
 export function forgetVerifiedSession() {
-  try { localStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
+  try { localStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); localStorage.removeItem(CHAT_CACHE_KEY); sessionStorage.removeItem(ECHO_AUTH_VERIFIED_KEY); } catch {}
 }
 const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "http://localhost:8787").replace(/\/+$/, "");
 

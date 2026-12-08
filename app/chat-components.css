@@ -145,3 +145,10 @@ html.dark .ec-page .ec-nav-glass {
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
 }
+
+/* 首次读取壁纸时避免先露出另一套聊天样式，保留已排好的消息与滚动位置。 */
+html:not([data-chat-wallpaper-ready]) .chat-shell[data-echo-page="chat"]:not(.shot-capture-host) { opacity: 0; pointer-events: none; }
+html.wall-on:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) { background-image: none; }
+html:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) #g-wall { visibility: hidden; }
+.ec-stream-caret { display: inline-block; width: 0; height: 0; position: relative; }
+.ec-stream-caret::after { content: ""; position: absolute; left: 2px; bottom: -2px; width: 2px; height: 1em; background: currentColor; }
