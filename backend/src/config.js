@@ -44,6 +44,7 @@ const DEFAULT_CONFIG = {
   charName: "", // 角色名：界面上显示的名字（没填就显示「TA」）
   modelPresets: [], // 模型预设：[{ id, name, note, mode: official|custom|codex, provider?, presetId?, model, speed? }]
   activeModelPresetId: "",
+  temperature: null, // 全局温度：null = 跟随模型默认（不发这个参数）；0~2 = 所有模型都用这个
 };
 const MAX_MODEL_PRESETS = 20;
 
@@ -67,6 +68,14 @@ function normModelPreset(p, raw) {
     out.speed = { firstMs: Number(p.speed.firstMs) || 0, totalMs: Number(p.speed.totalMs) || 0, cps: Number(p.speed.cps) || 0, at: Number(p.speed.at) || 0 };
   }
   return out;
+}
+
+/** 温度：null / 空 = 跟随模型；数字夹在 0~2，保留两位小数 */
+export function normTemperature(v) {
+  if (v === null || v === "" || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) throw new Error("温度需要是 0 到 2 之间的数字");
+  return Math.round(Math.min(2, Math.max(0, n)) * 100) / 100;
 }
 
 /** 把模型预设套到配置上：切连接 + 切模型 */
@@ -287,6 +296,7 @@ export async function applySettingsPatch(body) {
       }
       next[key] = image;
     }
+    if (body.temperature !== undefined) next.temperature = normTemperature(body.temperature);
     if (typeof body.charName === "string") next.charName = body.charName.trim().slice(0, 20);
     if (Array.isArray(body.modelPresets)) {
       if (body.modelPresets.length > MAX_MODEL_PRESETS) throw new Error(`最多保存 ${MAX_MODEL_PRESETS} 个模型预设`);

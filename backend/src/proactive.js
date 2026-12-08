@@ -301,7 +301,7 @@ async function callChatCompletions(cfg, messages) {
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
-      body: JSON.stringify({ model: cfg.model, messages, stream: false, temperature: 0.9 }),
+      body: JSON.stringify({ model: cfg.model, messages, stream: false, temperature: typeof cfg.temperature === "number" ? cfg.temperature : 0.9 }),
       signal: controller.signal,
     });
     if (!response.ok) {

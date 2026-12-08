@@ -57,3 +57,11 @@ export function connectionForPreset(preset: ModelPreset) {
   if (preset.mode === "codex") return "codex";
   return preset.mode === "custom" ? "custom:" + preset.presetId : "official:" + (preset.provider || "openai");
 }
+
+/** 悬浮球里换的模型同时设成「当前连接」：设置页、主动消息、记忆相关的后台调用都跟着走 */
+export function globalModelPatch({ connection, model }: WindowModel): Record<string, unknown> {
+  if (connection === "codex") return { apiMode: "codex", codex: { model } };
+  const [kind, id] = connection.split(":");
+  if (kind === "custom") return { apiMode: "custom", activePresetId: id, ...(model ? { model } : {}) };
+  return { apiMode: "official", provider: id, ...(model ? { model } : {}) };
+}

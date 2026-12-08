@@ -37,6 +37,7 @@ export function applyModelPreset(current: Settings, incoming: EchoSettings): Set
     modelPresets: Array.isArray(incoming.modelPresets) ? incoming.modelPresets : current.modelPresets,
     activeModelPresetId: typeof incoming.activeModelPresetId === "string" ? incoming.activeModelPresetId : current.activeModelPresetId,
     charName: typeof incoming.charName === "string" ? incoming.charName : current.charName,
+    temperature: typeof incoming.temperature === "number" || incoming.temperature === null ? incoming.temperature : current.temperature ?? null,
   };
 }
 

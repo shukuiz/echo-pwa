@@ -8,6 +8,7 @@ import { balanceLabel } from "@/lib/keychain-types";
 import { applyChatConnection } from "@/lib/settings-sync";
 import { useUndo } from "@/components/useUndo";
 import { useStore } from "@/lib/store";
+import { setWindowModel } from "@/lib/window-model";
 import VisionSettings from "./VisionSettings";
 import MemoryModelSettingsSection from "./MemoryModelSettings";
 import ThinkingSettingsSection, { type ThinkTarget } from "./ThinkingSettings";
@@ -219,7 +220,7 @@ function ConnectionEditor({
 }
 
 export default function ChatConnectionSettings() {
-  const { ready, set } = useStore();
+  const { ready, set, settings, chatWindowId } = useStore();
   const [config, setConfig] = useState<EchoSettings | null>(null);
   const [editor, setEditor] = useState<{ connection: Connection; activate: boolean } | null>(null);
   const [showConnections, setShowConnections] = useState(false);
@@ -268,6 +269,10 @@ export default function ChatConnectionSettings() {
   }, [focusId, config]);
 
   function applyConfig(next: EchoSettings, message: string) {
+    // 在这里换了当前连接 / 模型：这一窗之前在悬浮球选的模型让位，聊天马上跟上
+    if (next.apiMode !== settings.apiMode || next.activePresetId !== settings.activePresetId || next.provider !== settings.provider || next.model !== settings.model) {
+      setWindowModel(chatWindowId);
+    }
     setConfig(next);
     set("settings", (current) => applyChatConnection(current, next));
     setEditor(null);

@@ -485,9 +485,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
     let cacheKey = "echo-" + String(scene?.scope || win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
     let includeStickers = stickerPictures.size > 0;
+    // 全局温度（模型预设页设的）：没设就不发；推理模型不认就去掉再发一次
+    let temperature = typeof cfg.temperature === "number" && Number.isFinite(cfg.temperature) ? cfg.temperature : undefined;
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
-      ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(withThinking && responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
-      : { ...(withThinking ? plan.extras : {}), model, messages: withImages(messages, images, false, includeStickers), stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
+      ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(temperature !== undefined ? { temperature } : {}), ...(withThinking && responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
+      : { ...(withThinking ? plan.extras : {}), model, messages: withImages(messages, images, false, includeStickers), stream: true, ...(temperature !== undefined ? { temperature } : {}), ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
     const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
       headers: {
@@ -522,6 +524,14 @@ export default async function chatRoute(app, { secured = false, musicService = m
             if (/stream_options|include_usage/i.test(peek)) {
               upstream.body?.cancel().catch(() => {});
               askUsage = false;
+              upstream = await send(messages, true, signal);
+            }
+          }
+          if (temperature !== undefined && [400, 422].includes(upstream.status)) {
+            const peek = await upstream.clone().text().catch(() => "");
+            if (/temperature/i.test(peek)) {
+              upstream.body?.cancel().catch(() => {});
+              temperature = undefined;
               upstream = await send(messages, true, signal);
             }
           }
