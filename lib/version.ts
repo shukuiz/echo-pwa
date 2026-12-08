@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.0";
+export const APP_VERSION = "0.33.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-07", title: "听歌、提醒和聊天都接得更稳了",
+    version: APP_VERSION, date: "2026-12-08", title: "他分得清刚才和今早了",
+    items: [
+      { t: "聊天带上时间线", d: "隔了一小时以上再聊，他会知道中间隔了多久、现在几点，不会把早上的话当成刚才说的。需要新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.33.0", date: "2026-12-07", title: "听歌、提醒和聊天都接得更稳了",
     items: [
       { t: "歌会放到最后", d: "切歌等这一首真的结束。网易云试听曲会标出来，断网后会尽量从刚才的位置接着听。设置里的「后台连续播放」默认开启，锁屏跨歌仍受 iPhone 后台策略影响，建议真机试一下。" },
       { t: "提醒不打扰正在看的聊天", d: "在「设置 → 通知」可以分别开关横幅和提示音，也能选声音、先试听。系统推送会显示权限、订阅和服务器登记三项状态。" },
