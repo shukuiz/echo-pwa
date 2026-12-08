@@ -13,13 +13,21 @@ export function splitTextIntoBubbles(text: string): string[] {
   });
   const restore = (p: string) => p.replace(/\uE000(\d+)\uE001/g, (_, i) => ellipses[Number(i)]).trim();
   const parts: string[] = [];
+  const onlyTr = (p: string) => !p.replace(/\[\[tr:[^\]]*\]\]/g, "").trim();
+  // 只剩译文暗号的一段（句号后紧跟 [[tr:…]]，或译文单独一行）并回上一句，不然会多一个空气泡；
+  // 拼接时保留原来的换行，让每个气泡仍是原文里连续的一段（删气泡靠这个定位）
+  const add = (p: string, newLine: boolean) => {
+    if (parts.length && onlyTr(p)) parts[parts.length - 1] += (newLine ? "\n" : "") + p;
+    else parts.push(p);
+  };
   for (const line of masked.split("\n")) {
     const plain = restore(line);
     if (!plain) continue;
-    if ([...plain].length > LONG_PARAGRAPH) { parts.push(plain); continue; }
+    if ([...plain].length > LONG_PARAGRAPH) { add(plain, true); continue; }
+    let first = true;
     for (const piece of line.split(/(?<=[。！？!?])|(?<=\.)(?![0-9a-zA-Z])/)) {
       const p = restore(piece);
-      if (p) parts.push(p);
+      if (p) { add(p, first); first = false; }
     }
   }
   return parts.length ? parts : [s];

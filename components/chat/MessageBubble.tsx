@@ -303,7 +303,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {<div className={`ec-bubbles${multi ? ` flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}` : ""}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
             <Fragment key={i}>
-            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : <div
+            {!mine && m.voice && (m.voice.part ?? 0) === i ? <VoiceBar staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={voiceTextOpen} press={{ ...press, "data-part": i } as unknown as Record<string, unknown>} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <div
               {...press}
               data-part={i}
               data-cssg

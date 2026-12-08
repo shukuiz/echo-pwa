@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.2";
+export const APP_VERSION = "0.33.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-08", title: "温度能调了，换模型一处换到底",
+    version: APP_VERSION, date: "2026-12-08", title: "翻译不再多出空泡泡",
+    items: [
+      { t: "译文跟着原句", d: "外语句子后面的翻译会贴在那句（或那条语音）下面，不会再单独冒出一个空的小气泡。" },
+    ],
+  },
+  {
+    version: "0.33.2", date: "2026-12-08", title: "温度能调了，换模型一处换到底",
     items: [
       { t: "模型温度", d: "「设置 → 模型预设」最上面多了一条温度，所有模型、所有窗口共用。关着就跟随模型默认；推理模型不认温度会自动跳过，不会报错。需要新版 Echo 后端。" },
       { t: "悬浮球换模型跟到底", d: "在悬浮球的「模型」或「预设」里换了，设置页的当前连接、主动消息这些后台的事也一起换过去；反过来在设置页换当前连接，聊天也马上跟上。" },
