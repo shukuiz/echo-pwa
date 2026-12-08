@@ -5,14 +5,13 @@ import Link from "next/link";
 import { NativePage } from "@/components/NativePage";
 import { useSettingsReturn } from "@/components/Chrome";
 import SkillImport from "@/components/chat/SkillImport";
-import { peekRead } from "@/lib/read-cache";
 import { api, type EchoSkill } from "@/lib/api";
 import { exportSkill } from "@/lib/skill-import";
 import { downloadFile } from "@/lib/stickers";
 
 export default function Workbench() {
   const returnTo = useSettingsReturn();
-  const [skills, setSkills] = useState<EchoSkill[]>(() => peekRead<{ skills: EchoSkill[] }>("/api/skills")?.skills.filter(s => !s.builtin) ?? []);
+  const [skills, setSkills] = useState<EchoSkill[]>([]);
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<EchoSkill>();
   const [deleting, setDeleting] = useState("");

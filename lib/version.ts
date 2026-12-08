@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.7";
+export const APP_VERSION = "0.33.8";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-08", title: "第一次发的表情，祂会先看懂再回你",
+    version: APP_VERSION, date: "2026-12-09", title: "语音和翻译一条对一条，切回聊天也能接着听",
+    items: [
+      { t: "聊天语音", d: "一轮回复可以有好几条语音，每条下面跟着自己的译文。生成过的语音会留在这台设备，回来点播放就能继续听。首次生成仍需接通语音服务。" },
+      { t: "切回聊天", d: "聊天按你选的日间或夜间模式打开，等服务器发来最新记录再显示。悬浮球只列当前连接的模型，按名字排好。" },
+      { t: "约会正文", d: "在乐会点行动后，新剧情会留在选项上面。往上翻前文时，会停在你正在读的位置。" },
+      { t: "心声和待寄信件", d: "接上新版 Echo 后端，心声会跟着回复出来。邮局已经有信在等时可以接着聊天，真的登记失败才会有一行小提示。" },
+    ],
+  },
+  {
+    version: "0.33.7", date: "2026-12-08", title: "第一次发的表情，祂会先看懂再回你",
     items: [
       { t: "先看表情，再回你", d: "在聊天里第一次发一张表情，祂会先看看画面再回复，最多等 15 秒。识图需要接通能看图的模型，优先用「设置 → 识图」里选的模型。" },
     ],

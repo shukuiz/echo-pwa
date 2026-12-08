@@ -1,65 +1,58 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type EchoSettings } from "@/lib/api";
+import { api } from "@/lib/api";
 import { OFFICIAL_LABEL, speedText } from "@/lib/presets";
 import { useStore } from "@/lib/store";
 import { applyChatConnection } from "@/lib/settings-sync";
-import { availableWindowModel, connectionForPreset, currentConnection, globalModelPatch, setWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
+import { connectionForPreset, currentConnection, globalModelPatch, setWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { useHold } from "@/components/chat/useHold";
 
 type Row = WindowModel & { note: string; speed: string };
-type Group = { id: string; name: string; rows: Row[] };
 const rowKey = ({ connection, model }: WindowModel) => JSON.stringify([connection, model]);
 const pinKey = "echo-pinned-models";
 
 export default function ModelTab() {
+  const { settings } = useStore();
+  const connection = currentConnection(settings);
+  const url = settings.presets.find(p => "custom:" + p.id === connection)?.url;
+  return <ConnectionModels key={JSON.stringify([connection, url])} />;
+}
+
+function ConnectionModels() {
   const { settings, set, toast, chatWindowId } = useStore();
   const saved = useWindowModel(chatWindowId);
   const connection = currentConnection(settings);
-  const chosen = availableWindowModel(saved, settings) || { connection, model: settings.model === "Codex 默认模型" ? "" : settings.model };
-  const [config, setConfig] = useState<EchoSettings>();
-  const [remote, setRemote] = useState<Record<string, string[]>>({});
-  const [loading, setLoading] = useState("");
+  const [remote, setRemote] = useState<string[]>();
+  const [loading, setLoading] = useState(false);
   const [q, setQ] = useState("");
   const [pins, setPins] = useState<WindowModel[]>([]);
   useEffect(() => {
-    api.getSettings().then(setConfig).catch(() => {});
     try {
       const list = JSON.parse(localStorage.getItem(pinKey) || "[]");
       if (Array.isArray(list)) setPins(list.filter((item) => typeof item?.connection === "string" && typeof item.model === "string"));
     } catch {}
   }, []);
 
-  const groups: Group[] = [
-    ...Object.entries(OFFICIAL_LABEL)
-      .filter(([id]) => settings.officialKeyMasks[id] || connection === "official:" + id || settings.modelPresets.some((p) => p.mode === "official" && p.provider === id))
-      .map(([id, name]) => ({ id: "official:" + id, name, rows: [], models: [config?.officialModels?.[id]] })),
-    ...settings.presets.map((p) => ({ id: "custom:" + p.id, name: p.name, rows: [], models: [p.model] })),
-    { id: "codex", name: "Codex", rows: [], models: [config?.codex?.model, ""] },
-  ].map((group) => {
-    const savedPresets = settings.modelPresets.filter((p) => connectionForPreset(p) === group.id);
-    const models = new Set([
-      ...group.models.filter((name): name is string => typeof name === "string" && (!!name || group.id === "codex")),
-      ...savedPresets.map((p) => p.model),
-      ...(group.id === connection ? [settings.model, ...settings.models] : []),
-      ...(group.id === chosen.connection ? [chosen.model] : []),
-      ...(remote[group.id] || []),
-      ...pins.filter((item) => item.connection === group.id).map((item) => item.model),
-    ]);
-    models.delete("Codex 默认模型");
-    const rows = [...models].filter((model) => model || group.id === "codex").map((model) => {
-      const details = savedPresets.find((p) => p.model === model);
-      return { connection: group.id, model, note: details?.note || "", speed: details ? speedText(details) : "" };
-    });
-    return { ...group, rows };
-  });
+  const custom = settings.presets.find(p => "custom:" + p.id === connection);
+  const name = custom?.name || (connection === "codex" ? "Codex" : OFFICIAL_LABEL[settings.provider] || settings.provider);
+  const presets = settings.modelPresets.filter(p => connectionForPreset(p) === connection);
+  const models = new Set([settings.model, custom?.model, ...presets.map(p => p.model), ...(remote ?? [])]);
+  if (connection === "codex") models.add("");
+  models.delete("Codex 默认模型");
+  const activeModel = saved?.connection === connection && models.has(saved.model) ? saved.model
+    : settings.model === "Codex 默认模型" ? "" : settings.model;
   const query = q.trim().toLowerCase();
-  const filtered = (rows: Row[]) => rows.filter((row) => `${row.model || "Codex 默认模型"} ${row.note}`.toLowerCase().includes(query));
-  const all = filtered(groups.flatMap((g) => g.rows));
+  const rows = [...models].filter((model): model is string => typeof model === "string" && (!!model || connection === "codex"))
+    .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }))
+    .map(model => {
+      const preset = presets.find(p => p.model === model);
+      return { connection, model, note: preset?.note || "", speed: preset ? speedText(preset) : "" };
+    }).filter(row => `${row.model || "Codex 默认模型"} ${row.note}`.toLowerCase().includes(query));
   const pinIds = new Set(pins.map(rowKey));
-  const pinned = pins.flatMap((item) => { const row = all.find((candidate) => rowKey(candidate) === rowKey(item)); return row ? [row] : []; });
+  const pinned = rows.filter(item => pinIds.has(rowKey(item)));
+  const items = rows.filter(item => !pinIds.has(rowKey(item)));
   function togglePin({ model, connection }: Row) {
     const item = { model, connection };
     const id = rowKey(item);
@@ -69,23 +62,22 @@ export default function ModelTab() {
       return next;
     });
   }
-  async function load(group: Group) {
+  async function load() {
     if (loading) return;
-    setLoading(group.id);
+    setLoading(true);
     try {
       let models: string[];
-      if (group.id === "codex") models = (await api.codexModels()).models.map((m) => m.id);
+      if (connection === "codex") models = (await api.codexModels()).models.map((m) => m.id);
       else {
-        const [kind, id] = group.id.split(":");
-        const preset = settings.presets.find((p) => p.id === id);
-        models = (await api.listChatModels(kind === "custom" ? { provider: kind, presetId: id, url: preset?.url } : { provider: id })).models;
+        const [kind, id] = connection.split(":");
+        models = (await api.listChatModels(kind === "custom" ? { provider: kind, presetId: id, url: custom?.url } : { provider: id })).models;
       }
-      setRemote((prev) => ({ ...prev, [group.id]: models }));
+      setRemote(models);
     } catch (e) { toast((e as Error).message || "读不到模型"); }
-    finally { setLoading(""); }
+    finally { setLoading(false); }
   }
   const row = (item: Row, pinnedRow = false) => <ModelRow key={rowKey(item)} row={item} pinned={pinnedRow}
-    active={rowKey(item) === rowKey(chosen)} pin={() => togglePin(item)} select={() => {
+    active={item.model === activeModel} pin={() => togglePin(item)} select={() => {
       const choice = { model: item.model, connection: item.connection };
       setWindowModel(chatWindowId, choice);
       toast(`已切到 ${item.model || "Codex 默认模型"}`);
@@ -94,18 +86,12 @@ export default function ModelTab() {
   return <div className="ep-models">
     <label className="ep-search"><ExpressionIcon name="search" size={17} /><input type="search" aria-label="搜索模型" placeholder="搜索模型名或备注" value={q} onChange={(e) => setQ(e.target.value)} /></label>
     {pinned.length > 0 && <section><h3>常用</h3>{pinned.map((r) => row(r, true))}</section>}
-    {groups.map((group) => {
-      const items = filtered(group.rows).filter((item) => !pinIds.has(rowKey(item)));
-      if (query && !items.length) return null;
-      return <details key={group.id + (query ? "-search" : "")} open={query ? true : undefined} ref={(el) => {
-        if (el && !query && !el.dataset.initialized) { el.open = group.id === chosen.connection; el.dataset.initialized = "true"; }
-      }}>
-        <summary>{group.name}<ExpressionIcon name="chevron" size={17} /></summary>
-        {items.map((r) => row(r))}
-        {!query && !remote[group.id] && <button className="ep-model-load" type="button" disabled={!!loading} onClick={() => void load(group)}>{loading === group.id ? "正在读取…" : "读取连接的模型"}</button>}
-      </details>;
-    })}
-    {query && !all.length && <p className="ep-empty">没有匹配的模型</p>}
+    {(!query || !!items.length) && <details key={query ? "search" : connection} open>
+      <summary>{name}<ExpressionIcon name="chevron" size={17} /></summary>
+      {items.map(r => row(r))}
+      {!query && !remote && <button className="ep-model-load" type="button" disabled={loading} onClick={() => void load()}>{loading ? "正在读取…" : "读取连接的模型"}</button>}
+    </details>}
+    {query && !rows.length && <p className="ep-empty">没有匹配的模型</p>}
   </div>;
 }
 

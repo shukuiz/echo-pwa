@@ -10,6 +10,7 @@ import { api, ApiError, type GenSnapshot } from "./api";
 import { cloudMusicNow, receivePlayerCommand } from "./cloud-player";
 import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
 
+import { planVoiceReply, voiceLayout } from "./chat-presentation";
 import { mergeStep, type ChatStep } from "./chat-steps";
 import { chatInput } from "./chat-input";
 import { pendingUserMessages } from "./chat-send";
@@ -18,7 +19,7 @@ import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 import { currentConnection } from "./window-model";
 import type { VisionModel } from "./vision";
 
-export type EchoActionContext = { text: string; echoId: string; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
+export type EchoActionContext = { text: string; echoId: string; genId: string; voicePart?: number; parts?: string[]; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number; lookingAtSticker?: boolean };
@@ -75,8 +76,10 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
   patchIf(echoId, s.genId, (m) => {
     // 接续时只恢复展示数据，动作仍由流式结束路径处理。
     const card = s.card ?? (!m.card && parsed ? fileCardFromActions(parsed.actions, m.id) : undefined);
+    const layout = parsed ? voiceLayout(expression.text, parsed.actions) : {};
     return {
-      text: s.status === "streaming" ? streamDisplay(s.text) : expression.text,
+      text: s.status === "streaming" ? streamDisplay(s.text) : layout.voiceParts?.join("\n") ?? expression.text,
+      ...layout,
       expression: expression.name || undefined,
       ...(card ? { card } : {}), album: s.album,
       reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
@@ -135,7 +138,7 @@ export async function startGeneration(opts: {
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, innerVoiceRequested: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", voices: undefined, voiceParts: undefined, album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, innerVoiceRequested: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -198,17 +201,20 @@ export async function startGeneration(opts: {
     // 暗号只在写完这一下剥一次：流式过程中不会闪出来
     const parsed = parseEchoActions(streamText);
     const expression = parseStickerMarkers(parsed.text);
+    const plan = parsed.actions.some(a => a.kind === "voice") ? planVoiceReply(expression.text, parsed.actions) : undefined;
+    const text = plan?.parts.join("\n") ?? expression.text;
     const name = expressions.stickerRate === "off" ? undefined
       : expressions.stickers.find((s) => s.id === expression.name || stickerKey(s.name) === stickerKey(expression.name));
     if (name?.id) void opts.onSticker?.(echoId, name.id);
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
-      return { ...m, text: expression.text, expression: name ? name.id || name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
+      return { ...m, text, voiceParts: plan?.parts, expression: name ? name.id || name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
     }));
     setLive(null);
     const onAction = opts.onAction;
+    let voiceIndex = 0;
     if (onAction) parsed.actions.forEach((action, index) => {
-      void runClientAction(action, index, { text: expression.text, echoId, expression: name?.id || name?.name, card: command ?? song ?? fileCardFromActions(parsed.actions, echoId), album }, genId, stepSupport, onAction);
+      void runClientAction(action, index, { text, echoId, genId, parts: plan?.parts, voicePart: action.kind === "voice" ? plan?.targets[voiceIndex++] : undefined, expression: name?.id || name?.name, card: command ?? song ?? fileCardFromActions(parsed.actions, echoId), album }, genId, stepSupport, onAction);
     });
   } catch (e) {
     const cur = liveGen();

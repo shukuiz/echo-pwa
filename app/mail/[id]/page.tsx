@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { LetterEnvelope, LetterPaper, partyNames } from "@/components/mail/LetterView";
-import { cachedLetter, formatMailDate, isHers, mailApi, mailChanged, peekRow, type AnyLetter, type HerLetter, type Letter } from "@/lib/mail";
+import { formatMailDate, isHers, mailApi, mailChanged, type AnyLetter, type HerLetter, type Letter } from "@/lib/mail";
 import { MailError, MailNav } from "../parts";
 
 const clock = (at: number) => formatMailDate(at, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -22,9 +22,8 @@ function HerStatus({ letter }: { letter: HerLetter }) {
 export default function ReadMailPage({ params }: { params: { id: string } }) {
   const id = params.id;
   const router = useRouter();
-  // 先用内存里的缓存 / 列表摘要立刻画出来，不等网络
-  const [letter, setLetter] = useState<AnyLetter | undefined>(() => cachedLetter(id));
-  const row = peekRow(id);
+  const [loaded, setLetter] = useState<AnyLetter>();
+  const letter = loaded?.id === id ? loaded : undefined;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -32,6 +31,8 @@ export default function ReadMailPage({ params }: { params: { id: string } }) {
 
   useEffect(() => {
     let active = true;
+    marked.current = false;
+    setError("");
     void mailApi.get(id).then(result => { if (active) setLetter(result); })
       .catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
@@ -62,9 +63,9 @@ export default function ReadMailPage({ params }: { params: { id: string } }) {
     finally { setBusy(false); }
   }
 
-  const shown = letter || row;
+  const shown = letter;
   const mine = letter && !isHers(letter) ? letter as Letter : undefined;
-  const replyTo = (letter && !isHers(letter) && letter.reply_to) || row?.reply_to;
+  const replyTo = (letter && !isHers(letter) && letter.reply_to);
   return <main className="mail-page mail-reader">
     <MailNav>{shown && <div className="mail-more">
       <button className="mail-icon-button" aria-label="信件操作" aria-expanded={menu} onClick={() => setMenu(!menu)}><GIcon n="more" s={22} /></button>
@@ -82,7 +83,7 @@ export default function ReadMailPage({ params }: { params: { id: string } }) {
       <p className="mail-letter-route">{partyNames(shown).from} 写给 {partyNames(shown).to}
         {replyTo && <> · <Link href={`/mail/${replyTo}`}>回你的信 →</Link></>}</p>
       <div className="mail-reader-paper">
-        <LetterPaper letter={letter} row={row}>
+        <LetterPaper letter={letter}>
           <div className="mail-unfolding" role="status"><span />正在拆信…</div>
         </LetterPaper>
       </div>

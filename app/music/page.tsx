@@ -8,7 +8,6 @@ import { GIcon } from "@/components/glass/Wall";
 import { Art, PlayButton } from "@/components/music/CloudControls";
 import { colors, songTime, type ListenRecord, type MusicAccount, type Song, type SongList } from "@/lib/cloud-music";
 import { configureCloud, playList, primeCloudAudio, resetCloud, useCloudPlayer } from "@/lib/cloud-player";
-import { peekRead } from "@/lib/read-cache";
 import { musicGet, musicPath, musicPost, prefetchMusicHome, readMusic } from "@/lib/music-api";
 import { useStore } from "@/lib/store";
 import Connect from "./Connect";
@@ -27,7 +26,6 @@ function useResource<T>(route: string, query: string, revision: number, accountI
   const params = Object.fromEntries(new URLSearchParams(query));
   const path = musicPath(route, params);
   const key = path + "|" + (accountId ?? "");
-  const cached = route && route !== "personal_fm" ? peekRead<T>(path) : undefined;
   useEffect(() => {
     if (!route) return;
     const ac = new AbortController();
@@ -35,10 +33,10 @@ function useResource<T>(route: string, query: string, revision: number, accountI
       : readMusic<T>(route, Object.fromEntries(new URLSearchParams(query)));
     request
       .then(data => { if (!ac.signal.aborted) setResult({ key, data }); })
-      .catch(e => { if (!ac.signal.aborted) setResult({ key, data: e.status === 409 ? undefined : peekRead<T>(path), error: e.message }); });
+      .catch(e => { if (!ac.signal.aborted) setResult({ key, error: e.message }); });
     return () => ac.abort();
   }, [key, path, route, query, revision]);
-  return result?.key === key ? result : cached === undefined ? undefined : { key, data: cached };
+  return result?.key === key ? result : undefined;
 }
 function Entry({ label, icon, go }: { label: string; icon: string; go: () => void }) {
   return <button className="cm-row" onClick={go}><NativeIcon name={icon} /><span>{label}</span><NativeChevron /></button>;

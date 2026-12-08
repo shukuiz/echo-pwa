@@ -1,11 +1,11 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CHAT_CACHE_KEY, STATE_STORAGE_KEY, THEME_COLORS } from "./browser-preferences";
+import { CHAT_CACHE_KEY, STATE_STORAGE_KEY, applyBrowserTheme } from "./browser-preferences";
 import { hydrateSettings } from "./settings-sync";
-import { seedFiles, seedMemory, seedReminders } from "./mock";
-import { cachedChatMessages, hydrateHistoryMessage, mergeChatHistory, restoreChatMessages } from "./chat-history";
-import { api, ECHO_AUTH_ENABLED, hasVerifiedSession } from "./api";
+import { hydrateHistoryMessage, mergeChatHistory } from "./chat-history";
+import { migrateVoiceMarks, restoreVoiceBars, savedVoiceKeys } from "./chat-voice";
+import { api, ECHO_AUTH_ENABLED } from "./api";
 import type { FileItem, MemoryItem, Msg, Reminder, Settings } from "./model";
 
 type State = {
@@ -21,9 +21,9 @@ type State = {
 const defaultState: State = {
   theme: "light",
   messages: [],
-  memory: seedMemory,
-  reminders: seedReminders,
-  files: seedFiles,
+  memory: [],
+  reminders: [],
+  files: [],
   settings: {
     avatarMe: "",
     avatarEcho: "",
@@ -80,6 +80,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [toastText, setToastText] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const messageVersion = useRef(0);
+  const voiceMigration = useRef<Promise<void>>();
   const historyRequest = useRef(0);
   const appliedHistoryRequest = useRef(0);
   const settingsVersion = useRef(0);
@@ -87,16 +88,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // 读取本地存储
   useBeforePaint(() => {
     if (ECHO_AUTH_ENABLED) {
-      // 先还原同一设备的最后聊天，再去后台同步。
-      try {
-        const cache = JSON.parse(localStorage.getItem(CHAT_CACHE_KEY) || "{}");
-        if (typeof cache.windowId === "string") {
-          setState(prev => ({ ...prev, chatWindowId: cache.windowId, messages: restoreChatMessages(cache.messages) }));
-        }
-      } catch {}
       try {
         const saved = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || "{}") as Partial<State>;
         const { avatarMe, avatarEcho } = saved.settings || {};
+        try {
+          const old = localStorage.getItem(CHAT_CACHE_KEY);
+          if (old) voiceMigration.current = migrateVoiceMarks(JSON.parse(old).messages, saved.settings?.splitBubbles !== false)
+            .then(() => localStorage.removeItem(CHAT_CACHE_KEY)).catch(() => {});
+        } catch {}
         setState((p) => ({
           ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
           settings: {
@@ -122,8 +121,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem(STATE_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
-        const messages = restoreChatMessages(saved.messages);
-        setState({ ...defaultState, ...saved, messages, settings: { ...defaultState.settings, ...saved.settings, tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
+        voiceMigration.current = migrateVoiceMarks(saved.messages, saved.settings?.splitBubbles !== false).catch(() => {});
+        setState({ ...defaultState, theme: saved.theme === "dark" ? "dark" : "light", settings: { ...defaultState.settings, ...saved.settings, tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
       }
     } catch {}
     setReady(true);
@@ -133,42 +132,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     try {
-      // 图片和文件正文不持久化：写盘前剥掉，避免几 MB base64 / 整本书撑爆 localStorage
-      const strip = (m: Msg) => {
-        if (!m.images?.length && !m.files?.length && !m.expression) return m;
-        return { ...m, images: undefined, expression: undefined, files: m.files?.map((f) => ({ ...f, text: "" })) };
-      };
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
           charName: state.settings.charName, splitBubbles: state.settings.splitBubbles,
           quietThink: state.settings.quietThink, showStatusBar: state.settings.showStatusBar, translateShow: state.settings.translateShow,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
           messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
-        : { ...state, messages: state.messages.map(strip) };
+        : { theme: state.theme, settings: state.settings };
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
   }, [state, ready]);
-
-  useEffect(() => {
-    if (!ready || !ECHO_AUTH_ENABLED || !state.chatWindowId) return;
-    const save = () => {
-      if (!hasVerifiedSession()) return;
-      try {
-        localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify({
-          windowId: state.chatWindowId, messages: cachedChatMessages(state.messages),
-        }));
-      } catch {}
-    };
-    const timer = window.setTimeout(save, 200);
-    window.addEventListener("pagehide", save);
-    const onVisibility = () => { if (document.hidden) save(); };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pagehide", save);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [ready, state.chatWindowId, state.messages]);
 
   const refreshChatHistory = useCallback(async (signal?: AbortSignal) => {
     const version = messageVersion.current;
@@ -183,10 +156,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return messages === prev.messages && prev.chatWindowId === history.windowId
         ? prev : { ...prev, chatWindowId: history.windowId, messages };
     });
+    // 音频索引只补已确认的消息，读盘不挡聊天首屏。
+    void Promise.resolve(voiceMigration.current).then(savedVoiceKeys).then(keys => {
+      if (signal?.aborted || !keys.size || request !== appliedHistoryRequest.current) return;
+      setState(prev => {
+        if (prev.chatWindowId !== history.windowId) return prev;
+        const messages = prev.messages.map(row => row.status === "streaming" ? row : restoreVoiceBars(row, keys));
+        return messages.every((row, i) => row === prev.messages[i]) ? prev : { ...prev, messages };
+      });
+    });
     return history.windowId;
   }, []);
 
-  // 启动时从后端拉取最新数据，单个请求失败时保留对应的本地缓存。
+  // 启动时从后端读取最新记录。
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
@@ -216,9 +198,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // 主题
   useBeforePaint(() => {
     if (!ready) return;
-    document.documentElement.classList.toggle("dark", state.theme === "dark");
-    const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute("content", THEME_COLORS[state.theme === "dark" ? "dark" : "light"]);
+    applyBrowserTheme(state.theme);
   }, [ready, state.theme]);
 
   const set: Ctx["set"] = useCallback((key, value) => {

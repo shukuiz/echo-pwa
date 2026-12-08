@@ -53,11 +53,12 @@ async function finishLetterAction(text, gen, enabled) {
     return "";
   });
   if (enabled && note) {
-    const step = gen.startStep("write_letter", { name: note });
     try {
       const job = await postOffice.enqueue(note, gen.genId);
-      gen.endStep(step, job ? { text: note } : { error: "邮局没有新增待寄信件" });
-    } catch (error) { gen.endStep(step, { error: error.message || "没能登记待寄信件" }); }
+      if (job) gen.endStep(gen.startStep("write_letter", { name: note }), { text: note });
+    } catch (error) {
+      gen.endStep(gen.startStep("write_letter", { name: note }), { error: error.message || "没能登记待寄信件" });
+    }
   }
   return clean === text ? text : clean.trimEnd();
 }

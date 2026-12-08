@@ -115,7 +115,6 @@ export default function InboxPage() {
       const next = await mailApi.inbox();
       if (id !== refreshId.current) return;
       setInbox(next);
-      mailApi.prefetch(next.letters.filter(row => !row.read).map(row => row.id));
     } catch (err) { if (id === refreshId.current) setError((err as Error).message); }
   }, []);
   useEffect(() => {

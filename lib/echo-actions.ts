@@ -13,6 +13,7 @@ const MEM_KINDS = ["scene", "event", "preference", "persona"] as const;
 type MemKind = (typeof MEM_KINDS)[number];
 const isMemKind = (v: string): v is MemKind => (MEM_KINDS as readonly string[]).includes(v);
 
+const VOICE_MARK = /^[ \t]*\[\[echo:(voice)(?::(.*?))?\]\]([ \t]*\[\[tr:[^\]]*\]\])?[ \t]*$/;
 const MARK = /^[ \t]*\[\[echo:(voice|shot|memory|file|call)(?::([^\]]*))?\]\][ \t]*$/;
 const FILE_OPEN = /^[ \t]*(`{3,})[^`]*$/;
 const FILE_CLOSE = /^[ \t]*(`{3,})[ \t]*$/;
@@ -45,7 +46,7 @@ export function parseEchoActions(raw: string): { text: string; actions: EchoActi
   const actions: EchoAction[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const hit = lines[i].match(MARK);
+    const hit = lines[i].match(VOICE_MARK) ?? lines[i].match(MARK);
     if (!hit) {
       kept.push(lines[i]);
       continue;
@@ -55,7 +56,9 @@ export function parseEchoActions(raw: string): { text: string; actions: EchoActi
     const payload = (hit[2] || "").trim();
 
     if (kind === "voice") {
-      actions.push({ kind: "voice", ...(payload ? { text: payload } : {}) });
+      let translation = hit[3]?.trim() || "";
+      if (payload && /^\s*\[\[tr:[^\]]*\]\]\s*$/.test(lines[i + 1] ?? "")) translation += lines[++i].trim();
+      actions.push({ kind: "voice", ...(payload ? { text: payload + translation } : {}) });
       continue;
     }
     if (kind === "call") {

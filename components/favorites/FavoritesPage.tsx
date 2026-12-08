@@ -6,7 +6,7 @@ import { NativeEmpty, NativePage, NativeSearch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
 import { useStore } from "@/lib/store";
-import { type Favorite, type FavSource, favoriteSnapshot, listFavorites, removeFavorite } from "@/lib/favorites";
+import { type Favorite, type FavSource, listFavorites, removeFavorite } from "@/lib/favorites";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const fmt = (t: number) => {
@@ -20,12 +20,12 @@ export default function FavoritesPage() {
   const { toast } = useStore();
   const router = useRouter();
   const undo = useUndo();
-  const [list, setList] = useState<Favorite[] | null>(() => favoriteSnapshot()?.favorites ?? null);
+  const [list, setList] = useState<Favorite[] | null>(null);
   const [source, setSource] = useState<FavSource>("cloud");
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
-  const [cursor, setCursor] = useState<string | null>(() => favoriteSnapshot()?.nextCursor ?? null);
-  const [total, setTotal] = useState(() => favoriteSnapshot()?.total ?? 0);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState("");
   const currentQuery = useRef(query);
@@ -37,10 +37,9 @@ export default function FavoritesPage() {
     return () => clearTimeout(timer);
   }, [q]);
   useEffect(() => {
-    const snapshot = favoriteSnapshot(query);
-    setList(snapshot?.favorites ?? null);
-    setCursor(snapshot?.nextCursor ?? null);
-    setTotal(snapshot?.total ?? 0);
+    setList(null);
+    setCursor(null);
+    setTotal(0);
     setError("");
     let alive = true;
     listFavorites(query)

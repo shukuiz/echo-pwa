@@ -9,7 +9,6 @@ import { useUndo } from "@/components/useUndo";
 import MemoryRow from "./MemoryRow";
 import { GIcon } from "@/components/glass/Wall";
 import { exportBackup, useStore } from "@/lib/store";
-import { peekRead } from "@/lib/read-cache";
 import { api } from "@/lib/api";
 import {
   createMemory, deleteMemory, KIND_META, KINDS, kindOf, MemoryDraft, MemoryKind, updateMemory,
@@ -49,10 +48,7 @@ export default function MemoryBook() {
   const undo = useUndo();
   const [busy, setBusy] = useState(false);
 
-  const [connection, setConnection] = useState(() => {
-    const cached = peekRead<Awaited<ReturnType<typeof api.getMemory>>>("/api/memory");
-    return cached ? cached.shared ? "已连接 Serein" : "Echo 记忆库" : "正在读取记忆本…";
-  });
+  const [connection, setConnection] = useState("正在读取记忆本…");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
@@ -60,7 +56,8 @@ export default function MemoryBook() {
       try {
         const result = await api.getMemory();
         if (!active) return;
-        if (result.shared) set("memory", result.memory);
+        set("memory", result.memory);
+        set("reminders", result.reminders);
         setConnection(result.shared ? "已连接 Serein" : "Echo 记忆库");
       } catch { if (active) setConnection("未能刷新记忆本"); }
     }

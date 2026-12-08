@@ -232,7 +232,7 @@ export async function jsonFetch<T = any>(path: string, opts: RequestInit = {}): 
 
 /**
  * GET through the per-open read dedupe (lib/read-cache.ts): concurrent identical reads share one request,
- * a result is reused for at most `maxAge` ms (default 5s). Nothing older is ever returned.
+ * a result is reused for at most `maxAge` ms (default 0). Nothing older is ever returned.
  * The caller's signal only detaches that caller; the shared request keeps going for the others.
  */
 export function readJson<T>(path: string, opts: { maxAge?: number; signal?: AbortSignal } = {}) {
@@ -243,7 +243,7 @@ export function readJson<T>(path: string, opts: { maxAge?: number; signal?: Abor
       if (process.env.NODE_ENV === "development" && typeof window !== "undefined")
         console.debug(`[echo 首屏] ${path.split("?")[0]} ${Math.round(performance.now() - started)}ms`);
     }
-  }, opts.maxAge);
+  }, opts.maxAge ?? 0);
   return opts.signal ? detachable(shared, opts.signal) : shared;
 }
 
@@ -485,7 +485,7 @@ export const api = {
   // 聊天历史
   /** store、桌面小组件、聊天页共用一份请求。冷启动拉全量，之后按版本拉增量。 */
   getHistory: (signal?: AbortSignal, maxAge?: number) => {
-    const shared = readHistory<HistoryMessage>(HISTORY_PATH, path => jsonFetch(path, { cache: "no-store" }), maxAge);
+    const shared = readHistory<HistoryMessage>(HISTORY_PATH, path => jsonFetch(path, { cache: "no-store" }), maxAge ?? 0);
     return signal ? detachable(shared, signal) : shared;
   },
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>

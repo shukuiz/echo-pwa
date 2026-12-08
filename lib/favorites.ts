@@ -1,6 +1,5 @@
 // 收藏本数据层：后端 /api/favorites 为准；连不上后端（本地开发 / 离线）时退回 localStorage，和 lib/store 的离线兜底一致
-import { api, favoritePagePath, type FavoritePage, ApiError, ECHO_AUTH_ENABLED, type Favorite, type FavoriteMsg } from "./api";
-import { peekRead } from "./read-cache";
+import { api, type FavoritePage, ApiError, ECHO_AUTH_ENABLED, type Favorite, type FavoriteMsg } from "./api";
 import { seedFavorites } from "./mock";
 
 const LOCAL_KEY = "echo-favorites-v1";
@@ -23,11 +22,6 @@ function readLocal(): Favorite[] {
 }
 function writeLocal(list: Favorite[]) {
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify(list)); } catch {}
-}
-
-/** 读收藏：返回列表和来源（本机兜底时页面会提示一下） */
-export function favoriteSnapshot(query = "") {
-  return peekRead<FavoritePage>(favoritePagePath(query));
 }
 
 function localPage(query: string, cursor: string) {
