@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, ECHO_AUTH_ENABLED } from "./api";
 import { uid } from "./model";
-import { applyRecognition, isKaomoji, needsStickerName, needsStickerRecognition, type ExpressionContext, type ExpressionRate, type Recognizable } from "./sticker-contract";
+import { applyRecognition, isKaomoji, needsStickerName, needsStickerRecognition, type ExpressionContext, type ExpressionRate, type Recognizable, type StickerRef } from "./sticker-contract";
 import { blobDataUrl, decodeStickerImage, downloadSticker, forRecognition, sha256, uniqueStickers, type Candidate } from "./sticker-import";
 
 import { configuredVision, migrateVision, requestVision, type VisionModel } from "./vision";
@@ -192,6 +192,10 @@ export function stickerLabel(item: Sticker | undefined, fallback = "未命名表
   return item.name.replace(/[\[\]\p{Cc}]/gu, " ").trim().slice(0, 50) || fallback;
 }
 
+export function stickerReference(item: Sticker): StickerRef {
+  return { id: item.id, name: stickerLabel(item), tags: item.tags || [], ...(item.sight ? { sight: item.sight } : {}) };
+}
+
 export function expressionContext(state: Library): ExpressionContext {
   return {
     stickers: echoStickerSet(state).slice(0, 40).map((item, index) => ({
@@ -205,7 +209,7 @@ export function expressionContext(state: Library): ExpressionContext {
   };
 }
 
-type RecognitionOptions = { fallback?: VisionModel; toast: (text: string) => void; signal?: AbortSignal; quietFailure?: boolean };
+type RecognitionOptions = { fallback?: VisionModel | (() => Promise<VisionModel>); toast?: (text: string) => void; signal?: AbortSignal; quietFailure?: boolean };
 const recognizing = new Map<string, Promise<boolean>>();
 let activeRecognitions = 0;
 const waitingRecognitions: (() => void)[] = [];
@@ -246,8 +250,10 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
       const item = state.stickers.find((s) => s.id === id);
       if (!item || !needsStickerRecognition(item)) return !!item;
       options.signal?.throwIfAborted();
-      const vision = configuredVision(state.vision) ? state.vision : options.fallback;
-      if (!configuredVision(state.vision) && Date.now() - lastVisionHint >= 30_000) {
+      const hasVision = configuredVision(state.vision);
+      const fallback = options.fallback;
+      const vision = hasVision ? state.vision : typeof fallback === "function" ? await fallback() : fallback;
+      if (!hasVision && options.toast && Date.now() - lastVisionHint >= 30_000) {
         lastVisionHint = Date.now();
         options.toast(vision
           ? "先用聊天模型看看，记得去「设置 → 识图」选个模型呀"
@@ -266,7 +272,7 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
       await editSticker(id, (latest) => needsStickerRecognition(latest) ? applyRecognition(latest, result) : latest);
       return true;
     } catch {
-      if (!options.signal?.aborted && !options.quietFailure) options.toast("这张还没认出来，下次再看看呀");
+      if (!options.signal?.aborted && !options.quietFailure) options.toast?.("这张还没认出来，下次再看看呀");
       return false;
     } finally {
       recognizing.delete(id);
@@ -287,7 +293,7 @@ export async function receiveStickerMessage(messageId: string, stickerId: string
     await rememberStickerMessage(messageId, stickerId);
     await recognizeOnSend(stickerId, options);
   } catch {
-    options.toast("这张表情没存上，等会儿再试呀");
+    options.toast?.("这张表情没存上，等会儿再试呀");
   } finally { receiving.delete(messageId); }
 }
 

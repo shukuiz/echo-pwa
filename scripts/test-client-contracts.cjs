@@ -3018,6 +3018,136 @@ test("保留已有表情名称和导入标签，只识别缺失字段并标记�
   assert.equal(applyRecognition(seen, result).sight, "一只橘猫捂嘴偷笑");
 });
 
+function stickerReplyFixture(stickers, chatConnection) {
+  let library = {
+    catalogConfigured: true, vision: { connection: "", model: "" },
+    groups: [], messages: {}, favoriteKaomoji: [], customKaomoji: [],
+    preferences: { stickerRate: "off", kaomojiRate: "off" },
+    stickers: stickers.map(item => ({ name: "", tags: [], groupId: "g", ...item })),
+  };
+  const image = "data:image/jpeg;base64,Y2F0";
+  const requests = [], sent = [], waitAtSend = [], timers = new Map();
+  let now = 0;
+  const modules = new Map([
+    ["react", { useSyncExternalStore: (_subscribe, snapshot) => snapshot() }],
+    ["./api", { api: {
+      getSettings: async () => ({ apiMode: "custom", activePresetId: "relay", model: "chat-model" }),
+      recognizeVisionSticker: (connection, model) => new Promise((resolve, reject) => requests.push({ connection, model, resolve, reject })),
+      chatStream: async (input, opts) => {
+        sent.push(input);
+        waitAtSend.push(useLiveGen().lookingAtSticker);
+        opts.onDelta("看到了");
+      },
+    } }],
+    ["./cloud-player", { cloudMusicNow: () => undefined }],
+    ["./sticker-import", { forRecognition: async () => image }],
+    ["./sticker-storage", {
+      readStickerState: async () => library,
+      writeStickerState: async (read, update) => (library = update(read(library))),
+      readStickerBlob: async () => new Blob(["cat"]),
+    }],
+  ]);
+  const requireModule = name => {
+    if (!modules.has(name)) modules.set(name, loadTypeScript(path.join(__dirname, "../lib", name.slice(2) + ".ts"), {
+      setTimeout(fn, delay) { const timer = {}; timers.set(timer, { fn, at: now + delay }); return timer; },
+      clearTimeout(timer) { timers.delete(timer); },
+    }, requireModule));
+    return modules.get(name);
+  };
+  const { startGeneration, useLiveGen } = requireModule("./generation");
+  const { recognizeOnSend } = requireModule("./stickers");
+  let rows;
+  return {
+    requests, sent, waitAtSend, image, recognizeOnSend, useLiveGen, rows: () => rows,
+    reply(history) {
+      rows = history;
+      return startGeneration({ history, set: update => { rows = update(rows); },
+        replyOnly: true, model: "chat-model", modelConnection: chatConnection });
+    },
+    advance(ms) {
+      now += ms;
+      for (const [timer, { fn, at }] of timers) if (at <= now) { timers.delete(timer); fn(); }
+    },
+  };
+}
+
+const stickerTurn = (id, stickerId = id) => ({ id, role: "user", text: "", sticker: true,
+  stickerLabel: { id: stickerId, name: "未命名表情", tags: [] } });
+const stickerReply = { id: "echo-before", role: "echo", text: "你好", status: "done" };
+const catSight = { name: "偷笑的猫", tags: ["开心"], sight: "橘猫在捂嘴笑", group: "日常" };
+const flushStickerReply = () => new Promise(resolve => setImmediate(resolve));
+
+test("回复会等近期和本轮的表情识图，复用已开始的识图，并用画面描述更新聊天记录", async () => {
+  const fixture = stickerReplyFixture([{ id: "old" }, { id: "new" }], "custom:window");
+  const running = fixture.recognizeOnSend("old", { fallback: { connection: "custom:earlier", model: "vision" }, toast() {} });
+  const reply = fixture.reply([stickerTurn("earlier", "old"), stickerReply, stickerTurn("again", "old"), stickerTurn("new")]);
+  await flushStickerReply();
+  assert.deepEqual(fixture.requests.map(({ connection, model }) => [connection, model]),
+    [["custom:earlier", "vision"], ["custom:window", "chat-model"]]);
+  assert.equal(fixture.sent.length, 0);
+  assert.equal(fixture.useLiveGen().lookingAtSticker, true);
+  fixture.requests[0].resolve(catSight);
+  await running;
+  assert.equal(fixture.sent.length, 0);
+  fixture.requests[1].resolve({ name: "打滚的小狗", tags: ["撒娇"], sight: "小狗在草地上打滚", group: "日常" });
+  await reply;
+  assert.equal(fixture.useLiveGen(), null);
+  assert.deepEqual(fixture.waitAtSend, [false]);
+  const [earlier, , pending] = fixture.sent[0];
+  assert.equal(earlier.text, "[表情：偷笑的猫 / 开心｜画面：橘猫在捂嘴笑]");
+  assert.equal(earlier.sticker.sight, catSight.sight);
+  assert.equal(pending.text, "[表情：偷笑的猫 / 开心｜画面：橘猫在捂嘴笑]\n\n[表情：打滚的小狗 / 撒娇｜画面：小狗在草地上打滚]");
+  assert.equal(pending.stickerImages, undefined);
+  assert.deepEqual(fixture.rows().filter(m => m.sticker).map(m => m.stickerLabel.name), ["偷笑的猫", "偷笑的猫", "打滚的小狗"]);
+});
+
+test("两张表情共用 15 秒的等待上限，超时后仍带图回复，晚到的识图会更新本地消息", async () => {
+  const fixture = stickerReplyFixture([{ id: "old" }, { id: "new" }]);
+  const reply = fixture.reply([stickerTurn("old"), stickerReply, stickerTurn("new")]);
+  await flushStickerReply();
+  assert.deepEqual(fixture.requests.map(({ connection }) => connection), ["custom:relay", "custom:relay"]);
+  fixture.advance(14_999);
+  await flushStickerReply();
+  assert.equal(fixture.sent.length, 0);
+  fixture.advance(1);
+  await flushStickerReply();
+  assert.equal(fixture.sent.length, 1);
+  await reply;
+  assert.deepEqual(fixture.waitAtSend, [false]);
+  assert.deepEqual(fixture.sent[0].filter(row => row.stickerImages).map(row => row.stickerImages), [[fixture.image], [fixture.image]]);
+  fixture.requests[0].resolve(catSight);
+  await flushStickerReply();
+  assert.equal(fixture.rows().find(m => m.id === "new").stickerLabel.name, catSight.name);
+});
+
+test("已经看过的表情直接带画面描述回复", async () => {
+  const known = stickerReplyFixture([{ id: "seen", ...catSight }]);
+  await known.reply([stickerTurn("seen")]);
+  assert.equal(known.requests.length, 0);
+  assert.deepEqual(known.waitAtSend, [undefined]);
+  assert.equal(known.sent[0][0].text, "[表情：偷笑的猫 / 开心｜画面：橘猫在捂嘴笑]");
+  assert.equal(known.sent[0][0].stickerImages, undefined);
+});
+
+test("识图失败后在截止时间前继续回复并附上表情图片", async () => {
+  const failed = stickerReplyFixture([{ id: "new" }]);
+  const reply = failed.reply([stickerTurn("new")]);
+  await flushStickerReply();
+  assert.equal(failed.requests.length, 1);
+  failed.requests[0].reject(new Error("vision unavailable"));
+  await flushStickerReply();
+  failed.requests[1].reject(new Error("vision still unavailable"));
+  await reply;
+  assert.deepEqual(failed.sent[0][0].stickerImages, [failed.image]);
+});
+
+test("同步聊天历史时保留本机已经补上的表情画面和名字", () => {
+  const { mergeChatHistory } = loadModule("chat-history");
+  const remote = stickerTurn("mine");
+  const local = { ...remote, stickerLabel: { id: "mine", name: catSight.name, tags: catSight.tags, sight: catSight.sight } };
+  assert.deepEqual(mergeChatHistory([local], [remote], true)[0].stickerLabel, local.stickerLabel);
+});
+
 test("旧的表情识图偏好迁移到独立配置，清空后不会恢复旧设置", () => {
   const { migrateVision, configuredVision } = loadModule("vision");
   const legacy = { visionConnection: "custom:relay", visionModel: "  vision-1  " };

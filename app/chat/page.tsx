@@ -44,7 +44,7 @@ import ExpressionPanel from "@/components/chat/ExpressionPanel";
 import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { StickerImage } from "@/components/chat/StickerImage";
-import { receiveStickerMessage, stickerLabel, useStickers, type Sticker } from "@/lib/stickers";
+import { readyStickerLibrary, receiveStickerMessage, stickerReference, useStickers, type Sticker } from "@/lib/stickers";
 import { ChatWallpaperSettings } from "@/components/chat/ChatWallpaperSettings";
 import { compressImage, keepChatAttachments, prepareChatFile, type PendingFile } from "@/components/chat/chat-attachments";
 import { composerAction, pendingUserMessages } from "@/lib/chat-send";
@@ -200,7 +200,8 @@ function Chat() {
   const presetDone = useRef(false);
   const liveMsg = streamingId ? messages.find((m) => m.id === streamingId) : undefined;
   // 还没出第一个字时显示「正在想」
-  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning && !liveMsg.steps?.length ? (live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
+  const working = live && liveMsg && !liveMsg.text && !liveMsg.reasoning && !liveMsg.steps?.length
+    ? (live.lookingAtSticker ? "在看这张表情…" : live.polling ? `${cn} 还在写，正在接上…` : `${cn} 正在想…`) : null;
   const sending = useRef(false);
   const busy = !!live || !!work;
   const workOpen = !!work && !work.collapsed;
@@ -283,10 +284,12 @@ function Chat() {
   /** 把最近 20 条消息发给后端，流式逐字回显；模型在这一刻定下，生成中途换模型不影响这一条 */
   function doChat(history: Msg[], errId?: string, regenerate = false, replyOnly = false) {
     const wall = snapshotShotWall();
+    const fallback = model || { connection: currentConnection(settings), model: settings.model };
     void startGeneration({
       set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
-      onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast }),
+      stickerFallback: fallback,
+      onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback, toast }),
       onAction: (action, ctx) => runEchoAction(action, ctx, wall),
     });
   }
@@ -298,7 +301,7 @@ function Chat() {
       id: uid(), role: "user", text, status: "done", at: Date.now(),
       ...(imgs.length ? { images: imgs, imageCount: imgs.length } : {}),
       ...(files.length ? { files: files.map(({ original, ...meta }) => meta) } : {}),
-      ...(sticker ? { sticker: true, stickerLabel: { id: sticker.id, name: stickerLabel(sticker), tags: sticker.tags || [] } } : {}),
+      ...(sticker ? { sticker: true, stickerLabel: stickerReference(sticker) } : {}),
       ...(quotedLetter ? { letterIds: [quotedLetter.id] } : {}),
     };
     sending.current = true;
@@ -317,7 +320,14 @@ function Chat() {
     if (quotedLetter) dismissLetter();
     keepChatAttachments(userMsg.id, files, toast);
     if (imgs.length) void keepChatPhotos(userMsg.id, imgs).catch(() => {});
-    if (sticker) void receiveStickerMessage(userMsg.id, sticker.id, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast });
+    if (sticker) void receiveStickerMessage(userMsg.id, sticker.id, { fallback: model || { connection: currentConnection(settings), model: settings.model }, toast }).then(async () => {
+      const fresh = await readyStickerLibrary();
+      const item = fresh.stickers.find(s => s.id === sticker.id);
+      if (!item || (!item.recognized && !item.sight)) return;
+      const stickerLabel = stickerReference(item);
+      if (JSON.stringify(stickerLabel) === JSON.stringify(userMsg.stickerLabel)) return;
+      set("messages", ms => ms.map(m => m.id === userMsg.id ? { ...m, stickerLabel } : m));
+    });
     return true;
   }
 
