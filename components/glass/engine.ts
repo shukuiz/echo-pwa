@@ -25,8 +25,10 @@ export const isIOSDevice = () => typeof navigator !== "undefined" && (/iPhone|iP
 /** 「自动」= iPhone / iPad 用均衡，其它用高清 */
 export const resolveQuality = (q: GlassQuality | "auto" | undefined): GlassQuality => (q && q !== "auto" ? q : isIOSDevice() ? "balanced" : "hd");
 
-// 防闪退保险：开 WebGL 前记一个标记，稳定 10 秒再擦掉。下次打开标记还在 = 上次很可能闪退了
-const GUARD_KEY = "echo-glass-guard";
+// 防闪退保险：开 WebGL 前记一个标记，在前台稳定 10 秒再擦掉。下次打开标记还在 = 上次很可能闪退了
+// 切到后台就先擦掉（她从后台划掉 App 不算闪退），回到前台再重新记
+// v2：旧版把「后台划掉」也算成闪退，换个名字让大家被误锁的记录清零
+const GUARD_KEY = "echo-glass-guard-v2";
 const GUARD_STABLE_MS = 10_000;
 type Guard = { pending?: number; fails: number; locked?: boolean };
 const readGuard = (): Guard => { try { const g = JSON.parse(localStorage.getItem(GUARD_KEY) || "{}"); return { fails: +g.fails || 0, pending: +g.pending || undefined, locked: g.locked === true }; } catch { return { fails: 0 }; } };
@@ -250,15 +252,12 @@ class GlassEngine {
       clearTimeout(this.noteTimer);
       this.noteTimer = 0;
       this.stopGuardProbe();
-      if (this.stableTimer) {
-        clearTimeout(this.stableTimer);
-        this.stableTimer = 0;
-        this.stableRemaining = Math.max(0, this.stableAt - performance.now());
-      }
+      this.clearPending(); // 后台被系统回收或被她划掉都不是玻璃的锅
       this.settleUntil = 0;
       return;
     }
     this.updateKeyboard();
+    this.rearmGuard();
     this.checkGuard();
     this.startStableTimer();
     if (this.pendingNote) this.note(this.pendingNote);
@@ -347,10 +346,10 @@ class GlassEngine {
         this.guard = { fails, locked: this.guard.locked || fails >= 2 };
         writeGuard(this.guard);
         this.fallbackReason = this.guard.locked ? "locked" : "crashed";
+        this.note(this.fallbackReason); // 只在这次刚发现闪退时提示一次
       } else this.guard = { ...this.guard, pending: undefined };
-    } else if (this.guard.locked) this.fallbackReason = "locked";
+    } else if (this.guard.locked) this.fallbackReason = "locked"; // 已经锁着：安静用省电玻璃，不再每次弹
     this.guardChecked = true;
-    if (this.fallbackReason === "crashed" || this.fallbackReason === "locked") this.note(this.fallbackReason);
     if (this.look?.theme === "glass") this.ensureGL();
   }
   private startStableTimer() {
@@ -362,6 +361,14 @@ class GlassEngine {
       this.guard = { fails: 0 };
       this.ownPending = false;
     }, this.stableRemaining);
+  }
+  /** 回到前台时 WebGL 还开着：重新记标记，再稳定 10 秒才算安全 */
+  private rearmGuard() {
+    if (!this.gl || this.ownPending || !this.guardChecked) return;
+    this.guard = { ...readGuard(), ...this.guard, pending: Date.now() };
+    this.ownPending = true;
+    writeGuard(this.guard);
+    this.stableRemaining = GUARD_STABLE_MS;
   }
   private clearPending() {
     clearTimeout(this.stableTimer);

@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.3";
+export const APP_VERSION = "0.33.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-08", title: "翻译不再多出空泡泡",
+    version: APP_VERSION, date: "2026-12-08", title: "划掉后台不再被当成闪退",
+    items: [
+      { t: "玻璃提示不再反复弹", d: "从后台划掉 App 不算液态玻璃闪退了；之前被误判锁成省电玻璃的，这次会自动解开，提示也只在真闪退时弹一次。" },
+      { t: "久了重开回桌面", d: "离开不到 10 分钟重开，还接回刚才那页；离开更久就回桌面，新版本也能顺手刷新。" },
+    ],
+  },
+  {
+    version: "0.33.3", date: "2026-12-08", title: "翻译不再多出空泡泡",
     items: [
       { t: "译文跟着原句", d: "外语句子后面的翻译会贴在那句（或那条语音）下面，不会再单独冒出一个空的小气泡。" },
     ],

@@ -36,6 +36,10 @@ const RELOAD_GUARD = "echo-update-reloaded-at";
 const QUIET_MS = 2_500;
 const VISIBLE_WINDOW_MS = 20_000;
 const LAST_PAGE = "echo-last-page-v1";
+const LAST_PAGE_AT = "echo-last-page-at";
+/** 离开不到这么久，重开才接回刚才那页；更久就回桌面（也让新版本能在桌面刷新） */
+const RESUME_WINDOW_MS = 10 * 60_000;
+const savePage = () => { try { localStorage.setItem(LAST_PAGE, currentPage()); localStorage.setItem(LAST_PAGE_AT, String(Date.now())); } catch {} };
 const LIFECYCLE_LOG = "echo-lifecycle-v1";
 const currentPage = () => `${location.pathname}${location.search}${location.hash}`;
 
@@ -64,19 +68,19 @@ export default function PWARegister() {
   const restoredPage = useRef(false);
   useEffect(() => {
     if (restoredPage.current) {
-      try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+      savePage();
       return;
     }
     restoredPage.current = true;
-    let previous = "/";
-    try { previous = localStorage.getItem(LAST_PAGE) || "/"; } catch {}
-    if (path === "/" && previous.startsWith("/") && !previous.startsWith("//") && !previous.includes("\\")
+    let previous = "/", leftAt = 0;
+    try { previous = localStorage.getItem(LAST_PAGE) || "/"; leftAt = +(localStorage.getItem(LAST_PAGE_AT) || 0); } catch {}
+    if (path === "/" && Date.now() - leftAt < RESUME_WINDOW_MS && previous.startsWith("/") && !previous.startsWith("//") && !previous.includes("\\")
       && previous !== "/" && !location.search && !location.hash) {
       recordLifecycle("restore-last-page", previous);
       location.replace(previous);
       return;
     }
-    try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+    savePage();
   }, [path]);
   useEffect(() => {
     recordLifecycle("cold-start");
@@ -84,7 +88,7 @@ export default function PWARegister() {
     const unwatch = watchPageVisibility(visible => {
       if (!visible) {
         wasHidden = true;
-        try { localStorage.setItem(LAST_PAGE, currentPage()); } catch {}
+        savePage();
       } else if (wasHidden) {
         recordLifecycle("page-restore");
       }
