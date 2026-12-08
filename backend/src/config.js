@@ -1,7 +1,7 @@
 // 后端配置读写：API Key / 接口地址只存后端 settings，绝不进前端代码、不进 Git、不打印日志
 import { randomBytes } from "node:crypto";
 import { paths, readJSON, writeJSON, DATA_DIR } from "./storage.js";
-import { DEFAULT_THINKING, normThinking } from "./thinking.js";
+import { normThinking } from "./thinking.js";
 import { DEFAULT_CODEX, normCodex } from "./codex.js";
 import { DEFAULT_TIMEOUTS, normTimeouts } from "./timeouts.js";
 import { normalizeBaseUrl, sereinMemorySettings } from "./connection.js";
@@ -147,7 +147,7 @@ export function activeUpstream(raw) {
 /** 当前连接的思考设置（没设置过 = 关） */
 export function activeThinking(raw, up = activeUpstream(raw)) {
   const t = up.preset ? up.preset.thinking : raw.officialThinking?.[up.kind];
-  return { ...DEFAULT_THINKING, ...(t && typeof t === "object" ? t : {}), saved: !!(t && typeof t === "object") };
+  return { ...normThinking(null, t), saved: !!(t && typeof t === "object") };
 }
 
 /** 读取完整配置：附带当前生效的 provider / proxyUrl / apiKey / thinking，供聊天与模型请求使用 */
@@ -484,9 +484,9 @@ export function publicConfig(raw) {
       id: p.id, name: p.name, url: p.url, hasKey: !!p.apiKey, keyMask: maskKey(p.apiKey),
       ...(p.keychainId ? { keychainId: p.keychainId } : {}),
       model: p === up.preset ? raw.model : p.model || "",
-      thinking: { ...DEFAULT_THINKING, ...(p.thinking || {}) },
+      thinking: normThinking(null, p.thinking),
     })),
-    officialThinking: Object.fromEntries(OFFICIAL_PROVIDERS.map((p) => [p, { ...DEFAULT_THINKING, ...(raw.officialThinking?.[p] || {}) }])),
+    officialThinking: Object.fromEntries(OFFICIAL_PROVIDERS.map((p) => [p, normThinking(null, raw.officialThinking?.[p])])),
     codex,
     voice: publicVoice(normVoice(raw.voice)),
     timeouts: normTimeouts(raw.timeouts, undefined, { lenient: true }),

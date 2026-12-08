@@ -10,8 +10,8 @@ const KEEP_FINISHED_MS = 10 * 60_000;
 export const cleanGenId = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{6,48}$/.test(v) ? v : null);
 
 class Generation {
-  constructor({ genId, messageId, windowId, room, via, model, timeouts, firstTokenSeconds, abort, projectReply, now = Date.now }) {
-    Object.assign(this, { genId, messageId, windowId: windowId || "", room, via, model: model || "" });
+  constructor({ genId, messageId, windowId, room, via, model, innerVoiceRequested, timeouts, firstTokenSeconds, abort, projectReply, now = Date.now }) {
+    Object.assign(this, { genId, messageId, windowId: windowId || "", room, via, model: model || "", innerVoiceRequested: innerVoiceRequested === true });
     this.status = "streaming";
     this.steps = [];
     this.stepSequence = 0;
@@ -94,6 +94,7 @@ class Generation {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
       status: this.status, text: this.projectReply ? this.projectReply(this.text) : this.text, reasoning: this.reasoning, note: this.note,
+      innerVoiceRequested: this.innerVoiceRequested,
       ...(this.steps.length ? { steps: this.steps } : {}),
       ...(this.room ? { room: this.room } : {}),
       ...(this.album ? { album: this.album } : {}),

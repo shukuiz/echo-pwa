@@ -57,14 +57,24 @@ export default async function (app) {
       return badInput(reply, "订阅需要 HTTPS endpoint 和 keys.p256dh、keys.auth");
     }
     if (req.body.check === true) return { registered: await hasPushSubscription(subscription), publicKey: await pushPublicKey() };
-    await subscribePush(subscription, req.headers["user-agent"] || "");
+    try {
+      await subscribePush(subscription, req.headers["user-agent"] || "");
+    } catch {
+      console.warn("[push] subscribe failed", { status: 500, stage: "storage" });
+      return reply.code(500).send({ error: "push_storage", message: "服务器没能保存推送订阅" });
+    }
     return { ok: true };
   });
 
   app.post("/api/push/unsubscribe", async (req, reply) => {
     const endpoint = req.body?.endpoint;
     if (!validEndpoint(endpoint)) return badInput(reply, "endpoint 需要是有效的 HTTPS 地址");
-    await unsubscribePush(endpoint);
+    try {
+      await unsubscribePush(endpoint);
+    } catch {
+      console.warn("[push] unsubscribe failed", { status: 500, stage: "storage" });
+      return reply.code(500).send({ error: "push_storage", message: "服务器没能移除推送订阅" });
+    }
     return { ok: true };
   });
 

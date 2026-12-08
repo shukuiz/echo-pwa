@@ -20,6 +20,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       "X-Accel-Buffering": "no",
     });
     raw.flushHeaders?.();
+    if (structured && innerVoice) writeFrame({ type: "inner_voice_mode" });
   }
   const heartbeat = structured && live() ? setInterval(() => {
     if (live()) writeFrame({ type: "ping" });

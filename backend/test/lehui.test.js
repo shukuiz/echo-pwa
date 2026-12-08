@@ -469,7 +469,10 @@ test("工坊从开场到上架，分享即打勾，控制块隐去，对话和�
   const replacement = await waitForImage(call, revised.id, "done");
   assert.match(imageRequests[1].user, /保留同一个地方.*\n\n上一次的提示词/);
   assert.ok(imageRequests[1].user.endsWith(drawingPrompt));
-  assert.equal((await edit("accept", { cardId: card.id })).statusCode, 409);
+  assert.equal((await edit("accept", { cardId: "unknown-card" })).statusCode, 409);
+  const reselected = await edit("accept", { cardId: card.id });
+  assert.equal(reselected.statusCode, 200);
+  assert.equal(reselected.json().world.imageId, drawn.imageId);
   const confirmed = (await edit("accept", { cardId: revised.id })).json();
   assert.equal(confirmed.count, 5);
   assert.equal(confirmed.world.imageId, replacement.imageId);

@@ -433,6 +433,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       }
       return {
         channel: "api", openingCount, sections, builtins: blocks, sources,
+        innerVoice: { requested: innerVoice, included: innerVoice && (!preset || sources.some(ids => ids.includes("cot"))) },
         messages: withImages(messages, images, useResponses, true),
       };
     }
@@ -444,7 +445,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     let gen;
     try {
       gen = startGeneration({
-        genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: scene?.scope || win?.id, room,
+      genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "api", model, windowId: scene?.scope || win?.id, room, innerVoiceRequested: innerVoice,
         timeouts: cfg.timeouts, abort: () => upstreamAbort.abort(), projectReply: scene?.projectReply,
       }, workshop || initialOptions);
     } catch (e) {
@@ -464,19 +465,17 @@ export default async function chatRoute(app, { secured = false, musicService = m
       structured, detached, innerVoice, finalContentOnly: initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
-    // 官方 /responses（gpt-5 / o 系列）：原生思考时带上强度；只有明确关掉才不要思考摘要
+    // 官方 /responses：只有开启原生思考才主动提交推理参数。
     const t = cfg.thinking || {};
-    const native = plan.mode === "native" || (innerVoice && t.innerVoiceNative);
-    const responsesReasoning = (plan.mode === "off" && t.saved) || (innerVoice && !native)
-      ? undefined
-      : { summary: "auto", ...(native ? { effort: t.effort } : {}) };
+    const native = plan.native === true;
+    const responsesReasoning = native ? { summary: "auto", effort: t.effort } : undefined;
     // 请接口在流的最后带上真实用量；不认这个参数的接口去掉再发一次
     let askUsage = true;
     // 同一窗固定一个缓存 key，让上游尽量分到同一台机器；不认这个参数的接口去掉再发
     let cacheKey = "echo-" + String(scene?.scope || win?.id || "main").replace(/[^\w-]/g, "").slice(0, 48);
     let includeStickers = stickerPictures.size > 0;
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
-      ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
+      ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(withThinking && responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
       : { ...(withThinking ? plan.extras : {}), model, messages: withImages(messages, images, false, includeStickers), stream: true, ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
     const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
       method: "POST",
@@ -523,7 +522,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
             upstream = await send(messages, true, signal);
           }
           // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
-          if (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)) {
+          if ((useResponses && responsesReasoning && upstream.status === 400) || (!useResponses && shouldRetryWithoutThinking(upstream.status, plan))) {
             const detail = await upstream.text().catch(() => "");
             const retry = await send(messages, false, signal);
             if (retry.ok) {
@@ -933,7 +932,7 @@ async function saveEchoMessage(gen, { status, error }) {
       chat.messages.push({
         id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.album ? { album: gen.album } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(gen.steps.length ? { steps: gen.steps } : {}),
-        ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
+        ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}), innerVoiceRequested: gen.innerVoiceRequested === true,
         ...(gen.note ? { note: gen.note } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
         ...(gen.usage ? { usage: gen.usage } : {}),
@@ -1034,6 +1033,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       [...sections.tail.filter(entry => entry.enabled).map(entry => entry.id), ...(picturesHint ? ["$stickerHistory"] : []), "$latest"]];
     return {
       channel: "codex", openingCount: 1, sections, builtins: blocks, sources,
+      innerVoice: { requested: !!paperPrompt, included: !!paperPrompt && (!preset || sources.some(ids => ids.includes("cot"))) },
       messages: [{ role: "system", content: instructions },
         ...includedHistory.map(item => ({ role: item.role === "developer" ? "system" : item.role, content: item.content[0].text })),
         { role: "user", content: input(picturesHint, text) }],
@@ -1043,7 +1043,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
 
   const win = await activeWindow().catch(() => null);
   const gen = startGeneration({
-    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: scene?.scope || win?.id, room,
+    genId: genId || "g" + uid() + uid(), messageId: replyId || uid(), via: "codex", model: settings.model || "", windowId: scene?.scope || win?.id, room, innerVoiceRequested: !!paperPrompt,
     timeouts: cfg.timeouts, firstTokenSeconds: cfg.timeouts?.codexFirstToken, projectReply: scene?.projectReply,
     abort: () => { bridge.abortTurn().catch(() => {}); },
   }, workshop || initialOptions);

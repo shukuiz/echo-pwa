@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 // Vercel 上 build.env 可能拿不到，这里留默认隧道地址兜底
-const VERCEL_DEFAULT_ORIGIN = "https://humanity-arrival-upcoming-raises.trycloudflare.com";
+const VERCEL_DEFAULT_ORIGIN = "https://echo-api.heimao030.top";
 const ORIGIN = (
   process.env.ECHO_API_ORIGIN ||
   (process.env.ECHO_ON_VERCEL || process.env.VERCEL ? VERCEL_DEFAULT_ORIGIN : "") ||

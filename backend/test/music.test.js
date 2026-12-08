@@ -25,7 +25,7 @@ async function request(url, options) {
     "/logout": {}, "/user/playlist": { playlist: [list] }, "/toplist": { list: [list] },
     "/playlist/track/all": { songs: [song] }, "/recommend/songs": { data: { dailySongs: [song] } },
     "/personal_fm": { data: [song] }, "/cloudsearch": { result: { songs: [song] } }, "/song/detail": { songs: [song] },
-    "/song/url/v1": { data: [{ url: "http://m7.music.126.net/song.mp3", expi: 180 }] },
+    "/song/url/v1": { data: [{ url: "http://m7.music.126.net/song.mp3", expi: 180, freeTrialInfo: { start: 20, end: 50 } }] },
     "/lyric/new": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" }, yrc: { lyric: "[0,1000](0,500,0)夜(500,500,0)风" } },
     "/lyric": { lrc: { lyric: "[00:00]夜风" }, tlyric: { lyric: "[00:00]breeze" } }, "/like": {}, "/likelist": { ids: [71] },
   };
@@ -99,6 +99,7 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
     const audio = (await get("song/url/v1?id=71" + (level ? "&level=" + level : ""))).json();
     assert.equal(audio.url, "https://m7.music.126.net/song.mp3");
     assert.equal(audio.expiresIn, 180);
+    assert.equal(audio.trial, true);
     assert.equal(calls.at(-1).body.level, level === "exhigher" || !level ? "exhigh" : level);
   }
   assert.equal((await get("song/url/v1?id=71&level=nope")).statusCode, 400);

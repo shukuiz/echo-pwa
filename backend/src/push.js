@@ -66,7 +66,9 @@ export function subscribePush({ endpoint, keys }, ua) {
   return serialize(async () => {
     const subs = await loadSubs();
     const entry = { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, ua, at: Date.now() };
-    await saveSubs([entry, ...subs.filter((sub) => sub.endpoint !== endpoint)].slice(0, 10));
+    const next = [entry, ...subs.filter((sub) => sub.endpoint !== endpoint)].slice(0, 10);
+    await saveSubs(next);
+    console.info("[push] subscribed", { count: next.length });
   });
 }
 
@@ -75,6 +77,7 @@ export function unsubscribePush(endpoint) {
     const subs = await loadSubs();
     const next = subs.filter((sub) => sub.endpoint !== endpoint);
     if (next.length !== subs.length) await saveSubs(next);
+    console.info("[push] unsubscribed", { removed: subs.length - next.length, count: next.length });
   });
 }
 
@@ -128,7 +131,7 @@ export async function sendPush({ title, body, url, tag, badge, onlyWhenHidden })
     return { keys, subs: await loadSubs() };
   });
 
-  if (!batch) return { sent: 0, failed: 0 };
+  if (!batch) { console.info("[push] skipped", { reason: "app-visible" }); return { sent: 0, failed: 0 }; }
   const { keys, subs } = batch;
 
   const origin = httpsOrigin(process.env.ECHO_APP_URL) || httpsOrigin(process.env.ECHO_AUTH_ORIGIN);
@@ -160,12 +163,15 @@ export async function sendPush({ title, body, url, tag, badge, onlyWhenHidden })
   };
 
   const expired = new Set();
+  const failureStatuses = {};
   const results = await Promise.all(subs.map(async (sub) => {
     try {
       await webpush.sendNotification(sub, payload, options);
       return true;
     } catch (err) {
       if (err.statusCode === 404 || err.statusCode === 410) expired.add(sub);
+      const status = Number.isInteger(err.statusCode) ? String(err.statusCode) : "network";
+      failureStatuses[status] = (failureStatuses[status] || 0) + 1;
       return false;
     }
   }));
@@ -180,7 +186,9 @@ export async function sendPush({ title, body, url, tag, badge, onlyWhenHidden })
   }
 
   const sent = results.filter(Boolean).length;
-  return { sent, failed: subs.length - sent };
+  const failed = subs.length - sent;
+  console.info("[push] sent", { devices: subs.length, sent, failed, ...(failed ? { failureStatuses } : {}) });
+  return { sent, failed };
 }
 
 /** 通知标题：自定义的优先，其次角色名，都没有就「TA」 */

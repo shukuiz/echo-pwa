@@ -147,7 +147,10 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       const data = (await upstream("/song/url/v1", { id: musicId(id), level: upstreamLevel(level) })).data?.[0];
       const url = https(data?.url);
       if (!url) throw new MusicError(404, "这首歌暂时无法播放");
-      return { url, ...(Number.isFinite(data?.expi) && data.expi > 0 ? { expiresIn: data.expi } : {}) };
+      const trial = data?.freeTrialInfo;
+      return { url, trial: Array.isArray(trial) ? trial.length > 0
+        : !!trial && typeof trial === "object" && Number.isFinite(trial.end) && trial.end > (trial.start ?? 0),
+        ...(Number.isFinite(data?.expi) && data.expi > 0 ? { expiresIn: data.expi } : {}) };
     },
     async lyric(id, timeline = false) {
       const query = { id: musicId(id) };

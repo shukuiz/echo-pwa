@@ -519,7 +519,7 @@ ${instructions}
   const workshop = createWorkshop({
     root, ErrorType: LehuiError, getWorld, saveWorld: service.save, normalizeWorld: worldInput,
     imageJob: service.imageJob, startImage: service.startImage, resolveSong: service.song,
-    songDetail: id => musicService.detail(id), reviseSpots,
+    songDetail: id => musicService.detail(id), reviseSpots, readImage,
   });
   return { ...service, workshop };
 }
