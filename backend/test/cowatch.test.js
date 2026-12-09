@@ -17,7 +17,7 @@ const status = "/api/cowatch/status";
 const image = "/api/cowatch/last.jpg";
 
 async function setup(t, {
-  configured = true, login = true, siliconflow = {}, now,
+  configured = true, login = true, siliconflow = {}, now, talkOptions = {},
   fetchImpl = () => { throw new Error("Unexpected SiliconFlow request"); },
 } = {}) {
   const { default: cowatchRoute } = await import("../src/routes/cowatch.js");
@@ -36,8 +36,11 @@ async function setup(t, {
   const secured = installAuth(app, env);
   const frameDir = join(dir, "echo-cowatch");
   const lehui = createLehui({ dir });
-  await app.register(cowatchRoute, { secured, env, frameDir, fetchImpl, now, lehui });
-  return { app, frameDir, lehui };
+  const messages = [];
+  const fakeTalk = { generateReply: async () => "", getHistory: async () => ({ messages }),
+    appendMessage: async row => { messages.push(row); }, push: async () => true, ...talkOptions };
+  await app.register(cowatchRoute, { secured, env, fetchImpl, now, lehui, talkOptions: fakeTalk });
+  return { app, frameDir, dir, messages, lehui };
 }
 
 function post(app, payload, value = token) {
@@ -59,7 +62,7 @@ test("heartbeat requires the token and accepts it without a session or Origin", 
   assert.equal((await post(app, { seq: 1 }, "wrong-token")).statusCode, 401);
   const response = await post(app, { seq: 1 });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { ok: true, seq: 1 });
+  assert.deepEqual(response.json(), { ok: true, seq: 1, messages: [] });
 });
 
 test("heartbeat returns 503 when the server token is absent", async (t) => {
@@ -109,7 +112,7 @@ test("status keeps 50 metadata records and serves only the latest image", async 
   assert.equal(latest.headers["content-type"], "image/jpeg");
   assert.equal(latest.headers["cache-control"], "no-store");
   assert.deepEqual(latest.rawPayload, latestFrame);
-  assert.deepEqual(await readdir(frameDir), ["last.jpg"]);
+  await assert.rejects(readdir(frameDir), { code: "ENOENT" });
 });
 
 test("heartbeat rejects bodies larger than 512 KiB", async (t) => {
@@ -341,4 +344,214 @@ test('cowatch transcript tags become plain hints', async () => {
   assert.equal(cleanTranscript('章鱼中邪了。😡'), '（语气生气）章鱼中邪了。');
   assert.equal(cleanTranscript('<|zh|>你好😊'), '你好');
   assert.equal(cleanTranscript('🎼😊'), '');
+});
+
+function api(app, path, payload, headers = { "x-cowatch-token": token }) {
+  return app.inject({ method: payload === undefined ? "GET" : "POST", url: "/api/cowatch/" + path, headers, payload });
+}
+
+async function eventually(check) {
+  const deadline = Date.now() + 2000;
+  do {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  } while (Date.now() < deadline);
+  assert.fail("等待共看结果超时");
+}
+
+test("共看入口逐一验证暗号，限制字数、频率、档位与游标", async t => {
+  const { app } = await setup(t);
+  const missing = await setup(t, { configured: false });
+  for (const [path, body] of [["say", { text: "在吗" }], ["settings"], ["settings", { level: "quiet" }], ["inbox?after=0"]]) {
+    assert.equal((await api(app, path, body, {})).statusCode, 401);
+    assert.equal((await api(app, path, body, { "x-cowatch-token": "wrong" })).statusCode, 401);
+    assert.equal((await api(missing.app, path, body)).statusCode, 503);
+  }
+  assert.deepEqual((await api(app, "settings")).json(), { level: "sometimes" });
+  assert.equal((await api(app, "settings", { level: "constructor" })).statusCode, 400);
+  assert.equal((await api(app, "inbox?after=-1")).statusCode, 400);
+  for (const text of ["", "  ", "鸟".repeat(501), 123]) assert.equal((await api(app, "say", { text })).statusCode, 400);
+  for (let i = 0; i < 30; i++) assert.equal((await api(app, "say", { text: "🐦".repeat(500) })).statusCode, 202);
+  assert.equal((await api(app, "say", { text: "还有呢" })).statusCode, 429);
+});
+
+test("四档的最短间隔、每视频、滚动小时和当地每日预算", async () => {
+  const { canComment } = await import("../src/cowatch-talk.js");
+  const at = Date.parse("2026-12-09T06:00:00Z");
+  assert.equal(canComment("mute", [], 0, at, 200), false);
+  for (const [level, gap, hour, video] of [["quiet", 180000, 4, Infinity], ["sometimes", 60000, 10, 1], ["chatty", 30000, 30, 2]]) {
+    assert.equal(canComment(level, [at - gap + 1], 0, at, 200), false);
+    assert.equal(canComment(level, [at - gap], 0, at, 200), true);
+    if (Number.isFinite(video)) assert.equal(canComment(level, [], video, at, 200), false);
+    const full = Array.from({ length: hour }, (_, i) => at - 3599999 + i * gap);
+    assert.equal(canComment(level, full, 0, at, 200), false);
+    assert.equal(canComment(level, full, 0, at + 1, 200), true);
+    assert.equal(canComment(level, [at - 7200000], 0, at, 1), false);
+    assert.equal(canComment(level, [at - 86400000], 0, at, 1), true);
+  }
+});
+
+test("换视频优先比较博主和标题，只剩字幕时比较连续字", async () => {
+  const { videoFields, switchedVideo } = await import("../src/cowatch-talk.js");
+  const first = videoFields("博主：@小王\n标题：夜市！\n字幕：今晚去逛街");
+  assert.equal(switchedVideo(first, videoFields("博主: 小王\n标题: 夜市\n字幕：摊主收工了")), false);
+  assert.equal(switchedVideo(first, videoFields("博主：小李")), true);
+  assert.equal(switchedVideo(first, videoFields("标题：开箱")), true);
+  assert.equal(switchedVideo(first, videoFields("字幕：今晚去吃饭")), false);
+  assert.equal(switchedVideo(first, videoFields("字幕：猫在水里游泳")), true);
+  assert.equal(switchedVideo(first, videoFields("字幕：嗯")), false);
+  assert.deepEqual(videoFields("博主：未知\n标题：\n字幕：完整对白"), { 字幕: "完整对白" });
+});
+
+test("静音下麦克风和打字合并回复，视频声音只作素材，通知按游标确认", async t => {
+  const turns = [], pushes = [];
+  const captions = ["🎼这是视频😡", "🎼啊！", "<|zh|>你看这个😡"];
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    talkOptions: { debounceMs: 60, generateReply: async turn => { turns.push(turn); return "看到了！"; },
+      push: async m => { pushes.push(m); return true; } },
+    fetchImpl: async url => Response.json(url.pathname.endsWith("transcriptions")
+      ? { text: captions.shift() } : { choices: [{ message: { content: "博主：小王" } }] }),
+  });
+  await api(app, "settings", { level: "mute" });
+  await post(app, { seq: 1, event: "start", frame: "/9j/2Q==" });
+  await postAudio(app);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await app.inject({ method: "POST", url: audio + "?source=mic", payload: wav(),
+      headers: { "x-cowatch-token": token, "content-type": "audio/wav" } })).statusCode, 202);
+  }
+  await eventually(() => messages.length === 1);
+  await api(app, "say", { text: "好可爱" });
+  await eventually(async () => (await api(app, "inbox")).json().length === 1);
+  assert.deepEqual(turns.map(t => t.user), ["你看这个\n好可爱"]);
+  assert.ok(turns[0].context.includes("视频里的声音：（有背景音乐，语气生气）这是视频"));
+  assert.ok(turns[0].context.includes("画面：博主：小王"));
+  assert.deepEqual(messages.map(m => [m.role, m.text, m.source]), [
+    ["user", "你看这个", "共看"], ["user", "好可爱", "共看"], ["echo", "看到了！", "共看"],
+  ]);
+  const [out] = (await api(app, "inbox")).json();
+  assert.deepEqual(Object.keys(out).sort(), ["id", "text", "ts"]);
+  assert.deepEqual((await post(app, { seq: 2, micChunks: 2, notified: 0 })).json().messages, [out]);
+  const stats = await readStatus(app, await loginHeaders(app));
+  assert.equal(stats.level, "mute");
+  assert.equal(stats.transcripts.length, 1);
+  assert.equal(stats.talk.length, 3);
+  assert.deepEqual((await post(app, { seq: 3, event: "stop", after: out.id, notified: 1 })).json().messages, []);
+  assert.deepEqual((await api(app, "inbox")).json(), []);
+  assert.deepEqual(pushes, []);
+});
+
+test("同视频不重复，换视频重算，空回复不占额度，超时离线只补推待确认的话", async t => {
+  const { createCowatchTalk } = await import("../src/cowatch-talk.js");
+  const dir = await mkdtemp(join(tmpdir(), "echo-cowatch-level-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { ECHO_DATA_DIR: dir, ECHO_COWATCH_DAILY_CAP: "2" };
+  let clock = 1000, calls = 0;
+  const pushed = [], messages = [];
+  const deps = { env, now: () => clock, getHistory: async () => ({ messages }), appendMessage: async m => { messages.push(m); },
+    generateReply: async () => ++calls === 1 ? "  " : "挺有意思", push: async m => { pushed.push(m.id); return true; } };
+  const talk = await createCowatchTalk(deps);
+  t.after(() => talk.close());
+  const see = title => talk.observe("vision", clock, "标题：" + title);
+  see("离线");
+  assert.equal(calls, 0);
+  talk.heartbeat("start", clock);
+  see("滑冰");
+  await setImmediate();
+  assert.deepEqual(talk.inbox(), []);
+  see("滑冰");
+  await eventually(() => talk.inbox().length === 1);
+  for (let i = 0; i < 3; i++) { clock += 20000; talk.heartbeat(null, clock); }
+  see("滑冰");
+  assert.equal(calls, 2);
+  see("滑雪");
+  await eventually(() => talk.inbox().length === 2);
+  const [a, b] = talk.inbox();
+  await talk.acknowledge(a.id);
+  await talk.flush();
+  assert.deepEqual(pushed, []);
+  clock += 30000;
+  await talk.flush();
+  await talk.flush();
+  assert.deepEqual(pushed, [b.id]);
+  assert.deepEqual(talk.inbox(), []);
+  await talk.setLevel("chatty");
+  await talk.close();
+  const restored = await createCowatchTalk(deps);
+  t.after(() => restored.close());
+  assert.equal(restored.level(), "chatty");
+  clock += 30000;
+  restored.heartbeat("start", clock);
+  restored.observe("vision", clock, "标题：冲浪");
+  await setImmediate();
+  assert.equal(calls, 3);
+});
+
+test("生成期间静音或结束直播会丢弃迟来的主动话语", async t => {
+  let finish;
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    fetchImpl: async () => Response.json({ text: "节目开始" }),
+    talkOptions: { generateReply: () => new Promise(resolve => { finish = resolve; }) },
+  });
+  for (const stop of [false, true]) {
+    await post(app, { seq: 1, event: "start" });
+    await api(app, "settings", { level: "chatty" });
+    await postAudio(app);
+    await eventually(() => !!finish);
+    if (stop) await post(app, { seq: 2, event: "stop" });
+    else await api(app, "settings", { level: "mute" });
+    finish("迟到的点评");
+    finish = undefined;
+    await setImmediate();
+  }
+  assert.deepEqual(messages, []);
+});
+
+test("后端重启后继续回复已接收的话，待送通知保留原 id，不重复写聊天", async t => {
+  const { createCowatchTalk } = await import("../src/cowatch-talk.js");
+  const dir = await mkdtemp(join(tmpdir(), "echo-cowatch-restart-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const messages = [];
+  const deps = { env: { ECHO_DATA_DIR: dir }, now: () => 2000, getHistory: async () => ({ messages }),
+    appendMessage: async m => { messages.push(m); }, generateReply: async turn => turn.user + "！", push: async () => false };
+  const first = await createCowatchTalk(deps);
+  await first.setLevel("mute");
+  await first.say("这里");
+  await first.close();
+  const second = await createCowatchTalk({ ...deps, debounceMs: 1 });
+  second.heartbeat("start", 2000);
+  await eventually(() => second.inbox().length > 0);
+  const [m] = second.inbox();
+  await second.close();
+  const third = await createCowatchTalk(deps);
+  t.after(() => third.close());
+  assert.equal(third.level(), "mute");
+  assert.deepEqual(third.inbox(), [m]);
+  assert.deepEqual(messages.map(m => [m.role, m.text]), [["user", "这里"], ["echo", "这里！"]]);
+  await third.acknowledge(m.id);
+  assert.deepEqual(third.inbox(), []);
+});
+
+test("她开口会中断慢速点评，优先回答合并后的问题", async t => {
+  let pending;
+  const turns = [];
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    fetchImpl: async () => Response.json({ text: "视频配音" }),
+    talkOptions: { debounceMs: 5, generateReply: async ({ user, signal }) => {
+      turns.push(user);
+      if (user) return "一起看吧";
+      pending = signal;
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    } },
+  });
+  await post(app, { seq: 1, event: "start" });
+  await postAudio(app);
+  await eventually(() => !!pending);
+  await api(app, "say", { text: "陪我看" });
+  await eventually(async () => (await api(app, "inbox")).json().length > 0);
+  assert.equal(pending.aborted, true);
+  assert.deepEqual(turns, ["", "陪我看"]);
+  assert.deepEqual(messages.map(m => m.text), ["陪我看", "一起看吧"]);
 });

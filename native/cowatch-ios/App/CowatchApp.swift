@@ -4,8 +4,15 @@ import UIKit
 
 @main
 struct CowatchApp: App {
+    @UIApplicationDelegateAdaptor(CowatchNotificationsDelegate.self) private var notifications
+    @Environment(\.scenePhase) private var phase
     var body: some Scene {
-        WindowGroup { CowatchView() }
+        WindowGroup {
+            CowatchView()
+                .onChange(of: phase) { value in
+                    if value == .active { Task { await notifications.collectIfNeeded() } }
+                }
+        }
     }
 }
 
@@ -14,10 +21,16 @@ private struct CowatchView: View {
     @State private var config: CowatchConfig
     @State private var result = ""
     @State private var testing = false
+    @State private var level: CowatchLevel
+    @State private var syncing = false
+    @State private var draft = ""
+    @State private var sending = false
+    @Environment(\.scenePhase) private var phase
 
     init() {
         let defaults = CowatchConfig.groupDefaults
         groupDefaults = defaults
+        _level = State(initialValue: CowatchLevel(rawValue: (defaults ?? .standard).string(forKey: CowatchLevel.key) ?? "") ?? .sometimes)
         _config = State(initialValue: CowatchConfig.load(from: defaults ?? .standard))
     }
 
@@ -37,6 +50,29 @@ private struct CowatchView: View {
                     .padding(.vertical, 8)
                 }
 
+                Section("开口频率") {
+                    Picker("开口频率", selection: Binding(get: { level }, set: { selected in
+                        let previous = level
+                        level = selected
+                        syncing = true
+                        Task { await syncLevel(selected, previous: previous) }
+                    })) {
+                        ForEach(CowatchLevel.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(syncing)
+                    Text("开录屏时打开麦克风，就能直接跟 echo 说话")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    HStack {
+                        TextField("跟 echo 说…", text: $draft)
+                        Button("发送") {
+                            sending = true
+                            Task { await sendDraft() }
+                        }.disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
                 Section("连接设置") {
                     TextField("服务器地址", text: $config.server)
                         .keyboardType(.URL)
@@ -49,8 +85,11 @@ private struct CowatchView: View {
                     Button("保存") {
                         config = trimmedConfig
                         config.save(to: groupDefaults ?? .standard)
+                        syncing = true
+                        Task { await syncLevel() }
                         result = groupDefaults == nil ? "已保存到本机，录屏插件会使用打包时的配置" : "已保存"
                     }
+                    .disabled(syncing)
                     Button(testing ? "测试中…" : "测试连接") {
                         let input = trimmedConfig
                         testing = true
@@ -68,7 +107,52 @@ private struct CowatchView: View {
                     .textSelection(.enabled)
             }
             .navigationTitle("echo 共看")
+            .task {
+                restoreDraft()
+                syncing = true
+                await syncLevel()
+            }
+            .onChange(of: phase) { if $0 == .active { restoreDraft() } }
         }
+    }
+
+    private var defaults: UserDefaults { groupDefaults ?? .standard }
+
+    private func restoreDraft() {
+        if draft.isEmpty { draft = defaults.string(forKey: "CowatchUnsentReply") ?? "" }
+    }
+
+    @MainActor
+    private func syncLevel(_ selected: CowatchLevel? = nil, previous: CowatchLevel? = nil) async {
+        defer { syncing = false }
+        do {
+            let request = try CowatchConfig.load(from: defaults).settings(selected)
+            let (data, response) = try await CowatchHTTP.session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let saved = try JSONDecoder().decode(LevelResponse.self, from: data)
+            level = saved.level
+            defaults.set(level.rawValue, forKey: CowatchLevel.key)
+        } catch {
+            if let previous { level = previous }
+            result = "档位同步失败，请检查连接"
+        }
+    }
+
+    private struct LevelResponse: Decodable { let level: CowatchLevel }
+
+    @MainActor
+    private func sendDraft() async {
+        defer { sending = false }
+        let input = draft
+        guard input.unicodeScalars.count <= 500 else { result = "最多可以发 500 字"; return }
+        do {
+            let request = try CowatchConfig.load(from: defaults).say(input)
+            let (_, response) = try await CowatchHTTP.session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 202 else { throw URLError(.badServerResponse) }
+            if input == draft { draft = "" }
+            defaults.removeObject(forKey: "CowatchUnsentReply")
+            result = "已发给 echo"
+        } catch { result = "发送失败，请再试一次" }
     }
 
     private var trimmedConfig: CowatchConfig {
@@ -83,7 +167,7 @@ private struct CowatchView: View {
         defer { testing = false }
         let heartbeat = Heartbeat(
             seq: 0, w: 0, h: 0, bytes: 0, changed: 0,
-            appGroupOK: groupDefaults != nil, event: nil, frame: nil
+            appGroupOK: groupDefaults != nil, event: nil, frame: nil, connectionTest: true
         )
         do {
             let request = try input.request(for: heartbeat)
@@ -117,7 +201,7 @@ private struct BroadcastPicker: UIViewRepresentable {
         if let bundleID = Bundle.main.bundleIdentifier {
             picker.preferredExtension = bundleID + ".broadcast"
         }
-        picker.showsMicrophoneButton = false
+        picker.showsMicrophoneButton = true
         picker.accessibilityLabel = "开始共看"
         picker.subviews.compactMap { $0 as? UIButton }.first?.accessibilityLabel = "开始共看"
         return picker

@@ -21,6 +21,7 @@ targets:
     info:
       path: Config/App-Info.plist
       properties:
+        NSMicrophoneUsageDescription: 开录屏时使用麦克风，让 echo 能听到你说的话。
         CFBundleDisplayName: echo 共看
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
@@ -46,6 +47,7 @@ targets:
     info:
       path: Config/Broadcast-Info.plist
       properties:
+        NSMicrophoneUsageDescription: 开录屏时使用麦克风，让 echo 能听到你说的话。
         CFBundleDisplayName: echo 共看
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"

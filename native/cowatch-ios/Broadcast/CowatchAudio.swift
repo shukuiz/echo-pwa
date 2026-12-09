@@ -6,7 +6,8 @@ import Foundation
 
 final class CowatchAudio {
     private static let sampleRate = 16_000
-    private static let chunkFrames = 10 * sampleRate
+    private let chunkFrames: Int
+    private let microphone: Bool
     private static let maxInputFrames = 8_192
 
     private let config: CowatchConfig
@@ -24,7 +25,9 @@ final class CowatchAudio {
     private var queuedWAV: Data?
     private var onDrained: (() -> Void)?
 
-    init(config: CowatchConfig) {
+    init(config: CowatchConfig, microphone: Bool = false) {
+        self.microphone = microphone
+        self.chunkFrames = (microphone ? 5 : 10) * Self.sampleRate
         self.config = config
     }
 
@@ -149,13 +152,13 @@ final class CowatchAudio {
         let bytesPerFrame = MemoryLayout<Int16>.size
         var offset = 0
         while offset < samples.count {
-            let count = min(samples.count - offset, Self.chunkFrames - pcm.count / bytesPerFrame)
+            let count = min(samples.count - offset, chunkFrames - pcm.count / bytesPerFrame)
             let frames = samples[offset..<(offset + count)]
             for value in frames { squareSum += Double(value) * Double(value) }
             // The native Int16 output on iOS is little-endian, as required by PCM WAV.
             pcm.append(contentsOf: UnsafeRawBufferPointer(start: base.advanced(by: offset), count: count * bytesPerFrame))
             offset += count
-            if pcm.count == Self.chunkFrames * bytesPerFrame { emitChunk(minFrames: Self.chunkFrames) }
+            if pcm.count == chunkFrames * bytesPerFrame { emitChunk(minFrames: chunkFrames) }
         }
     }
 
@@ -175,7 +178,7 @@ final class CowatchAudio {
     }
 
     private func upload(_ wav: Data) {
-        guard let request = try? config.request(forWAV: wav) else { return }
+        guard let request = try? config.request(forWAV: wav, microphone: microphone) else { return }
         uploading = true
         CowatchHTTP.session.dataTask(with: request) { [self] _, response, error in
             let accepted = error == nil && (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true

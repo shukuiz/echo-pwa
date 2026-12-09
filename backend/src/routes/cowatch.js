@@ -1,7 +1,5 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createCowatchTalk, levels } from "../cowatch-talk.js";
 import { createCowatchMedia, isPCM16kWav } from "../cowatch-media.js";
 import { lehui as defaultLehui } from "../lehui.js";
 
@@ -21,6 +19,10 @@ const heartbeatSchema = {
     bundleId: { type: "string", maxLength: 255 },
     event: { enum: ["start", "stop"] },
     frame: { type: "string" },
+    micChunks: { type: "integer", minimum: 0 },
+    notified: { type: "integer", minimum: 0 },
+    after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    connectionTest: { type: "boolean" },
     audioChunks: { type: "integer", minimum: 0 },
   },
 };
@@ -30,16 +32,25 @@ function hash(value) {
 }
 
 export default async function cowatchRoute(app, {
-  secured = false, env = process.env, frameDir = join(tmpdir(), "echo-cowatch"),
+  secured = false, env = process.env, talkOptions = {},
   lehui = defaultLehui, fetchImpl = fetch, now = Date.now,
 } = {}) {
   const token = env.ECHO_COWATCH_TOKEN;
   const expectedToken = token ? hash(token) : null;
-  const imagePath = join(frameDir, "last.jpg");
+  let latestImage;
   const stats = { total: 0, firstAt: null, lastAt: null, lastStart: null, lastStop: null, recent: [], rejected: 0, lastRejected: null };
-  let pending = Promise.resolve();
-  const media = createCowatchMedia({ env, lehui, fetchImpl, now });
-  const audioStarts = [];
+  const talk = await createCowatchTalk({ env, now, ...talkOptions });
+  app.addHook("onClose", () => talk.close());
+  const media = createCowatchMedia({ env, lehui, fetchImpl, now, onResult: talk.observe });
+  const audioStarts = { app: [], mic: [] };
+  const sayStarts = [];
+  function limited(starts, max) {
+    const ts = now();
+    while (starts.length && ts - starts[0] >= 60_000) starts.shift();
+    if (starts.length >= max) return true;
+    starts.push(ts);
+    return false;
+  }
 
   function requireToken(req, reply) {
     reply.header("Cache-Control", "no-store");
@@ -48,36 +59,19 @@ export default async function cowatchRoute(app, {
     if (typeof input !== "string" || !timingSafeEqual(hash(input), expectedToken)) {
       const tokenSent = typeof input === "string" && input.length > 0;
       stats.rejected++;
-      console.log("[cowatch] rejected", JSON.stringify({ tokenSent }));
       stats.lastRejected = { at: now(), tokenSent };
       return reply.code(401).send({ message: "共看令牌无效" });
     }
   }
 
-  async function checkFrameDir() {
-    const info = await lstat(frameDir);
-    if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()) || (info.mode & 0o022)) {
-      throw new Error("Echo 共看临时目录权限不安全");
-    }
-  }
-
-  async function replaceImage(jpeg) {
-    await mkdir(frameDir, { recursive: true, mode: 0o700 });
-    await checkFrameDir();
-    const temp = join(frameDir, `.${randomUUID()}.tmp`);
-    try {
-      await writeFile(temp, jpeg, { mode: 0o600, flag: "wx" });
-      await rename(temp, imagePath);
-    } finally {
-      await rm(temp, { force: true });
-    }
-  }
-
-  app.post("/api/cowatch/heartbeat", {
+  const tokenRoute = {
     config: { cowatchTokenAuth: true },
+    async onRequest(req, reply) { return requireToken(req, reply); },
+  };
+  app.post("/api/cowatch/heartbeat", {
+    ...tokenRoute,
     bodyLimit: 512 * 1024,
     schema: { body: heartbeatSchema },
-    async onRequest(req, reply) { return requireToken(req, reply); },
   }, async (req, reply) => {
     const { frame, ...metadata } = req.body;
     let jpeg;
@@ -89,22 +83,42 @@ export default async function cowatchRoute(app, {
       }
     }
     const entry = { ...metadata, receivedAt: now() };
-    console.log("[cowatch] heartbeat", JSON.stringify({ seq: entry.seq, event: entry.event, bytes: entry.bytes,
-      memMB: entry.memMB, appGroupOK: entry.appGroupOK, bundleId: entry.bundleId, audioChunks: entry.audioChunks }));
-    const record = pending.then(async () => {
-      if (jpeg) await replaceImage(jpeg);
-      stats.total++;
-      stats.firstAt ??= entry.receivedAt;
-      stats.lastAt = entry.receivedAt;
-      if (entry.event === "start") stats.lastStart = entry;
-      if (entry.event === "stop") stats.lastStop = entry;
-      stats.recent.push(entry);
-      if (stats.recent.length > 50) stats.recent.shift();
-    });
-    pending = record.catch(() => {});
-    await record;
+    if (jpeg) latestImage = jpeg;
+    stats.total++;
+    stats.firstAt ??= entry.receivedAt;
+    stats.lastAt = entry.receivedAt;
+    if (entry.event === "start") stats.lastStart = entry;
+    if (entry.event === "stop") stats.lastStop = entry;
+    stats.recent.push(entry);
+    if (stats.recent.length > 50) stats.recent.shift();
+    if (entry.connectionTest) return { ok: true, seq: entry.seq };
+    if (entry.after !== undefined) await talk.acknowledge(entry.after);
+    talk.heartbeat(entry.event, entry.receivedAt);
     if (jpeg) void media.describe(frame, entry.receivedAt);
-    return { ok: true, seq: entry.seq };
+    return { ok: true, seq: entry.seq, messages: entry.event === "stop" ? [] : talk.inbox() };
+  });
+
+  app.get("/api/cowatch/settings", tokenRoute, async () => ({ level: talk.level() }));
+  app.post("/api/cowatch/settings", { ...tokenRoute, bodyLimit: 1024 }, async (req, reply) => {
+    const level = req.body?.level;
+    if (typeof level !== "string" || !Object.hasOwn(levels, level)) return reply.code(400).send({ message: "未知的共看档位" });
+    await talk.setLevel(level);
+    return { level };
+  });
+  app.get("/api/cowatch/inbox", tokenRoute, async (req, reply) => {
+    const after = req.query.after ?? "0";
+    if (!/^\d+$/.test(after) || !Number.isSafeInteger(Number(after))) return reply.code(400).send({ message: "游标无效" });
+    await talk.acknowledge(Number(after));
+    return talk.inbox();
+  });
+  app.post("/api/cowatch/say", { ...tokenRoute, bodyLimit: 4096 }, async (req, reply) => {
+    const input = req.body?.text;
+    if (typeof input !== "string" || !input.trim() || Array.from(input).length > 500) {
+      return reply.code(400).send({ message: "请填写 1–500 字" });
+    }
+    if (limited(sayStarts, 30)) return reply.code(429).send({ message: "发送太频繁" });
+    await talk.say(input.trim());
+    return reply.code(202).send({ ok: true });
   });
 
   app.addContentTypeParser("audio/wav", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
@@ -119,13 +133,12 @@ export default async function cowatchRoute(app, {
     },
   }, async (req, reply) => {
     if (!isPCM16kWav(req.body)) return reply.code(400).send({ message: "音频须为 16 kHz 单声道 16-bit PCM WAV" });
+    const source = req.query.source ?? req.headers["x-cowatch-source"] ?? "app";
+    if (source !== "app" && source !== "mic") return reply.code(400).send({ message: "音频来源无效" });
     const key = await media.credentials();
     if (!key) return reply.code(503).send({ message: "没有配置硅基流动 key" });
-    const ts = now();
-    while (audioStarts.length && ts - audioStarts[0] >= 60_000) audioStarts.shift();
-    if (audioStarts.length >= 12) return reply.code(429).send({ message: "音频上传太频繁" });
-    audioStarts.push(ts);
-    void media.transcribe(req.body, key, ts);
+    if (limited(audioStarts[source], source === "mic" ? 18 : 12)) return reply.code(429).send({ message: "音频上传太频繁" });
+    void media.transcribe(req.body, key, now(), source);
     return reply.code(202).send({ ok: true });
   });
 
@@ -159,7 +172,6 @@ export default async function cowatchRoute(app, {
     const entry = { ...req.body, receivedAt: now };
     probes.push(entry);
     if (probes.length > 20) probes.shift();
-    console.log("[cowatch] probe", JSON.stringify(entry));
     return { ok: true };
   });
 
@@ -171,16 +183,11 @@ export default async function cowatchRoute(app, {
     },
   };
   app.get("/api/cowatch/status", privateRoute, async () => ({
-    ...stats, probes, hasKey: !!await media.credentials(),
+    ...stats, probes, level: talk.level(), talk: talk.recent(), online: talk.online(), hasKey: !!await media.credentials(),
     transcripts: media.transcripts, visions: media.visions, asrModel: media.asrModel, visionModel: media.visionModel,
   }));
   app.get("/api/cowatch/last.jpg", privateRoute, async (_req, reply) => {
-    try {
-      await checkFrameDir();
-      return reply.type("image/jpeg").send(await readFile(imagePath));
-    } catch (error) {
-      if (error.code === "ENOENT") return reply.code(404).send({ message: "还没有收到共看画面" });
-      throw error;
-    }
+    if (!latestImage) return reply.code(404).send({ message: "还没有收到共看画面" });
+    return reply.type("image/jpeg").send(latestImage);
   });
 }

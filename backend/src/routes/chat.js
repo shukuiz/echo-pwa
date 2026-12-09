@@ -803,7 +803,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-      if (!scene && body.call !== true) await saveEchoMessage(gen, { status, error });
+      if (!scene && body.call !== true) await saveEchoMessage(gen, { status, error, modelConnection: body.modelConnection });
       gen.finish(status, error);
       if (!scene && body.call !== true && status === "done" && gen.text) {
         notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
@@ -888,7 +888,7 @@ function storedUserMessage(body, id, room) {
 }
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
-async function saveEchoMessage(gen, { status, error }) {
+async function saveEchoMessage(gen, { status, error, modelConnection }) {
   if (!gen.card && !gen.text && !gen.reasoning && !gen.innerVoice && !gen.steps.length && !gen.album) return;
   try {
     await mutateChat((chat) => {
@@ -900,6 +900,7 @@ async function saveEchoMessage(gen, { status, error }) {
         ...(gen.steps.length ? { steps: gen.steps } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}),
         ...(gen.note ? { note: gen.note } : {}),
+        ...(modelConnection ? { modelConnection } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at: Date.now(), status,
         ...(gen.usage ? { usage: gen.usage } : {}),
         ...(error ? { errorKind: error.kind, errorMessage: error.message } : {}),
@@ -985,7 +986,16 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     }
     const opening = preset ? codexPresetText(sections.opening) : "";
     const tail = preset ? codexPresetText(sections.tail) : "";
-    const input = (hint, latest) => (preset ? "" : prefix) + hint + (tail ? tail + "\n\n【她说】\n" : "") + latest;
+    // 常驻 Codex 线程看不到插件单独生成的共看对话，接着聊时补入上次常规回复后的原话。
+    let cowatch = "";
+    if (!scene && !room && !call && !paperPrompt && !preset && !preview) {
+      const { messages } = await readChat();
+      const last = messages.findLastIndex(m => m.role === "echo" && m.via === "codex" && !m.room);
+      const lines = messages.slice(last + 1).filter(m => m.source === "共看").slice(-12);
+      if (lines.length) cowatch = "【刚才共看时的对话】\n" +
+        lines.map(m => (m.role === "user" ? "她：" : "你：") + m.text).join("\n") + "\n\n";
+    }
+    const input = (hint, latest) => (preset ? "" : prefix) + cowatch + hint + (tail ? tail + "\n\n【她说】\n" : "") + latest;
     const items = () => codexHistoryItems(incoming.slice(0, incoming.lastIndexOf(lastUser)).map((m) => ({ ...m, text: userStickerContext(m) ?? m.text })), scene ? "" : win?.context);
     return { worldbooks, wb, input, items, opening, sections, blocks };
   };
@@ -1097,7 +1107,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: call || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (!scene && !call) await saveEchoMessage(gen, { status, error });
+    if (!scene && !call) await saveEchoMessage(gen, { status, error, modelConnection: body.modelConnection });
     gen.finish(status, error);
     if (!scene && !call && status === "done" && gen.text) {
       notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});

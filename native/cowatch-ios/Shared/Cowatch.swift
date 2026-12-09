@@ -66,11 +66,28 @@ struct CowatchConfig {
         try request(path: "heartbeat", contentType: "application/json", body: JSONEncoder().encode(heartbeat))
     }
 
-    func request(forWAV wav: Data) throws -> URLRequest {
-        try request(path: "audio", contentType: "audio/wav", body: wav)
+    func request(forWAV wav: Data, microphone: Bool) throws -> URLRequest {
+        var upload = try request(path: "audio", contentType: "audio/wav", body: wav)
+        upload.setValue(microphone ? "mic" : "app", forHTTPHeaderField: "X-Cowatch-Source")
+        return upload
     }
 
-    private func request(path: String, contentType: String, body: Data) throws -> URLRequest {
+    func say(_ text: String) throws -> URLRequest {
+        try request(path: "say", body: JSONEncoder().encode(["text": text]))
+    }
+
+    func settings(_ level: CowatchLevel? = nil) throws -> URLRequest {
+        try request(path: "settings", body: level.map { try JSONEncoder().encode(["level": $0]) })
+    }
+
+    func inbox(after: Int64) throws -> URLRequest {
+        var req = try request(path: "inbox")
+        guard let url = req.url else { throw CowatchError.missingConfiguration }
+        req.url = url.appending(queryItems: [URLQueryItem(name: "after", value: String(after))])
+        return req
+    }
+
+    private func request(path: String, contentType: String = "application/json", body: Data? = nil) throws -> URLRequest {
         guard let url = URL(string: server), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, !token.isEmpty else {
@@ -80,7 +97,7 @@ struct CowatchConfig {
         let endpoint = url.appendingPathComponent("api").appendingPathComponent("cowatch")
             .appendingPathComponent(path)
         var request = URLRequest(url: endpoint, timeoutInterval: 10)
-        request.httpMethod = "POST"
+        request.httpMethod = body == nil ? "GET" : "POST"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue(token, forHTTPHeaderField: "X-Cowatch-Token")
         request.httpBody = body
@@ -134,6 +151,10 @@ struct Heartbeat: Encodable {
     let event: String?
     let frame: String?
     var audioChunks: Int? = nil
+    var micChunks: Int? = nil
+    var notified: Int? = nil
+    var after: Int64? = nil
+    var connectionTest: Bool? = nil
 }
 
 enum CowatchHTTP {
@@ -170,4 +191,18 @@ private func physicalFootprintMB() -> Double {
     }
     guard result == KERN_SUCCESS else { return -1 }
     return Double(info.phys_footprint) / (1024 * 1024)
+}
+
+enum CowatchLevel: String, Codable, CaseIterable {
+    case mute, quiet, sometimes, chatty
+
+    static let key = "CowatchLevel"
+    var title: String {
+        switch self {
+        case .mute: return "静音"
+        case .quiet: return "安静"
+        case .sometimes: return "偶尔"
+        case .chatty: return "话痨"
+        }
+    }
 }

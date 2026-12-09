@@ -11,6 +11,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let gray = CGColorSpaceCreateDeviceGray()
     private let uploadSlot = DispatchSemaphore(value: 1)
     private var activeUpload: URLSessionDataTask?
+    private var mic: CowatchAudio?
+    private var notifications: CowatchNotifications?
     private var audio: CowatchAudio?
     private var previousThumbnail: [UInt8]?
     private var config = CowatchConfig(server: "", token: "")
@@ -24,6 +26,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let defaults = CowatchConfig.groupDefaults
         config = CowatchConfig.load(from: defaults)
         audio = CowatchAudio(config: config)
+        mic = CowatchAudio(config: config, microphone: true)
+        notifications = CowatchNotifications(config: config, defaults: defaults ?? .standard)
+        notifications?.startBroadcast()
         appGroupOK = defaults != nil
         previousThumbnail = nil
         nextFrameAt = 0
@@ -41,6 +46,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard broadcasting else { return }
+        if sampleBufferType == .audioMic {
+            mic?.enqueue(sampleBuffer)
+            return
+        }
         if sampleBufferType == .audioApp {
             audio?.enqueue(sampleBuffer)
             return
@@ -99,20 +108,24 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastFinished() {
         broadcasting = false
         let audioDeadline = DispatchTime.now() + 3
-        let audioStopped = DispatchSemaphore(value: 0)
-        audio?.finish { audioStopped.signal() }
+        let drained = DispatchGroup()
+        for channel in [audio, mic].compactMap({ $0 }) {
+            drained.enter()
+            channel.finish { drained.leave() }
+        }
         if uploadSlot.wait(timeout: .now() + .milliseconds(500)) == .success {
             uploadSlot.signal()
         } else {
             activeUpload?.cancel()
         }
         activeUpload = nil
-        // ReplayKit may end the extension soon after this callback returns.
-        if audio != nil { _ = audioStopped.wait(timeout: audioDeadline) }
+        // ReplayKit 在回调结束后可能立即回收插件，两路音频共用同一个收尾期限。
+        _ = drained.wait(timeout: audioDeadline)
         let stopped = DispatchSemaphore(value: 0)
         _ = upload(heartbeat(event: "stop")) { stopped.signal() }
         _ = stopped.wait(timeout: .now() + 2)
         audio = nil
+        mic = nil
     }
 
     private func grayscaleThumbnail(_ image: CIImage) -> [UInt8] {
@@ -142,7 +155,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         defer { seq += 1 }
         return Heartbeat(
             seq: seq, w: width, h: height, bytes: jpeg?.count ?? 0, changed: changed,
-            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString(), audioChunks: audio?.sentChunks
+            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString(), audioChunks: audio?.sentChunks,
+            micChunks: mic?.sentChunks, notified: notifications?.count, after: notifications?.lastID
         )
     }
 
@@ -151,7 +165,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
             completion()
             return nil
         }
-        let task = CowatchHTTP.session.dataTask(with: request) { _, _, _ in completion() }
+        let task = CowatchHTTP.session.dataTask(with: request) { [notifications] data, response, _ in
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
+                  let ack = try? JSONDecoder().decode(HeartbeatReply.self, from: data),
+                  !ack.messages.isEmpty, let notifications else { completion(); return }
+            Task {
+                await notifications.deliver(ack.messages, fromExtension: true)
+                completion()
+            }
+        }
         task.resume()
         return task
     }
