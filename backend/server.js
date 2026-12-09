@@ -78,7 +78,7 @@ await app.register(albumRoute, { secured });
 await app.register(usageRoute);
 await app.register(worldbooksRoute);
 await app.register(promptPresetRoute);
-await app.register(pushRoute);
+await app.register(pushRoute, { secured });
 await app.register(keychainRoute, { secured });
 await app.register(serverRoute, { secured });
 await app.register(mailRoute, { secured });

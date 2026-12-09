@@ -38,6 +38,10 @@ const API_BASE = ECHO_AUTH_ENABLED ? "" : (process.env.NEXT_PUBLIC_ECHO_API || "
 export const wirePath = (path: string) => ECHO_AUTH_ENABLED ? path.replace(/^\/api\//, "/eapi/") : path;
 export const apiUrl = (path: string) => API_BASE + wirePath(path);
 
+export type ProactiveDeciderMode = "chat" | "preset" | "custom";
+export type ProactiveDeciderInput = { url?: string; apiKey?: string | null; model?: string };
+export type ProactiveDeciderTest = { ok: true; elapsedMs: number } | { ok: false; elapsedMs: number; message: string };
+
 export type ProactiveSettings = {
   enabled: boolean;
   wakeMinMin: number;
@@ -51,6 +55,8 @@ export type ProactiveSettings = {
   backoff: boolean;
   notifyTitle: string;
   deciderPresetId: string;
+  deciderMode?: ProactiveDeciderMode;
+  deciderCustom?: { url: string; model: string; keyMask: string };
   writer: "chat" | "decider";
 };
 
@@ -472,8 +478,12 @@ export const api = {
   testPush: () =>
     jsonFetch<{ sent: number; failed: number; subscriptions: number }>("/api/push/test", { method: "POST" }),
   getProactive: (signal?: AbortSignal) => readJson<ProactiveStatus>("/api/proactive", { signal }),
-  updateProactive: (settings: Partial<ProactiveSettings>) =>
+  updateProactive: (settings: Omit<Partial<ProactiveSettings>, "deciderCustom"> & { deciderCustom?: ProactiveDeciderInput }) =>
     jsonFetch<ProactiveStatus>("/api/proactive/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  listProactiveDeciderModels: (input: ProactiveDeciderInput) =>
+    jsonFetch<{ models: string[] }>("/api/proactive/decider/models", { method: "POST", body: JSON.stringify(input) }),
+  testProactiveDecider: (input: ProactiveDeciderInput) =>
+    jsonFetch<ProactiveDeciderTest>("/api/proactive/decider/test", { method: "POST", body: JSON.stringify(input) }),
   runProactive: () => jsonFetch<{ result: unknown; status: ProactiveStatus }>("/api/proactive/run", { method: "POST" }),
 
   appendMessage: (message: Msg, windowId?: string) => jsonFetch<{ ok: true }>("/api/chat/messages", {
