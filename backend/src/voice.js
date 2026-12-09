@@ -202,7 +202,7 @@ async function requestTts(url, headers, body, signal) {
 }
 
 /** 文本转语音：返回 mp3 的 Buffer */
-export async function synthesize(text, cfg) {
+export async function synthesize(text, cfg, stop) {
   checkConfig(cfg, false);
   const body = {
     model: cfg.ttsModel,
@@ -220,14 +220,16 @@ export async function synthesize(text, cfg) {
   if (!body.text.trim()) throw new VoiceError("没有可以读的文字", 400, "empty_text");
 
   let response;
-  const signal = AbortSignal.timeout(60_000);
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
   try {
     const qs = cfg.groupId ? `?GroupId=${encodeURIComponent(cfg.groupId)}` : "";
     response = await requestTts(new URL(`${cfg.baseUrl}/v1/t2a_v2${qs}`),
       { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" }, JSON.stringify(body), signal);
   } catch (e) {
+    if (stop?.aborted) throw new VoiceError("已取消合成", 499, "voice_cancelled");
     if (e instanceof VoiceError) throw e;
-    if (signal.aborted || e?.name === "TimeoutError") throw new VoiceError("MiniMax 合成超时了，再试一次", 504, "voice_timeout");
+    if (timeout.aborted || e?.name === "TimeoutError") throw new VoiceError("MiniMax 合成超时了，再试一次", 504, "voice_timeout");
     const code = e?.cause?.code || e?.code;
     const reason = /^[A-Z0-9_]{2,40}$/.test(code || "") ? `（${code}）` : "";
     throw new VoiceError(`连不上 MiniMax${reason}，请检查后端网络和代理`, 502, "voice_network");

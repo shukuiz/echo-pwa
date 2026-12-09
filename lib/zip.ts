@@ -69,10 +69,12 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function zipStore(files: readonly { name: string; text: string }[]): ArrayBuffer {
-  const entries = files.map(({ name, text }) => {
-    const path = encoder.encode(name);
-    const data = encoder.encode(text);
+type ZipEntry = { name: string; text: string } | { name: string; bytes: Uint8Array };
+
+export function zipStore(files: readonly ZipEntry[]): ArrayBuffer {
+  const entries = files.map(file => {
+    const path = encoder.encode(file.name);
+    const data = "text" in file ? encoder.encode(file.text) : file.bytes;
     return { path, data, crc: crc32(data) };
   });
   const centralOffset = entries.reduce((size, { path, data }) => size + 30 + path.length + data.length, 0);

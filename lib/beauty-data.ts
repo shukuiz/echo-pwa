@@ -79,6 +79,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   keychain: { n: "钥匙串", i: "key", href: "/keychain" },
   server: { n: "服务器", i: "server", href: "/server" },
   music: { n: "音乐", i: "music", href: "/music" },
+  erbian: { n: "耳边", i: "headphones", href: "/erbian" },
   mail: { n: "邮局", i: "mail", href: "/mail" },
   lehui: { n: "乐会", i: "lehui", href: "/lehui" },
 };
@@ -142,6 +143,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-server", kind: "app", app: "server" },
   { id: "a-music", kind: "app", app: "music" },
   { id: "a-mail", kind: "app", app: "mail" },
+  { id: "a-erbian", kind: "app", app: "erbian" },
   { id: "a-lehui", kind: "app", app: "lehui" },
 ];
 

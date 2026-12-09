@@ -16,6 +16,7 @@ import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
 import MessageBubble from "@/components/chat/MessageBubble";
 import ChatCss from "@/components/chat/ChatCss";
+import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import {
@@ -505,7 +506,7 @@ function Chat() {
       }));
     update({ pending: true });
     try {
-      const clip = await makeVoiceClip(key, () => api.speak(text));
+      const clip = await makeVoiceClip(key, () => speakWithWorldbook(text, "chatTone", model));
       update({ dur: clip.dur });
       return clip.blob;
     } catch (e) {
@@ -634,6 +635,20 @@ function Chat() {
   function canRegenerate(id: string) {
     const ms = messages, u = lastUserIdx(ms), i = ms.findIndex((m) => m.id === id);
     return !busy && u >= 0 && i >= u;
+  }
+
+  async function readInErbian(id: string, part: number) {
+    const message = messages.find(m => m.id === id);
+    const text = message && stripTr(bubbleParts(message)[part] ?? message.text);
+    if (!text?.trim()) return;
+    try {
+      const [{ importedStory }, { saveStory }] = await Promise.all([import("@/lib/erbian/story"), import("@/lib/erbian/db")]);
+      const story = importedStory(text, "聊天里的这一句");
+      story.paragraphs = story.paragraphs.map(p => ({ ...p, needsTone: true }));
+      await saveStory(story);
+      setMenu(null);
+      router.push("/erbian?story=" + encodeURIComponent(story.id));
+    } catch { toast("这句话没能存到本机书架"); }
   }
 
   async function copyMsg(id: string, part = 0) {
@@ -1114,6 +1129,8 @@ function Chat() {
         const menuW = 292, left = Math.max(10, Math.min(menu.mine ? menu.rect.left + menu.rect.width - menuW : menu.rect.left, vw - menuW - 10));
         const acts: [string, string, () => void, string?][] = [
           ["copy", "复制", () => copyMsg(menu.id, menu.part)],
+          ...(messages.some(m => m.id === menu.id && m.text.trim() && m.status !== "streaming")
+            ? [["headphones", "让祂读", () => void readInErbian(menu.id, menu.part)] as [string, string, () => void]] : []),
           ...(() => {
             const mm = messages.find((x) => x.id === menu.id);
             if (!mm || mm.role === "user" || !mm.text || mm.status === "streaming") return [];
