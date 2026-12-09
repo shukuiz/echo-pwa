@@ -69,6 +69,7 @@ const PATHS: Record<string, string> = {
   type2: '<path d="M4 19l5.5-14h1L16 19M6.2 14h7.6"/><circle cx="19" cy="17" r="2.5"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  pill: '<path d="M5 19a4.5 4.5 0 0 1 0-6.4L12.6 5a4.5 4.5 0 0 1 6.4 6.4L11.4 19A4.5 4.5 0 0 1 5 19ZM8.8 8.8l6.4 6.4"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
   retry: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4"/>',
   select: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.9-5.2"/>',

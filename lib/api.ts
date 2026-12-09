@@ -105,9 +105,13 @@ export type VoiceSettings = {
   languages?: { id: string; name: string }[];
 };
 
+export type EventideSettings = { enabled: boolean; adult: boolean };
+export type Pill = { id: string; name: string; when: string };
+
 export type EchoSettings = Omit<Settings, "apiKey"> & {
   worldbookTokenLimit?: number;
   sereinHookEnabled?: boolean;
+  eventide?: EventideSettings;
   codex?: CodexSettings;
   voice?: VoiceSettings;
   thoughtTranslationReady?: boolean;
@@ -347,7 +351,7 @@ async function chatStream(
     /** 重新生成本轮：用户消息已经在记录里，后端不再存一遍 */
     regenerate?: boolean;
     /** 这次生成的请求 ID：断开连接后端也不取消，回来按它接上；只更新带这个 ID 的消息 */
-    genId?: string; skillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
+    genId?: string; skillIds?: string[]; pillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
     onLehuiScene?: (state: LehuiSceneState) => void;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
     call?: boolean; replyOnly?: boolean; windowId?: string; lehui?: LehuiTurn;
@@ -368,7 +372,7 @@ async function chatStreamInner(
     res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, pillIds: opts.pillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -501,6 +505,7 @@ export const api = {
   saveCallLog: (log: { id: string; text: string; dur: number; turns: { role: Role; text: string }[]; dir: "in" | "out"; missed?: boolean }) =>
     jsonFetch<{ ok: true; id: string }>("/api/chat/call-log", { method: "POST", body: JSON.stringify(log) }),
   chatStream,
+  getPills: (signal?: AbortSignal) => jsonFetch<Pill[]>("/api/pills", { cache: "no-store", signal }),
   /** 进行中 / 刚结束的回复（回到聊天页时接上） */
   chatActive: (signal?: AbortSignal) => jsonFetch<{ generations: GenSnapshot[] }>("/api/chat/active", { cache: "no-store", signal }),
   saveChatActionStep: (genId: string, step: ChatStep) => jsonFetch<{ ok: true }>("/api/chat/action-step", {

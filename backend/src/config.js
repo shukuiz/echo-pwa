@@ -17,6 +17,7 @@ export const OFFICIAL_BASES = {
 };
 export const OFFICIAL_PROVIDERS = Object.keys(OFFICIAL_BASES);
 const MAX_PRESETS = 20;
+const DEFAULT_EVENTIDE = { enabled: true, adult: true };
 
 const DEFAULT_CONFIG = {
   apiMode: "official", // official | custom | codex（ChatGPT 订阅，走服务器上的 codex app-server）
@@ -25,6 +26,7 @@ const DEFAULT_CONFIG = {
   timeouts: { ...DEFAULT_TIMEOUTS }, // 回复等待（秒）：{ firstToken, codexFirstToken, stall, total }
   worldbookTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
   sereinHookEnabled: true,
+  eventide: DEFAULT_EVENTIDE,
   provider: "openai", // 官方模式下的厂商：openai | deepseek | anthropic
   officialKeys: {}, // { openai: "sk-…", deepseek: "…", anthropic: "…" } 各官方 Key 分开保存，切换不丢
   officialModels: {},
@@ -139,7 +141,8 @@ export async function getRawConfig() {
   const raw = await readJSON(paths.config(DATA_DIR), {});
   const stored = migrate(raw);
   return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }),
-    worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT };
+    worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT,
+    eventide: { enabled: stored.eventide?.enabled !== false, adult: stored.eventide?.adult !== false } };
 }
 
 /** 当前生效的上游：官方厂商或选中的自定义预设 */
@@ -238,6 +241,14 @@ export async function applySettingsPatch(body) {
     if (body.sereinHookEnabled !== undefined) {
       if (typeof body.sereinHookEnabled !== "boolean") throw new Error("请选择是否接入 Serein 记忆");
       next.sereinHookEnabled = body.sereinHookEnabled;
+    }
+    if (body.eventide !== undefined) {
+      const patch = body.eventide;
+      if (!patch || typeof patch !== "object" || Array.isArray(patch) ||
+          Object.entries(patch).some(([key, value]) => !Object.hasOwn(DEFAULT_EVENTIDE, key) || typeof value !== "boolean")) {
+        throw new Error("晚潮设置需要使用开关值");
+      }
+      next.eventide = { ...next.eventide, ...patch };
     }
     if (body.worldbookTokenLimit !== undefined) {
       if (!isWorldbookTokenLimit(body.worldbookTokenLimit)) throw new Error("世界书每轮上限要填非负整数");

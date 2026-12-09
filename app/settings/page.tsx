@@ -12,6 +12,7 @@ import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
 import LehuiImageSettings from "./LehuiImageSettings";
 import AlbumSettings from "./AlbumSettings";
 import VoiceSettings from "./VoiceSettings";
+import EventideSettings from "./EventideSettings";
 import { openUpdateNotes } from "@/components/UpdateNotes";
 import Link from "next/link";
 import { APP_VERSION } from "@/lib/version";
@@ -82,6 +83,7 @@ export default function SettingsPage() {
           <span className="font-semibold">我的技能</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
         </Link>
         <ReplyTimeoutSettings />
+        <EventideSettings />
 
         <SettingsDrawer title="语音">
           <VoiceSettings />

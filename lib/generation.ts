@@ -122,6 +122,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 
 export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
+  pillIds?: string[];
   stickerFallback?: VisionModel;
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onSticker?: (messageId: string, stickerId: string) => Promise<void>;
@@ -175,7 +176,8 @@ export async function startGeneration(opts: {
     const userId = latestUser?.id;
     await api.chatStream(input, {
       room, storyTitle: storyNote?.title, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
-      model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
+      model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, pillIds: opts.pillIds,
+      signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onStepSupport: () => { stepSupport = true; },
       onStep: step => patchIf(echoId, genId, m => ({ steps: mergeStep(m.steps, step) })),
       onReasoning: (t) => patchIf(echoId, genId, (m) => ({ reasoning: (m.reasoning || "") + t })),

@@ -29,6 +29,8 @@ import { letterChatContext, postOffice } from "../mail/index.js";
 import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
 import { albumChat } from "../album-chat.js";
+import { listPills, pillPromptPrefix } from "../pills.js";
+import { eventideContext } from "../eventide.js";
 
 const emptyAlbumShare = { images: [], note: "" };
 const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
@@ -148,6 +150,11 @@ function storyListeningHint(body, room, scene) {
 }
 
 export default async function chatRoute(app, { secured = false, musicService = music, lehuiService = lehui } = {}) {
+  app.get("/api/pills", async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return listPills();
+  });
+
   // 读取历史聊天记录（供前端初始化）；带 ?since=<上次的 version> 只拿之后的改动（见 chat-store.js）
   app.get("/api/chat/history", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -274,7 +281,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     return { ok: true };
   });
 
-  // 流式聊天。请求体：{ messages: [{role,text}], model?, ids?, genId? }
+  // 流式聊天。请求体：{ messages: [{role,text}], model?, ids?, genId?, pillIds? }
   // 新版客户端接收 NDJSON，旧版继续接收纯文本。
   // 带 genId（请求 ID）的新客户端：断开连接不取消，后端照样写完并落盘；只有 POST /api/chat/stop 才取消
   app.post("/api/chat", (req, reply) => handleChat(req, reply));
@@ -368,6 +375,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       content: m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripThink(m.text ?? m.content ?? ""),
     }));
     const timeOf = new Map(history.map((m, i) => [m, times[i]]));
+    let turnUser = history[recent.lastIndexOf(lastUserMsg)];
 
     // 窗口：Serein 网关按 X-Serein-Window-ID 区分窗口；新窗口的第一条带 /resume（Serein 的开窗续接命令）
     const win = await activeWindow();
@@ -380,14 +388,17 @@ export default async function chatRoute(app, { secured = false, musicService = m
       const anchorText = resumeAnchor?.text ?? r.anchorText;
       if (anchorText) {
         // 锚点那条永远排在最前面（system 后面），带着 /resume：Serein 靠这段前缀认出同一窗、继续带上接续资料
-        const i = history.findIndex((m) => m.role === "user" && m.content === anchorText);
+        const i = resumeAnchor ? history.indexOf(turnUser) : history.findIndex((m) => m !== turnUser && m.role === "user" && m.content === anchorText);
         if (i >= 0) history.splice(i, 1);
-        history.unshift({ role: "user", content: "/resume " + anchorText });
+        const anchor = { role: "user", content: "/resume " + anchorText };
+        history.unshift(anchor);
+        if (resumeAnchor) turnUser = anchor;
       }
     }
     // 时间线：隔了一小时以上，在她那条前面标出隔了多久、现在几点（/resume 锚点那条没有时间，不参与）
     {
       const marked = markTimeGaps(history, history.map((m) => timeOf.get(m) ?? null));
+      turnUser = marked[history.indexOf(turnUser)];
       history.splice(0, history.length, ...marked);
     }
 
@@ -428,7 +439,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const sections = preset || preview ? renderPresetEntries(preset, blocks, now) : null;
     if (!preset && tail && lastUserIndex >= 0) {
       const message = history[lastUserIndex];
-      history[lastUserIndex] = { ...message, content: tailIntro + tail + tailEnd + message.content };
+      message.content = tailIntro + tail + tailEnd + message.content;
     }
     const usageParts = {
       system: promptParts.manual + skillText + (plan.systemAppend || "") +
@@ -439,7 +450,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     };
     let realUsage = null;
     const sources = preview ? [] : undefined;
-    const { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex, sources)
+    let { messages, openingCount } = preset ? composePresetMessages(sections, history, lastUserIndex, sources)
       : { messages: [{ role: "system", content: system }, ...history], openingCount: 1 };
     if (scene && preset) messages.splice(openingCount, 0, { role: "system", content: scene.prompt });
     if (preset) usageParts.system += [...sections.opening, ...sections.tail].filter(entry => entry.enabled && entry.name).map(entry => entry.content).join("\n\n");
@@ -455,6 +466,16 @@ export default async function chatRoute(app, { secured = false, musicService = m
         messages: withImages(messages, images, useResponses, true),
       };
     }
+
+    const chatTurn = !scene && body.call !== true;
+    const card = chatTurn ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room }) : "";
+    if (card) {
+      const systemMessage = messages.slice(0, openingCount).findLast(message => message.role === "system");
+      if (systemMessage) systemMessage.content += "\n\n" + card;
+      else messages.splice(openingCount++, 0, { role: "system", content: card });
+      usageParts.system += "\n\n" + card;
+    }
+    const pills = chatTurn && !regenerate && incoming.at(-1) === lastUserMsg ? await pillPromptPrefix(body.pillIds) : "";
 
     // 落盘：保存这次的用户消息到聊天记录
     if (!scene && body.call !== true && !body.replyOnly) await saveUserMessage({ incoming, userId, regenerate, room });
@@ -509,7 +530,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       signal,
     });
 
-    const runRound = async ({ messages, intercept }) => {
+    const runRound = async ({ messages, intercept, pills = "" }) => {
       const roundAbort = new AbortController();
       const signal = AbortSignal.any([upstreamAbort.signal, roundAbort.signal]);
       const result = { searchQuery: "", aborted: false, interrupted: false, streamError: "", error: null, beforeStream: true };
@@ -518,7 +539,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
       let note = "";
       try {
         try {
-          upstream = await send(messages, true, signal);
+          const firstMessages = pills ? messages.map(message => {
+            if (message !== turnUser) return message;
+            // Serein 接续命令需要留在锚点最前面。
+            const resume = resumeAnchor && message.content.startsWith("/resume ") ? "/resume " : "";
+            return { ...message, content: resume + pills + message.content.slice(resume.length) };
+          }) : messages;
+          upstream = await send(firstMessages, true, signal);
           if (upstream.status === 400 && cacheKey) {
             const peek = await upstream.clone().text().catch(() => "");
             if (/prompt_cache_key/i.test(peek)) {
@@ -776,7 +803,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
           usageParts.memory += hook.prefix;
         }
       }
-      let round = await runRound({ messages, intercept: searchEnabled || !!musicHint });
+      let round = await runRound({ messages, intercept: searchEnabled || !!musicHint, pills });
       let lastMessages = messages;
       let searched = false;
       if (round.searchQuery && !gen.stopRequested && !gen.timeout) {
@@ -1085,15 +1112,20 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening } = await readContext(win);
+    const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room }) : "";
+    const pills = !scene && !call && !regenerate && incoming.at(-1) === lastUser ? await pillPromptPrefix(body.pillIds) : "";
     const isolated = albumShare.images.length > 0;
     const albumText = albumReference(albumShare.note, text);
     const turnStickers = isolated ? [] : stickerImages;
+    // 单轮提示用临时线程，避免 Codex 把药方或身体状态带进之后的对话。
+    const ephemeral = scene || paperPrompt || preset || isolated || card || pills;
+    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card].filter(Boolean).join("\n\n");
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
         text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
-        ...((scene || paperPrompt || preset || isolated) ? {
-          paper: { prompt: scene?.prompt || (preset ? "" : paperPrompt), ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
+        ...(ephemeral ? {
+          paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -1109,7 +1141,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         },
       });
       try {
-        result = await run(input(isolated ? historyHint : picturesHint, albumText), true, !isolated);
+        result = await run(pills + input(isolated ? historyHint : picturesHint, albumText), true, !isolated);
       } catch (error) {
         if (isolated || !turnStickers.length || !unsupportedImages.test(error.message)) throw error;
         result = { status: "failed", error: error.message };
@@ -1124,7 +1156,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         const results = await searchMusicPrompt(musicService, query, gen);
         if (!gen.stopRequested && !gen.timeout) {
           stream.nextMusicRound();
-          result = await run(paperPrompt || preset || isolated ? input("", text) + "\n\n" + results : results, false);
+          result = await run(ephemeral ? input("", text) + "\n\n" + results : results, false);
         }
       }
     } catch (e) {
