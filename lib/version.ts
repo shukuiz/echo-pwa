@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.11";
+export const APP_VERSION = "0.34.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "一起听更合拍了",
+    version: APP_VERSION, date: "2026-12-09", title: "耳边，祂读故事给你听",
+    items: [
+      { t: "想听什么", d: "在桌面打开「耳边」，可以粘贴文字、导入 TXT、本地随机拼词，或让当前角色写一篇。聊天长按「让祂读」能把这句话送到书架。" },
+      { t: "看看再读", d: "先看文字、改好再读。写故事和润色需要新版后端与文字 API，朗读需要接通 MiniMax。成功的段落会缓存在手机上，续播可以接着听。" },
+      { t: "语音世界书", d: "在「耳边 → 设置」导入语音世界书。聊天语音条和电话也可以分别开启，用文字接口给每句补语气。字幕和复制用干净正文。" },
+      { t: "书架和备份", d: "故事和收听记录留在本机。在设置里可以导出一份备份，语音世界书由你勾选带上。「读完告诉祂」默认关闭，开启后只向聊天带上听完的标题。" },
+    ],
+  },
+  {
+    version: "0.33.11", date: "2026-12-09", title: "一起听更合拍了",
     items: [
       { t: "聊天截图", d: "在聊天里点「截成图片」，长消息会按截图预览里的换行和字距保存。" },
       { t: "一起听的歌词", d: "在一起听里聊天，祂能看到这首歌的歌词和正在唱的那句。需要新版 Echo 后端。" },
