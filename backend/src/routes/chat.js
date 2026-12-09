@@ -141,8 +141,9 @@ function finishUnexpectedReply(req, stream, gen, cause) {
   stream.finish(error);
 }
 
-function storyListeningHint(value) {
-  const title = value.replace(/[《》\r\n]/g, "").trim().slice(0, 120);
+function storyListeningHint(body, room, scene) {
+  if (room || scene || body.call || typeof body.storyTitle !== "string") return "";
+  const title = body.storyTitle.replace(/[《》\r\n]/g, "").trim().slice(0, 120);
   return title ? `一起听了《${title}》` : "";
 }
 
@@ -309,8 +310,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
     const musicTurn = !scene && secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
     const musicHint = musicTurn.hint;
-    const storyHint = !room && !scene && !body.call && typeof body.storyTitle === "string"
-      ? storyListeningHint(body.storyTitle) : "";
+    const storyHint = storyListeningHint(body, room, scene);
     const preset = await activePromptPreset(cfg);
     if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview);
     if (!preview && !cfg.apiKey) {
@@ -977,8 +977,7 @@ async function saveEchoMessage(gen, { status, error }) {
  */
 async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview) {
   const musicHint = musicTurn.hint;
-    const storyHint = !room && !scene && !body.call && typeof body.storyTitle === "string"
-      ? storyListeningHint(body.storyTitle) : "";
+  const storyHint = storyListeningHint(body, room, scene);
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
   const userId = clientId(ids.user);

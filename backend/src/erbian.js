@@ -4,6 +4,8 @@ import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connecti
 import { roleName } from "./role-name.js";
 import { DATA_DIR, DEFAULT_AGENTS, paths, readJSON, readText } from "./storage.js";
 import { stripThink } from "./thinking.js";
+import { indexFile } from "./windows-store.js";
+import { activeBookIds, loadBooks, packWorldbooks } from "./worldbooks.js";
 import { VOICE_PRESETS } from "./voice.js";
 
 export class ErbianError extends Error {
@@ -33,6 +35,16 @@ function describeConnection(cfg) {
   return [name, model].filter(Boolean).join(" · ");
 }
 
+async function activeCharacterCard(limit) {
+  // Reading the existing index avoids the ordinary chat window's first-use migration.
+  const index = await readJSON(indexFile(DATA_DIR), null);
+  const window = Array.isArray(index?.windows) && index.windows.find(w => w.id === index.activeId);
+  const ids = activeBookIds(window);
+  if (!ids.length) return "";
+  const books = (await loadBooks(new Set(ids))).filter(book => book.format.includes("角色卡"));
+  return packWorldbooks(books, ids, "", { limit }).text;
+}
+
 export async function erbianContext(connection, model) {
   const [cfg, manual, store] = await Promise.all([
     erbianChatConfig(connection, model),
@@ -42,7 +54,8 @@ export async function erbianContext(connection, model) {
   const persona = (Array.isArray(store.memory) ? store.memory : []).filter(item =>
     item?.tab === "persona" && item.status !== "archived" && typeof item.text === "string" && item.text.trim(),
   );
-  const card = [manual.trim(), ...persona.map(item => [item.title, item.text].filter(Boolean).join("："))].filter(Boolean).join("\n\n");
+  const importedCard = await activeCharacterCard(cfg.worldbookTokenLimit);
+  const card = [manual.trim(), importedCard, ...persona.map(item => [item.title, item.text].filter(Boolean).join("："))].filter(Boolean).join("\n\n");
   const { voice } = cfg;
   const voiceVersion = [voice.baseUrl, voice.groupId, voice.voiceId, voice.ttsModel, voice.speed, voice.language, voice.ttsPrompt];
   return {

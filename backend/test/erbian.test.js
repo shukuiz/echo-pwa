@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -44,6 +44,15 @@ test("耳边通过所选连接转发文字和语音，不修改聊天、配置�
   const base = "/api/erbian";
   const get = (endpoint) => app.inject({ url: base + endpoint, headers });
   const post = (endpoint, payload) => app.inject({ method: "POST", url: base + endpoint, headers, payload });
+  const { indexFile, windowsDir } = await import("../src/windows-store.js");
+  await mkdir(windowsDir(dir), { recursive: true });
+  await writeJSON(indexFile(dir), { activeId: "w1", windows: [{ id: "w1", worldbooks: ["active-card"] }] });
+  await writeJSON(paths.filesIndex(dir), ["active-card", "other-card"].map(id => ({ id, kind: "worldbook", stored: id + ".json" })));
+  for (const id of ["active-card", "other-card"]) {
+    await writeJSON(path.join(paths.files(dir), id + ".json"), {
+      title: id, format: "PNG 角色卡", entries: [{ title: "性格", constant: true, content: id + "的角色设定" }],
+    });
+  }
   const baseline = (await readdir(dir, { recursive: true })).sort();
   const config = await readFile(paths.config(dir), "utf8");
   const draftKey = "draft-key-000";
@@ -70,7 +79,8 @@ test("耳边通过所选连接转发文字和语音，不修改聊天、配置�
     assert.equal(ctx.self, "她");
     assert.equal(ctx.connection, "窗内连接 · window-override");
     assert.match(ctx.card, /当前说明书[\s\S]*短句和轻声/);
-    assert.doesNotMatch(original.body, /已归档设定|用户私人资料|key-000/);
+    assert.match(ctx.card, /active-card的角色设定/);
+    assert.doesNotMatch(original.body, /other-card|已归档设定|用户私人资料|key-000/);
     assert.equal(ctx.voice.configured, true);
     assert.equal(ctx.voice.voiceId, "read-aloud");
     assert.ok(ctx.voice.presets.length);
