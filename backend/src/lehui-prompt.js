@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { authHeaders, configForChatModel, getConfig } from "./config.js";
-import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
+import { configForChatModel, getConfig } from "./config.js";
 import { codexBridge } from "./codex.js";
 import { stripThink } from "./thinking.js";
-import { readModelJSON, spotPlan } from "./lehui-spots.js";
+import { spotPlan } from "./lehui-spots.js";
+import { readModelJSON, requestModelText } from "./model-text.js";
 
 export const imageStyles = [{
   id: "pixel", label: "像素",
@@ -85,27 +85,9 @@ export async function writeImagePrompt({ system, user, selection, signal }) {
     return text;
   }
 
-  const base = normalizeBaseUrl(cfg.proxyUrl);
-  if (!cfg.apiKey || !/^https?:\/\//i.test(base)) throw new Error("聊天模型未接通");
   const model = selection.model || cfg.model;
-  const responses = usesChatResponses(cfg.provider, model);
   const messages = [{ role: "system", content: system }, { role: "user", content: user }];
-  const response = await fetch(`${base}${responses ? "/responses" : "/chat/completions"}`, {
-    method: "POST", redirect: "error",
-    headers: { "Content-Type": "application/json", ...authHeaders(cfg),
-      ...(isSereinGateway(cfg) ? { "X-Serein-Window-ID": "lehui-image-prompt" } : {}) },
-    body: JSON.stringify(responses
-      ? { model, input: messages, store: false }
-      : { model, messages, stream: false }),
-    signal,
+  return requestModelText({ ...cfg, model }, messages, {
+    signal, sereinWindowId: "lehui-image-prompt", failureMessage: "聊天模型写词失败",
   });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error("聊天模型写词失败");
-  }
-  const data = await response.json();
-  if (responses) return data.output_text || data.output?.flatMap(item =>
-    (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join("");
-  const content = data.choices?.[0]?.message?.content;
-  return Array.isArray(content) ? content.filter(part => part.type === "text").map(part => part.text).join("") : content;
 }

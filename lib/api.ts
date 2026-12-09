@@ -105,7 +105,8 @@ export type VoiceSettings = {
   languages?: { id: string; name: string }[];
 };
 
-export type EventideSettings = { enabled: boolean; adult: boolean };
+export type EventideSettings = { enabled: boolean; adult: boolean; dreams?: boolean; callWords?: string };
+export type EventideState = { cycle: string | null; activeEvent: string | null; levels: { label: string; level: string }[] };
 export type Pill = { id: string; name: string; when: string };
 
 export type EchoSettings = Omit<Settings, "apiKey"> & {
@@ -576,6 +577,7 @@ export const api = {
 
   // 设置（Key 只走后端，前端拿到的已脱敏）
   getSettings: () => readJson<EchoSettings>("/api/settings"),
+  getEventideState: () => readJson<EventideState | null>("/api/eventide/state"),
   saveSettings: (patch: Record<string, unknown>) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
   createPreset: (p: { name: string; url: string; apiKey?: string; model?: string; activate?: boolean }) =>
     jsonFetch<EchoSettings>("/api/presets", { method: "POST", body: JSON.stringify(p) }),

@@ -17,7 +17,8 @@ export const OFFICIAL_BASES = {
 };
 export const OFFICIAL_PROVIDERS = Object.keys(OFFICIAL_BASES);
 const MAX_PRESETS = 20;
-const DEFAULT_EVENTIDE = { enabled: true, adult: true };
+const DEFAULT_EVENTIDE = { enabled: true, adult: true, dreams: true, callWords: "" };
+const MAX_CALL_WORDS_LENGTH = 500;
 
 const DEFAULT_CONFIG = {
   apiMode: "official", // official | custom | codex（ChatGPT 订阅，走服务器上的 codex app-server）
@@ -142,7 +143,11 @@ export async function getRawConfig() {
   const stored = migrate(raw);
   return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }),
     worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT,
-    eventide: { enabled: stored.eventide?.enabled !== false, adult: stored.eventide?.adult !== false } };
+    eventide: {
+      enabled: stored.eventide?.enabled !== false, adult: stored.eventide?.adult !== false,
+      dreams: stored.eventide?.dreams !== false,
+      callWords: typeof stored.eventide?.callWords === "string" ? stored.eventide.callWords.trim().slice(0, MAX_CALL_WORDS_LENGTH) : "",
+    } };
 }
 
 /** 当前生效的上游：官方厂商或选中的自定义预设 */
@@ -245,10 +250,12 @@ export async function applySettingsPatch(body) {
     if (body.eventide !== undefined) {
       const patch = body.eventide;
       if (!patch || typeof patch !== "object" || Array.isArray(patch) ||
-          Object.entries(patch).some(([key, value]) => !Object.hasOwn(DEFAULT_EVENTIDE, key) || typeof value !== "boolean")) {
-        throw new Error("晚潮设置需要使用开关值");
+          Object.entries(patch).some(([key, value]) => !Object.hasOwn(DEFAULT_EVENTIDE, key) || typeof value !== typeof DEFAULT_EVENTIDE[key])) {
+        throw new Error("晚潮设置格式不正确");
       }
       next.eventide = { ...next.eventide, ...patch };
+      next.eventide.callWords = next.eventide.callWords.trim();
+      if (next.eventide.callWords.length > MAX_CALL_WORDS_LENGTH) throw new Error("称呼触发词最多 500 个字符");
     }
     if (body.worldbookTokenLimit !== undefined) {
       if (!isWorldbookTokenLimit(body.worldbookTokenLimit)) throw new Error("世界书每轮上限要填非负整数");

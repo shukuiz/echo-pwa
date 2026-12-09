@@ -9,6 +9,7 @@ import { codexHistoryItems, codexBridge } from "./codex.js";
 import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
+import { checkEventideDream, completeEventideDream } from "./eventide.js";
 
 const settingsFile = path.join(paths.settings(DATA_DIR), "proactive.json");
 const stateFile = path.join(paths.memory(DATA_DIR), "proactive-state.json");
@@ -449,7 +450,13 @@ async function callChatCompletions(cfg, messages) {
   }
 }
 
-async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend, listeningNote, custom }) {
+function dreamContext(dream) {
+  if (!dream) return "";
+  const context = dream.prompt.replace(/<(instruction|after_effect_rules)>[\s\S]*?<\/\1>/g, "");
+  return `${context}\n这是你刚做过的梦。这次用日常的口吻发一条短消息，说起梦里的片刻，也可以只暗示余韵。隐藏上下文和字段不要写进消息。`;
+}
+
+async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend, listeningNote, custom, dream }) {
   const { date, weekday, time } = localTime(now);
   const instruction = [
     `这不是她发来的消息，是你自己醒来的一刻。现在是 ${date} ${weekday} ${time}。`,
@@ -461,12 +468,14 @@ async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday,
     "先想一想此刻你真实的念头，再决定要不要找她。不打扰也是一种体贴，没什么想说就别发。",
     "想发就像平时聊天一样自然地写一条草稿，可以很短。不要说「我醒来了」「系统」「主动消息」这类词，不要写任何 [[echo:…]] 暗号。",
     '只输出 JSON。summary 写一两句给用户看的触发缘由与写信意图，最多 140 字。决定不发时 message 留空。格式为 {"thought":"此刻的心里话","summary":"给用户看的简短缘由","usedListening":false,"send":true,"message":"想发的话（草稿）"}。',
+    dream ? '这次围绕梦写，send 为 true，usedListening 为 false。额外在 JSON 中加上 after_effect_tags 数组，从 released、unfinished、aroused、possessive、tender 按梦后余波选 1 至 3 个，字段和值都不写进消息、心里话和缘由。' : "",
   ].filter(Boolean).join("\n");
 
   const opening = await taskPreset(cfg, { at: now });
   const prompt = [
     ...(opening?.messages ?? [{ role: "system", content: (await buildSystemPromptParts()).text }]),
     { role: "system", content: instruction },
+    ...(dream ? [{ role: "system", content: dreamContext(dream) }] : []),
     ...recentChatMessages(messages),
     { role: "user", content: "（现在轮到你自己决定，按要求只输出 JSON）" },
   ];
@@ -517,7 +526,7 @@ async function writeWithCodex(bridge, cfg, text, paper) {
   }
 }
 
-async function writeMessage({ settings, deciderCfg, messages, thought, draft }) {
+async function writeMessage({ settings, deciderCfg, messages, thought, draft, dream }) {
   const draftText = cleanFinalText(draft);
   if (settings.writer === "decider") {
     // 决定模型已在同一次请求里写好草稿。
@@ -540,7 +549,8 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
       if (bridge.busy) return fallback("Codex 正忙，用了草稿");
       const instruction = writingInstruction(Date.now(), thought, draft);
       const opening = await taskPreset(chatCfg);
-      const paper = opening ? { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } : undefined;
+      const paper = opening || dream ? { prompt: dreamContext(dream),
+        ...(opening ? { presetOpening: opening.codex } : {}), items: codexHistoryItems(messages) } : undefined;
       const finalText = cleanFinalText(await writeWithCodex(bridge, chatCfg, instruction, paper));
       if (!finalText) return fallback("Codex 没有给出可发送的内容，用了草稿");
       return { finalText, writerUsed: "codex", model: chatCfg.codex?.model };
@@ -557,6 +567,7 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
     const opening = await taskPreset(chatCfg);
     const prompt = [
       ...(opening?.messages ?? [{ role: "system", content: (await buildSystemPromptParts()).text }]),
+      ...(dream ? [{ role: "system", content: dreamContext(dream) }] : []),
       ...recentChatMessages(messages),
       { role: "user", content: writingInstruction(Date.now(), thought, draft) },
     ];
@@ -647,9 +658,10 @@ async function runWake(manual) {
       }
 
       const listeningNote = await music.anomalies.latest().catch(() => "");
+      const dream = !manual ? await checkEventideDream({ now, lastUserAt }) : null;
       const result = await askModel(deciderCfg, {
         messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend, listeningNote,
-        custom: settings.deciderMode === "custom",
+        custom: settings.deciderMode === "custom", dream,
       });
       entry.thought = result.thought;
       entry.draft = result.message;
@@ -657,7 +669,7 @@ async function runWake(manual) {
         entry.reason = "模型决定不发";
       } else {
         const { finalText, writerUsed, model, reason } = await writeMessage({
-          settings, deciderCfg, messages, thought: entry.thought, draft: entry.draft,
+          settings, deciderCfg, messages, thought: entry.thought, draft: entry.draft, dream,
         });
         if (!finalText) throw new Error("模型没有给出可发送的内容");
 
@@ -688,6 +700,9 @@ async function runWake(manual) {
         entry.message = finalText;
         entry.proactiveThinking = proactiveThinking;
         entry.writer = writerUsed;
+        if (dream) await completeEventideDream(dream, {
+          at, text: finalText, summary: result.summary, tags: result.after_effect_tags,
+        });
 
         if (!isAppVisible()) {
           const { failed } = await sendPush({
