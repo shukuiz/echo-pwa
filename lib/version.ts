@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.9";
+export const APP_VERSION = "0.33.10";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "换角色后不会再看到以前的名字了",
+    version: APP_VERSION, date: "2026-12-09", title: "主动消息可以单独填模型了",
+    items: [
+      { t: "决定用的模型", d: "打开「主动消息 → 决定用的模型 → 单独填写」，填接口地址、API Key 和模型名。可以先读取模型列表、试一下连接，再保存。需要新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.33.9", date: "2026-12-09", title: "换角色后不会再看到以前的名字了",
     items: [
       { t: "角色名字", d: "聊天、桌面小组件、邮局和一起听都会跟着设置里的名字走。接上新版后端后，语音试听、通知和模型提示也会使用当前名字。" },
     ],

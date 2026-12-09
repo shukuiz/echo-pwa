@@ -11,8 +11,10 @@ import {
 } from "../push.js";
 import {
   getProactiveSettings,
+  listCustomDeciderModels,
   proactiveStatus,
   saveProactiveSettings,
+  testCustomDecider,
   wake,
 } from "../proactive.js";
 
@@ -34,7 +36,7 @@ function nonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-export default async function (app) {
+export default async function pushRoute(app, { secured }) {
   // 转发层可能用 chunked 发送空 POST，Fastify 仍会走正文解析。
   app.addContentTypeParser("*", { parseAs: "buffer" }, (req, body, done) => {
     if (req.method === "POST" && body.length === 0) return done(null, undefined);
@@ -109,6 +111,24 @@ export default async function (app) {
     }
     return proactiveStatus();
   });
+
+  function requireDeciderLogin(_req, reply, done) {
+    reply.header("Cache-Control", "no-store");
+    if (!secured) return reply.code(401).send({ message: "读取和测试决定模型需要后端启用 Echo 登录" });
+    done();
+  }
+
+  // API Key 随 POST 正文传递，不放进 URL。
+  const deciderOptions = { onRequest: requireDeciderLogin, bodyLimit: 16 * 1024 };
+  app.post("/api/proactive/decider/models", deciderOptions, async (req, reply) => {
+    try {
+      return await listCustomDeciderModels(req.body);
+    } catch (err) {
+      if (err.code === "bad_input") return badInput(reply, err.message);
+      return reply.code(502).send({ error: "model_list_failed", message: err.message });
+    }
+  });
+  app.post("/api/proactive/decider/test", deciderOptions, async (req) => testCustomDecider(req.body));
 
   app.post("/api/proactive/run", async () => {
     const result = await wake({ manual: true });

@@ -7,7 +7,7 @@ import { ProactiveReadMarker } from "@/components/ProactiveReadMarker";
 import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
 import { PageShell, Segmented, Sheet, Toggle } from "@/components/Chrome";
-import { api, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
+import { api, type ProactiveDeciderMode, type ProactiveSettings, type ProactiveStatus } from "@/lib/api";
 import { disablePush, enablePush, getPushState, type PushState } from "@/lib/push";
 import { useStore, charNameOf } from "@/lib/store";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -30,14 +30,22 @@ const writerLabels: Record<NonNullable<LogEntry["writer"]>, string> = {
 };
 
 type NumericKey = "wakeMinMin" | "wakeMaxMin" | "minGapMin" | "dailyCap" | "maxUnanswered";
-type Draft = Omit<ProactiveSettings, NumericKey | "maxSilenceMin"> &
-  Record<NumericKey, string> & { silenceHours: string; silenceOn: boolean };
+type DeciderDraft = NonNullable<ProactiveSettings["deciderCustom"]> & { apiKey: string | null };
+type Draft = Omit<ProactiveSettings, NumericKey | "maxSilenceMin" | "deciderCustom"> &
+  Record<NumericKey, string> & {
+    silenceHours: string;
+    silenceOn: boolean;
+    deciderMode: ProactiveDeciderMode;
+    deciderCustom: DeciderDraft;
+  };
 
 function makeDraft(settings: ProactiveSettings): Draft {
   const { maxSilenceMin, ...rest } = settings;
   return {
     ...rest,
     deciderPresetId: settings.deciderPresetId ?? "",
+    deciderMode: settings.deciderMode ?? (settings.deciderPresetId ? "preset" : "chat"),
+    deciderCustom: { url: "", model: "", keyMask: "", ...settings.deciderCustom, apiKey: "" },
     writer: settings.writer ?? "chat",
     wakeMinMin: String(settings.wakeMinMin),
     wakeMaxMin: String(settings.wakeMaxMin),
@@ -57,7 +65,11 @@ function whole(value: string, label: string, min: number) {
   return number;
 }
 
-function readDraft(draft: Draft): ProactiveSettings {
+function deciderInput({ url, model, apiKey }: DeciderDraft) {
+  return { url: url.trim(), model: model.trim(), apiKey: apiKey === null ? null : apiKey.trim() || undefined };
+}
+
+function readDraft(draft: Draft, supportsCustom: boolean): Parameters<typeof api.updateProactive>[0] {
   const wakeMinMin = whole(draft.wakeMinMin, "最短时间", 1);
   const wakeMaxMin = whole(draft.wakeMaxMin, "最长时间", 1);
   if (wakeMinMin > wakeMaxMin) throw new Error("最短时间不能超过最长时间");
@@ -84,7 +96,11 @@ function readDraft(draft: Draft): ProactiveSettings {
     maxUnanswered: whole(draft.maxUnanswered, "最多连发", 0),
     backoff: draft.backoff,
     notifyTitle: draft.notifyTitle.trim(),
-    deciderPresetId: draft.deciderPresetId,
+    deciderPresetId: draft.deciderMode === "preset" || supportsCustom ? draft.deciderPresetId : "",
+    ...(supportsCustom && {
+      deciderMode: draft.deciderMode,
+      ...(draft.deciderMode === "custom" && { deciderCustom: deciderInput(draft.deciderCustom) }),
+    }),
     writer: draft.writer,
   };
 }
@@ -147,7 +163,86 @@ function NumberField({ label, value, onChange, min = 0, step = 1 }: {
   );
 }
 
-const secondaryButton = "press rounded-capsule bg-sakura/50 px-4 py-2 text-sm font-medium text-ink disabled:opacity-40";
+const secondaryButton = "press rounded-capsule bg-[var(--ios-fill)] px-4 py-2 text-sm font-medium text-ink disabled:opacity-40";
+const deciderButton = "press min-h-11 shrink-0 rounded-xl bg-[var(--ios-fill)] px-3 py-2 text-sm text-ink disabled:opacity-40";
+
+function CustomDeciderFields({ value, onChange }: { value: DeciderDraft; onChange: (value: DeciderDraft) => void }) {
+  const [models, setModels] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState("");
+  const [checking, setChecking] = useState<"models" | "test" | null>(null);
+
+  function edit(patch: Partial<DeciderDraft>) {
+    if ("url" in patch || "apiKey" in patch) setModels([]);
+    setFeedback("");
+    onChange({ ...value, ...patch });
+  }
+
+  async function check(action: "models" | "test") {
+    setChecking(action);
+    setFeedback("");
+    try {
+      if (action === "models") {
+        const { models } = await api.listProactiveDeciderModels(deciderInput(value));
+        setModels(models);
+        if (!models.length) setFeedback("接口没有列出模型，可以手填模型名");
+      } else {
+        const result = await api.testProactiveDecider(deciderInput(value));
+        const elapsed = `（${result.elapsedMs} 毫秒）`;
+        setFeedback(result.ok ? `测试成功${elapsed}` : `测试失败${elapsed}，${result.message}`);
+      }
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "暂时连不上 Echo 后端");
+    } finally {
+      setChecking(null);
+    }
+  }
+
+  return (
+    <fieldset disabled={!!checking} className="min-w-0 space-y-3">
+      <label className="block space-y-1">
+        <span className="text-sm text-mute">接口地址</span>
+        <input className="field" type="url" autoCapitalize="none" spellCheck={false}
+          placeholder="https://api.example.com/v1" value={value.url} onChange={(event) => edit({ url: event.target.value })} />
+      </label>
+      <div className="space-y-1">
+        <label className="block space-y-1">
+          <span className="text-sm text-mute">API Key</span>
+          <input className="field" type="password" autoComplete="new-password" value={value.apiKey ?? ""}
+            placeholder={value.apiKey === null ? "保存后清除已存的 Key" : value.keyMask || "填写接口的 API Key"}
+            onChange={(event) => edit({ apiKey: event.target.value })} />
+        </label>
+        {value.keyMask && (
+          <button type="button" className="text-xs text-mute underline" onClick={() => edit({ apiKey: value.apiKey === null ? "" : null })}>
+            {value.apiKey === null ? "取消清除" : "清除已存的 Key"}
+          </button>
+        )}
+      </div>
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1 space-y-1">
+          <span className="text-sm text-mute">模型名</span>
+          <input className="field" autoCapitalize="none" spellCheck={false}
+            value={value.model} onChange={(event) => edit({ model: event.target.value })} />
+        </label>
+        <button type="button" className={deciderButton} onClick={() => void check("models")}>
+          {checking === "models" ? "读取中…" : "读取模型"}
+        </button>
+      </div>
+      {models.length > 0 && (
+        <select className="field" aria-label="从接口返回的列表选择模型" value={models.includes(value.model) ? value.model : ""}
+          onChange={(event) => edit({ model: event.target.value })}>
+          <option value="" disabled>从列表选择模型</option>
+          {models.map((model) => <option key={model} value={model}>{model}</option>)}
+        </select>
+      )}
+      <div className="flex items-center gap-3">
+        <button type="button" className={deciderButton} onClick={() => void check("test")}>
+          {checking === "test" ? "测试中…" : "测试"}
+        </button>
+        <p className="min-w-0 break-words text-sm text-mute" role="status">{feedback}</p>
+      </div>
+    </fieldset>
+  );
+}
 
 export default function ProactivePage() {
   const { settings, toast } = useStore();
@@ -162,6 +257,7 @@ export default function ProactivePage() {
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState<"save" | "run" | null>(null);
   const [selected, setSelected] = useState<LogEntry | null>(null);
+  const supportsCustom = Boolean(status?.settings.deciderCustom);
 
   const deciderPresetUnavailable = Boolean(
     draft?.deciderPresetId && !deciderPresets.some((preset) => preset.id === draft.deciderPresetId),
@@ -222,7 +318,8 @@ export default function ProactivePage() {
     setFormError("");
     setBusy("save");
     try {
-      const updated = await api.updateProactive(readDraft(draft));
+      if (draft.deciderMode === "custom" && !supportsCustom) throw new Error("单独填写决定模型需要新版 Echo 后端");
+      const updated = await api.updateProactive(readDraft(draft, supportsCustom));
       setStatus(updated);
       setDraft(makeDraft(updated.settings));
       toast("设置收好啦");
@@ -258,7 +355,7 @@ export default function ProactivePage() {
           {push?.supported && push.permission === "denied" && (
             <p className="text-sm text-mute">请在系统或浏览器设置里允许通知。</p>
           )}
-          {pushError && <p role="alert" className="text-sm text-rose">{pushError}</p>}
+          {pushError && <p role="alert" className="text-sm text-ink">{pushError}</p>}
           {push?.supported && (
             <div className="flex flex-wrap gap-2">
               {(!push.enabled || pushError) && (
@@ -290,30 +387,46 @@ export default function ProactivePage() {
               <div role="group" aria-labelledby="proactive-models" className="space-y-3 rounded-[18px] border border-line p-3">
                 <h3 id="proactive-models" className="text-sm font-medium">用哪个模型</h3>
 
-                <div className="space-y-1">
+                <div className="space-y-2">
                   <label className="block space-y-1">
-                    <span className="text-sm text-mute">决定要不要开口</span>
+                    <span className="text-sm text-mute">决定用的模型</span>
                     <select
                       className="field w-full min-w-0"
-                      value={draft.deciderPresetId}
-                      aria-describedby="proactive-decider-help"
-                      onChange={(event) => edit("deciderPresetId", event.target.value)}
+                      value={draft.deciderMode}
+                      onChange={(event) => edit("deciderMode", event.target.value as ProactiveDeciderMode)}
                     >
-                      <option value="">跟聊天一样</option>
-                      {deciderPresets.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.name}{preset.model ? ` · ${preset.model}` : ""}
-                        </option>
-                      ))}
-                      {deciderPresetUnavailable && (
-                        <option value={draft.deciderPresetId} disabled>已保存的预设不可用</option>
-                      )}
+                      <option value="chat">跟随聊天</option>
+                      <option value="preset">选预设</option>
+                      <option value="custom">单独填写</option>
                     </select>
                   </label>
-                  <div id="proactive-decider-help" className="space-y-1 text-xs text-mute">
-                    <p>聊天用 Codex 时要选一个按量的 API 预设，便宜就好。</p>
-                    {deciderPresets.length === 0 && <p>先去 设置 → 模型预设 存一个</p>}
-                  </div>
+                  {draft.deciderMode === "chat" && (
+                    <p className="text-xs text-mute">聊天用 Codex 时，请选一个 API 预设或单独填写。</p>
+                  )}
+                  {draft.deciderMode === "preset" && (
+                    <>
+                      <select
+                        className="field"
+                        aria-label="选择决定用的模型预设"
+                        value={draft.deciderPresetId}
+                        onChange={(event) => edit("deciderPresetId", event.target.value)}
+                      >
+                        <option value="" disabled>请选择模型预设</option>
+                        {deciderPresets.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.name}{preset.model ? ` · ${preset.model}` : ""}
+                          </option>
+                        ))}
+                        {deciderPresetUnavailable && (
+                          <option value={draft.deciderPresetId} disabled>已保存的预设不可用</option>
+                        )}
+                      </select>
+                      {deciderPresets.length === 0 && <p className="text-xs text-mute">可以去「设置 → 模型预设」存一个预设。</p>}
+                    </>
+                  )}
+                  {draft.deciderMode === "custom" && (supportsCustom ? (
+                    <CustomDeciderFields value={draft.deciderCustom} onChange={(value) => edit("deciderCustom", value)} />
+                  ) : <p className="text-xs text-mute">单独填写决定模型需要新版 Echo 后端。</p>)}
                 </div>
 
                 <div
@@ -383,7 +496,7 @@ export default function ProactivePage() {
                 <input className="field w-full" value={draft.notifyTitle} placeholder={charName} onChange={(event) => edit("notifyTitle", event.target.value)} />
               </label>
 
-              {formError && <p role="alert" className="text-sm text-rose">{formError}</p>}
+              {formError && <p role="alert" className="text-sm text-ink">{formError}</p>}
               <button className="btn-primary w-full py-3 disabled:opacity-40" disabled={!!busy} onClick={() => void save()}>
                 {busy === "save" ? "保存中…" : "保存"}
               </button>

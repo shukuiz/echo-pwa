@@ -1,9 +1,10 @@
 import { taskPreset } from "./task-preset.js";
 import { localTime } from "./local-time.js";
 import path from "node:path";
-import { DATA_DIR, paths, readJSON, writeJSON, uid } from "./storage.js";
+import { DATA_DIR, paths, readJSON, writeJSON, writeJSONAtomic, uid } from "./storage.js";
 import { readChat, mutateChat } from "./chat-store.js";
-import { getConfig, getRawConfig, configForModelPreset, authHeaders } from "./config.js";
+import { getConfig, getRawConfig, configForModelPreset, authHeaders, maskKey } from "./config.js";
+import { normalizeBaseUrl } from "./connection.js";
 import { codexHistoryItems, codexBridge } from "./codex.js";
 import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
@@ -29,6 +30,8 @@ const DEFAULTS = {
   backoff: true,
   notifyTitle: "", // 空 = 用设置里的角色名
   deciderPresetId: "",
+  deciderMode: "chat",
+  deciderCustom: { url: "", apiKey: "", model: "" },
   writer: "chat",
 };
 const RANGES = {
@@ -63,13 +66,46 @@ function badInput(message) {
   return Object.assign(new Error(message), { code: "bad_input", statusCode: 400 });
 }
 
+function mergeDeciderCustom(patch, base) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw badInput("单独填写的模型设置需要是一个对象");
+  }
+  const next = { ...base };
+  if (Object.hasOwn(patch, "url")) {
+    if (typeof patch.url !== "string") throw badInput("接口地址需要是字符串");
+    next.url = normalizeBaseUrl(patch.url.trim());
+    if (next.url) {
+      let url;
+      try { url = new URL(next.url); } catch {}
+      if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+          /[?#]/.test(next.url)) {
+        throw badInput("接口地址需要是有效的 HTTP 或 HTTPS 基础地址，不能含账号、密码或查询参数");
+      }
+    }
+  }
+  if (Object.hasOwn(patch, "model")) {
+    if (typeof patch.model !== "string" || Array.from(patch.model.trim()).length > 120) {
+      throw badInput("模型名需要是 120 字以内的字符串");
+    }
+    next.model = patch.model.trim();
+  }
+  if (Object.hasOwn(patch, "apiKey")) {
+    const { apiKey } = patch;
+    if (apiKey === null) next.apiKey = "";
+    else if (typeof apiKey !== "string" || /[^\x21-\x7e]/.test(apiKey.trim())) {
+      throw badInput("API Key 格式不正确");
+    } else if (apiKey.trim()) next.apiKey = apiKey.trim();
+  }
+  return next;
+}
+
 function validateSettings(patch, base) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
     throw badInput("设置需要是一个对象");
   }
   const next = { ...base };
   for (const [key, value] of Object.entries(patch)) {
-    if (!Object.hasOwn(DEFAULTS, key)) throw badInput(`未知设置项：${key}`);
+    if (!Object.hasOwn(DEFAULTS, key)) throw badInput("包含未知的主动消息设置项");
     if (Object.hasOwn(RANGES, key)) {
       const [min, max] = RANGES[key];
       if (!Number.isInteger(value) || value < min || value > max) {
@@ -85,6 +121,11 @@ function validateSettings(patch, base) {
       }
     } else if (key === "deciderPresetId") {
       if (typeof value !== "string") throw badInput("deciderPresetId 需要是字符串");
+    } else if (key === "deciderMode") {
+      if (!["chat", "preset", "custom"].includes(value)) throw badInput("请选择有效的决定模型来源");
+    } else if (key === "deciderCustom") {
+      next.deciderCustom = mergeDeciderCustom(value, next.deciderCustom);
+      continue;
     } else if (key === "writer") {
       if (value !== "chat" && value !== "decider") {
         throw badInput("writer 需要是 chat 或 decider");
@@ -94,18 +135,31 @@ function validateSettings(patch, base) {
     }
     next[key] = key === "notifyTitle" ? value.trim() : value;
   }
+  // 旧设置和旧客户端都只用预设 ID 表示来源。
+  if (!Object.hasOwn(patch, "deciderMode") && Object.hasOwn(patch, "deciderPresetId")) {
+    next.deciderMode = next.deciderPresetId ? "preset" : "chat";
+  }
   if (next.wakeMaxMin < next.wakeMinMin) throw badInput("wakeMaxMin 不能小于 wakeMinMin");
   return next;
 }
 
-export async function getProactiveSettings() {
-  if (settingsCache) return { ...settingsCache };
+async function loadSettings() {
+  if (settingsCache) return settingsCache;
   const stored = await readJSON(settingsFile, {});
   try {
     return validateSettings(stored, DEFAULTS);
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+function publicSettings(settings) {
+  const { url, model, apiKey } = settings.deciderCustom;
+  return { ...settings, deciderCustom: { url, model, keyMask: maskKey(apiKey) } };
+}
+
+export async function getProactiveSettings() {
+  return publicSettings(await loadSettings());
 }
 
 async function loadState() {
@@ -177,7 +231,7 @@ async function reschedule(settings, { keepFuture = false } = {}) {
 export function startProactive() {
   return serialize(async () => {
     if (started) return;
-    const settings = await getProactiveSettings();
+    const settings = await loadSettings();
     started = true;
     await reschedule(settings, { keepFuture: true });
   });
@@ -185,18 +239,19 @@ export function startProactive() {
 
 export function saveProactiveSettings(patch) {
   return serialize(async () => {
-    const next = validateSettings(patch, await getProactiveSettings());
-    if (next.deciderPresetId) {
+    const next = validateSettings(patch, await loadSettings());
+    if (next.deciderMode === "preset") {
       const raw = await getRawConfig();
       const preset = (raw.modelPresets || []).find((p) => p.id === next.deciderPresetId);
       if (preset?.mode !== "official" && preset?.mode !== "custom") {
         throw badInput(DECIDER_PRESET_ERROR);
       }
     }
-    await writeJSON(settingsFile, next);
+    if (next.deciderMode === "custom") assertDeciderFields(next.deciderCustom, { requireKey: false });
+    await writeJSONAtomic(settingsFile, next, { mode: 0o600 });
     settingsCache = next;
     await reschedule(next);
-    return { ...next };
+    return publicSettings(next);
   });
 }
 
@@ -284,6 +339,81 @@ function cleanFinalText(text) {
   return Array.from(cleanPushText(visible).trim()).slice(0, 1000).join("").trim();
 }
 
+function assertDeciderFields({ url, apiKey, model }, { requireModel = true, requireKey = true } = {}) {
+  if (!url) throw badInput("请填写决定模型的接口地址");
+  if (requireModel && !model) throw badInput("请填写决定模型的模型名");
+  if (requireKey && !apiKey) throw badInput("请填写决定模型的 API Key");
+}
+
+async function customDeciderConfig(custom) {
+  assertDeciderFields(custom);
+  const { temperature, worldbookTokenLimit } = await getRawConfig();
+  return {
+    apiMode: "custom", provider: "custom", proxyUrl: custom.url, apiKey: custom.apiKey,
+    model: custom.model, temperature, worldbookTokenLimit,
+  };
+}
+
+async function requestCustomDecider(url, apiKey, { body, seconds }) {
+  const signal = AbortSignal.timeout(seconds * 1000);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: body ? "POST" : "GET",
+      headers: { ...authHeaders({ apiKey }), ...(body && { "Content-Type": "application/json" }) },
+      body,
+      signal,
+      redirect: "error",
+    });
+  } catch {
+    throw new Error(signal.aborted ? `模型请求超时（${seconds} 秒）` : "无法连接模型接口，请检查接口地址和网络");
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`模型接口返回 HTTP ${response.status}`);
+  }
+  // 上游可能在错误正文或异常里带上请求凭据，只返回固定的中文提示。
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(signal.aborted ? `模型请求超时（${seconds} 秒）` : "模型接口没有返回有效的 JSON");
+  }
+}
+
+async function callCustomDecider(cfg, messages, seconds = 60) {
+  const data = await requestCustomDecider(`${cfg.proxyUrl}/chat/completions`, cfg.apiKey, {
+    body: JSON.stringify({
+      model: cfg.model, messages, stream: false,
+      ...(typeof cfg.temperature === "number" && { temperature: cfg.temperature }),
+    }),
+    seconds,
+  });
+  return data?.choices?.[0]?.message?.content;
+}
+
+export async function listCustomDeciderModels(patch) {
+  const custom = mergeDeciderCustom(patch ?? {}, (await loadSettings()).deciderCustom);
+  assertDeciderFields(custom, { requireModel: false });
+  const data = await requestCustomDecider(`${custom.url}/models`, custom.apiKey, { seconds: 15 });
+  if (!Array.isArray(data?.data)) throw new Error("模型接口没有返回可用的模型列表");
+  const models = data.data.map((item) => item?.id).filter((id) =>
+    typeof id === "string" && id.trim() && Array.from(id).length <= 120 && !id.includes(custom.apiKey));
+  return { models: [...new Set(models)].sort((a, b) => a.localeCompare(b)) };
+}
+
+export async function testCustomDecider(patch) {
+  const start = Date.now();
+  try {
+    const custom = mergeDeciderCustom(patch ?? {}, (await loadSettings()).deciderCustom);
+    const cfg = await customDeciderConfig(custom);
+    const content = await callCustomDecider(cfg, [{ role: "user", content: "只回复 OK" }], 15);
+    if (typeof content !== "string" || !content.trim()) throw new Error("模型没有返回文字");
+    return { ok: true, elapsedMs: Date.now() - start };
+  } catch (err) {
+    return { ok: false, elapsedMs: Date.now() - start, message: err.message };
+  }
+}
+
 async function callChatCompletions(cfg, messages) {
   if (!cfg.apiKey) throw new Error("还没有设置 API Key");
 
@@ -319,7 +449,7 @@ async function callChatCompletions(cfg, messages) {
   }
 }
 
-async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend, listeningNote }) {
+async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday, mustSend, listeningNote, custom }) {
   const { date, weekday, time } = localTime(now);
   const instruction = [
     `这不是她发来的消息，是你自己醒来的一刻。现在是 ${date} ${weekday} ${time}。`,
@@ -340,9 +470,15 @@ async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday,
     ...recentChatMessages(messages),
     { role: "user", content: "（现在轮到你自己决定，按要求只输出 JSON）" },
   ];
-  const result = firstJSONObject(await callChatCompletions(cfg, prompt));
+  const content = await (custom ? callCustomDecider(cfg, prompt) : callChatCompletions(cfg, prompt));
+  const result = firstJSONObject(content);
   if (typeof result.thought !== "string" || typeof result.send !== "boolean" || typeof result.message !== "string") {
     throw new Error("模型输出的 thought、send 或 message 类型不正确");
+  }
+  if (custom) {
+    for (const field of ["thought", "summary", "message"]) {
+      if (typeof result[field] === "string") result[field] = result[field].replaceAll(cfg.apiKey, "****");
+    }
   }
   return result;
 }
@@ -384,6 +520,7 @@ async function writeWithCodex(bridge, cfg, text, paper) {
 async function writeMessage({ settings, deciderCfg, messages, thought, draft }) {
   const draftText = cleanFinalText(draft);
   if (settings.writer === "decider") {
+    // 决定模型已在同一次请求里写好草稿。
     return { finalText: draftText, writerUsed: "decider", model: deciderCfg.model };
   }
 
@@ -412,7 +549,7 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft }) 
     }
   }
 
-  if (!settings.deciderPresetId) {
+  if (settings.deciderMode === "chat") {
     return { finalText: draftText, writerUsed: "chat", model: deciderCfg.model };
   }
 
@@ -450,7 +587,7 @@ export function describeProactiveTrigger({ summary, usedListening, listeningNote
 
 async function runWake(manual) {
   clearWakeTimer();
-  let settings = await getProactiveSettings();
+  let settings = await loadSettings();
   const s = await loadState();
   const now = Date.now();
   const entry = {
@@ -488,28 +625,31 @@ async function runWake(manual) {
       const mustSend = Boolean(lastAt && settings.maxSilenceMin && now - lastAt >= settings.maxSilenceMin * MINUTE);
       entry.forced = manual || mustSend;
       let deciderCfg;
-      if (settings.deciderPresetId) {
+      if (settings.deciderMode === "custom") {
+        deciderCfg = await customDeciderConfig(settings.deciderCustom);
+      } else if (settings.deciderMode === "preset") {
         try {
           deciderCfg = await configForModelPreset(settings.deciderPresetId);
         } catch (err) {
           if (err?.message !== "预设不存在") throw err;
           // 选的预设被删了：改回跟随聊天模型，不要每分钟报同一个错
-          settings = { ...settings, deciderPresetId: "" };
-          await writeJSON(settingsFile, settings);
+          settings = { ...settings, deciderMode: "chat", deciderPresetId: "" };
+          await writeJSONAtomic(settingsFile, settings, { mode: 0o600 });
           settingsCache = settings;
           staleNote = "决定用的预设已删除，改回跟随聊天模型";
         }
       }
       deciderCfg ||= await getConfig();
       if (deciderCfg.apiMode === "codex") {
-        throw new Error(settings.deciderPresetId
+        throw new Error(settings.deciderMode === "preset"
           ? DECIDER_PRESET_ERROR
-          : "聊天用的是 Codex，请在主动消息里给『决定用的模型』选一个 API 预设");
+          : "聊天用的是 Codex，请在主动消息里选择 API 预设或单独填写决定模型");
       }
 
       const listeningNote = await music.anomalies.latest().catch(() => "");
       const result = await askModel(deciderCfg, {
         messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend, listeningNote,
+        custom: settings.deciderMode === "custom",
       });
       entry.thought = result.thought;
       entry.draft = result.message;
