@@ -96,6 +96,7 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
   const jobs = useRef(new Map<number, Job>());
   const failures = useRef(new Map<number, unknown>());
   const prepared = useRef(new Map<number, Blob>());
+  const unreadable = useRef(new Set<number>());
   const mediaOwner = useRef(false);
   const restoreAudioSession = useRef<() => void>();
   const mediaActions = useRef<Partial<Record<MediaSessionAction, MediaSessionActionHandler>>>({});
@@ -171,13 +172,14 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
     const task = async () => {
       const key = await erbianAudioKey({ key: voiceKey, id: voiceId }, spoken);
       controller.signal.throwIfAborted();
-      let clip = await getAudio(key);
+      let clip = unreadable.current.has(at) ? undefined : await getAudio(key);
       controller.signal.throwIfAborted();
       if (!clip) {
         clip = await synthesize(spoken, voiceId, controller.signal);
         controller.signal.throwIfAborted();
         // Keep the audio playable if the device has no storage space left.
         await putAudio(key, clip).catch(() => {});
+        unreadable.current.delete(at);
       }
       controller.signal.throwIfAborted();
       prepared.current.set(at, clip);
@@ -371,6 +373,10 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
     };
     const failed = () => {
       if (!url.current || !audio.error) return;
+      if (audio.error.code === MediaError.MEDIA_ERR_DECODE || audio.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+        prepared.current.delete(head.current.index);
+        unreadable.current.add(head.current.index);
+      }
       pause();
       setNeedsRetry(true);
       setError("这一段音频暂时播不了");

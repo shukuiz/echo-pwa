@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { cleanVoiceText } from "@/lib/voice-worldbook";
 import { decodeText } from "@/lib/erbian/text";
 import { mixCard, randomMix, rerollMix, styles, type MixRow, type MixStyle } from "@/lib/erbian/random";
 import type { SavedMix } from "@/lib/erbian/db";
@@ -15,7 +16,7 @@ export function ImportSource({ back, preview }: { back: () => void; preview: (te
     <TitleBar title="读我的" back={back} backLabel="听" />
     <div className="eb-content">
       <label className="eb-field">标题<input value={title} maxLength={120} onChange={event => setTitle(event.target.value)} placeholder="可以留空" /></label>
-      <label className="eb-field">正文<textarea rows={11} value={text} onChange={event => setText(event.target.value)} placeholder="把想听的文字贴在这里" /></label>
+      <label className="eb-field">正文<textarea rows={11} value={cleanVoiceText(text)} onChange={event => setText(event.target.value)} placeholder="把想听的文字贴在这里" /></label>
       <input ref={file} hidden type="file" accept=".txt,text/plain" onChange={async event => {
         const selected = event.target.files?.[0];
         event.target.value = "";

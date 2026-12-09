@@ -182,6 +182,7 @@ function ConnectionSheet({ presets, context, value, close, save }: {
       </div>
       <p className="eb-small eb-wrap" aria-live="polite">{pending ? `正在连接 ${purpose}` : status}</p>
     </>}
-    <button className="eb-primary" disabled={pending || !valid} onClick={() => save(form)}>保存</button>
+    <button className="eb-primary" disabled={pending || !valid} onClick={() => save(form.mode === "custom" ? form : form.mode === "preset"
+      ? { mode: "preset", presetId: form.presetId } : { mode: "chat" })}>保存</button>
   </Sheet>;
 }

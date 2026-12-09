@@ -39,7 +39,10 @@ async function main() {
         return route.fulfill({ json: { text: "雪山脚下的旅店\n\n(laughs)木门开着。\n\n门前停着一只纸船。" } });
       }
       if (resource === "erbian/tts") {
-        tts.push(route.request().postDataJSON().text);
+        const paragraph = route.request().postDataJSON().text;
+        const failOnce = paragraph === paragraphs[1] && !tts.includes(paragraph);
+        tts.push(paragraph);
+        if (failOnce) return route.fulfill({ status: 502, json: { message: "模拟一次分段失败" } });
         return route.fulfill({ body: clip, contentType: "audio/mpeg" });
       }
       if (resource === "auth/session") return route.fulfill({ json: { authenticated: true } });
@@ -61,9 +64,10 @@ async function main() {
     await button("开始朗读").click();
     await button("暂停").waitFor();
     await button("下一段").click();
+    await button("重试本段").click();
     await button("暂停").waitFor();
     await button("暂停").click();
-    assert.deepEqual(tts.slice(0, 2), paragraphs.slice(0, 2));
+    assert.deepEqual(tts.slice(0, 3), [paragraphs[0], paragraphs[1], paragraphs[1]]);
     assert.equal(await page.locator(".erbian-player__transcript [aria-current]").innerText(), paragraphs[1]);
     await shot("4_播放页");
     await button("关闭播放页").click();
