@@ -315,6 +315,7 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
   };
 
   useEffect(() => {
+    const playbackSequence = sequence;
     const audio = primedAudio ?? new Audio();
     primedAudio = undefined;
     audio.preload = "auto";
@@ -392,7 +393,7 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
     function flush() { saveProgress(true); }
     void loadAt(initial.current.index, initial.current.time, true);
     return () => {
-      ++sequence.current;
+      ++playbackSequence.current;
       abortJobs();
       saveProgress(true);
       Object.entries(listeners).forEach(([name, listener]) => audio.removeEventListener(name, listener));
@@ -503,6 +504,7 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
       </header>
       <div className="erbian-player__title">
         <span className="erbian-player__avatar" aria-label={character}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           {avatar ? <img src={avatar} alt="" /> : Array.from(character || "祂")[0]}
         </span>
         <h1>{story.title}</h1>
