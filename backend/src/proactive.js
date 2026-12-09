@@ -450,7 +450,7 @@ export function describeProactiveTrigger({ summary, usedListening, listeningNote
 
 async function runWake(manual) {
   clearWakeTimer();
-  const settings = await getProactiveSettings();
+  let settings = await getProactiveSettings();
   const s = await loadState();
   const now = Date.now();
   const entry = {
@@ -460,6 +460,7 @@ async function runWake(manual) {
   let lastUserAt = 0;
   let readHistory = false;
   let sent = false;
+  let staleNote = "";
 
   try {
     const { messages } = await readChat();
@@ -486,9 +487,20 @@ async function runWake(manual) {
     } else {
       const mustSend = Boolean(lastAt && settings.maxSilenceMin && now - lastAt >= settings.maxSilenceMin * MINUTE);
       entry.forced = manual || mustSend;
-      const deciderCfg = settings.deciderPresetId
-        ? await configForModelPreset(settings.deciderPresetId)
-        : await getConfig();
+      let deciderCfg;
+      if (settings.deciderPresetId) {
+        try {
+          deciderCfg = await configForModelPreset(settings.deciderPresetId);
+        } catch (err) {
+          if (err?.message !== "预设不存在") throw err;
+          // 选的预设被删了：改回跟随聊天模型，不要每分钟报同一个错
+          settings = { ...settings, deciderPresetId: "" };
+          await writeJSON(settingsFile, settings);
+          settingsCache = settings;
+          staleNote = "决定用的预设已删除，改回跟随聊天模型";
+        }
+      }
+      deciderCfg ||= await getConfig();
       if (deciderCfg.apiMode === "codex") {
         throw new Error(settings.deciderPresetId
           ? DECIDER_PRESET_ERROR
@@ -579,6 +591,13 @@ async function runWake(manual) {
     entry.kind = "error";
     entry.reason = sent ? "消息已保存，主动消息状态写入失败" : "主动消息状态写入失败";
     console.warn(entry.reason);
+  }
+  if (staleNote) entry.reason = staleNote + (entry.reason ? "；" + entry.reason : "");
+  if (entry.kind === "error" && !manual && s.nextWakeAt) {
+    // 出错后别马上重试（超过沉默上限时会每分钟唤醒一次），至少隔 30 分钟
+    s.nextWakeAt = Math.max(s.nextWakeAt, Date.now() + Math.max(settings.minGapMin, 30) * MINUTE);
+    armWakeTimer(s.nextWakeAt);
+    try { await writeJSON(stateFile, s); } catch {}
   }
   if (entry.kind !== "sent") entry.writer = null;
   try {
