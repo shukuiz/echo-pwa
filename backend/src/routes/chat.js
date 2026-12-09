@@ -141,6 +141,11 @@ function finishUnexpectedReply(req, stream, gen, cause) {
   stream.finish(error);
 }
 
+function storyListeningHint(value) {
+  const title = value.replace(/[《》\r\n]/g, "").trim().slice(0, 120);
+  return title ? `一起听了《${title}》` : "";
+}
+
 export default async function chatRoute(app, { secured = false, musicService = music, lehuiService = lehui } = {}) {
   // 读取历史聊天记录（供前端初始化）；带 ?since=<上次的 version> 只拿之后的改动（见 chat-store.js）
   app.get("/api/chat/history", async (req, reply) => {
@@ -304,6 +309,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
     const musicTurn = !scene && secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
     const musicHint = musicTurn.hint;
+    const storyHint = !room && !scene && !body.call && typeof body.storyTitle === "string"
+      ? storyListeningHint(body.storyTitle) : "";
     const preset = await activePromptPreset(cfg);
     if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview);
     if (!preview && !cfg.apiKey) {
@@ -409,13 +416,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const letter = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg), letterQuery(history.slice(-4).map((m) => m.content))) : "";
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
-    const tail = [wbHit, pickedSkills, albumNote, musicHint, expressions, letter].filter(Boolean).join("\n\n");
+    const tail = [wbHit, pickedSkills, albumNote, musicHint, storyHint, expressions, letter].filter(Boolean).join("\n\n");
     const now = Date.now();
     const blocks = {
       ...promptParts.blocks, continuity: carried.trimStart(),
       constantBooks: worldbooks.regularConstant ?? wbConst, skills: scene ? "" : skillBlock, actions: actionBlock, cot,
       triggeredBooks: worldbooks.regularTriggered ?? wbHit,
-      selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
+      selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint, storyHint].filter(Boolean).join("\n\n"),
       expressions, letter, now: preset ? presetClock(now) : "",
     };
     const sections = preset || preview ? renderPresetEntries(preset, blocks, now) : null;
@@ -970,6 +977,8 @@ async function saveEchoMessage(gen, { status, error }) {
  */
 async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview) {
   const musicHint = musicTurn.hint;
+    const storyHint = !room && !scene && !body.call && typeof body.storyTitle === "string"
+      ? storyListeningHint(body.storyTitle) : "";
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
   const userId = clientId(ids.user);
@@ -984,7 +993,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const text = (userStickerContext(lastUser) ?? String(lastUser?.text ?? lastUser?.content ?? "")).slice(0, 64_000);
   const pickedSkills = scene ? "" : selectedSkillsHint(await getEnabledSkills(), body.skillIds);
   const expressions = expressionPrompt(body);
-  const skillText = [pickedSkills, musicHint, expressions].filter(Boolean).map((value) => value + "\n\n").join("");
+  const skillText = [pickedSkills, musicHint, storyHint, expressions].filter(Boolean).map((value) => value + "\n\n").join("");
   const images = Array.isArray(lastUser?.images) ? lastUser.images.slice(0, 4) : [];
   const recent = incoming.slice(-MAX_HISTORY);
   const picturesByMessage = stickerImageContext(recent);
@@ -1033,7 +1042,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         ...persona.blocks, continuity: "", constantBooks: preset ? worldbooks.regularConstant : "",
         skills: available, actions: [chatActionHint(albumEnabled, { codex: true }), callHint, mailHint].filter(Boolean).join("\n\n"),
         cot: paperPrompt, triggeredBooks: worldbooks.regularTriggered || (!preset ? worldbooks.regularConstant : ""),
-        selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint].filter(Boolean).join("\n\n"),
+        selectedSkills: pickedSkills, album: albumNote, music: [worldbooks.music, musicHint, storyHint].filter(Boolean).join("\n\n"),
         expressions, letter: quotedLetter, now: preset ? presetClock(now) : "",
       };
       if (!preset) for (const id of ["persona", "memory", "today", "summary"]) blocks[id] = "";

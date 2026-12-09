@@ -168,11 +168,12 @@ export async function startGeneration(opts: {
       onLabel: (ids, stickerLabel) => opts.set(ms => ms.map(m => ids.includes(m.id) && m.sticker && m.role === "user" ? { ...m, stickerLabel } : m)),
     });
     const expressions = expressionContext(await readyStickerLibrary());
+    const storyTitle = room ? undefined : await (await import("./erbian/db")).storyListeningNote();
     if (liveGen()?.genId !== genId) return;
     controller.signal.throwIfAborted();
     const userId = latestUser?.id;
     await api.chatStream(input, {
-      room, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
+      room, storyTitle, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onStepSupport: () => { stepSupport = true; },
       onStep: step => patchIf(echoId, genId, m => ({ steps: mergeStep(m.steps, step) })),

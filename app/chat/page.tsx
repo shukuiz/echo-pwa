@@ -636,6 +636,20 @@ function Chat() {
     return !busy && u >= 0 && i >= u;
   }
 
+  async function readInErbian(id: string, part: number) {
+    const message = messages.find(m => m.id === id);
+    const text = message && stripTr(bubbleParts(message)[part] ?? message.text);
+    if (!text?.trim()) return;
+    try {
+      const [{ importedStory }, { saveStory }] = await Promise.all([import("@/lib/erbian/story"), import("@/lib/erbian/db")]);
+      const story = importedStory(text, "聊天里的这一句");
+      story.paragraphs = story.paragraphs.map(p => ({ ...p, needsTone: true }));
+      await saveStory(story);
+      setMenu(null);
+      router.push("/erbian?story=" + encodeURIComponent(story.id));
+    } catch { toast("这句话没能存到本机书架"); }
+  }
+
   async function copyMsg(id: string, part = 0) {
     const m = messages.find((x) => x.id === id);
     const text = m ? (bubbleParts(m)[part] ?? m.text) : "";
@@ -1114,6 +1128,8 @@ function Chat() {
         const menuW = 292, left = Math.max(10, Math.min(menu.mine ? menu.rect.left + menu.rect.width - menuW : menu.rect.left, vw - menuW - 10));
         const acts: [string, string, () => void, string?][] = [
           ["copy", "复制", () => copyMsg(menu.id, menu.part)],
+          ...(messages.some(m => m.id === menu.id && m.text.trim() && m.status !== "streaming")
+            ? [["headphones", "让祂读", () => void readInErbian(menu.id, menu.part)] as [string, string, () => void]] : []),
           ...(() => {
             const mm = messages.find((x) => x.id === menu.id);
             if (!mm || mm.role === "user" || !mm.text || mm.status === "streaming") return [];

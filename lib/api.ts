@@ -334,7 +334,7 @@ async function chatStream(
     onSong?: (card: Extract<Card, { type: "song" }>) => void;
     onAlbum?: (data: NonNullable<Msg["album"]>) => void;
     onPlayerCommand?: (card: Extract<Card, { type: "player_command" }>) => void;
-    room?: Msg["room"]; musicNow?: object | null;
+    room?: Msg["room"]; storyTitle?: string; musicNow?: object | null;
     onNote?: (text: string) => void;
     onStep?: (step: ChatStep) => void;
     onStepSupport?: () => void;
@@ -368,7 +368,7 @@ async function chatStreamInner(
     res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
       signal: opts.signal,
     });
   } catch (e) {
