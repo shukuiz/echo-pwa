@@ -194,5 +194,7 @@ export async function worldbookContext(window, recent, options) {
   const books = ids.length || music ? await loadBooks(new Set(ids), music) : [];
   const musicIds = music ? books.filter(book => book.category === MUSIC_MEMORY_CATEGORY).map(book => book.id) : [];
   const ordered = [...musicIds, ...ids.filter(id => books.find(book => book.id === id)?.category !== MUSIC_MEMORY_CATEGORY)];
-  return options?.openingFirst ? packPresetWorldbooks(books, ordered, recent, options) : packWorldbooks(books, ordered, recent, options);
+  const packed = options?.openingFirst ? packPresetWorldbooks(books, ordered, recent, options) : packWorldbooks(books, ordered, recent, options);
+  const roleId = ids.find(id => books.some(book => book.id === id && book.format.includes("角色卡") && book.entries.some(entry => entry.enabled)));
+  return { ...packed, roleId };
 }

@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.34.0";
+export const APP_VERSION = "0.35.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "耳边，祂读故事给你听",
+    version: APP_VERSION, date: "2026-12-09", title: "给下一句挂颗药丸，聊进身体的涨落",
+    items: [
+      { t: "吃药", d: "长按自己发过的聊天气泡，点「吃药」，选好后点「挂上」。输入框上方可以逐颗取消。药丸随下一条消息，在第一次点「让祂回复」时生效，聊天记录里只留你的原话。需要新版 Echo 后端。" },
+      { t: "晚潮", d: "在「设置 → 身体状态」打开「身体状态（晚潮）」。接通后端晚潮服务后，角色会在聊天中参考自己的身体周期。这里也能调整「成人模式」。" },
+    ],
+  },
+  {
+    version: "0.34.0", date: "2026-12-09", title: "耳边，祂读故事给你听",
     items: [
       { t: "想听什么", d: "在桌面打开「耳边」，可以粘贴文字、导入 TXT、本地随机拼词，或让当前角色写一篇。聊天长按「让祂读」能把这句话送到书架。" },
       { t: "看看再读", d: "先看文字、改好再读。写故事和润色需要新版后端与文字 API，朗读需要接通 MiniMax。成功的段落会缓存在手机上，续播可以接着听。" },

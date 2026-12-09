@@ -1,0 +1,13 @@
+[Unit]
+Description=Echo 晚潮 Eventide
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/companion/echo-service/eventide-svc
+ExecStart=/root/companion/echo-service/eventide-svc/.venv/bin/python server.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

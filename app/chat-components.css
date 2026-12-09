@@ -152,3 +152,98 @@ html.wall-on:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="ch
 html:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) #g-wall { visibility: hidden; }
 .ec-stream-caret { display: inline-block; width: 0; height: 0; position: relative; }
 .ec-stream-caret::after { content: ""; position: absolute; left: 2px; bottom: -2px; width: 2px; height: 1em; background: currentColor; }
+/* 药丸 */
+.pills-sheet .ios-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(82dvh, 660px);
+  overflow: hidden;
+  font-family: var(--ios-font);
+  animation: pills-slide-in 230ms cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes pills-slide-in { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .pills-sheet .ios-sheet { animation: none; } }
+.pills-sheet-hint {
+  margin: 6px 0 10px;
+  color: var(--ios-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pills-sheet-list {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  margin-inline: -2px;
+}
+.pills-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--ios-card);
+  text-align: left;
+}
+.pills-option:active { background: var(--ios-fill); }
+.pills-option-copy { display: grid; gap: 2px; min-width: 0; }
+.pills-option-copy strong { font-size: 15px; font-weight: 600; }
+.pills-option-copy > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ios-secondary);
+  font-size: 12px;
+}
+.pills-option-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ios-secondary);
+  border-radius: 50%;
+}
+.pills-option[aria-pressed="true"] .pills-option-check {
+  border-color: var(--ios-action);
+  background: var(--ios-action);
+  color: var(--ios-action-text);
+}
+.pills-attach {
+  flex: none;
+  min-height: 46px;
+  margin-top: 12px;
+  border-radius: 14px;
+  background: var(--ios-action);
+  color: var(--ios-action-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.pills-attach:disabled { background: var(--ios-fill); color: var(--ios-secondary); }
+.pills-option:focus-visible, .pills-attach:focus-visible, .pills-tokens button:focus-visible {
+  outline: 2px solid var(--ios-text);
+  outline-offset: 1px;
+}
+.pills-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 84px;
+  overflow-y: auto;
+  margin: 0 4px 4px;
+}
+.pills-tokens button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--ios-bubble);
+  color: var(--ios-text);
+  font-size: 12px;
+}

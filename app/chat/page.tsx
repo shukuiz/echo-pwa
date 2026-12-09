@@ -23,7 +23,7 @@ import {
   IconHand, IconReply, IconSend, IconStop, IconMic, IconChevron, IconFolder,
 } from "@/components/Icons";
 import { charNameOf, useStore } from "@/lib/store";
-import { api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill } from "@/lib/api";
+import { api, ApiError, ECHO_AUTH_ENABLED, ECHO_AUTH_REQUIRED_EVENT, type EchoSkill, type Pill } from "@/lib/api";
 import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiveGen, type EchoActionContext } from "@/lib/generation";
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
@@ -44,6 +44,7 @@ import { focusWidgetReply } from "@/components/chat/reply-focus";
 import { useChatWidgetSeen } from "@/components/chat/useChatWidgetSeen";
 import ExpressionPanel from "@/components/chat/ExpressionPanel";
 import AttachmentDrawer from "@/components/chat/AttachmentDrawer";
+import PillsSheet from "@/components/chat/PillsSheet";
 import { ExpressionIcon } from "@/components/chat/ExpressionIcons";
 import { StickerImage } from "@/components/chat/StickerImage";
 import { readyStickerLibrary, receiveStickerMessage, stickerReference, useStickers, type Sticker } from "@/lib/stickers";
@@ -116,6 +117,10 @@ function Chat() {
   const streamingId = live?.echoId ?? null;
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [pillSheetKey, setPillSheetKey] = useState<string | null>(null);
+  const [pillDraft, setPillDraft] = useState<{ key: string; pills: Pill[] }>();
+  const draftPills = pillDraft?.key === draftKey ? pillDraft.pills : [];
+  const sentPills = useRef(new Map<string, string[]>());
   // 多选：sel 不为 null 就是多选模式，里面是「消息id#第几个气泡」；anchor = 最后点的那句，「从这句以后 / 以前」以它为准
   const [sel, setSel] = useState<string[] | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
@@ -284,12 +289,13 @@ function Chat() {
   }
 
   /** 把最近 20 条消息发给后端，流式逐字回显；模型在这一刻定下，生成中途换模型不影响这一条 */
-  function doChat(history: Msg[], errId?: string, regenerate = false, replyOnly = false) {
+  function doChat(history: Msg[], errId?: string, regenerate = false, replyOnly = false, pillIds?: string[]) {
     const wall = snapshotShotWall();
     const fallback = model || { connection: currentConnection(settings), model: settings.model };
     void startGeneration({
       set: (fn) => set("messages", fn), history, echoId: errId, regenerate, model: model?.model ?? settings.model, modelConnection: model?.connection, replyOnly, windowId: chatWindowId,
       skillIds: selectedSkill ? [selectedSkill.id] : [],
+      pillIds,
       stickerFallback: fallback,
       onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback, toast }),
       onAction: (action, ctx) => runEchoAction(action, ctx, wall),
@@ -317,6 +323,10 @@ function Chat() {
     } finally {
       sending.current = false;
     }
+    if (draftPills.length) {
+      sentPills.current.set(userMsg.id, draftPills.map(pill => pill.id));
+      setPillDraft(current => current === pillDraft ? undefined : current);
+    }
     messagesRef.current = [...messagesRef.current, userMsg];
     set("messages", (ms) => ms.some(m => m.id === userMsg.id) ? ms.map(m => m.id === userMsg.id ? { ...m, ...userMsg } : m) : [...ms, userMsg]);
     if (quotedLetter) dismissLetter();
@@ -337,8 +347,11 @@ function Chat() {
     unlockAudio();
     if (busy || confirm || sending.current || (ECHO_AUTH_ENABLED && !chatWindowId)) return;
     if (sendAction === "reply") {
-      if (!pendingUserMessages(messagesRef.current).length) return;
-        doChat(messagesRef.current, undefined, false, true);
+      const pending = pendingUserMessages(messagesRef.current);
+      if (!pending.length) return;
+      const pillIds = [...new Set(pending.flatMap(message => sentPills.current.get(message.id) ?? []))];
+      for (const message of pending) sentPills.current.delete(message.id);
+      doChat(messagesRef.current, undefined, false, true, pillIds.length ? pillIds : undefined);
       setSkillId(null);
       return;
     }
@@ -908,6 +921,12 @@ function Chat() {
             </div>
           )}
           {selectedSkill && <div className="ep-skill-token">{selectedSkill.name}<button type="button" aria-label="取消技能" onClick={() => setSkillId(null)}><ExpressionIcon name="close" size={16} /></button></div>}
+          {!!draftPills.length && <div className="pills-tokens" aria-label="已挂药丸">
+            {draftPills.map(pill => <button key={pill.id} type="button" aria-label={`取消${pill.name}`}
+              onClick={() => setPillDraft({ key: draftKey, pills: draftPills.filter(item => item.id !== pill.id) })}>
+              {pill.name}<GIcon n="x" s={13} />
+            </button>)}
+          </div>}
           <textarea
             ref={inputRef}
             value={input}
@@ -1122,13 +1141,16 @@ function Chat() {
       )}
 
       {menu && (() => {
-        const H = 212, vh = window.innerHeight, vw = Math.min(window.innerWidth, 430);
+        const vh = window.innerHeight, vw = Math.min(window.innerWidth, 430);
         const regen = canRegenerate(menu.id);
-        const bubbleTop = Math.max(70, Math.min(menu.rect.top, vh - H - menu.rect.height - 24));
-        const below = bubbleTop + menu.rect.height + 10;
         const menuW = 292, left = Math.max(10, Math.min(menu.mine ? menu.rect.left + menu.rect.width - menuW : menu.rect.left, vw - menuW - 10));
         const acts: [string, string, () => void, string?][] = [
           ["copy", "复制", () => copyMsg(menu.id, menu.part)],
+          ...(menu.mine ? [["pill", "吃药", () => {
+            setMenu(null);
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            setPillSheetKey(draftKey);
+          }] as [string, string, () => void]] : []),
           ...(messages.some(m => m.id === menu.id && m.text.trim() && m.status !== "streaming")
             ? [["headphones", "让祂读", () => void readInErbian(menu.id, menu.part)] as [string, string, () => void]] : []),
           ...(() => {
@@ -1153,6 +1175,10 @@ function Chat() {
           ...(regen ? [["retry", "重新生成本轮", regenerate] as [string, string, () => void]] : []),
           ["trash", "删除", () => { setMenu(null); setAskDel([keyOf(menu.id, menu.part)]); }, "danger"],
         ];
+        const rows = Math.ceil(acts.length / 4);
+        const height = rows * 64 + (rows - 1) * 2 + 16;
+        const bubbleTop = Math.max(70, Math.min(menu.rect.top, vh - height - menu.rect.height - 24));
+        const below = bubbleTop + menu.rect.height + 10;
         return (
           <div className="msgmenu fixed inset-0 z-50" onClick={() => setMenu(null)} onContextMenu={(e) => e.preventDefault()}>
             <div className="absolute inset-0 bg-[rgba(16,24,38,.22)] backdrop-blur-[3px]" />
@@ -1160,7 +1186,7 @@ function Chat() {
               style={{ top: bubbleTop, left: menu.rect.left, width: menu.rect.width, maxHeight: vh * 0.45, overflow: "hidden" }}>
               {menu.text}
             </div>
-            <div className="gmenu animate-pop" role="menu" aria-label="消息操作" style={{ top: Math.min(below, vh - H - 12), left, width: menuW }} onClick={(e) => e.stopPropagation()}>
+            <div className="gmenu animate-pop" role="menu" aria-label="消息操作" style={{ top: Math.max(8, Math.min(below, vh - height - 12)), left, width: menuW }} onClick={(e) => e.stopPropagation()}>
               {acts.map(([icon, label, fn, cls]) => (
                 <button key={label} role="menuitem" className={cls} onClick={fn}><GIcon n={icon} s={21} />{label}</button>
               ))}
@@ -1168,6 +1194,11 @@ function Chat() {
           </div>
         );
       })()}
+
+      {pillSheetKey === draftKey && <PillsSheet attached={draftPills} onClose={() => setPillSheetKey(null)} onAttach={pills => {
+        setPillDraft({ key: draftKey, pills });
+        setPillSheetKey(null);
+      }} />}
 
       {ringing && (
         <IncomingCall

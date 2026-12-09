@@ -29,3 +29,7 @@ data/music.json*
 data/music-now.json*
 data/music-room.json*
 data/music-anomalies.json*
+
+data/eventide/
+eventide-svc/.venv/
+eventide-svc/__pycache__/

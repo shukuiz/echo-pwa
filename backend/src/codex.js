@@ -367,7 +367,7 @@ export class CodexBridge extends EventEmitter {
     try {
       if (items.length) await this.call("thread/inject_items", { threadId, items }, 60_000);
     } catch (error) {
-      if (ephemeral && (systemAppend || presetOpening !== undefined)) await this.releaseEphemeralThread(threadId);
+      if (ephemeral) await this.releaseEphemeralThread(threadId);
       throw error;
     }
     if (ephemeral) return { threadId, injected: items.length };
