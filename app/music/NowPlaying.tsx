@@ -5,7 +5,7 @@ import { GIcon } from "@/components/glass/Wall";
 import { NativeSheet } from "@/components/NativePage";
 import { Art, PlayButton, Skip } from "@/components/music/CloudControls";
 import { levels, lineAt, songTime, type Level, type Repeat } from "@/lib/cloud-music";
-import { configureCloud, playList, seekCloud, useCloudPlayer } from "@/lib/cloud-player";
+import { cloudLyricClock, configureCloud, playList, seekCloud, seekCloudLyric, useCloudPlayer } from "@/lib/cloud-player";
 import { musicGet, musicPost } from "@/lib/music-api";
 import type { Msg } from "@/lib/model";
 import { useStore, charNameOf } from "@/lib/store";
@@ -16,7 +16,7 @@ export function Quality() {
     {Object.entries(levels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>;
 }
 export default function NowPlaying({ close }: { close: () => void }) {
-  const p = useCloudPlayer(), song = p.queue[p.index], line = lineAt(p.lyrics, p.positionMs);
+  const p = useCloudPlayer(), song = p.queue[p.index], line = lineAt(p.lyrics, cloudLyricClock().ms);
   const [sheet, setSheet] = useState<"queue" | "lyrics" | null>(null), [liked, setLiked] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const focus = useRef<HTMLButtonElement>(null);
@@ -41,16 +41,23 @@ export default function NowPlaying({ close }: { close: () => void }) {
     } catch (e) { toast((e as Error).message); } finally { setSaving(false); }
   }
   const modes: Repeat[] = ["列表循环", "单曲循环", "随机播放"];
+  const progress = <>
+    <input className="cm-range" type="range" aria-label="播放进度" min="0" max={p.durationMs || 1} step="100" value={Math.min(p.positionMs, p.durationMs)} onChange={e => seekCloud(e.target.valueAsNumber)} />
+    <div className="cm-times"><span>{songTime(p.positionMs)}</span>{songTime(p.durationMs)}</div>
+  </>;
   if (sheet === "lyrics") return <main className="cm-player cm-full-lyrics">
     <header><button aria-label="收起歌词" onClick={() => setSheet(null)}><GIcon n="chev" /></button>
       <div><strong>{song?.name}</strong><small>{song?.artists}</small></div><span /></header>
     <div className="cm-lyric-scroll" aria-label="完整歌词">
       {p.lyrics.length ? p.lyrics.map((lyric, i) => <button ref={i === line ? focus : undefined}
-        className="cm-line" aria-current={i === line} key={i} onClick={() => seekCloud(lyric.ms)}>
+        className="cm-line" aria-current={i === line} key={i} onClick={() => seekCloudLyric(lyric.ms)}>
         {lyric.text}{lyric.translation && <small>{lyric.translation}</small>}
       </button>) : <p className="cm-empty">{p.instrumental ? "纯音乐，请欣赏" : "暂无歌词"}</p>}
     </div>
-    <footer><Skip /><PlayButton playing={p.playing} /><Skip next /></footer>
+    <div className="cm-lyric-footer">
+      {progress}
+      <div className="cm-controls"><Skip /><PlayButton playing={p.playing} /><Skip next /></div>
+    </div>
   </main>;
   return <main className="cm-player">
     <header><button onClick={close} aria-label="收起播放器"><GIcon n="chev" /></button>
@@ -63,8 +70,7 @@ export default function NowPlaying({ close }: { close: () => void }) {
       <button className="cm-lyrics" onClick={() => setSheet("lyrics")} aria-label="展开完整歌词">
         <span>{p.lyrics[line - 1]?.text || " "}</span><b>{p.lyrics[line]?.text || (p.lyrics.length ? "前奏" : p.instrumental ? "纯音乐，请欣赏" : "暂无歌词")}</b><span>{p.lyrics[line + 1]?.text || " "}</span>
       </button>
-      <input className="cm-range" type="range" aria-label="播放进度" min="0" max={p.durationMs || 1} step="100" value={Math.min(p.positionMs, p.durationMs)} onChange={e => seekCloud(e.target.valueAsNumber)} />
-      <div className="cm-times"><span>{songTime(p.positionMs)}</span>{songTime(p.durationMs)}</div>
+      {progress}
       {song.trial && song.durationMs > 0 && <small className="cm-trial-duration">全曲 {songTime(song.durationMs)}</small>}
       <div className="cm-controls"><button aria-label="随机播放" aria-pressed={p.mode === "随机播放"} onClick={() => configureCloud({ mode: p.mode === "随机播放" ? "列表循环" : "随机播放" })}>
         <svg viewBox="0 0 24 24"><path d="M3 5h2c5 0 8 14 13 14h3m-4-4 4 4-4 4M3 19h2c2 0 4-3 6-6m2-4c2-3 3-4 6-4h2m-4-4 4 4-4 4"/></svg></button>

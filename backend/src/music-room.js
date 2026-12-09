@@ -94,6 +94,15 @@ export function createMusicRoom({ dir, timeZone, now = () => Date.now(), summari
     return true;
   }
 
+  function updatePlayback(active, snapshot) {
+    if (!snapshot) return false;
+    const previous = active.playback;
+    if (previous && previous.updatedAt > snapshot.updatedAt) return false;
+    if (previous && previous.songId !== snapshot.songId) active.trackChanged = true;
+    active.playback = snapshot;
+    return true;
+  }
+
   async function saveMemory() {
     for (;;) {
       const task = await serialize(async () => {
@@ -142,12 +151,27 @@ export function createMusicRoom({ dir, timeZone, now = () => Date.now(), summari
     join: snapshot => serialize(async () => {
       const state = await read(), existing = state.active;
       state.active ??= { id: randomUUID(), startedAt: now(), songs: [] };
-      if (capture(state, snapshot) || !existing) await write(state);
+      const recorded = capture(state, snapshot);
+      if (updatePlayback(state.active, snapshot) || recorded || !existing) await write(state);
       return { id: state.active.id, startedAt: state.active.startedAt };
     }),
     record: (snapshot, roomId) => serialize(async () => {
       const state = await read();
-      if (capture(state, snapshot, roomId)) await write(state);
+      if (state.active?.id !== roomId) return { ok: true, roomId: state.active?.id || "" };
+      if (updatePlayback(state.active, snapshot)) {
+        capture(state, snapshot, roomId);
+        await write(state);
+      }
+      return { ok: true, roomId };
+    }),
+    playbackForTurn: (snapshot, roomId) => serialize(async () => {
+      const state = await read(), { active } = state;
+      if (!active || (roomId && active.id !== roomId)) return;
+      const updated = updatePlayback(active, snapshot);
+      const changed = active.trackChanged === true;
+      if (changed) delete active.trackChanged;
+      if (updated || changed) await write(state);
+      return { snapshot: active.playback, changed };
     }),
     async end(id, snapshot) {
       await serialize(async () => {
@@ -155,7 +179,8 @@ export function createMusicRoom({ dir, timeZone, now = () => Date.now(), summari
         if (!state.active || id !== state.active.id) return;
         if (generations().running().some(g => g.room === "music")) throw new MusicError(409, "等这条回复结束后，再结束一起听");
         capture(state, snapshot, id);
-        const task = { ...state.active, endedAt: now() };
+        const { id: roomId, startedAt, songs } = state.active;
+        const task = { id: roomId, startedAt, songs, endedAt: now() };
         task.messages = await historyReader(dir, task);
         await write({ active: null, pending: [...state.pending, task] });
       });

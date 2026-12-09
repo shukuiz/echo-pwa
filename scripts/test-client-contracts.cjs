@@ -2121,6 +2121,9 @@ test("逐字计时优先，逐行歌词按段插值并可倒回", () => {
   const [first, next] = parseLyrics("[00:01]雨\n[00:05]停", "");
   assert.equal(sungFraction(first, next, 2000, 6000), .25);
   assert.equal(sungFraction(next, undefined, 5500, 6000), .5);
+  const [early] = parseLyrics("[offset:+250]\n[00:01]雨", "[offset:+100]\n[00:00.85]Rain");
+  assert.equal(early.ms, 750);
+  assert.equal(early.translation, "Rain");
 });
 
 test("文件卡片保留长名后缀，识别预览能力，ZIP 进度可取消", async () => {

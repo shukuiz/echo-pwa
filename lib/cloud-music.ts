@@ -20,8 +20,10 @@ export function songTime(ms: number) {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
+// LRC 的正偏移会让歌词提前出现。逐字歌词的起点已是绝对时间。
 function timedLines(raw: string) {
   const lines: { ms: number; text: string }[] = [];
+  const offset = Number(/^\s*\[offset:\s*([+-]?\d+)\s*\]/im.exec(raw)?.[1]) || 0;
   for (const row of raw.split(/\r?\n/)) {
     const millisecond = /^\[(\d+),\d+\](.*)/.exec(row);
     if (millisecond) {
@@ -31,7 +33,7 @@ function timedLines(raw: string) {
     }
     const matches = Array.from(row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g));
     const text = row.slice((matches.at(-1)?.index ?? 0) + (matches.at(-1)?.[0].length ?? 0)).trim();
-    if (text) for (const m of matches) lines.push({ ms: Math.round((Number(m[1]) * 60 + Number(m[2])) * 1000), text });
+    if (text) for (const m of matches) lines.push({ ms: Math.round((Number(m[1]) * 60 + Number(m[2])) * 1000) - offset, text });
   }
   return lines.sort((a, b) => a.ms - b.ms);
 }

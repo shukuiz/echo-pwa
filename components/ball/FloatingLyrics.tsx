@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { GIcon } from "@/components/glass/Wall";
 import { useBeauty } from "@/lib/beauty";
-import { cloudClock } from "@/lib/cloud-player";
+import { cloudClock, cloudLyricClock } from "@/lib/cloud-player";
 import type { LyricLine } from "@/lib/cloud-music";
 import { clampOverlay, exceedsDragThreshold, placeOverlay, playbackLyrics, sungFraction, type Anchor, type Point, type Viewport } from "@/lib/floating-lyrics";
 import { LYRIC_COLORS, setDisplayedLyricPosition, updateLyricPreferences, useLyricPreferences } from "@/lib/lyric-preferences";
@@ -56,7 +56,7 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
   const router = useRouter();
   const prefs = useLyricPreferences();
   const { b: { desktop: { tint } } } = useBeauty();
-  const [active, setActive] = useState(() => ({ lines, index: playbackLyrics(lines, cloudClock().ms).index }));
+  const [active, setActive] = useState(() => ({ lines, index: playbackLyrics(lines, cloudLyricClock().ms).index }));
   const [drag, setDrag] = useState<Point>();
   const [height, setHeight] = useState(52);
   const capsule = useRef<HTMLButtonElement>(null);
@@ -68,7 +68,7 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
   const attached = placeOverlay(ball, box, view);
   const position = drag ?? (!prefs.follow && prefs.point ? clampOverlay(prefs.point, box, view) : attached);
 
-  const index = active.lines === lines ? active.index : playbackLyrics(lines, cloudClock().ms).index;
+  const index = active.lines === lines ? active.index : playbackLyrics(lines, cloudLyricClock().ms).index;
   const line = lines[index];
   const text = instrumental ? "纯音乐，请欣赏" : line?.text;
   const secondary = line?.translation || lines[index + 1]?.text;
@@ -95,8 +95,8 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
   useEffect(() => {
     let frame: number, current = -2;
     let measure: ((end: number) => number) | undefined;
-    const update = () => {
-      const { ms, duration } = cloudClock();
+    const sync = () => {
+      const { ms, duration } = cloudLyricClock();
       const { index, current: line, next } = playbackLyrics(lines, ms);
       if (index !== current) {
         current = index;
@@ -120,10 +120,17 @@ export function FloatingLyrics({ ball, view, lines, instrumental }: {
         const amount = sungFraction(line, next, ms, duration, measure);
         node.style.setProperty("--lyric-sung", `${amount * 100}%`);
       }
-      frame = requestAnimationFrame(update);
     };
+    const update = () => { sync(); frame = requestAnimationFrame(update); };
+    const visible = () => { if (!document.hidden) sync(); };
     update();
-    return () => cancelAnimationFrame(frame);
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", visible);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("pageshow", visible);
+    };
   }, [lines, prefs.size]);
 
   if (!text || width < 1) return null;

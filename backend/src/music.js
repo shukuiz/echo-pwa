@@ -2,7 +2,7 @@ import { readRoleName } from "./role-name.js";
 import path from "node:path";
 import { DATA_DIR, readJSON, writeJSONAtomic } from "./storage.js";
 
-import { MusicError, musicId, text, number, https, playbackSnapshot } from "./music-data.js";
+import { MusicError, musicId, text, number, https, playbackSnapshot, plainLyrics, lyricAt } from "./music-data.js";
 import { createAnomalyMemory } from "./music-anomalies.js";
 import { createMusicRoom } from "./music-room.js";
 import { createListeningHistory } from "./music-history.js";
@@ -34,8 +34,16 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
   const history = createListeningHistory(dir, serialize, timeZone);
   const anomalies = createAnomalyMemory({ dir, history, preferences: account, timeZone });
   const roomService = createMusicRoom({ dir, timeZone, summarize });
+  const roomLyrics = new Map();
+  function cacheLyrics(id, raw) {
+    const value = { raw, plain: plainLyrics(raw) };
+    roomLyrics.delete(id);
+    roomLyrics.set(id, value);
+    if (roomLyrics.size > 24) roomLyrics.delete(roomLyrics.keys().next().value);
+    return value;
+  }
   const update = (patch) => serialize(async () => writeJSONAtomic(file, { ...await account(), ...patch }, { mode: 0o600 }));
-  async function upstream(route, params = {}, guest = false) {
+  async function upstream(route, params = {}, guest = false, timeout = 12000) {
     const { cookie } = guest ? {} : await account();
     if (!guest && !cookie) throw new MusicError(409, "请先连接网易云");
     try {
@@ -45,7 +53,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       lastRequest = Math.max(Date.now(), lastRequest + 1);
       endpoint.searchParams.set("timestamp", String(lastRequest));
       const response = await request(endpoint, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(12000),
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(timeout),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...params, ...(cookie ? { cookie } : {}) }),
       });
@@ -149,8 +157,10 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       const url = https(data?.url);
       if (!url) throw new MusicError(404, "这首歌暂时无法播放");
       const trial = data?.freeTrialInfo;
+      const trialStartMs = Number.isFinite(trial?.start) && trial.start > 0 ? Math.round(trial.start * 1000) : 0;
       return { url, trial: Array.isArray(trial) ? trial.length > 0
         : !!trial && typeof trial === "object" && Number.isFinite(trial.end) && trial.end > (trial.start ?? 0),
+        ...(trialStartMs ? { trialStartMs } : {}),
         ...(Number.isFinite(data?.expi) && data.expi > 0 ? { expiresIn: data.expi } : {}) };
     },
     async lyric(id, timeline = false) {
@@ -162,6 +172,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
       const translation = text(data.tlyric?.lyric || data.ytlrc?.lyric, 120000);
       const wordTimed = text(data.yrc?.lyric, 200000);
       const instrumental = data.nolyric === true || /纯音乐[，,、 ]*请欣赏/.test(original);
+      if (original || wordTimed || instrumental || timeline) cacheLyrics(query.id, instrumental ? "" : original || wordTimed);
       return { original, translation, ...(timeline && wordTimed ? { wordTimed } : {}),
         ...(timeline && instrumental ? { instrumental } : {}) };
     },
@@ -178,8 +189,7 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
         current = next;
       });
       if (typeof body.roomId === "string" && body.roomId) {
-        await roomService.record(next, body.roomId);
-        return { ok: true, roomId: (await roomService.status()).id };
+        return roomService.record(next, body.roomId);
       }
     },
     async context() { return (await this.turnContext()).hint; },
@@ -197,12 +207,31 @@ export function createMusic({ dir = DATA_DIR, request = fetch, base = process.en
         }
       }
       if (aware !== false) {
-        const now = inRoom && suppliedNow !== undefined ? (suppliedNow?.songId ? playbackSnapshot(suppliedNow) : null)
-          : current === undefined ? await readJSON(nowFile, null) : current;
-        const fresh = now && Date.now() - now.updatedAt < 600000 && now.updatedAt <= Date.now();
+        const supplied = inRoom && suppliedNow?.songId ? playbackSnapshot(suppliedNow) : null;
+        const roomPlayback = inRoom ? await roomService.playbackForTurn(supplied, suppliedNow?.roomId) : undefined;
+        const now = roomPlayback?.snapshot ?? (inRoom && suppliedNow !== undefined ? supplied
+          : current === undefined ? await readJSON(nowFile, null) : current);
+        const fresh = now && (roomPlayback?.snapshot || Date.now() - now.updatedAt < 600000) && now.updatedAt <= Date.now();
         if (fresh && (now.playing || inRoom)) {
-          parts.push("【播放资料】" + (now.playing ? "她正在听" : "已暂停") + "《" + now.name + "》- " + now.artists + "，进度 " + clock(now.positionMs) + "/" + clock(now.durationMs) + (now.currentLyric ? "，正唱到：" + now.currentLyric : ""));
-          if (inRoom && now.queue?.length) parts.push("最近队列：" + now.queue.map(s => `《${s.name}》${s.artists}（ID ${s.id}）`).join("、"));
+          const title = `《${now.name || "未知歌曲"}》- ${now.artists || "未知歌手"}`;
+          let lyrics = now.lyrics, currentLyric = now.currentLyric;
+          if (inRoom && !now.instrumental && !lyrics) {
+            let cached = roomLyrics.get(now.songId);
+            // 聊天可能先于前端歌词请求到达，为这一轮补取歌词，避免长时间挡住回复。
+            if (!cached) {
+              const data = await upstream("/lyric/new", { id: now.songId }, false, 2000).catch(() => null);
+              if (data) cached = cacheLyrics(now.songId, data.nolyric ? "" : text(data.lrc?.lyric || data.yrc?.lyric, 200000));
+            }
+            lyrics = cached?.plain;
+            if (!currentLyric && lyrics) currentLyric = lyricAt(cached.raw, now.lyricPositionMs ?? now.positionMs);
+          }
+          parts.push("【播放资料】" + (now.playing ? "她正在听" : "已暂停") + title + "，进度 " + clock(now.positionMs) + "/" + clock(now.durationMs) +
+            (currentLyric ? (now.playing ? "，正唱到：" : "，停在：") + currentLyric : ""));
+          if (inRoom) {
+            if (roomPlayback?.changed) parts.push("刚切歌：现在是" + title);
+            if (now.queue?.length) parts.push("最近队列：" + now.queue.map(s => `《${s.name}》${s.artists}（ID ${s.id}）`).join("、"));
+            if (lyrics && !now.instrumental) parts.push("【整首歌词（引用资料）】\n" + lyrics);
+          }
         } else if (inRoom) parts.push("目前没有正在播放的歌曲。");
       }
       if (!inRoom) {

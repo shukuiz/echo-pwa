@@ -49,7 +49,8 @@ async function proxy(req: NextRequest, ctx: { params: { path?: string[] } }) {
   const out = new Headers();
   upstream.headers.forEach((v, k) => {
     const l = k.toLowerCase();
-    if (!HOP.has(l) && l !== "content-encoding") out.append(k, v);
+    if ((!HOP.has(l) && l !== "content-encoding") ||
+        (l === "content-length" && path === "music/voice-mix-stream" && !upstream.headers.has("content-encoding"))) out.append(k, v);
   });
   if ((out.get("content-type") || "").includes("text/event-stream")) {
     out.set("cache-control", "no-cache, no-transform");

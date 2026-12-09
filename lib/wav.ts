@@ -1,6 +1,7 @@
 "use client";
 
 import { beginRecordingAudioSession } from "./background-audio";
+import { duckMusicForVoice } from "./voice-mix";
 
 // 浏览器录音：MediaRecorder 出的是 webm/opus，MiniMax 不认；这里直接拿 PCM 编成 16k 单声道 WAV。
 // 全程不落盘，录完直接 POST 给后端。
@@ -119,9 +120,12 @@ let audioUnlocked = false;
 export function unlockAudio() {
   if (audioUnlocked || !sharedAudio || current) return;
   sharedAudio.src = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
-  void sharedAudio.play().then(() => { sharedAudio.pause(); sharedAudio.currentTime = 0; audioUnlocked = true; }).catch(() => {});
+  void sharedAudio.play().then(() => {
+    if (!current) { sharedAudio.pause(); sharedAudio.currentTime = 0; }
+    audioUnlocked = true;
+  }).catch(() => {});
 }
-let current: { url: string; done: () => void; owner?: object } | null = null;
+let current: { url: string; done: () => void; owner?: object; restoreMusic: () => void } | null = null;
 
 export function voicePlaybackState(owner?: object): { currentTime: number; duration: number } {
   const audio = current && (!owner || owner === current.owner) ? sharedAudio : null;
@@ -133,19 +137,21 @@ export function seekVoice(seconds: number, owner?: object) {
 }
 
 /** 同一只语音播放器用于语音条和音频附件，新的音频会结束旧的播放。 */
-export function playBlob(blob: Blob, owner?: object, start = 0): Promise<void> {
+export function playBlob(blob: Blob, owner?: object, start = 0, duckMusic = false): Promise<void> {
   const audio = sharedAudio;
   if (!audio) return Promise.reject(new Error("当前设备不支持语音播放"));
   stopPlaying();
   const url = URL.createObjectURL(blob);
   audio.src = url;
+  audio.volume = 1;
   return new Promise((resolve, reject) => {
-    const track = { url, done: resolve, owner };
+    const track = { url, done: resolve, owner, restoreMusic: duckMusic ? duckMusicForVoice() : () => {} };
     current = track;
     const finish = (error?: string) => {
       if (current !== track) return;
       current = null;
-      audio.onloadedmetadata = audio.onended = audio.onerror = null;
+      audio.onloadedmetadata = audio.onended = audio.onerror = audio.onpause = null;
+      track.restoreMusic();
       URL.revokeObjectURL(url);
       if (error) reject(new Error(error));
       else resolve();
@@ -153,6 +159,7 @@ export function playBlob(blob: Blob, owner?: object, start = 0): Promise<void> {
     if (start > 0) audio.onloadedmetadata = () => { audio.currentTime = Math.min(start, audio.duration || start); };
     audio.onended = () => finish();
     audio.onerror = () => finish("音频播放失败，请再试一次");
+    audio.onpause = () => { if (audio.paused && audio.currentSrc === url) finish(); };
     audio.play().catch(() => finish("浏览器拦住了声音，请再点一次播放"));
   });
 }
@@ -161,11 +168,12 @@ export function stopPlaying(owner?: object) {
   const audio = sharedAudio, track = current;
   if (!audio || !track || (owner && owner !== track.owner)) return;
   current = null;
-  audio.onloadedmetadata = audio.onended = audio.onerror = null;
+  audio.onloadedmetadata = audio.onended = audio.onerror = audio.onpause = null;
   try { audio.pause(); } catch {}
   audio.removeAttribute("src");
   audio.load();
   URL.revokeObjectURL(track.url);
+  track.restoreMusic();
   track.done();
 }
 

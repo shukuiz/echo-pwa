@@ -74,7 +74,14 @@
 .cm-lyric-scroll { flex:1; min-height:0; overflow-y:auto; padding:20vh 18px; }
 .cm-lyric-scroll .cm-line { color:#77777d; font-size:18px; }
 .cm-lyric-scroll .cm-line[aria-current=true] { color:var(--music-ac); font-size:21px; }
-.cm-full-lyrics footer { justify-content:center; gap:32px; padding:14px; }
+.cm-lyric-footer { flex:none; padding:8px clamp(20px,7vw,30px) 0; color:#1c1c1e; --music-ac:#1c1c1e; }
+.cm-lyric-footer .cm-range { display:block; appearance:none; -webkit-appearance:none; margin:0; background:transparent; }
+.cm-lyric-footer .cm-range::-webkit-slider-runnable-track { height:3px; border-radius:2px; background:#d1d1d6; }
+.cm-lyric-footer .cm-range::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:13px; height:13px; margin-top:-5px; border-radius:50%; background:currentColor; }
+.cm-lyric-footer .cm-range::-moz-range-track { height:3px; border-radius:2px; background:#d1d1d6; }
+.cm-lyric-footer .cm-range::-moz-range-thumb { width:13px; height:13px; border:0; border-radius:50%; background:currentColor; }
+.cm-lyric-footer .cm-controls { display:grid; grid-template-columns:44px 56px 44px; justify-content:center; align-items:center; gap:24px; margin:10px 0 0; }
+.cm-lyric-footer .cm-controls .cm-play { width:56px; height:56px; }
 
 .cm-room,.cm-perspective { width:min(100%,430px); margin:auto; color-scheme:light; }
 .cm-app .cm-room { position:fixed; inset:0; display:flex; flex-direction:column; min-height:0; height:100dvh; padding-top:env(safe-area-inset-top); }

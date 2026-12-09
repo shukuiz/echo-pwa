@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { colors, levels, lineAt, parseLyrics, type Level, type PlayerCommand, type Repeat, type Song } from "./cloud-music";
 import { queueCandidates, streamExpiresAt, streamFresh } from "./cloud-queue";
-import { musicGet, musicPost } from "./music-api";
+import { musicGet, musicPath, musicPost } from "./music-api";
 
 import { finishListening, flushListening, listeningCheckpoint, listeningPaused, listeningStarted, restoreListening } from "./cloud-listening";
 import { bridgeBackgroundAudio, pauseBackgroundAudio, playBackgroundAudio, primeBackgroundAudio } from "./background-audio";
@@ -15,6 +15,7 @@ const initial = {
   aware: true, allowControl: true, roomId: "", instrumental: false, lyrics: [] as ReturnType<typeof parseLyrics>, error: "", received: [] as string[],
 };
 let state = initial;
+let lyricText = "", trialStartMs = 0;
 let audio: HTMLAudioElement | null = null, releaseLocal: ((switchingSource: boolean) => void) | undefined;
 let generation = 0, lyricRequest = 0, ownsAudio = false, resumeAt = 0;
 let endedGeneration = -1;
@@ -60,22 +61,37 @@ function restore() {
 }
 /** Read the shared media clock without notifying React subscribers. */
 export function cloudClock() {
-  return ownsAudio && sourceState === "assigned" && audio?.readyState && !resumeAt
+  return ownsAudio && sourceState === "assigned" && audio?.readyState && audio.currentSrc === activeSource && !resumeAt
     ? { ms: audio.currentTime * 1000, duration: state.durationMs }
     : { ms: state.positionMs, duration: state.durationMs };
 }
-export function cloudMusicNow() {
+function lyricOffset() {
+  // 试听音源如果只包含片段，媒体秒数从片段开头算，歌词仍按全曲走。
+  const full = current()?.durationMs || 0;
+  return full && state.durationMs < full - 1000 ? trialStartMs : 0;
+}
+export function cloudLyricClock() {
+  const { ms, duration } = cloudClock(), offset = lyricOffset();
+  return { ms: ms + offset, duration: duration + offset };
+}
+export function seekCloudLyric(ms: number) { seekCloud(ms - lyricOffset()); }
+
+export function cloudMusicNow(includeLyrics = true) {
   const song = current();
   if (!song) return;
-  const line = lineAt(state.lyrics, state.positionMs);
+  const { ms: positionMs, duration: durationMs } = cloudClock();
+  const lyricPositionMs = positionMs + lyricOffset();
+  const line = lineAt(state.lyrics, lyricPositionMs);
+  const playing = ownsAudio && sourceState === "assigned" && !!audio && !audio.paused && !audio.ended;
   const first = Math.min(state.index, Math.max(0, state.queue.length - 5));
   return { songId: song.id, name: song.name, artists: song.artists, album: song.album, cover: song.cover,
-    positionMs: state.positionMs, durationMs: state.durationMs, playing: state.playing, ...(state.roomId ? { roomId: state.roomId } : {}),
+    positionMs, durationMs, playing, ...(state.roomId ? { roomId: state.roomId } : {}),
     currentLyric: state.lyrics[line]?.text || "", nextLyric: state.lyrics[line + 1]?.text || "",
+    ...(includeLyrics ? { lyrics: lyricText, lyricPositionMs, instrumental: state.instrumental } : {}),
     queue: state.queue.slice(first, first + 5).map(({ id, name, artists }) => ({ id, name, artists })), updatedAt: Date.now() };
 }
 function report() {
-  const now = cloudMusicNow();
+  const now = cloudMusicNow(!!state.roomId);
   if (!now) return;
   lastReport = now.updatedAt;
   void musicPost<{ roomId?: string }>("now", now).then(response => {
@@ -173,7 +189,7 @@ export function primeCloudAudio() {
   audio.src = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
   void audio.play().catch(() => {});
 }
-type Stream = { url: string; expiresAt: number; refreshAt: number; trial?: boolean };
+type Stream = { url: string; expiresAt: number; refreshAt: number; trial?: boolean; trialStartMs?: number; level: Level };
 const streams = new Map<number, Stream>();
 const lookups = new Map<number, Promise<Stream>>();
 const prefetchRetry = new Map<number, number>();
@@ -188,6 +204,14 @@ let previousSongId: number | undefined;
 let fmNext: Promise<Song[]> | undefined;
 let fmReady: Song[] = [];
 let activeSource = "";
+let activeLevel: Level;
+
+export function cloudVoiceMixSource(element: HTMLAudioElement) {
+  const song = current();
+  if (ownsAudio && song && activeSource === element.src && sourceState === "assigned") {
+    return musicPath("voice-mix-stream", { id: song.id, level: activeLevel });
+  }
+}
 
 function resolveStream(id: number) {
   const existing = lookups.get(id);
@@ -195,18 +219,18 @@ function resolveStream(id: number) {
   const level = state.level;
   let lookup!: Promise<Stream>;
   lookup = (async () => {
-    let response: { url: string; expiresIn?: number; trial?: boolean } | undefined;
+    let response: Pick<Stream, "url" | "trial" | "trialStartMs"> & { expiresIn?: number } | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
-      try { response = await musicGet<{ url: string; expiresIn?: number; trial?: boolean }>("song/url/v1", { id, level }); break; }
+      try { response = await musicGet<typeof response>("song/url/v1", { id, level }); break; }
       catch (error) {
         if (attempt === 2 || !transient(error)) throw error;
         await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
       }
     }
-    const { url, expiresIn, trial } = response!;
+    const { url, expiresIn, trial, trialStartMs } = response!;
     if (!url) throw new Error("歌曲暂无可用音源");
     const now = Date.now(), expiresAt = streamExpiresAt(now, expiresIn);
-    const stream = { url, expiresAt, refreshAt: expiresAt - Math.min(35_000, (expiresAt - now) / 2), trial };
+    const stream = { url, expiresAt, refreshAt: expiresAt - Math.min(35_000, (expiresAt - now) / 2), trial, trialStartMs, level };
     if (lookups.get(id) === lookup && state.level === level) {
       streams.delete(id);
       streams.set(id, stream);
@@ -270,7 +294,7 @@ function prefetch(force = false) {
   }
 }
 
-function start(index: number, ms: number, continueListening = false, prepared?: Stream, notice = "", queueUpdate: Partial<Pick<typeof initial, "queue" | "queuedNext">> = {}) {
+function start(index: number, ms: number, continueListening = false, prepared?: Stream, notice = "", queueUpdate: Partial<Pick<typeof initial, "queue" | "queuedNext" | "fm">> = {}) {
   const song = (queueUpdate.queue ?? state.queue)[index], element = audio;
   if (!song || !element) return;
   const ticket = ++generation, lyricTicket = ++lyricRequest;
@@ -281,6 +305,8 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
   ownsAudio = true;
   sourceState = "resolving";
   resumeAt = ms;
+  lyricText = "";
+  trialStartMs = 0;
   const update = { ...queueUpdate, index, playing: false, durationMs: song.durationMs, positionMs: ms, lyrics: [], instrumental: false, error: notice };
 
   function onFailure(e: unknown) {
@@ -299,9 +325,11 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
       queue[index] = { ...song, trial: stream.trial };
       state = { ...state, queue };
     }
+    trialStartMs = stream.trial ? stream.trialStartMs || 0 : 0;
     element.loop = false;
     element.src = stream.url;
     activeSource = element.src;
+    activeLevel = stream.level;
     sourceState = "assigned";
     const playback = element.play();
     mediaSession();
@@ -325,8 +353,11 @@ function start(index: number, ms: number, continueListening = false, prepared?: 
   report();
   void musicGet<{ original: string; translation: string; wordTimed?: string; instrumental?: boolean }>("lyric", { id: song.id, timeline: 1 }).then(({ original, translation, wordTimed, instrumental }) => {
     if (lyricTicket !== lyricRequest || !ownsAudio || current()?.id !== song.id) return;
-    patch({ lyrics: instrumental ? [] : parseLyrics(original, translation, wordTimed), instrumental: instrumental === true });
-    if (state.playing) report();
+    const lyrics = instrumental ? [] : parseLyrics(original, translation, wordTimed);
+    const originalLines = instrumental ? [] : parseLyrics(original, "");
+    lyricText = (originalLines.length ? originalLines : lyrics).map(line => line.text.trim()).filter(Boolean).join("\n").slice(0, 4000);
+    patch({ lyrics, instrumental: instrumental === true });
+    if (state.playing || state.roomId) report();
   }).catch(() => {});
 }
 
@@ -337,10 +368,9 @@ export function playList(queue: Song[], index = 0, fm = false) {
   plan = undefined;
   previousSongId = undefined;
   fmReady = []; fmNext = undefined;
-  patch({ queue, fm, queuedNext: 0 });
   primeCloudAudio();
   primeBackgroundAudio();
-  start(index, 0, false, preparedStream(queue[index].id));
+  start(index, 0, false, preparedStream(queue[index].id), "", { queue, fm, queuedNext: 0 });
 }
 export function receiveSong(key: string, song: Song, position: "next" | "end" = "end") {
   if (state.received.includes(key)) return;
@@ -499,6 +529,7 @@ export function seekCloud(ms: number) {
   } else resumeAt = positionMs;
   patch({ positionMs });
   savePosition();
+  if (state.roomId) report();
 }
 export function configureCloud(update: Partial<Pick<typeof initial, "color" | "level" | "aware" | "allowControl" | "mode">>) {
   if (update.level && update.level !== state.level) { streams.clear(); lookups.clear(); prefetchRetry.clear(); }
@@ -541,6 +572,7 @@ export function bindCloudAudio(element: HTMLAudioElement, stopLocal: (switchingS
   syncRoom();
   function pageShown() {
     syncRoom();
+    sync();
     prefetch(true);
     if (ownsAudio && sourceState === "assigned" && !element.paused && !element.ended && element.readyState >= 3 && current()) listeningStarted(current(), state.roomId);
     void flushListening();
