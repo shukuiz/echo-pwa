@@ -23,6 +23,7 @@ type Player = MusicLibrary & {
   toggle: () => void;
   advance: (direction: 1 | -1) => void;
   seek: (time: number) => void;
+  pauseForStory: () => void;
   change: (change: MusicChange) => Promise<void>;
   importFiles: (files: File[]) => Promise<{ added: number; skipped: string[] }>;
 };
@@ -58,6 +59,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const visible = useRef(false);
   const source = useRef<{ id: string; url: string }>();
   const clearLocalSession = useRef<() => void>();
+  const storyHasSession = useRef(false);
   const libraryRef = useRef(EMPTY_MUSIC);
   const channel = useRef<BroadcastChannel | null>(null);
   const savedPosition = useRef<{ id: string; time: number; duration: number } | null>(null);
@@ -70,6 +72,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [position, setPosition] = useState(INITIAL_POSITION);
   const [error, setError] = useState("");
+  const [localSessionSuspended, setLocalSessionSuspended] = useState(false);
   const current = library.tracks.find((track) => track.id === activeId);
 
   const stopLocal = useCallback((switchingSource: boolean, keepSource: boolean) => {
@@ -92,7 +95,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stop = useCallback(() => stopLocal(false, false), [stopLocal]);
-  const handOff = useCallback((switchingSource: boolean) => stopLocal(switchingSource, true), [stopLocal]);
+  const handOff = useCallback((switchingSource: boolean) => {
+    window.dispatchEvent(new Event("erbian:music-start"));
+    stopLocal(switchingSource, true);
+  }, [stopLocal]);
 
   const applyLibrary = useCallback((next: MusicLibrary) => {
     libraryRef.current = next;
@@ -157,7 +163,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (visible.current) setPosition((previous) =>
       previous.time === time && previous.duration === duration && previous.playing === playing
         ? previous : { time, duration, playing });
-    if (!session) return;
+    if (!session || storyHasSession.current) return;
     session.playbackState = playing ? "playing" : "paused";
     try {
       if (duration > 0) session.setPositionState?.({ duration, position: time, playbackRate: audio.playbackRate });
@@ -210,6 +216,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const play = useCallback((track: MusicTrack) => {
     const audio = audioRef.current;
     if (!audio) return;
+    window.dispatchEvent(new Event("erbian:music-start"));
+    storyHasSession.current = false;
+    setLocalSessionSuspended(false);
     primeBackgroundAudio();
     releaseCloudAudio(true);
     intent.current = true;
@@ -256,6 +265,16 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     syncPosition(true);
   }, [syncPosition]);
 
+  const pauseForStory = useCallback(() => {
+    if (source.current) {
+      pause();
+      clearLocalSession.current?.();
+      setLocalSessionSuspended(true);
+    }
+    storyHasSession.current = true;
+    releaseCloudAudio();
+  }, [pause]);
+
   const toggle = useCallback(() => {
     const audio = audioRef.current;
     if (source.current && audio && !audio.paused && !audio.ended) pause();
@@ -301,7 +320,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const id = current?.id, title = current?.title, artist = current?.artist, cover = current?.cover;
   useEffect(() => {
     const session = navigator.mediaSession;
-    if (!session || !id || source.current?.id !== id) return;
+    if (!session || !id || localSessionSuspended || source.current?.id !== id) return;
     let active = true;
     const actions: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
       play: resume,
@@ -340,7 +359,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     }
     clearLocalSession.current = clearSession;
     return clearSession;
-  }, [id, title, artist, cover, resume, pause, stop, advance, seek, syncPosition]);
+  }, [id, title, artist, cover, resume, pause, stop, advance, seek, syncPosition, localSessionSuspended]);
 
   async function importFiles(files: File[]) {
     const audio = audioRef.current;
@@ -363,7 +382,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     return { added: tracks.length, skipped };
   }
 
-  return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles }}>
+  return <MusicContext.Provider value={{ ...library, ready, error, current, position, select, toggle, advance, seek, change, importFiles, pauseForStory }}>
     {/* Keep the shared media element outside and ahead of the route subtree. */}
     <audio ref={backgroundRef} preload="auto" hidden aria-hidden="true" />
     <audio ref={audioRef} preload="metadata" hidden

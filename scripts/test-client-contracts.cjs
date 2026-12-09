@@ -5,6 +5,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 require("./test-character-names.cjs");
+require("./test-erbian.cjs");
 
 function loadTypeScript(file, globals, requireModule) {
   const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {

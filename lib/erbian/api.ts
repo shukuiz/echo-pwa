@@ -1,0 +1,57 @@
+import { blobFetch, jsonFetch } from "../api";
+
+export type TextConnection = {
+  mode: "chat" | "preset" | "custom";
+  presetId?: string;
+  url?: string;
+  apiKey?: string;
+  model?: string;
+  chatConnection?: string;
+  chatModel?: string;
+};
+
+export type ErbianContext = {
+  character: string;
+  self: string;
+  card: string;
+  connection: string;
+  voice: {
+    voiceId: string;
+    ttsModel: string;
+    speed: number;
+    configured: boolean;
+    cacheKey: string;
+    presets?: { id: string; name: string }[];
+  };
+};
+
+function post<T>(path: string, body: object, signal?: AbortSignal) {
+  return jsonFetch<T>(`/api/erbian/${path}`, {
+    method: "POST", body: JSON.stringify(body), signal, cache: "no-store",
+  });
+}
+
+export const getErbianContext = () =>
+  jsonFetch<ErbianContext>("/api/erbian/context", { cache: "no-store" });
+
+export async function askErbian(connection: TextConnection, prompt: { system: string; user: string }, signal?: AbortSignal) {
+  const { text } = await post<{ text: string }>("text", { connection, ...prompt }, signal);
+  return text;
+}
+
+export const getErbianModels = (connection: TextConnection, signal?: AbortSignal) =>
+  post<{ models: string[] }>("models", { connection }, signal);
+
+export const testErbianConnection = (connection: TextConnection, signal?: AbortSignal) =>
+  post<{ ok: true }>("test", { connection }, signal);
+
+export function synthesize(text: string, voiceId?: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  return blobFetch("/api/erbian/tts", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voiceId }), signal, cache: "no-store",
+  }).catch((error) => {
+    signal?.throwIfAborted();
+    throw error;
+  });
+}
