@@ -1,4 +1,6 @@
-import { stripThink } from "./thinking.js";
+import { readModelJSON } from "./model-text.js";
+
+export { readModelJSON };
 
 const positions = {
   左上: [22, 34], 上中: [50, 34], 右上: [78, 34],
@@ -28,11 +30,6 @@ function coordinates(item) {
 }
 
 export const normalizeSpots = value => threeSpots(value, coordinates);
-
-export function readModelJSON(answer) {
-  try { return JSON.parse(stripThink(answer).trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")); }
-  catch { return undefined; }
-}
 
 export function spotCoordinates(answer, plan) {
   const result = readModelJSON(answer);

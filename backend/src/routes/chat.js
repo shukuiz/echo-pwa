@@ -30,7 +30,7 @@ import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
 import { albumChat } from "../album-chat.js";
 import { listPills, pillPromptPrefix } from "../pills.js";
-import { eventideContext } from "../eventide.js";
+import { eventideContext, eventideUserText, scheduleEventideSettlement } from "../eventide.js";
 
 const emptyAlbumShare = { images: [], note: "" };
 const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
@@ -468,7 +468,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
 
     const chatTurn = !scene && body.call !== true;
-    const card = chatTurn ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room }) : "";
+    const card = chatTurn ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
     if (card) {
       const systemMessage = messages.slice(0, openingCount).findLast(message => message.role === "system");
       if (systemMessage) systemMessage.content += "\n\n" + card;
@@ -900,6 +900,12 @@ export default async function chatRoute(app, { secured = false, musicService = m
         await hook.recordSuccess();
       }
       stream.finish(error);
+      if (cfg.eventide.enabled && chatTurn && !room && !regenerate && lastUserMsg && incoming.at(-1) === lastUserMsg && status === "done") {
+        scheduleEventideSettlement({ ...cfg, model }, {
+          roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUserMsg),
+          replyText: stickerFreeText(gen.text), log: req.log,
+        });
+      }
     } catch (cause) {
       finishUnexpectedReply(req, stream, gen, cause);
     }
@@ -1112,7 +1118,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening } = await readContext(win);
-    const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room }) : "";
+    const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
     const pills = !scene && !call && !regenerate && incoming.at(-1) === lastUser ? await pillPromptPrefix(body.pillIds) : "";
     const isolated = albumShare.images.length > 0;
     const albumText = albumReference(albumShare.note, text);
@@ -1201,6 +1207,12 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     }
 
     stream.finish(error);
+    if (cfg.eventide.enabled && !scene && !call && !room && !regenerate && lastUser && incoming.at(-1) === lastUser && status === "done") {
+      scheduleEventideSettlement(cfg, {
+        roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUser),
+        replyText: stickerFreeText(gen.text), log: req.log,
+      });
+    }
   } catch (cause) {
     finishUnexpectedReply(req, stream, gen, cause);
   }

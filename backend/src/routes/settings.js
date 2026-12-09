@@ -16,6 +16,7 @@ import { normalizeBaseUrl } from "../connection.js";
 import { isMemoryModelKind, listMemoryModels, publicMemoryModels, readMemoryModels, saveMemoryModel } from "../memory-model-config.js";
 import { testMemoryModel } from "../memory-recall.js";
 import { DEFAULT_COT_PROMPT, DEFAULT_THINKING, normThinking, planThinking } from "../thinking.js";
+import { eventideState } from "../eventide.js";
 
 
 function modelIds(data) {
@@ -86,6 +87,11 @@ export default async function settingsRoute(app) {
   app.get("/api/settings", async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     return publicConfig(await getRawConfig());
+  });
+
+  app.get("/api/eventide/state", async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return reply.send(await eventideState());
   });
 
   // 保存设置。apiKey 写入当前生效的官方厂商或当前预设；空字符串表示清除，不传则不改

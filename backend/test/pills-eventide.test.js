@@ -34,13 +34,16 @@ test("pills only reach the current model request, and chat survives offline Even
   let offline = true;
   const card = "<ephemeral_state>测试状态</ephemeral_state>";
   t.mock.method(http, "request", (url, options, onResponse) => {
-    assert.equal(url, "http://127.0.0.1:18230/tick_render");
+    const endpoint = new URL(url).pathname;
     assert.equal(options.method, "POST");
     const request = new EventEmitter();
     request.end = body => {
-      ticks.push(JSON.parse(body));
-      if (offline) request.emit("error", new Error("ECONNREFUSED"));
-      else onResponse(Object.assign(Readable.from([JSON.stringify({ card, payload: {}, cycle: "stable" })]), { statusCode: 200 }));
+      if (endpoint === "/tick_render") ticks.push(JSON.parse(body));
+      if (offline || endpoint === "/settle_prompt") request.emit("error", new Error("ECONNREFUSED"));
+      else {
+        const result = endpoint === "/tick_render" ? { card, payload: {}, cycle: "stable" } : { applied: {} };
+        onResponse(Object.assign(Readable.from([JSON.stringify(result)]), { statusCode: 200 }));
+      }
     };
     return request;
   });
@@ -61,7 +64,8 @@ test("pills only reach the current model request, and chat survives offline Even
   assert.ok(pills.length >= 13);
   assert.deepEqual(Object.keys(pills[0]).sort(), ["id", "name", "when"]);
   assert.match(pills.find(pill => pill.id === "P001").when, /帮忙/);
-  assert.deepEqual((await app.inject("/api/settings")).json().eventide, { enabled: true, adult: true });
+  const defaults = { enabled: true, adult: true, dreams: true, callWords: "" };
+  assert.deepEqual((await app.inject("/api/settings")).json().eventide, defaults);
 
   const send = (payload = {}) => app.inject({ method: "POST", url: "/api/chat", payload: {
     ids: { user: "user-1" }, streamFormat: "ndjson",
@@ -70,7 +74,8 @@ test("pills only reach the current model request, and chat survives offline Even
   const response = await send({ pillIds: ["P001", "P001", "unknown"] });
   assert.equal(response.statusCode, 200, response.body);
   assert.match(response.body, /收到/);
-  assert.deepEqual(ticks[0], { roleId: "default", now: ticks[0].now, lastUserMessageAt: "2026-12-09T10:00:00.000Z", adult: true });
+  assert.deepEqual(ticks[0], { roleId: "default", now: ticks[0].now, lastUserMessageAt: "2026-12-09T10:00:00.000Z",
+    adult: true, callWords: "", userText: "用户原话", recentReplies: false });
   assert.doesNotMatch(requests[0][0].content, /ephemeral_state/);
   assert.match(requests[0].at(-1).content, /^\[药丸 · 具体邀功\]\n[\s\S]*\[\/药丸\]\n\n[\s\S]*用户原话$/);
   assert.equal(requests[0].at(-1).content.match(/\[药丸 · /g).length, 1);
@@ -83,7 +88,7 @@ test("pills only reach the current model request, and chat survives offline Even
   assert.doesNotMatch(requests[1].at(-1).content, /药丸/);
 
   const patch = eventide => app.inject({ method: "PUT", url: "/api/settings", payload: { eventide } });
-  assert.deepEqual((await patch({ adult: false })).json().eventide, { enabled: true, adult: false });
+  assert.deepEqual((await patch({ adult: false })).json().eventide, { ...defaults, adult: false });
   offline = false;
   await storage.writeJSON(storage.paths.filesIndex(dir), [{ id: "card-2", kind: "worldbook", stored: "role.json" }]);
   await storage.writeJSON(path.join(storage.paths.files(dir), "role.json"), {
@@ -104,7 +109,7 @@ test("pills only reach the current model request, and chat survives offline Even
   assert.equal(ticks.at(-1).adult, false);
   assert.doesNotMatch(JSON.stringify(codexTurns[0].paper.items), /药丸/);
 
-  assert.deepEqual((await patch({ enabled: false })).json().eventide, { enabled: false, adult: false });
+  assert.deepEqual((await patch({ enabled: false })).json().eventide, { ...defaults, enabled: false, adult: false });
   const previousTickCount = ticks.length;
   await send();
   assert.equal(ticks.length, previousTickCount);

@@ -229,7 +229,9 @@ export function Segmented<T extends string>({
   return <NativeSegments label="筛选" value={value} options={options} onChange={onChange} />;
 }
 
-export function SettingsDrawer({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+export function SettingsDrawer({ title, open, onOpenChange, children }: {
+  title: string; open?: boolean; onOpenChange?: (open: boolean) => void; children: React.ReactNode;
+}) {
   // 折叠着的区块不挂载内容：第一次展开才渲染、才发请求；之后收起也保留，不重复取
   const [seen, setSeen] = useState(!!open);
   const details = useRef<HTMLDetailsElement>(null);
@@ -255,6 +257,7 @@ export function SettingsDrawer({ title, open, children }: { title: string; open?
     const restored = fromHistory.current === element.open;
     fromHistory.current = undefined;
     if (element.open) setSeen(true);
+    onOpenChange?.(element.open);
     if (restored) return;
     const titles = openDrawers();
     const state = (next: string[]) => ({ ...history.state, echoSettingsDrawers: { path: location.pathname, titles: next } });
