@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { bindCloudAudio, releaseCloudAudio, receiveSong } from "@/lib/cloud-player";
+import { bindCloudAudio, cloudVoiceMixSource, releaseCloudAudio, receiveSong } from "@/lib/cloud-player";
 import { useStore } from "@/lib/store";
 import { watchPageVisibility } from "@/lib/page-visibility";
 import { downscale } from "@/lib/idb";
@@ -9,6 +9,7 @@ import { adjacentMusicTrack, EMPTY_MUSIC, musicText, type MusicLibrary, type Mus
 import { readMusic, type MusicChange } from "@/lib/music-db";
 import { musicFileType, readMusicTags } from "@/lib/music-tags";
 import { bindBackgroundAudio, playBackgroundAudio, pauseBackgroundAudio, primeBackgroundAudio } from "@/lib/background-audio";
+import { bindVoiceMix } from "@/lib/voice-mix";
 
 const INITIAL_POSITION = { time: 0, duration: 0, playing: false };
 const LOCAL_PLAYBACK_KEY = "echo-local-music-playback-v1";
@@ -36,7 +37,11 @@ export function useMusic() {
 
 function CloudPlayback({ audioRef, stopLocal }: { audioRef: RefObject<HTMLAudioElement>; stopLocal: (switchingSource: boolean) => void }) {
   useEffect(() => {
-    if (audioRef.current) return bindCloudAudio(audioRef.current, stopLocal);
+    const audio = audioRef.current;
+    if (!audio) return;
+    const unbindCloud = bindCloudAudio(audio, stopLocal);
+    const unbindMix = bindVoiceMix(audio, () => cloudVoiceMixSource(audio));
+    return () => { unbindMix(); unbindCloud(); };
   }, [audioRef, stopLocal]);
   const { messages } = useStore();
   useEffect(() => {

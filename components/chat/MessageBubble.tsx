@@ -19,6 +19,7 @@ import { type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { useStore, CharName } from "@/lib/store";
 import { loadVoiceClip, peekVoiceClip, voiceClipKeys } from "@/lib/chat-voice";
 import { playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
+import { primeVoiceMix } from "@/lib/voice-mix";
 import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "./FilePreview";
@@ -100,10 +101,11 @@ function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press,
     if (staticView) return;
     unlockAudio();
     if (playing) { stopPlaying(); setPlaying(false); return; }
+    primeVoiceMix();
     setProgress(0); setPlaying(true);
     try {
       const audio = blob ?? (await loadVoiceClip(clipKey))?.blob ?? await onRegen(m, part);
-      if (audio) await playBlob(audio);
+      if (audio) await playBlob(audio, undefined, 0, true);
     } catch (e) { toast((e as Error).message || "播放失败"); }
     finally { setPlaying(false); }
   };

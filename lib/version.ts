@@ -1,13 +1,24 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.33.10";
+export const APP_VERSION = "0.33.11";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "主动消息可以单独填模型了",
+    version: APP_VERSION, date: "2026-12-09", title: "一起听更合拍了",
+    items: [
+      { t: "聊天截图", d: "在聊天里点「截成图片」，长消息会按截图预览里的换行和字距保存。" },
+      { t: "一起听的歌词", d: "在一起听里聊天，祂能看到这首歌的歌词和正在唱的那句。需要新版 Echo 后端。" },
+      { t: "全屏歌词", d: "在音乐播放器展开完整歌词，底部可以拖进度，圆点和播放按钮都居中对齐了。" },
+      { t: "悬浮歌词", d: "桌面悬浮球会跟着实际播放进度走，切歌、拖进度和回到前台时会重新对齐。网易云试听片段的歌词偏移需要新版 Echo 后端。" },
+      { t: "一起听换歌", d: "在一起听里聊天，祂会知道当前的歌名、歌手，以及刚刚换了歌。需要新版 Echo 后端。" },
+      { t: "语音条", d: "听歌时点聊天语音条，音乐会暂时变轻，语音结束后恢复原音量。部分 iPhone 网易云音源的混音需要新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.33.10", date: "2026-12-09", title: "主动消息可以单独填模型了",
     items: [
       { t: "决定用的模型", d: "打开「主动消息 → 决定用的模型 → 单独填写」，填接口地址、API Key 和模型名。可以先读取模型列表、试一下连接，再保存。需要新版 Echo 后端。" },
     ],

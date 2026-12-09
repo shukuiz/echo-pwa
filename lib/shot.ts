@@ -32,7 +32,8 @@ const STYLE = `display position top right bottom left z-index width height min-w
   border-top border-right border-bottom border-left border-radius box-shadow
   background-color background-image background-repeat background-size background-position
   color font-family font-size font-weight font-style font-variant line-height letter-spacing text-align text-decoration
-  text-transform text-indent text-overflow white-space overflow-wrap word-break
+  text-transform text-indent text-overflow white-space overflow-wrap word-break direction unicode-bidi
+  font-kerning word-spacing -webkit-text-size-adjust
   overflow-x overflow-y opacity visibility clip-path transform transform-origin filter backdrop-filter
   text-shadow object-fit object-position fill stroke stroke-width stroke-linecap stroke-linejoin`.trim().split(/\s+/);
 const serializer = () => new XMLSerializer();
@@ -79,6 +80,8 @@ async function paintDom(ctx: CanvasRenderingContext2D, root: HTMLElement, frame:
   clone.style.position = "absolute";
   clone.style.top = -slice.start + "px";
   clone.style.left = "0";
+  clone.style.boxSizing = "border-box";
+  clone.style.width = frame.width + "px";
   const height = slice.end - slice.start;
   const width = Math.ceil(frame.width);
   const image = await svgImage(`<svg xmlns="http://www.w3.org/2000/svg" width="${width * SCALE}" height="${height * SCALE}" viewBox="0 0 ${width} ${height}"><style>${fontRule}</style><foreignObject width="100%" height="100%">${serializer().serializeToString(clone)}</foreignObject></svg>`);
@@ -105,32 +108,32 @@ function paintBitmap(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: 
   ctx.drawImage(image, x + (width - w) * ratio(horizontal), y + (height - h) * ratio(vertical), w, h);
 }
 
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+
 function textLines(node: Text) {
-  const text = node.data;
   const range = document.createRange();
-  const lines: { text: string; rect: DOMRect }[] = [];
   range.selectNodeContents(node);
-  if (range.getClientRects().length <= 1) {
-    const rect = range.getBoundingClientRect();
-    return rect.width ? [{ text, rect }] : [];
+  const rects = Array.from(range.getClientRects()).filter(box => box.width > 0 && box.height > 0);
+  if (!rects.length) return [];
+  if (rects.length === 1 && node.data === node.data.trim() && !/\s{2}|[\t\r\n]/.test(node.data)) {
+    return [{ text: node.data, rect: rects[0] }];
   }
-  const offsets = [0];
-  for (const char of text) offsets.push(offsets[offsets.length - 1] + char.length);
-  for (let start = 0; start < offsets.length - 1;) {
-    range.setStart(node, offsets[start]);
-    range.setEnd(node, offsets[start + 1]);
-    const first = range.getBoundingClientRect();
-    let low = start + 1, high = offsets.length - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      range.setEnd(node, offsets[mid]);
-      if (range.getClientRects().length <= 1 && Math.abs(range.getBoundingClientRect().top - first.top) < 1) low = mid;
-      else high = mid - 1;
-    }
-    range.setEnd(node, offsets[low]);
-    const rect = range.getBoundingClientRect();
-    if (rect.width) lines.push({ text: text.slice(offsets[start], offsets[low]), rect });
-    start = low;
+  const lines: { text: string; rect: DOMRect }[] = [];
+  const segments = graphemes ? Array.from(graphemes.segment(node.data), part => part.segment) : Array.from(node.data);
+  let offset = 0;
+  // Safari 在换行边界也会返回空选区。逐个取有宽度的字形位置，再按页面中的行合并。
+  for (const segment of segments) {
+    range.setStart(node, offset);
+    offset += segment.length;
+    range.setEnd(node, offset);
+    const rect = Array.from(range.getClientRects()).find(box => box.width > 0 && box.height > 0);
+    if (!rect || /[\r\n]/.test(segment)) continue;
+    const line = lines.at(-1);
+    if (line && Math.abs(line.rect.top + line.rect.height / 2 - rect.top - rect.height / 2) < Math.min(line.rect.height, rect.height) / 2) {
+      const left = Math.min(line.rect.left, rect.left);
+      line.text += segment;
+      line.rect = new DOMRect(left, line.rect.top, Math.max(line.rect.right, rect.right) - left, Math.max(line.rect.height, rect.height));
+    } else lines.push({ text: segment, rect });
   }
   return lines;
 }
@@ -139,15 +142,23 @@ function paintText(ctx: CanvasRenderingContext2D, node: Text, style: CSSStyleDec
   if (!node.data.trim()) return;
   ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
   ctx.fillStyle = style.color;
+  ctx.textAlign = "left";
+  ctx.direction = style.direction === "rtl" ? "rtl" : "ltr";
   ctx.textBaseline = "alphabetic";
-  if ("letterSpacing" in ctx) Object.assign(ctx, { letterSpacing: style.letterSpacing === "normal" ? "0px" : style.letterSpacing });
+  if ("letterSpacing" in ctx) ctx.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+  if ("wordSpacing" in ctx) ctx.wordSpacing = style.wordSpacing === "normal" ? "0px" : style.wordSpacing;
   for (const { text, rect } of textLines(node)) {
     if (!overlap(rect, frame.top + slice.start, frame.top + slice.end)) continue;
     const metrics = ctx.measureText(text);
+    if (!metrics.width) continue;
     const ascent = metrics.fontBoundingBoxAscent || length(style.fontSize) * 0.8;
     const descent = metrics.fontBoundingBoxDescent || length(style.fontSize) * 0.2;
     const y = rect.top - frame.top - slice.start + (rect.height + ascent - descent) / 2;
-    ctx.fillText(text.replace(/\n/g, ""), rect.left - frame.left, y);
+    ctx.save();
+    ctx.translate(rect.left - frame.left, y);
+    ctx.scale(rect.width / metrics.width, 1);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
   }
 }
 
@@ -217,8 +228,9 @@ async function exportFont(root: HTMLElement) {
 }
 
 export async function renderChatShot(root: HTMLElement, forceCanvas = false): Promise<ChatShot[]> {
-  await document.fonts?.ready;
   await Promise.all(Array.from(root.querySelectorAll("img")).map(image => image.decode().catch(() => {})));
+  void root.offsetWidth;
+  await document.fonts?.ready;
   const frame = root.getBoundingClientRect();
   if (!frame.width || !frame.height) throw new Error("截图还没准备好");
   const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-shot-row]")).map(node => ({ id: node.dataset.shotRow!, rect: node.getBoundingClientRect(), node }));

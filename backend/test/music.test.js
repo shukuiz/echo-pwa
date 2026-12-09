@@ -100,6 +100,7 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
     assert.equal(audio.url, "https://m7.music.126.net/song.mp3");
     assert.equal(audio.expiresIn, 180);
     assert.equal(audio.trial, true);
+    assert.equal(audio.trialStartMs, 20000);
     assert.equal(calls.at(-1).body.level, level === "exhigher" || !level ? "exhigh" : level);
   }
   assert.equal((await get("song/url/v1?id=71&level=nope")).statusCode, 400);
@@ -107,6 +108,21 @@ test("曲库列表、歌曲、音质、歌词、喜欢和分享通过受控适�
   assert.equal(calls.at(-1).body.like, "false");
   assert.deepEqual((await get("likelist")).json(), [71]);
   assert.equal((await post("share", { id: 71 })).json().card.type, "song");
+});
+test("语音混音音源转发 Safari 的范围请求", async t => {
+  t.mock.method(global, "fetch", async (url, options) => {
+    assert.equal(url.href, "https://m7.music.126.net/song.mp3");
+    assert.deepEqual(options.headers, { "Accept-Encoding": "identity", Range: "bytes=0-1" });
+    assert.equal(options.redirect, "error");
+    return new Response("ab", { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-1/30" } });
+  });
+  const result = await app.inject({
+    url: "/api/music/voice-mix-stream?id=71&level=standard",
+    headers: { cookie, range: "bytes=0-1" },
+  });
+  assert.equal(result.statusCode, 206, result.body);
+  assert.equal(result.headers["content-range"], "bytes 0-1/30");
+  assert.equal(result.body, "ab");
 });
 test("播放心跳、乱序、暂停、过期、开关和重启恢复", async () => {
   const now = { songId: 71, name: "夜航", artists: "乐队", currentLyric: "月光", positionMs: 62000, durationMs: 195000, playing: true, updatedAt: Date.now() - 600001 };
@@ -292,6 +308,55 @@ test("一起听加入、播放上报、结束和世界书分类走现有登录�
   assert.equal(worldbooks.books[0].category, "音乐记忆");
   assert.deepEqual(worldbooks.books[0].entries[0].keys, ["那首歌", "夜航", "乐队"]);
   assert.match(worldbooks.books[0].entries[0].content, /听了夜航/);
+});
+
+test("一起听把无时间轴的整首歌词和当前句送进实际聊天请求", async t => {
+  let prompt = "";
+  t.mock.method(global, "fetch", async (_url, options) => {
+    prompt = JSON.stringify(JSON.parse(options.body).messages);
+    return Response.json({ choices: [{ message: { content: "听到了。" } }] });
+  });
+  const result = await app.inject({
+    method: "POST", url: "/api/chat", headers: { cookie, origin },
+    payload: { room: "music", modelConnection: "custom:mock", model: "mock", streamFormat: "ndjson",
+      messages: [{ role: "user", text: "唱到哪里了？" }],
+      musicNow: { songId: 71, name: "夜航", artists: "乐队", playing: true, updatedAt: Date.now(),
+        currentLyric: "月光", lyrics: "[ar:乐队]\n[00:00]夜风\n[00:02][00:05]月光\n[00:09]回家\n" + "长".repeat(4900) + "超出上限" } },
+  });
+  assert.equal(result.statusCode, 200, result.body);
+  assert.match(prompt, /夜航.*乐队.*正唱到：月光/);
+  assert.match(prompt, /整首歌词.*夜风.*月光.*回家/);
+  assert.doesNotMatch(prompt, /\[ar:|\[00:|超出上限/);
+  assert.ok((prompt.match(/长/g) || []).length <= 4000);
+  const cold = (await service.turnContext("music", {
+    songId: 702, name: "另一首歌", artists: "乐队", positionMs: 1500, playing: true, updatedAt: Date.now(),
+  })).hint;
+  assert.match(cold, /正唱到：夜风/);
+  assert.match(cold, /整首歌词[^\n]*\n夜风/);
+});
+
+test("一起听识别心跳或聊天快照中的切歌，迟到的上报不会把曲目切回去", async () => {
+  const night = { songId: 71, name: "夜航", artists: "乐队", playing: true, updatedAt: Date.now() - 100 };
+  const moon = { ...night, songId: 72, name: "月光", artists: "歌手", playing: false, updatedAt: night.updatedAt + 1 };
+  const { id: roomId } = (await post("room/join", { now: night })).json();
+  try {
+    await post("now", { ...night, roomId });
+    const first = (await service.turnContext("music", { ...night, roomId })).hint;
+    assert.match(first, /夜航.*乐队/);
+    assert.doesNotMatch(first, /刚切歌/);
+    await post("now", { ...moon, roomId });
+    await post("now", { ...night, roomId });
+    const next = (await service.turnContext("music", null)).hint;
+    assert.match(next, /已暂停《月光》.*歌手/);
+    assert.match(next, /刚切歌：现在是《月光》/);
+    assert.doesNotMatch((await service.turnContext("music", { ...moon, roomId })).hint, /刚切歌/);
+    const sunrise = { ...moon, roomId, songId: 73, name: "日出", updatedAt: moon.updatedAt + 1 };
+    assert.match((await service.turnContext("music", sunrise)).hint, /刚切歌：现在是《日出》/);
+    assert.match((await service.turnContext("music", { ...moon, roomId })).hint, /已暂停《日出》/);
+  } finally {
+    await post("room/end", { id: roomId });
+    await service.room.flush();
+  }
 });
 
 test("附件元资料在聊天刷新后保留，原文件与抽取正文没有写进聊天历史", async t => {
