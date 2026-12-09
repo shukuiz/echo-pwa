@@ -1,4 +1,27 @@
-const visionPrompt = "用中文客观描述这张抖音截图，包括画面主体和正在做什么，原样摘出屏幕上的字幕、标题和评论文字。不要评价，不超过 120 字。";
+const visionPrompt = "用中文客观描述这张抖音截图里的视频内容：画面主体是谁、在做什么、场景氛围，原样摘出视频字幕和标题。如果是评论区，摘出最有意思的两三条评论。忽略点赞数、评论数、分享数、时间、电量、导航栏、按钮和系统弹窗。不要评价，不超过 100 字。";
+
+// SenseVoice 会在文字里夹表情标签：声音事件和说话情绪。翻成文字提示，方便 echo 懂气氛。
+const soundTags = new Map([
+  ["🎼", "背景音乐"], ["👏", "掌声"], ["😀", "笑声"], ["😭", "哭声"], ["🤧", "咳嗽"],
+]);
+const moodTags = new Map([
+  ["😡", "生气"], ["😔", "难过"], ["😰", "害怕"], ["🤢", "嫌弃"], ["😮", "惊讶"],
+]);
+const tagPattern = /🎼|👏|😀|😭|🤧|😊|😡|😔|😰|🤢|😮|😐/gu;
+
+export function cleanTranscript(raw) {
+  if (typeof raw !== "string") return "";
+  const sounds = new Set();
+  const moods = new Set();
+  for (const tag of raw.match(tagPattern) || []) {
+    if (soundTags.has(tag)) sounds.add(soundTags.get(tag));
+    if (moodTags.has(tag)) moods.add(moodTags.get(tag));
+  }
+  const text = raw.replace(/<\|[^<>|]*\|>/g, "").replace(tagPattern, "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const hints = [...sounds].map((s) => `有${s}`).concat([...moods].map((m) => `语气${m}`));
+  return hints.length ? `（${hints.join("，")}）${text}` : text;
+}
 
 export function isPCM16kWav(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 44 || buffer.toString("latin1", 0, 4) !== "RIFF" ||
@@ -67,7 +90,7 @@ export function createCowatchMedia({ env, lehui, fetchImpl, now }) {
       form.set("model", asrModel);
       const result = await request("/v1/audio/transcriptions", key, form);
       if (typeof result?.text === "string") {
-        text = result.text.replace(/<\|[^<>|]*\|>/g, "").replaceAll(key.apiKey, "〔已隐藏〕").trim();
+        text = cleanTranscript(result.text).replaceAll(key.apiKey, "〔已隐藏〕").trim();
       }
       remember(transcripts, ts, text);
     } catch {

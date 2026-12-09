@@ -334,3 +334,11 @@ test("vision skips frames within eight seconds and while a request is in flight"
   assert.equal(result.recent[0].audioChunks, 3);
   assert.deepEqual(result.visions, [{ ts: 1_000, text: "第一张图" }, { ts: 9_000, text: "第二张图" }]);
 });
+
+test('cowatch transcript tags become plain hints', async () => {
+  const { cleanTranscript } = await import('../src/cowatch-media.js');
+  assert.equal(cleanTranscript('🎼最羸弱的时候。😊'), '（有背景音乐）最羸弱的时候。');
+  assert.equal(cleanTranscript('章鱼中邪了。😡'), '（语气生气）章鱼中邪了。');
+  assert.equal(cleanTranscript('<|zh|>你好😊'), '你好');
+  assert.equal(cleanTranscript('🎼😊'), '');
+});
