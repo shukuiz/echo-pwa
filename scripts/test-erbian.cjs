@@ -127,3 +127,36 @@ test("语音世界书用本机编码解码器读取纯文本，拒绝其他格�
   assert.equal(await readWorldbook(file), "渡轮");
   await assert.rejects(readWorldbook(new File(["渡轮"], "语气.pdf")), /docx、txt 或 md/);
 });
+
+test("语音条和电话单独授权，关闭时不发送文字，打开时只把语气稿给合成接口", async () => {
+  const source = readFileSync(path.resolve(__dirname, "../lib/erbian/chat-tone.ts"), "utf8");
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext } }).outputText;
+  const calls = [];
+  const settings = { chatTone: false, callTone: false, connection: { mode: "chat" } };
+  let response = "纸船(laughs)靠岸。";
+  const modules = {
+    "../api": { api: { speak: async text => { calls.push(["tts", text]); return text; } } },
+    "../voice-worldbook": load("voice-worldbook"),
+    "./api": { askErbian: async (connection, prompt) => { calls.push(["text", connection, prompt]); return response; } },
+    "./db": { getErbianSettings: async () => settings, getWorldbook: async () => ({ text: "适当轻笑" }) },
+  };
+  const exports = {};
+  new Function("exports", "require", js)(exports, id => modules[id]);
+  const model = { connection: "custom:window", model: "reader" };
+  for (const mode of ["chatTone", "callTone"]) {
+    calls.length = 0;
+    assert.equal(await exports.speakWithWorldbook("纸船靠岸。", mode, model), "纸船靠岸。");
+    assert.deepEqual(calls, [["tts", "纸船靠岸。"]]);
+  }
+  settings.callTone = true;
+  calls.length = 0;
+  assert.equal(await exports.speakWithWorldbook("纸船靠岸。", "callTone", model), response);
+  assert.deepEqual(calls[0][1], { mode: "chat", chatConnection: model.connection, chatModel: model.model });
+  assert.match(calls[0][2].system, /适当轻笑/);
+  assert.equal(calls[0][2].user, "纸船靠岸。");
+  response = "改过的台词";
+  assert.equal(await exports.speakWithWorldbook("纸船靠岸。", "callTone"), "纸船靠岸。");
+  calls.length = 0;
+  await assert.rejects(exports.speakWithWorldbook("纸船靠岸。", "callTone", model, AbortSignal.abort()), { name: "AbortError" });
+  assert.deepEqual(calls, []);
+});

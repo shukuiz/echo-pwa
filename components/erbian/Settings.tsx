@@ -54,9 +54,11 @@ export function ErbianSettingsView({ settings, update, context, presets, worldbo
       <Row label="声音" value={selectedVoice || "跟随聊天"} onClick={() => setDetail("voice")} />
       <Row label="写故事用的模型" value={connectionName} onClick={() => setDetail("connection")} />
     </Group>
-    <Group title="语音世界书" footer="换角色后继续使用这一本。语气和停顿只在朗读中听见。">
+    <Group title="语音世界书" footer="换角色后继续使用这一本。打开聊天语音条或电话后，每句合成前会把这句话和世界书发给所选文字接口。">
       <Row label="语音世界书" value={worldbook?.name || "导入"} onClick={() => setDetail("worldbook")} />
       <Toggle label="耳边" value={settings.worldbookEnabled} onChange={worldbookEnabled => update({ worldbookEnabled })} />
+      <Toggle label="聊天语音条" value={settings.chatTone} disabled={!worldbook && !settings.chatTone} onChange={chatTone => update({ chatTone })} />
+      <Toggle label="电话" value={settings.callTone} disabled={!worldbook && !settings.callTone} onChange={callTone => update({ callTone })} />
     </Group>
     <Group>
       <Toggle label="祂的开场和收尾" value={settings.bookend} onChange={bookend => update({ bookend })} />

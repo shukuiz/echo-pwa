@@ -16,6 +16,7 @@ import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
 import MessageBubble from "@/components/chat/MessageBubble";
 import ChatCss from "@/components/chat/ChatCss";
+import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PageShell } from "@/components/Chrome";
 import {
@@ -505,7 +506,7 @@ function Chat() {
       }));
     update({ pending: true });
     try {
-      const clip = await makeVoiceClip(key, () => api.speak(text));
+      const clip = await makeVoiceClip(key, () => speakWithWorldbook(text, "chatTone", model));
       update({ dur: clip.dur });
       return clip.blob;
     } catch (e) {

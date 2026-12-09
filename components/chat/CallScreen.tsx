@@ -1,6 +1,7 @@
 "use client";
 // 打电话：全屏通话页。不用按住——一直在听，她停下约 1 秒就发；echo 说话时她一开口就打断
 import { useEffect, useRef, useState } from "react";
+import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
 import { api } from "@/lib/api";
 import { parseStickerMarkers } from "@/lib/sticker-contract";
 import type { WindowModel } from "@/lib/window-model";
@@ -127,7 +128,7 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
     addTurn({ role: "echo", text: reply });
     if (ph() !== "thinking") return; // 她已经插话了
     try {
-      const blob = await api.speak(reply.slice(0, 600));
+      const blob = await speakWithWorldbook(reply.slice(0, 600), "callTone", model, ac.signal);
       if (!alive.current || ac.signal.aborted || ph() !== "thinking") return;
       vad.current.loudSince = 0;
       go("speaking");
@@ -156,7 +157,12 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
     if (!alive.current || ac.signal.aborted) return;
     if (reply) {
       addTurn({ role: "echo", text: reply });
-      try { go("speaking"); await playBlob(await api.speak(reply.slice(0, 600))); } catch { /* 念不出来也继续 */ }
+      try {
+        go("speaking");
+        const audio = await speakWithWorldbook(reply.slice(0, 600), "callTone", model, ac.signal);
+        if (!alive.current || ac.signal.aborted || ph() !== "speaking") return;
+        await playBlob(audio);
+      } catch { /* 念不出来也继续 */ }
     }
     if (!alive.current) return;
     go("listening");
