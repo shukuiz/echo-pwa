@@ -167,14 +167,14 @@ export async function importErbian(file: File, prefs: ErbianSettings) {
     }
     const paragraphs = row.paragraphs.map(value => {
       const clean = cleanVoiceText(value);
-      return { clean, spoken: clean };
+      return { clean, spoken: clean, needsTone: true };
     }).filter(part => part.clean.trim());
     if (!paragraphs.length) throw new Error("备份中有一篇故事没有正文");
     const p = row.progress;
     const progress = p && Number.isInteger(p.index) && isTime(p.index) && isTime(p.time) && isTime(p.at) ?
       { index: p.index, time: p.time, at: p.at, finished: p.finished === true } : undefined;
     return { id: row.id, title: cleanVoiceText(row.title), paragraphs, source: row.source,
-      createdAt: row.createdAt, updatedAt: row.updatedAt, favorite: row.favorite === true, draft: row.draft === true, progress };
+      bookended: row.bookended === true, createdAt: row.createdAt, updatedAt: row.updatedAt, favorite: row.favorite === true, draft: row.draft === true, progress };
   });
   const materials: SavedMix[] = data.materials.map(mix => {
     if (!validId(mix?.id) || !["温馨童话", "番茄"].includes(mix.style) || !Array.isArray(mix.rows) ||

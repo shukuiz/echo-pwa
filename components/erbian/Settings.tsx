@@ -120,7 +120,7 @@ function VoiceSheet({ context, value, close, save }: {
           {context?.voice.presets?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      <label className="eb-field">音色 ID<input value={voice} maxLength={120} onChange={event => setVoice(event.target.value)} placeholder="MiniMax 音色 ID" /></label>
+      <label className="eb-field">音色 ID<input value={voice} maxLength={60} onChange={event => setVoice(event.target.value)} placeholder="MiniMax 音色 ID" /></label>
     </> : <p>{context?.voice.voiceId || "使用聊天的 MiniMax 音色"}</p>}
     <button className="eb-primary" disabled={separate && !voice.trim()} onClick={() => save(separate ? voice.trim() : "")}>保存</button>
   </Sheet>;
@@ -135,7 +135,7 @@ function ConnectionSheet({ presets, context, value, close, save }: {
   const [pending, setPending] = useState(false);
   const abort = useRef<AbortController>();
   useEffect(() => () => abort.current?.abort(), []);
-  const purpose = form.mode === "custom" ? form.url.trim() : context?.connection;
+  const purpose = form.mode === "custom" ? form.url?.trim() : context?.connection;
   const valid = form.mode === "chat" || (form.mode === "preset" ? !!form.presetId : Boolean(form.url?.trim() && form.apiKey?.trim() && form.model?.trim()));
   async function verify(kind: "models" | "test") {
     const controller = new AbortController();

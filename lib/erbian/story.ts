@@ -1,9 +1,10 @@
+import { cleanVoiceText } from "../voice-worldbook";
 import { paragraphsFromText } from "./text";
 import type { ReadingSegment, Story } from "./model";
 
 export function newStory(source: Story["source"], title: string, paragraphs: ReadingSegment[]): Story {
   const now = Date.now();
-  return { id: crypto.randomUUID(), title: title.trim() || "未命名故事", source, paragraphs,
+  return { id: crypto.randomUUID(), title: cleanVoiceText(title).trim().slice(0, 120) || "未命名故事", source, paragraphs,
     favorite: false, draft: true, createdAt: now, updatedAt: now };
 }
 

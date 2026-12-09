@@ -22,7 +22,6 @@ type Props = {
   onClose: () => void;
   onFavorite: () => void;
   onProgress: (progress: Progress) => void;
-  onComplete: () => void;
 };
 type Job = { controller: AbortController; audio: Promise<Blob> };
 type Position = { time: number; duration: number };
@@ -69,7 +68,7 @@ function TransportIcon({ kind }: { kind: "play" | "pause" | "previous" | "next" 
     viewBox="0 0 24 24" fill="currentColor"><path d={paths[kind]} /></svg>;
 }
 
-export function ErbianPlayer({ story, segments, voice, character, avatar, timer, onTimer, onClose, onFavorite, onProgress, onComplete }: Props) {
+export function ErbianPlayer({ story, segments, voice, character, avatar, timer, onTimer, onClose, onFavorite, onProgress }: Props) {
   const { pauseForStory } = useMusic();
   const { id: voiceId, key: voiceKey } = voice;
   const initial = useRef({
@@ -107,8 +106,8 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
   const lastSaved = useRef("");
   const savedAt = useRef(0);
   const played = useRef(false);
-  const callbacks = useRef({ onProgress, onComplete });
-  callbacks.current = { onProgress, onComplete };
+  const callbacks = useRef({ onProgress });
+  callbacks.current = { onProgress };
 
   const saveProgress = useCallback((force = false) => {
     if (!played.current) return;
@@ -367,7 +366,6 @@ export function ErbianPlayer({ story, segments, voice, character, avatar, timer,
       } else {
         finished.current = true;
         pause();
-        callbacks.current.onComplete();
       }
     };
     const failed = () => {

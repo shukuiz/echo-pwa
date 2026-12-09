@@ -31,8 +31,12 @@ function post<T>(path: string, body: object, signal?: AbortSignal) {
   });
 }
 
-export const getErbianContext = () =>
-  jsonFetch<ErbianContext>("/api/erbian/context", { cache: "no-store" });
+export function getErbianContext(connection?: string, model?: string) {
+  const query = new URLSearchParams();
+  if (connection) query.set("chatConnection", connection);
+  if (model) query.set("chatModel", model);
+  return jsonFetch<ErbianContext>("/api/erbian/context" + (query.size ? "?" + query : ""), { cache: "no-store" });
+}
 
 export async function askErbian(connection: TextConnection, prompt: { system: string; user: string }, signal?: AbortSignal) {
   const { text } = await post<{ text: string }>("text", { connection, ...prompt }, signal);
