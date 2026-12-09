@@ -92,7 +92,13 @@ export const saveMix = (mix: SavedMix) => write("materials", mix.id, mix);
 export const deleteMix = (id: string) => remove("materials", id);
 
 export const getErbianSettings = async () => ({ ...DEFAULT_SETTINGS, ...await read<ErbianSettings>("settings", "preferences") });
-export const saveErbianSettings = (value: ErbianSettings) => write("settings", "preferences", value);
+export function saveErbianSettings(value: ErbianSettings) {
+  return transaction(["settings"], "readwrite", tx => {
+    const store = tx.objectStore("settings");
+    store.put(value, "preferences");
+    if (!value.tell) store.delete("listening-note");
+  });
+}
 export const getWorldbook = () => read<VoiceWorldbook>("settings", "worldbook");
 export const saveWorldbook = (value: VoiceWorldbook | undefined) => value ? write("settings", "worldbook", value) : remove("settings", "worldbook");
 
@@ -100,8 +106,21 @@ export async function storyListeningNote() {
   try {
     if (typeof indexedDB === "undefined") return undefined;
     const { tell } = await getErbianSettings();
-    return tell ? await read<string>("settings", "listening-note") : undefined;
+    if (!tell) return undefined;
+    const note = await read<{ title: string; at: number } | string>("settings", "listening-note");
+    return typeof note === "string" ? { title: note, at: 0 } : note;
   } catch { return undefined; }
+}
+
+export function acknowledgeStoryNote(note: { title: string; at: number }) {
+  return transaction(["settings"], "readwrite", tx => {
+    const store = tx.objectStore("settings");
+    const request = store.get("listening-note");
+    request.onsuccess = () => {
+      const current = request.result;
+      if (current === note.title || (current?.at === note.at && current?.title === note.title)) store.delete("listening-note");
+    };
+  });
 }
 
 export function markStoryComplete(id: string, title: string, progress: Progress) {
@@ -116,7 +135,7 @@ export function markStoryComplete(id: string, title: string, progress: Progress)
       preferences.onsuccess = () => {
         if (preferences.result?.tell) {
           const clean = cleanVoiceText(title).replace(/[《》\r\n]/g, "").trim().slice(0, 120);
-          settings.put(clean, "listening-note");
+          settings.put({ title: clean, at: progress.at }, "listening-note");
         }
       };
     };
@@ -207,6 +226,7 @@ export async function importErbian(file: File, prefs: ErbianSettings) {
     materials.forEach(mix => tx.objectStore("materials").put(mix, mix.id));
     const options = tx.objectStore("settings");
     options.put(settings, "preferences");
+    if (!settings.tell) options.delete("listening-note");
     if (worldbook) options.put({ name: worldbook.name, text: worldbook.text }, "worldbook");
   });
   return settings;

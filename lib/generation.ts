@@ -4,6 +4,7 @@
 // - 每次生成有自己的请求 ID（genId）；只有带同一个 ID 的进度才能改那条消息，旧请求晚到也不会盖掉重试后的回复
 // - 后端不因断开连接而取消；流断了就改成按 genId 轮询，回到聊天页时从 /api/chat/active 接上
 // - 「停止」走 POST /api/chat/stop，真正让后端停下
+import { acknowledgeStoryNote, storyListeningNote } from "./erbian/db";
 import { uid, type Msg } from "./model";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, type GenSnapshot } from "./api";
@@ -168,12 +169,12 @@ export async function startGeneration(opts: {
       onLabel: (ids, stickerLabel) => opts.set(ms => ms.map(m => ids.includes(m.id) && m.sticker && m.role === "user" ? { ...m, stickerLabel } : m)),
     });
     const expressions = expressionContext(await readyStickerLibrary());
-    const storyTitle = room ? undefined : await (await import("./erbian/db")).storyListeningNote();
+    const storyNote = room ? undefined : await storyListeningNote();
     if (liveGen()?.genId !== genId) return;
     controller.signal.throwIfAborted();
     const userId = latestUser?.id;
     await api.chatStream(input, {
-      room, storyTitle, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
+      room, storyTitle: storyNote?.title, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onStepSupport: () => { stepSupport = true; },
       onStep: step => patchIf(echoId, genId, m => ({ steps: mergeStep(m.steps, step) })),
@@ -196,6 +197,7 @@ export async function startGeneration(opts: {
       onUsage: (u) => patchIf(echoId, genId, () => ({ usage: u })),
       onDelta: (d) => { streamText += d; streamLen = streamText.length; patchIf(echoId, genId, () => ({ text: streamDisplay(streamText) })); },
     });
+    if (storyNote) void acknowledgeStoryNote(storyNote).catch(() => {});
     const cur = liveGen();
     if (cur?.genId !== genId || cur.polling) return; // 已经改成轮询接手了
     finishPlayerTurn(genId, "done", command);

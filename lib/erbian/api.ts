@@ -1,4 +1,4 @@
-import { blobFetch, jsonFetch } from "../api";
+import { ApiError, blobFetch, jsonFetch } from "../api";
 
 export type TextConnection = {
   mode: "chat" | "preset" | "custom";
@@ -25,10 +25,15 @@ export type ErbianContext = {
   };
 };
 
+function relayError(error: unknown): never {
+  if (error instanceof ApiError && error.status === 0) throw new Error("无法连接后端，请检查网络后再试。");
+  throw error;
+}
+
 function post<T>(path: string, body: object, signal?: AbortSignal) {
   return jsonFetch<T>(`/api/erbian/${path}`, {
     method: "POST", body: JSON.stringify(body), signal, cache: "no-store",
-  });
+  }).catch(relayError);
 }
 
 export function getErbianContext(connection?: string, model?: string) {
@@ -56,6 +61,6 @@ export function synthesize(text: string, voiceId?: string, signal?: AbortSignal)
     body: JSON.stringify({ text, voiceId }), signal, cache: "no-store",
   }).catch((error) => {
     signal?.throwIfAborted();
-    throw error;
+    return relayError(error);
   });
 }
