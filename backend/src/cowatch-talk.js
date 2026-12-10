@@ -20,7 +20,7 @@ const minute = 60_000;
 export const levels = {
   mute: { gap: Infinity, hour: 0, video: 0 },
   quiet: { gap: 3 * minute, hour: 4, video: Infinity },
-  sometimes: { gap: minute, hour: 10, video: 1 },
+  sometimes: { gap: minute, hour: 20, video: 1 },
   chatty: { gap: 30_000, hour: 30, video: 2 },
 };
 

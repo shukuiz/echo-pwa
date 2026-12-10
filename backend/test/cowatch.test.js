@@ -380,7 +380,7 @@ test("四档的最短间隔、每视频、滚动小时和当地每日预算", as
   const { canComment } = await import("../src/cowatch-talk.js");
   const at = Date.parse("2026-12-09T06:00:00Z");
   assert.equal(canComment("mute", [], 0, at, 200), false);
-  for (const [level, gap, hour, video] of [["quiet", 180000, 4, Infinity], ["sometimes", 60000, 10, 1], ["chatty", 30000, 30, 2]]) {
+  for (const [level, gap, hour, video] of [["quiet", 180000, 4, Infinity], ["sometimes", 60000, 20, 1], ["chatty", 30000, 30, 2]]) {
     assert.equal(canComment(level, [at - gap + 1], 0, at, 200), false);
     assert.equal(canComment(level, [at - gap], 0, at, 200), true);
     if (Number.isFinite(video)) assert.equal(canComment(level, [], video, at, 200), false);
