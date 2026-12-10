@@ -534,6 +534,8 @@ export const api = {
   resumeCandidates: (q: string, kind = "") => jsonFetch<{ items: ResumeCandidate[]; total: number }>(`/api/windows/candidates?q=${encodeURIComponent(q)}&kind=${kind}`, { cache: "no-store" }),
   switchWindow: (body: { selection: ResumeSelection; skipShadow?: boolean; skipContinuity?: boolean }) =>
     jsonFetch<SwitchResult>("/api/windows/switch", { method: "POST", body: JSON.stringify(body) }),
+  dismissWindowReminder: (windowId: string) =>
+    jsonFetch<{ ok: true; remindSwitch: false }>("/api/windows/reminder/dismiss", { method: "POST", body: JSON.stringify({ windowId }) }),
 
   stickerBackupCatalog: <T>() => jsonFetch<{ entries: T[] }>("/api/stickers/backup", { cache: "no-store", signal: AbortSignal.timeout(12_000) }),
   saveStickerBackup: (id: string, body: unknown) =>

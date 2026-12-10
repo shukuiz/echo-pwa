@@ -6,6 +6,7 @@ import { DEFAULT_WORLDBOOK_TOKEN_LIMIT, loadBooks, activeBookIds } from "../worl
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
 import { estTokens, latestWorldbookUsage } from "../usage.js";
 import { getRawConfig } from "../config.js";
+import { withChatLock } from "../chat-store.js";
 
 export default async function worldbooksRoute(app) {
   app.get("/api/worldbooks", async (_req, reply) => {
@@ -26,7 +27,7 @@ export default async function worldbooksRoute(app) {
       reply.code(400);
       return { error: "bad_input", message: "ids 要是世界书 id 的列表" };
     }
-    const w = await patchActiveWindow({ worldbooks: [...new Set(ids)] });
+    const w = await withChatLock(() => patchActiveWindow({ worldbooks: [...new Set(ids)] }));
     return { ok: true, active: w?.worldbooks || [] };
   });
 }

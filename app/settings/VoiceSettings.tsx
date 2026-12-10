@@ -105,6 +105,8 @@ export default function VoiceSettings({ onChange }: { onChange?: (next: EchoSett
     }
   }
 
+  if (!cfg && !save) return null;
+
   const presets = cfg?.presets?.length ? cfg.presets : [{ id: "female-tianmei", name: "甜美女声" }];
   const ttsModels = cfg?.ttsModels?.length ? cfg.ttsModels : FALLBACK_TTS;
   const asrModels = cfg?.asrModels?.length ? cfg.asrModels : FALLBACK_ASR;

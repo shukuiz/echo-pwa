@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { SettingsDrawer } from "@/components/Chrome";
 import { NativeSwitch } from "@/components/NativePage";
 import { api, type EventideSettings as EventideOptions, type EventideState } from "@/lib/api";
 import { useStore } from "@/lib/store";
@@ -12,7 +11,7 @@ const switches = [
   { key: "dreams", label: "梦境" },
 ] as const;
 
-function EventideOptionsBody({ open }: { open: boolean }) {
+export default function EventideSettings() {
   const { toast } = useStore();
   const [saved, setSaved] = useState<EventideOptions | null>();
   const [bodyState, setBodyState] = useState<EventideState | null>();
@@ -31,13 +30,13 @@ function EventideOptionsBody({ open }: { open: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!open || !saved?.enabled) return;
+    if (!saved?.enabled) return;
     let active = true;
     setBodyState(undefined);
     api.getEventideState().then(result => { if (active) setBodyState(result); })
       .catch(() => { if (active) setBodyState(null); });
     return () => { active = false; };
-  }, [open, saved?.enabled]);
+  }, [saved?.enabled]);
 
   async function save(patch: Partial<EventideOptions>) {
     if (!saved || saving.current) return;
@@ -59,6 +58,9 @@ function EventideOptionsBody({ open }: { open: boolean }) {
     }
   }
 
+  if (saved === undefined) return null;
+  if (saved === null) return <p role="status" className="text-[13px] text-[var(--ios-secondary)]">晚潮设置暂时读不到，请确认新版 Echo 后端已接通。</p>;
+
   return <div className="text-[var(--ios-text)]">
     {switches.map(({ key, label }) => <div key={key} className="flex min-h-12 items-center justify-between gap-3 border-b border-[var(--ios-separator)]">
       <span className="text-[15px]">{label}</span>
@@ -76,7 +78,6 @@ function EventideOptionsBody({ open }: { open: boolean }) {
       </div>
       <p id="eventide-call-help" className="mt-2 text-[13px] text-[var(--ios-secondary)]">可留空。多个称呼用逗号分隔。</p>
     </form>
-    {saved === null && <p className="mt-4 text-[13px] text-[var(--ios-secondary)]">晚潮设置暂时读不到，请确认新版 Echo 后端已接通。</p>}
     {saved?.enabled && <section aria-label="当前身体状态" className="mt-4 rounded-xl bg-[var(--ios-fill)] px-3.5 py-3">
       {bodyState?.cycle ? <>
         <h3 className="text-[15px] font-semibold">{bodyState.cycle}</h3>
@@ -93,9 +94,4 @@ function EventideOptionsBody({ open }: { open: boolean }) {
       </p>}
     </section>}
   </div>;
-}
-
-export default function EventideSettings() {
-  const [open, setOpen] = useState(false);
-  return <SettingsDrawer title="身体状态" onOpenChange={setOpen}><EventideOptionsBody open={open} /></SettingsDrawer>;
 }

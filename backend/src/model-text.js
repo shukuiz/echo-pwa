@@ -1,6 +1,6 @@
 import { authHeaders } from "./config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
-import { stripThink } from "./thinking.js";
+export { readModelJSON } from "./model-json.js";
 
 export async function requestModelText(cfg, messages, { signal, sereinWindowId, failureMessage = "模型没有返回正文" }) {
   const base = normalizeBaseUrl(cfg.proxyUrl);
@@ -25,9 +25,4 @@ export async function requestModelText(cfg, messages, { signal, sereinWindowId, 
     (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join("");
   const content = data.choices?.[0]?.message?.content;
   return Array.isArray(content) ? content.filter(part => part.type === "text").map(part => part.text).join("") : content;
-}
-
-export function readModelJSON(answer) {
-  try { return JSON.parse(stripThink(answer).trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")); }
-  catch { return undefined; }
 }

@@ -9,7 +9,8 @@ import { codexPresetText, composePresetMessages, presetClock, renderPresetEntrie
 import { worldbookContext } from "../worldbooks.js";
 import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
-import { readChat, mutateChat, chatHistory } from "../chat-store.js";
+import { readChat, mutateChat, chatHistory, withChatLock } from "../chat-store.js";
+import { RECAP_HISTORY, recapReference, recapTextForWindow } from "../recap-store.js";
 import { generations, cleanGenId, isolatedGeneration } from "../generations.js";
 import { classifyReplyError } from "../reply-errors.js";
 import { activeWindow, patchActiveWindow } from "../windows-store.js";
@@ -65,7 +66,7 @@ async function finishLetterAction(text, gen, enabled) {
   return clean === text ? text : clean.trimEnd();
 }
 
-const MAX_HISTORY = 30; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
+const MAX_HISTORY = RECAP_HISTORY; // 前端按 10 条一块滚动发 20~29 条，开头尽量不变，好命中上游缓存
 const MAX_DELETE = 500;
 const SEARCH_PREFIX = "[[echo:search:";
 /** 前端生成的消息 id：只收短的安全字符，其它一律由后端生成 */
@@ -408,7 +409,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const promptParts = await buildSystemPromptParts();
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
     const carried = !scene && !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
-    const baseSystem = promptParts.text + carried;
+    const recap = scene || body.call === true ? "" : recapReference(await recapTextForWindow(win?.id, cfg.recap), { serein });
+    const baseSystem = promptParts.text + carried + (recap ? "\n\n" + recap : "");
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
     const historyText = history.map((m) => m.content).join("\n");
     const recentText = history.slice(-6).map((m) => m.content).join("\n");
@@ -437,6 +439,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
       expressions, letter, now: preset ? presetClock(now) : "",
     };
     const sections = preset || preview ? renderPresetEntries(preset, blocks, now) : null;
+    if (sections && recap) {
+      const continuity = sections.opening.findIndex(entry => entry.id === "continuity");
+      const index = continuity < 0 ? sections.opening.length : continuity + 1;
+      sections.opening.splice(index, 0, { id: "recap", role: "system", content: recap, enabled: true });
+    }
     if (!preset && tail && lastUserIndex >= 0) {
       const message = history[lastUserIndex];
       message.content = tailIntro + tail + tailEnd + message.content;
@@ -444,7 +451,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const usageParts = {
       system: promptParts.manual + skillText + (plan.systemAppend || "") +
         (tail && lastUserIndex >= 0 ? tailIntro + pickedSkills + albumNote + tailEnd : ""),
-      memory: promptParts.memory + carried,
+      memory: promptParts.memory + carried + (recap ? "\n\n" + recap : ""),
       worldbook: worldbooks.text,
       history: historyText,
     };
@@ -876,7 +883,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       const status = stopped ? "stopped" : error ? "error" : "done";
       // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
       if (resumeAnchor && status === "done" && gen.text) {
-        await patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } })).catch(() => {});
+        await withChatLock(() => patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } }))).catch(() => {});
       }
       // 落盘：先保存助手完整回复再结束响应，前端拿到「完成」后立刻删除 / 重新生成也对得上
       if (status !== "error" && (generated || gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {

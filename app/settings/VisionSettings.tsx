@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { SettingsDrawer } from "@/components/Chrome";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { configuredVision, requestVision, type VisionModel } from "@/lib/vision";
@@ -67,35 +67,33 @@ export default function VisionSettings({ connections }: { connections: Connectio
     finally { setBusy(undefined); }
   }
 
-  return <div id="vision">
-    <SettingsDrawer title="识图">
-      <form onSubmit={(event) => void save(event)} className="space-y-3">
-        <p className="text-sm text-mute">选识图用的接口和模型。表情第一次收发时会用它补名字或标签。</p>
-        <label className="block text-sm">识图接口
-          <select className="field mt-1" value={selection.connection} disabled={!!busy} onChange={(event) => {
-            const id = event.target.value;
-            update({ connection: id, model: connections.find((item) => item.id === id)?.model || "" });
-          }}>
-            <option value="">临时使用当前聊天接口和模型</option>
-            {selection.connection && !connection && <option value={selection.connection}>原连接暂不可用</option>}
-            {connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>
-        {selection.connection && <label className="block text-sm">识图模型
-          <input className="field mt-1" value={selection.model} maxLength={200} list="echo-vision-models" disabled={!!busy}
-            placeholder="选择或输入模型名" onChange={(event) => update({ ...selection, model: event.target.value })} />
-          <datalist id="echo-vision-models">{models.map((model) => <option key={model} value={model} />)}</datalist>
-        </label>}
-        {!selection.connection && <p className="text-sm text-mute">可以在上面的「聊天连接」添加支持图片的接口，再来这里选择。</p>}
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" className="btn-primary min-h-11 px-4" disabled={!draft || !!busy || Boolean(selection.connection && (!connection || !selection.model.trim()))}>
-            {busy === "save" ? "保存中…" : "保存"}
-          </button>
-          <button type="button" className="btn-ghost min-h-11 px-4" disabled={!!busy || !connection || !configuredVision({ ...selection, model: selection.model.trim() })}
-            onClick={() => void test()}>{busy === "test" ? "正在看图…" : "测试能不能看图"}</button>
-        </div>
-        <p role="status" className="text-sm text-mute empty:hidden">{status}</p>
-      </form>
-    </SettingsDrawer>
-  </div>;
+  return (
+    <form onSubmit={(event) => void save(event)} className="space-y-3">
+      <p className="text-sm text-mute">选识图用的接口和模型。表情第一次收发时会用它补名字或标签。</p>
+      <label className="block text-sm">识图接口
+        <select className="field mt-1" value={selection.connection} disabled={!!busy} onChange={(event) => {
+          const id = event.target.value;
+          update({ connection: id, model: connections.find((item) => item.id === id)?.model || "" });
+        }}>
+          <option value="">临时使用当前聊天接口和模型</option>
+          {selection.connection && !connection && <option value={selection.connection}>原连接暂不可用</option>}
+          {connections.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+      {selection.connection && <label className="block text-sm">识图模型
+        <input className="field mt-1" value={selection.model} maxLength={200} list="echo-vision-models" disabled={!!busy}
+          placeholder="选择或输入模型名" onChange={(event) => update({ ...selection, model: event.target.value })} />
+        <datalist id="echo-vision-models">{models.map((model) => <option key={model} value={model} />)}</datalist>
+      </label>}
+      {!selection.connection && <p className="text-sm text-mute">可以在<Link className="ios-text-button" href="/settings/connections">聊天连接</Link>添加支持图片的接口，再来这里选择。</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="btn-primary min-h-11 px-4" disabled={!draft || !!busy || Boolean(selection.connection && (!connection || !selection.model.trim()))}>
+          {busy === "save" ? "保存中…" : "保存"}
+        </button>
+        <button type="button" className="btn-ghost min-h-11 px-4" disabled={!!busy || !connection || !configuredVision({ ...selection, model: selection.model.trim() })}
+          onClick={() => void test()}>{busy === "test" ? "正在看图…" : "测试能不能看图"}</button>
+      </div>
+      <p role="status" className="text-sm text-mute empty:hidden">{status}</p>
+    </form>
+  );
 }

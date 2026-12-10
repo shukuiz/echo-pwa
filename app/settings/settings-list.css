@@ -1,0 +1,25 @@
+.settings-group > .ios-group { border-radius: 10px; }
+.settings-group > .ios-group-title { color: #6d6d72; }
+.settings-group-footer { margin: 7px 16px 0; color: var(--ios-secondary); font-size: 13px; }
+.settings-index { padding-top: 17px; }
+.settings-index .settings-group + .settings-group:not(:has(h2)) { margin-top: 22px; }
+.settings-group .settings-link { gap: 8px; }
+.settings-link .ios-row-text { flex: none; max-width: 70%; }
+.settings-link .ios-value { gap: 7px; font-size: 14px; }
+.settings-link-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-link:active, .settings-index .ios-settings-profile:active { background: var(--ios-fill); }
+.settings-link:focus-visible, .settings-index .ios-settings-profile:focus-visible {
+  outline: 2px solid var(--ios-text);
+  outline-offset: -3px;
+}
+.settings-index .ios-settings-profile { min-height: 82px; padding: 12px 16px; border-radius: 10px; }
+.settings-index .ios-profile-avatar { width: 58px; height: 58px; }
+.settings-index .ios-settings-profile .ios-caption { margin-top: 3px; }
+.settings-screen { padding-top: 16px; }
+.settings-screen > .ios-group { border-radius: 10px; }
+.settings-screen > .ios-group:not(.settings-flush) { padding: 14px 16px; }
+.settings-screen > .settings-group:first-child > .ios-group-title { margin-top: 0; }
+
+@media (prefers-color-scheme: dark) {
+  .settings-group > .ios-group-title { color: var(--ios-secondary); }
+}

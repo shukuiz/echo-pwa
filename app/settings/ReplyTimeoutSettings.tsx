@@ -2,7 +2,7 @@
 
 // 设置 → 回复等待：首字超时（普通接口 / Codex）、中途卡住、总时长上限。到点自动结束，已写出的字都留着
 import { useEffect, useState } from "react";
-import { SettingsDrawer } from "@/components/Chrome";
+import { SettingsLoadError } from "./SettingsScreen";
 import { api, type ReplyTimeouts } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
@@ -15,19 +15,24 @@ const ROWS: { k: keyof ReplyTimeouts; t: string; d: string; min: number; max: nu
 ];
 const fmt = (s: number) => (s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`);
 
-function ReplyTimeoutBody() {
+export default function ReplyTimeoutSettings() {
   const { ready, toast } = useStore();
   const [saved, setSaved] = useState<ReplyTimeouts | null>(null);
   const [draft, setDraft] = useState<ReplyTimeouts>(FALLBACK);
   const [defaults, setDefaults] = useState<ReplyTimeouts>(FALLBACK);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!ready) return;
+    let active = true;
     api.getSettings().then((cfg) => {
+      if (!active) return;
       const t = { ...FALLBACK, ...(cfg.timeouts || {}) };
       setSaved(t); setDraft(t); setDefaults({ ...FALLBACK, ...(cfg.defaultTimeouts || {}) });
-    }).catch(() => setSaved(FALLBACK));
-  }, [ready]);
+    }).catch((cause) => { if (active) setError((cause as Error).message || "回复等待读不到"); });
+    return () => { active = false; };
+  }, [attempt, ready]);
   const dirty = !!saved && ROWS.some((r) => draft[r.k] !== saved[r.k]);
 
   async function save(next = draft) {
@@ -39,6 +44,12 @@ function ReplyTimeoutBody() {
     } catch (e) { toast((e as Error).message || "没存上"); }
     finally { setBusy(false); }
   }
+
+  if (error) return <SettingsLoadError message={error} onRetry={() => {
+    setError("");
+    setAttempt((n) => n + 1);
+  }} />;
+  if (!saved) return null;
 
   return (
     <>
@@ -64,9 +75,4 @@ function ReplyTimeoutBody() {
       </div>
     </>
   );
-}
-
-// 折叠时不挂载内容，展开才去取设置
-export default function ReplyTimeoutSettings() {
-  return <SettingsDrawer title="回复等待"><ReplyTimeoutBody /></SettingsDrawer>;
 }

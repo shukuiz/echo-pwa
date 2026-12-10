@@ -54,7 +54,8 @@ export function hydrateSettings(current: Settings, incoming: EchoSettings): Sett
     claudeEnabled: incoming.claudeEnabled ?? current.claudeEnabled,
     defaultHand: incoming.defaultHand ?? current.defaultHand,
     showStatusBar: incoming.showStatusBar ?? current.showStatusBar,
-    translateShow: incoming.translateShow === "tap" || incoming.translateShow === "off" ? incoming.translateShow : "below",
+    translateShow: incoming.translateShow === "below" || incoming.translateShow === "tap" || incoming.translateShow === "off"
+      ? incoming.translateShow : current.translateShow,
     mute: incoming.mute ?? current.mute,
     tools: incoming.tools ?? current.tools,
   };

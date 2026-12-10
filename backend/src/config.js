@@ -1,12 +1,13 @@
 // 后端配置读写：API Key / 接口地址只存后端 settings，绝不进前端代码、不进 Git、不打印日志
 import { randomBytes } from "node:crypto";
-import { paths, readJSON, writeJSON, DATA_DIR } from "./storage.js";
+import { paths, readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 import { normThinking } from "./thinking.js";
 import { DEFAULT_CODEX, normCodex } from "./codex.js";
 import { DEFAULT_TIMEOUTS, normTimeouts } from "./timeouts.js";
 import { normalizeBaseUrl, sereinMemorySettings } from "./connection.js";
 import { DEFAULT_VOICE, normVoice, publicVoice } from "./voice.js";
 import { DEFAULT_WORLDBOOK_TOKEN_LIMIT, isWorldbookTokenLimit } from "./worldbooks.js";
+import { normRecapSettings, saveRecapKey } from "./recap-settings.js";
 
 // 官方接口地址：官方 API 模式下固定使用，不需要用户填写
 // Anthropic 走官方 OpenAI 兼容层（https://api.anthropic.com/v1/），复用同一套 /chat/completions 转发
@@ -142,6 +143,7 @@ export async function getRawConfig() {
   const raw = await readJSON(paths.config(DATA_DIR), {});
   const stored = migrate(raw);
   return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }),
+    recap: normRecapSettings(stored.recap),
     worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT,
     eventide: {
       enabled: stored.eventide?.enabled !== false, adult: stored.eventide?.adult !== false,
@@ -201,14 +203,14 @@ export async function saveRawConfig(next) {
   const clean = { ...next };
   delete clean.apiKey;
   delete clean.proxyUrl;
-  await writeJSON(paths.config(DATA_DIR), clean);
+  await writeJSONAtomic(paths.config(DATA_DIR), clean);
   return clean;
 }
 
 let pendingWrite = Promise.resolve();
 
 function updateConfig(change) {
-  const result = pendingWrite.then(async () => saveRawConfig(change(await getRawConfig())));
+  const result = pendingWrite.then(async () => saveRawConfig(await change(await getRawConfig())));
   pendingWrite = result.then(() => {}, () => {});
   return result;
 }
@@ -235,7 +237,7 @@ function draftModel(model) {
 
 /** 处理设置页的修改；返回新原始配置。抛出带 message 的错误表示参数不合法 */
 export async function applySettingsPatch(body) {
-  return updateConfig((next) => {
+  return updateConfig(async (next) => {
     const previous = activeUpstream(next);
     const official = body.officialConnection;
 
@@ -243,6 +245,7 @@ export async function applySettingsPatch(body) {
     if (body.codex !== undefined) next.codex = normCodex(body.codex, next.codex);
     if (body.voice !== undefined) next.voice = normVoice(body.voice, next.voice);
     if (body.timeouts !== undefined) next.timeouts = normTimeouts(body.timeouts, next.timeouts);
+    if (body.recap !== undefined) next.recap = normRecapSettings(body.recap, next.recap, { strict: true });
     if (body.sereinHookEnabled !== undefined) {
       if (typeof body.sereinHookEnabled !== "boolean") throw new Error("请选择是否接入 Serein 记忆");
       next.sereinHookEnabled = body.sereinHookEnabled;
@@ -336,6 +339,7 @@ export async function applySettingsPatch(body) {
         (!mp.model || (mp.mode === "codex" ? next.codex?.model === mp.model : next.model === mp.model));
       if (!still) next.activeModelPresetId = "";
     }
+    if (body.recap?.siliconflowKey !== undefined) await saveRecapKey(body.recap.siliconflowKey);
     return next;
   });
 }

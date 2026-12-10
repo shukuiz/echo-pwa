@@ -36,7 +36,7 @@ async function guarded(reply, fn) {
   }
 }
 
-export default async function settingsRoute(app) {
+export default async function settingsRoute(app, { secured } = {}) {
   const memoryModelsPath = "/api/settings/memory-models";
   app.get(memoryModelsPath, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -95,7 +95,12 @@ export default async function settingsRoute(app) {
   });
 
   // 保存设置。apiKey 写入当前生效的官方厂商或当前预设；空字符串表示清除，不传则不改
-  app.put("/api/settings", async (req, reply) => guarded(reply, () => applySettingsPatch(req.body || {})));
+  app.put("/api/settings", async (req, reply) => {
+    if (!secured && req.body?.recap !== undefined) {
+      return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
+    }
+    return guarded(reply, () => applySettingsPatch(req.body || {}));
+  });
 
   // 自定义预设：新建（自动设为当前）/ 修改 / 删除
   app.post("/api/presets", async (req, reply) => guarded(reply, () => createPreset(req.body || {})));

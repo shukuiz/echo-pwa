@@ -1,267 +1,105 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Hand } from "@/lib/model";
-import { PageShell, Segmented, SettingsDrawer, Toggle } from "@/components/Chrome";
-import { IconChevron, IconCode, IconHand, IconWand } from "@/components/Icons";
-import { useStore, CharName, charNameOf } from "@/lib/store";
-import { api, ECHO_AUTH_ENABLED } from "@/lib/api";
-import ChatConnectionSettings from "./ChatConnectionSettings";
-import NativeTop from "./NativeTop";
-import ReplyTimeoutSettings from "./ReplyTimeoutSettings";
-import LehuiImageSettings from "./LehuiImageSettings";
-import AlbumSettings from "./AlbumSettings";
-import VoiceSettings from "./VoiceSettings";
-import EventideSettings from "./EventideSettings";
-import { openUpdateNotes } from "@/components/UpdateNotes";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { PageShell } from "@/components/Chrome";
+import { ECHO_AUTH_ENABLED } from "@/lib/api";
+import { readRecap, type RecapStatus } from "@/lib/recap";
+import { CharName, useStore } from "@/lib/store";
 import { APP_VERSION } from "@/lib/version";
-import { squareImage } from "@/lib/image";
-import { BackgroundAudioSetting } from "@/components/music/BackgroundAudioSetting";
-import { MessageAlertSettings } from "@/components/MessageAlerts";
+import NativeTop from "./NativeTop";
+import { SettingsGroup, SettingsLink } from "./SettingsList";
+import { connectionChoices, connectionIsCurrent } from "./chat-connections";
+import { TRANSLATION_OPTIONS } from "./translation-options";
+import { useSettingsSnapshot } from "./useSettingsSnapshot";
 
-// 计划接入的 MCP 服务（与后端 /api/tools 一致），后期接入
-const MCP_SERVERS = [
-  { id: "amap", name: "高德地图", desc: "地点搜索、路线规划、周边、天气" },
-  { id: "mcdonalds", name: "麦当劳", desc: "门店、菜单、优惠券、点餐" },
-];
-
-function openAvatarSettings() {
-  const drawer = document.querySelector<HTMLDetailsElement>("#settings-avatars details");
-  if (!drawer) return;
-  drawer.open = true;
-  drawer.scrollIntoView({ block: "center" });
-}
+const LEGACY_HASHES: Record<string, string> = {
+  "#settings-avatars": "/settings/avatars",
+  "#lehui-images": "/settings/lehui-images",
+  "#vision": "/settings/vision",
+};
 
 export default function SettingsPage() {
-  const { settings, set, theme, toast } = useStore();
-  const [openLehuiImages, setOpenLehuiImages] = useState(false);
+  const router = useRouter();
+  const { chatWindowId, ready, settings, theme } = useStore();
+  const { config, error } = useSettingsSnapshot();
+  const [recap, setRecap] = useState<RecapStatus>();
+  const [recapSettled, setRecapSettled] = useState(false);
+
   useEffect(() => {
-    if (window.location.hash === "#vision") {
-      const drawer = document.querySelector<HTMLDetailsElement>("#vision details");
-      if (drawer) { drawer.open = true; drawer.scrollIntoView({ block: "center" }); }
-    }
-    if (window.location.hash === "#settings-avatars") openAvatarSettings();
-    if (window.location.hash === "#lehui-images") {
-      setOpenLehuiImages(true);
-      document.getElementById("lehui-images")?.scrollIntoView();
-    }
-  }, []);
+    const followLegacyLink = () => {
+      const path = LEGACY_HASHES[window.location.hash];
+      const connection = new URLSearchParams(window.location.search).get("connection");
+      if (path) router.replace(path);
+      else if (connection) router.replace(`/settings/connections?connection=${encodeURIComponent(connection)}`);
+    };
+    followLegacyLink();
+    window.addEventListener("hashchange", followLegacyLink);
+    return () => window.removeEventListener("hashchange", followLegacyLink);
+  }, [router]);
 
-
-  // 本地乐观更新 + 异步写后端
-  const upd = (p: Partial<typeof settings>) => {
-    set("settings", (s) => {
-      const next = { ...s, ...p };
-      if (next.defaultHand === "codex" && !next.codexEnabled && next.claudeEnabled) next.defaultHand = "claude";
-      if (next.defaultHand === "claude" && !next.claudeEnabled && next.codexEnabled) next.defaultHand = "codex";
-      return next;
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    setRecapSettled(false);
+    readRecap(controller.signal).then((result) => {
+      if (!controller.signal.aborted) setRecap(result);
+    }).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted) setRecapSettled(true);
     });
-    api.saveSettings(p).catch((e) => toast(e.message || "保存失败"));
-  };
+    return () => controller.abort();
+  }, [ready, chatWindowId]);
 
-  const noneEnabled = !settings.codexEnabled && !settings.claudeEnabled;
+  const currentConnection = config && connectionChoices(config).find((item) => connectionIsCurrent(item, config));
+  const translation = ready && (config || error) &&
+    TRANSLATION_OPTIONS.find((option) => option.value === (config?.translateShow ?? settings.translateShow));
+  const currentRecap = recap && (!chatWindowId || recap.windowId === chatWindowId) ? recap : undefined;
+  const missedRecap = currentRecap?.failures.length ? currentRecap.uncoveredCount || currentRecap.failures.at(-1)?.count || 0 : 0;
+  const contextSummary = !recapSettled ? undefined
+    : missedRecap > 0 ? `有 ${missedRecap} 条没整理`
+    : "小本本、300 条提醒";
 
   return (
     <PageShell title="设置">
-      <div className="space-y-5 pt-1">
-        <NativeTop onEditAvatar={openAvatarSettings} />
-        <ChatConnectionSettings />
-
-        <Link href="/settings/manual" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
-          <span className="min-w-0">
-            <span className="block font-semibold">说明书</span>
-            <span className="block text-[13px] text-mute"><CharName /> 是谁、怎么说话（AGENTS.md），随时改</span>
-          </span>
-          <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
-        </Link>
-
-        <Link href="/settings/stickers" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
-          <span className="font-semibold">表情</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
-        </Link>
-        <Link href="/workbench?from=settings" className="block-white press flex min-h-14 items-center justify-between gap-3 rounded-[24px] px-4 py-3">
-          <span className="font-semibold">我的技能</span><IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
-        </Link>
-        <ReplyTimeoutSettings />
-        <EventideSettings />
-
-        <SettingsDrawer title="语音">
-          <VoiceSettings />
-        </SettingsDrawer>
-
-        <SettingsDrawer title="音乐"><BackgroundAudioSetting /></SettingsDrawer>
-        <SettingsDrawer title="通知"><MessageAlertSettings /></SettingsDrawer>
-
-        {ECHO_AUTH_ENABLED && <SettingsDrawer title="相册"><AlbumSettings /></SettingsDrawer>}
-
-        <div id="lehui-images">
-          <SettingsDrawer title="乐会 · 生图" open={openLehuiImages}>
-            <LehuiImageSettings />
-          </SettingsDrawer>
-        </div>
-
-        <SettingsDrawer title="动手入口">
-          <div className="divide-y divide-line">
-            <Row icon={<IconCode size={20} />} title="Codex" sub={settings.codexEnabled ? "已启用" : "已关闭"}>
-              <Toggle label="启用 Codex" on={settings.codexEnabled} onChange={(v) => upd({ codexEnabled: v })} />
-            </Row>
-            <Row icon={<IconWand size={20} />} title="Claude Code" sub={settings.claudeEnabled ? "已启用" : "已关闭"}>
-              <Toggle label="启用 Claude Code" on={settings.claudeEnabled} onChange={(v) => upd({ claudeEnabled: v })} />
-            </Row>
-            <div className="space-y-2 p-4">
-              <p className="flex items-center gap-1.5 text-[14px] text-mute"><IconHand size={16} /> 当前默认动手入口</p>
-              {noneEnabled ? (
-                <p className="rounded-2xl bg-fog px-4 py-3 text-[15px] text-mute">两个入口都关闭了，MCP 工具全部走 API，不碰后端。</p>
-              ) : (
-                <Segmented<Hand>
-                  value={settings.defaultHand}
-                  onChange={(v) => upd({ defaultHand: v })}
-                  options={[
-                    { value: "codex", label: "Codex", disabled: !settings.codexEnabled },
-                    { value: "claude", label: "Claude Code", disabled: !settings.claudeEnabled },
-                  ]}
-                />
-              )}
-              <p className="text-[12px] text-mute">开启任一入口后，MCP 工具自动交给后端执行；都关闭则只用 API。</p>
-            </div>
-          </div>
-        </SettingsDrawer>
-
-        <SettingsDrawer title="MCP 服务">
-          <div className="divide-y divide-line">
-            {MCP_SERVERS.map((m) => (
-              <div key={m.id} className="flex items-center gap-3 px-4 py-3">
-                <div className="flex-1">
-                  <p className="text-[16px]">{m.name}</p>
-                  <p className="text-[12px] text-mute">{m.desc}</p>
-                </div>
-                <span className="shrink-0 rounded-capsule bg-fog px-2.5 py-0.5 text-[12px] text-mute">后期接入</span>
-              </div>
-            ))}
-          </div>
-        </SettingsDrawer>
-
-        <SettingsDrawer title="开发">
-          <Link href="/settings/code-rules" className="press flex min-h-14 items-center justify-between gap-3 rounded-[20px] px-1 py-2">
-            <span className="min-w-0">
-              <span className="block font-semibold">代码规矩</span>
-              <span className="block text-[13px] text-mute">给写代码的 AI 看，不是 <CharName /> 的人设（仓库 AGENTS.md）</span>
-            </span>
-            <IconChevron size={18} className="-rotate-90 shrink-0 text-mute" />
-          </Link>
-        </SettingsDrawer>
-
-        <SettingsDrawer title="思考翻译">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[15px]">展开思考框时翻成中文</p>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-mute">
-                  模型用英文思考时，展开那一下自动翻成中文，用的是免费翻译接口，不花 token。不展开就不翻；翻不出来就照旧显示原文。
-                </p>
-              </div>
-              <Toggle label="思考翻译" on={settings.thinkTranslate !== false} onChange={(v) => set("settings", (s) => ({ ...s, thinkTranslate: v }))} />
-            </div>
-          </div>
-        </SettingsDrawer>
-
-        <SettingsDrawer title="翻译显示">
-          <Segmented
-            value={settings.translateShow ?? "below"}
-            onChange={(v) => upd({ translateShow: v })}
-            options={[{ value: "below", label: "气泡下小字" }, { value: "tap", label: "点开才看" }, { value: "off", label: "不显示" }]}
-          />
-        </SettingsDrawer>
-
-        <section id="settings-avatars">
-          <SettingsDrawer title="头像">
-            <div className="grid grid-cols-2 gap-4 p-4">
-              <AvatarPicker label="我的头像" field="avatarMe" />
-              <AvatarPicker label={`${charNameOf(settings)}的头像`} field="avatarEcho" />
-            </div>
-          </SettingsDrawer>
-        </section>
-
-        <SettingsDrawer title="聊天外观">
-          <Segmented value={theme} onChange={(value) => set("theme", value)}
-            options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }]} />
-          <Link href="/beauty?from=settings" className="ios-text-button mt-2">打开美化</Link>
-        </SettingsDrawer>
-
-        <SettingsDrawer title="关于">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3 text-[15px]">
-              <span>版本</span>
-              <span className="font-mono text-mute">v{APP_VERSION}</span>
-            </div>
-            <button type="button" className="btn-ghost min-h-11 w-full" onClick={openUpdateNotes}>更新公告</button>
-          </div>
-        </SettingsDrawer>
-
-        <section className="pb-4">
-          {ECHO_AUTH_ENABLED && (
-            <button className="btn-ghost w-full py-3" onClick={() => {
-              api.logout().then(() => window.location.reload()).catch((e) => toast(e.message || "退出失败"));
-            }}>
-              退出登录
-            </button>
-          )}
-          <p className="mt-3 text-center text-[12px] text-mute">echo · 聊天与记忆保存在后端，Key 不落前端</p>
-        </section>
+      <div className="settings-index">
+        <NativeTop avatar={config?.avatarMe ?? (error && !ECHO_AUTH_ENABLED ? settings.avatarMe : undefined)} loading={!config && !error} />
+        <SettingsGroup title={<CharName />}>
+          <SettingsLink href="/settings/manual" value="是谁、怎么说话">说明书</SettingsLink>
+          <SettingsLink href="/settings/body">身体状态</SettingsLink>
+          <SettingsLink href="/settings/stickers">表情</SettingsLink>
+          <SettingsLink href="/settings/skills">我的技能</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="聊天">
+          <SettingsLink href="/settings/connections" value={config ? currentConnection?.name ?? "未选择" : undefined}>聊天连接</SettingsLink>
+          <SettingsLink href="/settings/thinking" value="含思考翻译">思考</SettingsLink>
+          <SettingsLink href="/settings/vision">识图</SettingsLink>
+          <SettingsLink href="/settings/reply-timeout">回复等待</SettingsLink>
+          <SettingsLink href="/settings/translation" value={translation ? translation.label : undefined}>翻译显示</SettingsLink>
+          <SettingsLink href="/settings/context" value={contextSummary}>上下文与换窗</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="记忆">
+          <SettingsLink href="/settings/memory">记忆检索</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="声音与通知">
+          <SettingsLink href="/settings/voice">语音</SettingsLink>
+          <SettingsLink href="/settings/music">音乐</SettingsLink>
+          <SettingsLink href="/settings/notifications">通知</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="外观">
+          <SettingsLink href="/settings/appearance" value={ready ? `${theme === "dark" ? "深色" : "浅色"} · 美化` : undefined}>聊天外观</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="小功能">
+          {ECHO_AUTH_ENABLED && <SettingsLink href="/settings/album">相册</SettingsLink>}
+          <SettingsLink href="/settings/lehui-images">乐会 · 生图</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup title="高级">
+          <SettingsLink href="/settings/hand" value="Codex · Claude Code">动手入口</SettingsLink>
+          <SettingsLink href="/settings/code-rules">代码规矩</SettingsLink>
+        </SettingsGroup>
+        <SettingsGroup>
+          <SettingsLink href="/settings/about" value={`v${APP_VERSION}`}>关于</SettingsLink>
+        </SettingsGroup>
       </div>
     </PageShell>
-  );
-}
-
-function AvatarPicker({ label, field }: { label: string; field: "avatarMe" | "avatarEcho" }) {
-  const { settings, set, toast } = useStore();
-  const [busy, setBusy] = useState(false);
-  const value = settings[field];
-
-  async function change(file?: File) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const next = file ? await squareImage(file) : "";
-      set("settings", (current) => ({ ...current, [field]: next }));
-      try {
-        await api.saveSettings({ [field]: next });
-      } catch (error) {
-        if (!ECHO_AUTH_ENABLED && (error as { status?: number }).status === 0) return;
-        set("settings", (current) => current[field] === next ? { ...current, [field]: value } : current);
-        toast((error as Error).message || "头像没保存成功");
-      }
-    } catch (error) {
-      toast((error as Error).message || "图片读取失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <div className="text-center">
-    <label className="relative block cursor-pointer focus-within:outline focus-within:outline-2">
-      {value ? <img src={value} alt="" className="mx-auto h-20 w-20 rounded-full object-cover" /> : <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-sakura/30 text-[12px] text-mute">选图</div>}
-      <span className="mt-2 block text-[13px]">{label}</span>
-      <input type="file" accept="image/*" aria-label={label} disabled={busy} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={(event) => {
-        const input = event.currentTarget;
-        const file = input.files?.[0];
-        input.value = "";
-        if (file) void change(file);
-      }} />
-    </label>
-    {value && <button type="button" disabled={busy} className="mt-1 ios-text-button text-[12px] text-mute underline" onClick={() => void change()}>清除</button>}
-  </div>;
-}
-
-function Row({ icon, title, sub, children }: { icon: React.ReactNode; title: string; sub: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 p-4">
-      <span className="orb h-10 w-10 shrink-0">{icon}</span>
-      <div className="flex-1">
-        <p className="text-[16px] font-medium">{title}</p>
-        <p className="text-[13px] text-mute">{sub}</p>
-      </div>
-      {children}
-    </div>
   );
 }
