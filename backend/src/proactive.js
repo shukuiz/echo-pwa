@@ -10,6 +10,7 @@ import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
 import { checkEventideDream, completeEventideDream } from "./eventide.js";
+import { legacyCowatch } from "./cowatch-sessions.js";
 
 const settingsFile = path.join(paths.settings(DATA_DIR), "proactive.json");
 const stateFile = path.join(paths.memory(DATA_DIR), "proactive-state.json");
@@ -326,7 +327,7 @@ function withoutThinking(text) {
 
 function recentChatMessages(messages) {
   return messages
-    .filter((m) => m?.role === "user" || m?.role === "echo")
+    .filter((m) => !legacyCowatch(m) && (m?.role === "user" || m?.role === "echo"))
     .slice(-12)
     .map((m) => ({
       role: m.role === "user" ? "user" : "assistant",

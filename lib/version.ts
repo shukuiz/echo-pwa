@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.39.2";
+export const APP_VERSION = "0.40.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-11", title: "收藏语音、外语译文和聊天首屏",
+    version: APP_VERSION, date: "2026-12-11", title: "共看搬家",
+    items: [
+      { t: "独立的共看记录", d: "从桌面打开「共看」，按场回看视频和对话，也能在共看设置调整开口频率和麦克风。麦克风默认关闭。需要新版 Echo 后端并启用登录。" },
+      { t: "日语朗读和通知回复", d: "换上新版 iPhone 共看小壳后，通知上方是日语，下方是中文。长按通知可直接打字回复，或让祂安静 10 分钟。日语朗读需要后端已接通「设置 → 语音」的 MiniMax。" },
+      { t: "记得追过的剧", d: "看完后可以在场次详情找到剧情卡和祂的看法，下次接着看会带上前情。剧情记忆需要新版后端接通硅基流动和 Serein。" },
+    ],
+  },
+  {
+    version: "0.39.2", date: "2026-12-11", title: "收藏语音、外语译文和聊天首屏",
     items: [
       { t: "收藏语音", d: "收藏本里可以重播语音、展开并复制文字。删掉原聊天也能听。同步语音收藏需要新版后端，换设备后点播放会重新朗读，需要接通语音服务。" },
       { t: "外语译文", d: "聊天里每句外语跟着自己的译文。旧回复里几句话共用一份翻译时，会放在同一个气泡里。逐句翻译提示需要新版后端。" },

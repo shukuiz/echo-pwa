@@ -87,6 +87,8 @@ const PATHS: Record<string, string> = {
   chev: '<path d="M6 9.5l6 6 6-6"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/>',
   chart: '<path d="M4 19.5h16"/><path d="M5 15l4.5-5 3.5 3 6-7"/><circle cx="9.5" cy="10" r="1"/><circle cx="13" cy="13" r="1"/>',
+  cowatchPause: '<path d="M9 6v12m6-12v12"/>',
+  cowatch: '<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="m10 9 5 3-5 3V9z"/>',
   quota: '<path d="M5 17a8 8 0 1 1 14 0H5zM12 13l4-4"/><circle cx="12" cy="13" r=".8"/>',
   filter: '<path d="M4.5 6h15M7.5 12h9M10.5 18h3"/>',
 };

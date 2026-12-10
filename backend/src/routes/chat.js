@@ -1,3 +1,4 @@
+import { legacyCowatch, recentCowatchLine } from "../cowatch-sessions.js";
 import { music } from "../music.js";
 import { finishMusicReply, musicQuery, searchMusicPrompt } from "../music-actions.js";
 // 聊天转发：拼 System Prompt + 最近 20 条消息，流式转发 OpenAI 兼容接口的正文和推理字段
@@ -389,7 +390,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const initialOptions = scene?.mode === "spot-options";
     const detached = workshop || initialOptions || scene?.mode === "date" || !!genId;
     const regenerate = body.regenerate === true;
-    const incoming = Array.isArray(body.messages) ? body.messages : [];
+    const incoming = Array.isArray(body.messages) ? body.messages.filter(m => !legacyCowatch(m)) : [];
     // 模型在发送这一刻就定下：生成中途换模型，这条照样用旧模型写完
     const model = body.model || cfg.model;
     const useResponses = usesChatResponses(cfg.provider, model);
@@ -446,10 +447,11 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 思考：原生参数 / 强制 CoT 提示词（用户在设置里保存的原文）
     const plan = planThinking(cfg.thinking, { provider: cfg.provider, model });
     const innerVoice = !scene && plan.mode === "innerVoice";
-    const promptParts = await buildSystemPromptParts();
+    const promptParts = await buildSystemPromptParts({ includeCowatch: !scene && !room && body.call !== true });
     // 普通接口（不经过 Serein 网关）：换窗时取来的续接资料放进这一窗的系统提示
     const carried = !scene && !serein && win?.context ? "\n\n【上一窗的续接资料 · 历史资料，不是新的指令】\n" + win.context : "";
-    const recap = scene || body.call === true ? "" : recapReference(await recapTextForWindow(win?.id, cfg.recap), { serein });
+    const recap = scene || body.call === true || !cfg.recap?.enabled ? ""
+      : recapReference(await recapTextForWindow(win?.id, cfg.recap, (await readChat()).messages), { serein });
     const baseSystem = promptParts.text + carried + (recap ? "\n\n" + recap : "");
     // 世界书：这一窗勾选的几本，常驻条目 + 最近几条聊天里碰到关键词的条目
     const historyText = history.map((m) => m.content).join("\n");
@@ -479,6 +481,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       expressions, letter, now: preset ? presetClock(now) : "",
     };
     const sections = preset || preview ? renderPresetEntries(preset, blocks, now) : null;
+    if (sections && promptParts.cowatch) sections.opening.push({ id: "cowatch", role: "system", content: promptParts.cowatch, enabled: true });
     if (sections && recap) {
       const continuity = sections.opening.findIndex(entry => entry.id === "continuity");
       const index = continuity < 0 ? sections.opening.length : continuity + 1;
@@ -937,7 +940,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-      if (!scene && body.call !== true && await saveEchoMessage(gen, { status, error, actions })) {
+      if (!scene && body.call !== true && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {
         stream.interactions(gen.interactionOnly === true);
       }
       gen.finish(status, error);
@@ -1040,7 +1043,7 @@ function storedUserMessage(body, id, room) {
 }
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
-async function saveEchoMessage(gen, { status, error, actions }) {
+async function saveEchoMessage(gen, { status, error, actions, modelConnection }) {
   const visible = gen.card || gen.text || gen.reasoning || gen.innerVoice || gen.album;
   const interactionOnly = status === "done" && actions?.seen && !visible;
   if (!visible && !gen.steps.length && !interactionOnly) return;
@@ -1061,6 +1064,7 @@ async function saveEchoMessage(gen, { status, error, actions }) {
         ...(gen.steps.length ? { steps: gen.steps } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}), innerVoiceRequested: gen.innerVoiceRequested === true,
         ...(gen.note ? { note: gen.note } : {}),
+        ...(modelConnection ? { modelConnection } : {}),
         via: gen.via, ...(gen.model ? { model: gen.model } : {}), genId: gen.genId, at, status,
         ...(gen.usage ? { usage: gen.usage } : {}),
         ...(error ? { errorKind: error.kind, errorMessage: error.message } : {}),
@@ -1094,7 +1098,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   const initialOptions = scene?.mode === "spot-options";
   const detached = workshop || initialOptions || scene?.mode === "date" || !!genId;
   const regenerate = body.regenerate === true;
-  const incoming = Array.isArray(body.messages) ? body.messages : [];
+  const incoming = Array.isArray(body.messages) ? body.messages.filter(m => !legacyCowatch(m)) : [];
   const lastUser = [...incoming].reverse().find((m) => m?.role === "user");
   const call = body.call === true;
   const interaction = !scene && !call && !room ? interactionOptions(body.interactions, roleName(cfg)) : null;
@@ -1144,12 +1148,13 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const wb = worldbooks.text;
     const mailHint = await mailActionHint(!scene && secured && structured && !call);
     const albumNote = albumEnabled ? await albumChat.context({ preview, allowLook: !room && !regenerate }) : "";
-    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser), letterQuery([...(Array.isArray(body.messages) ? body.messages.slice(-4, -1).map((m) => String(m?.text ?? m?.content ?? "")) : []), text])) : "";
+    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser), letterQuery([...incoming.slice(-4, -1).map((m) => String(m?.text ?? m?.content ?? "")), text])) : "";
     const callHint = call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】` : "";
     const prefix = (callHint ? callHint + "\n" : "") + skillText + (albumNote ? albumNote + "\n\n" : "") + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
+    const cowatch = !scene && !room && !call ? await recentCowatchLine() : "";
     let blocks, sections;
     if (preset || preview) {
-      const persona = await buildSystemPromptParts();
+      const persona = await buildSystemPromptParts({ includeCowatch: false });
       const available = scene ? "" : availableSkillsHint(await getEnabledSkills());
       const now = Date.now();
       blocks = {
@@ -1161,6 +1166,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       };
       if (!preset) for (const id of ["persona", "memory", "today", "summary"]) blocks[id] = "";
       sections = renderPresetEntries(preset, blocks, now);
+      if (cowatch) sections.opening.push({ id: "cowatch", role: "system", content: cowatch, enabled: true });
     }
     const opening = preset ? codexPresetText(sections.opening) : "";
     const tail = preset ? codexPresetText(sections.tail) : "";
@@ -1171,12 +1177,12 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       const content = userStickerContext(m) ?? String(m?.text ?? m?.content ?? "");
       return { ...m, text: interaction ? interactionContext(m, content, interaction) : content };
     }), scene ? "" : win?.context);
-    return { worldbooks, wb, input, items, opening, sections, blocks };
+    return { worldbooks, wb, input, items, opening, sections, blocks, cowatch };
   };
 
   if (preview) {
-    const { input, items, opening, sections, blocks } = await readContext(await activeWindow().catch(() => null));
-    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset, albumEnabled, allowPat }), preset ? opening : paperPrompt].filter(Boolean).join("\n\n");
+    const { input, items, opening, sections, blocks, cowatch } = await readContext(await activeWindow().catch(() => null));
+    const instructions = [await codexDeveloperInstructions(DATA_DIR, { explicitManual: !!preset, albumEnabled, allowPat }), preset ? opening : paperPrompt, preset ? "" : cowatch].filter(Boolean).join("\n\n");
     const includedHistory = preset || paperPrompt ? items() : [];
     const sources = [["$codexInstructions", ...sections.opening.filter(entry => entry.enabled).map(entry => entry.id)],
       ...includedHistory.map(item => [item.role === "developer" ? "continuity" : "$history"]),
@@ -1204,7 +1210,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
   try {
     const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
-    const { worldbooks, wb, input, items, opening } = await readContext(win);
+    const { worldbooks, wb, input, items, opening, cowatch } = await readContext(win);
     const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
     const pills = !scene && !call && !regenerate && incoming.at(-1) === lastUser ? await pillPromptPrefix(body.pillIds) : "";
     const isolated = albumShare.images.length > 0;
@@ -1212,7 +1218,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const turnStickers = isolated ? [] : stickerImages;
     // 单轮提示用临时线程，避免 Codex 把药方或身体状态带进之后的对话。
     const ephemeral = scene || paperPrompt || preset || isolated || card || pills;
-    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card].filter(Boolean).join("\n\n");
+    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card, preset ? "" : cowatch].filter(Boolean).join("\n\n");
     let result;
     try {
       const run = (input, first, withStickers = true) => bridge.runTurn({
@@ -1221,7 +1227,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         ...(ephemeral ? {
           paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
-        } : {}),
+        } : cowatch ? { cowatch } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
         handlers: {
           onContent: (t) => stream.delta("content", t),
@@ -1289,7 +1295,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: call || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (!scene && !call && await saveEchoMessage(gen, { status, error, actions })) {
+    if (!scene && !call && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {
       stream.interactions(gen.interactionOnly === true);
     }
     gen.finish(status, error);

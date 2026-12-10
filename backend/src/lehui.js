@@ -452,6 +452,16 @@ ${instructions}
       throw new LehuiError(502, "网易云暂时无法播放这首歌");
     },
     async settings() { return publicImageSettings(await readSettings()); },
+    async siliconFlowCredentials() {
+      const { baseUrl, apiKey } = await readSettings();
+      if (typeof apiKey !== "string" || !apiKey.trim()) return null;
+      let host;
+      try { host = new URL(baseUrl).hostname; } catch { return null; }
+      if (host === "api.siliconflow.cn" || host === "api.siliconflow.com") {
+        return { origin: `https://${host}`, apiKey: apiKey.trim() };
+      }
+      return null;
+    },
     saveSettings(input) {
       return serialize(async () => {
         const old = await readSettings();

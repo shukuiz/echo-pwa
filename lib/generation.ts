@@ -137,7 +137,7 @@ export async function startGeneration(opts: {
   const model = opts.model || "";
   const pending = opts.replyOnly ? pendingUserMessages(opts.history, opts.room) : [];
   if (opts.replyOnly && !pending.length) return;
-  const latestUser = pending.at(-1) ?? [...opts.history].reverse().find(m => m.role === "user");
+  const latestUser = pending.at(-1) ?? [...opts.history].reverse().find(m => m.role === "user" && m.note !== "共看");
   const room = opts.replyOnly ? opts.room : latestUser?.room;
   markPending(genId);
   if (opts.echoId) {

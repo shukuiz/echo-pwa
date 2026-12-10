@@ -13,6 +13,7 @@ import { recapReference, recapTextForWindow } from "./recap-store.js";
 import { generations } from "./generations.js";
 import { readChat, withChatLock } from "./chat-store.js";
 import { stripThink } from "./thinking.js";
+import { legacyCowatch } from "./cowatch-sessions.js";
 import path from "node:path";
 import { paths, readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 import {
@@ -72,7 +73,7 @@ export function parseShadow(text) {
 
 /** 这一窗的对话（给模型写窗影用）：最近 80 条，最多约 3 万字 */
 function windowTranscript(messages) {
-  const list = messages.filter((m) => m.text && (m.role === "user" || m.role === "echo")).slice(-80);
+  const list = messages.filter((m) => !legacyCowatch(m) && m.text && (m.role === "user" || m.role === "echo")).slice(-80);
   const out = [];
   let used = 0;
   for (let i = list.length - 1; i >= 0; i--) {
@@ -134,7 +135,7 @@ async function draftShadowViaCodex(cfg, win, messages) {
 
 /** 让当前主模型写这一窗的窗影（还没存） */
 export async function draftShadow(cfg, win, messages) {
-  if (!messages.some((m) => m.text)) throw new Error("这一窗还没有聊过，不用写窗影");
+  if (!messages.some((m) => !legacyCowatch(m) && m.text)) throw new Error("这一窗还没有聊过，不用写窗影");
   return cfg.apiMode === "codex" ? draftShadowViaCodex(cfg, win, messages) : draftShadowViaApi(cfg, win, messages);
 }
 
@@ -163,7 +164,7 @@ export async function switchWindow(opts = {}, deps = {}) {
 
     // (a) 窗影：当前主模型写，存进 Serein（和 MCP window_shadow_write 同一个功能）
     let shadow = { status: "skipped" };
-    if (!opts.skipShadow && chat.messages.some((m) => m.text)) {
+    if (!opts.skipShadow && chat.messages.some((m) => !legacyCowatch(m) && m.text)) {
       let draft;
       try { draft = await (deps.draftShadow || draftShadow)(cfg, prev, chat.messages); } catch (e) { throw stageError("shadow", e); }
       try {

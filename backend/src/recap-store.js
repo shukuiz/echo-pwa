@@ -3,6 +3,7 @@ import path from "node:path";
 import { readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 import { validWindowId, windowsDir } from "./windows-store.js";
 import { stripThink } from "./thinking.js";
+import { legacyCowatch } from "./cowatch-sessions.js";
 
 export const RECAP_HISTORY = 30;
 export const RECAP_TEXT_LIMIT = 1500;
@@ -28,14 +29,15 @@ export function saveRecap(windowId, record, dataDir = DATA_DIR) {
 
 const cleanText = text => stripThink(text).replace(/\[\[echo:[\s\S]*?(?:\]\]|$)/gi, "").trim();
 export function recapMessage(message) {
-  if (message?.role !== "user" && message?.role !== "echo") return "";
+  if (legacyCowatch(message) || (message?.role !== "user" && message?.role !== "echo")) return "";
   return cleanText(message.text ?? message.content ?? "").slice(0, RECAP_TEXT_LIMIT);
 }
 
 export function sourceHash(messages) {
   const hash = createHash("sha256");
   for (const message of messages) {
-    hash.update(JSON.stringify([message?.id ?? null, message?.role ?? null, message?.text ?? message?.content ?? ""]));
+    const text = legacyCowatch(message) ? "" : message?.text ?? message?.content ?? "";
+    hash.update(JSON.stringify([message?.id ?? null, message?.role ?? null, text]));
     hash.update("\n");
   }
   return hash.digest("hex");

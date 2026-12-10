@@ -59,6 +59,7 @@ export function installAuth(app, env = process.env) {
     const path = req.url.split("?")[0];
     if (!path.startsWith("/api/")) return;
     reply.header("Cache-Control", "no-store");
+    if (req.routeOptions.config?.cowatchTokenAuth === true) return;
     if (!READ_METHODS.has(req.method) && req.headers.origin !== origin) {
       return reply.code(403).send({ message: "请求来源不受信任" });
     }

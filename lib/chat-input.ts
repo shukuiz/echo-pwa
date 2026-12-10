@@ -71,7 +71,7 @@ async function waitForStickerSight(unseen: Map<string, string[]>, options: Stick
 
 export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boolean, library: StickerLibrary, sight?: StickerSight) {
   // 按 10 条一块滚动，避免每轮都移走历史开头。
-  const usable = history.filter((m) => m.kind === "pat" || m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || m.imageCount || (m.images && m.images.length));
+  const usable = history.filter(m => m.note !== "共看").filter((m) => m.kind === "pat" || m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || m.imageCount || (m.images && m.images.length));
   const pendingIds = new Set(pending.map(m => m.id));
   const context = usable.filter(m => !pendingIds.has(m.id));
   const recent = context.slice(Math.max(0, Math.floor((context.length - 20) / 10) * 10));

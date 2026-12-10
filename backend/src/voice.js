@@ -201,16 +201,18 @@ async function requestTts(url, headers, body, signal) {
   }
 }
 
-/** 文本转语音：返回 mp3 的 Buffer */
-export async function synthesize(text, cfg, stop) {
+/** 文本转语音：默认返回 MP3，共看可请求 PCM 或 WAV。 */
+export async function synthesize(text, cfg, stop, { format = "mp3", sampleRate = 32000 } = {}) {
   checkConfig(cfg, false);
+  const audioSetting = { sample_rate: sampleRate, format, channel: 1 };
+  if (format === "mp3") audioSetting.bitrate = 128000;
   const body = {
     model: cfg.ttsModel,
     text: String(text || "").slice(0, 3000),
     stream: false,
     output_format: "hex",
     voice_setting: { voice_id: cfg.voiceId, speed: cfg.speed, vol: 1, pitch: 0 },
-    audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
+    audio_setting: audioSetting,
     language_boost: cfg.language && cfg.language !== "auto" ? cfg.language : "auto",
   };
   // 朗读风格提示词：MiniMax 官方 t2a_v2 文档未列出独立 prompt 字段，
@@ -249,6 +251,18 @@ export async function synthesize(text, cfg, stop) {
   if (!data) throw new VoiceError("MiniMax 返回的合成结果无法解析", 502, "voice_format");
   const hex = data?.data?.audio;
   if (typeof hex !== "string" || !hex) throw new VoiceError("MiniMax 没有返回音频", 502, "voice_empty");
+  if (format === "pcm") {
+    if (hex.length % 2 || /[^a-f0-9]/i.test(hex) || (hex.length / 2) % 2 !== 0) {
+      throw new VoiceError("MiniMax 返回的音频不是有效的 PCM", 502, "voice_format");
+    }
+    return Buffer.from(hex, "hex");
+  }
+  if (format === "wav") {
+    if (hex.length % 2 || /[^a-f0-9]/i.test(hex) || !/^52494646.{8}57415645/i.test(hex)) {
+      throw new VoiceError("MiniMax 返回的音频不是有效的 WAV", 502, "voice_format");
+    }
+    return Buffer.from(hex, "hex");
+  }
   if (hex.length % 2 || /[^a-f0-9]/i.test(hex) || !/^(?:494433|fff[2-9a-f]|ffe[2-9a-f])/i.test(hex)) {
     throw new VoiceError("MiniMax 返回的音频不是有效的 MP3", 502, "voice_format");
   }
