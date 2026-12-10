@@ -5,7 +5,7 @@ import type { MusicWidgetStyle } from "./music-widget";
 
 export type WidgetType = "clock" | "photo" | "echo" | "remind" | "note" | "calendar" | "countdown" | "gif" | "glassclock" | "music" | "chat" | "server" | "cloudmusic";
 export type WidgetSize = "s" | "m" | "l";
-export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "preset" | "tokens" | "proactive" | "workbench" | "album" | "keychain" | "server" | "music" | "mail" | "lehui" | "erbian";
+export type AppId = "chat" | "memory" | "remind" | "files" | "beauty" | "settings" | "favorites" | "worldbook" | "preset" | "tokens" | "proactive" | "workbench" | "album" | "keychain" | "server" | "music" | "mail" | "lehui" | "erbian" | "quota";
 
 export type WidgetItem = {
   id: string;
