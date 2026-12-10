@@ -18,6 +18,33 @@ const MARK = /^[ \t]*\[\[echo:(voice|shot|memory|file|call)(?::([^\]]*))?\]\][ \
 const FILE_OPEN = /^[ \t]*(`{3,})[^`]*$/;
 const FILE_CLOSE = /^[ \t]*(`{3,})[ \t]*$/;
 
+// The backend applies these actions. The client only hides the protocol text.
+const INTERACTION_MARK = /\[\[echo:(?:pat|react(?::[^\]\r\n]*)?)\]\]/g;
+const INCOMPLETE_INTERACTION = /\[\[echo:(?:pat|react)(?=[:\]]|$)[^\n]*$/;
+const INTERACTION_PREFIXES = ["[[echo:pat]]", "[[echo:react:"];
+
+export function stripInteractionMarkers(text: string, streaming = false) {
+  if (!text.includes("[[")) return text;
+  let fence = "";
+  return text.split("\n").flatMap((line, index, lines) => {
+    const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (boundary && boundary[1][0] === fence[0] && boundary[1].length >= fence.length && !boundary[2].trim()) fence = "";
+      return [line];
+    }
+    if (boundary) {
+      fence = boundary[1];
+      return [line];
+    }
+    let clean = line.replace(INTERACTION_MARK, "").replace(INCOMPLETE_INTERACTION, "");
+    if (streaming && index === lines.length - 1) {
+      const mark = clean.lastIndexOf("[[");
+      if (mark >= 0 && INTERACTION_PREFIXES.some(prefix => prefix.startsWith(clean.slice(mark)))) clean = clean.slice(0, mark);
+    }
+    return clean === line || clean.trim() || streaming ? [clean] : [];
+  }).join("\n");
+}
+
 export function fileCardFromActions(
   actions: readonly EchoAction[],
   msgId: string,
@@ -38,7 +65,9 @@ export function fileCardFromActions(
 
 /** 解析已经收完的回复。没有暗号时原样返回，零副作用。 */
 export function parseEchoActions(raw: string): { text: string; actions: EchoAction[] } {
-  const src = String(raw || "");
+  const original = String(raw || "");
+  const src = stripInteractionMarkers(original);
+  if (src !== original && !src.includes("[[echo:")) return { text: src.trimEnd(), actions: [] };
   if (!src.includes("[[echo:")) return { text: src, actions: [] };
 
   const lines = src.split(/\r?\n/);

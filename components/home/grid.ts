@@ -4,10 +4,11 @@ import { DEFAULT_GLASS_CLOCK, glassClockRows } from "@/lib/glassclock";
 import { watchPageVisibility } from "@/lib/page-visibility";
 import { DOCK_CAPACITY, MAX_HOME_PAGES, placeTile, tilePage, type AppItem, type DesktopTile } from "@/lib/desktop";
 import { engine, Entry, Rect } from "@/components/glass/engine";
+import { haptic } from "@/lib/haptic";
 
 type Cell = { el: HTMLElement; g: HTMLElement };
 type Pos = { p: number; r: number; c: number; w: number; h: number; k: number };
-type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; reply: boolean; t?: ReturnType<typeof setTimeout> };
+type Press = { el: HTMLElement | null; id: string | null; empty: boolean; x0: number; y0: number; moved: boolean; long: boolean; reply: boolean; deferredHaptic?: boolean; t?: ReturnType<typeof setTimeout> };
 type Drag = {
   original: DesktopTile[];
   originalPages: number;
@@ -388,7 +389,11 @@ export class HomeGrid {
     if (this.PG.anim) { this.press.moved = true; this.swStart(e); return; } // 吸附中按住 = 接住页面
     if (el) this.press.t = setTimeout(() => {
       const p = this.press; if (!p || p.moved) return; p.long = true;
-      if (!this.editing && p.id) { this.setEditing(true); this.cb.beginEditing(); try { navigator.vibrate?.(12); } catch {} }
+      if (!this.editing && p.id) {
+        this.setEditing(true);
+        this.cb.beginEditing();
+        p.deferredHaptic = !haptic();
+      }
     }, 500);
   };
   private onMove = (e: PointerEvent) => {
@@ -403,6 +408,7 @@ export class HomeGrid {
     else this.press = null;                                                     // 竖向：主页不滚动，放掉
   };
   private onUp = (e: PointerEvent) => {
+    if (this.press?.deferredHaptic) haptic();
     if (this.drag) {
       this.drag.cx = e.clientX; this.drag.cy = e.clientY;
       this.endDrag(); this.press = null; return;

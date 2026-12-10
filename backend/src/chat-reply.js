@@ -137,12 +137,14 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       const changed = (gen.innerVoice || null) !== voice;
       if (changed) gen.innerVoice = voice || undefined;
       if (structured && live() && (corrected || changed || (finalContentOnly && voice)))
-        writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: text } : {}) });
+        writeFrame({ type: "inner_voice", text: voice || "", ...(corrected ? { content: projectReply ? projectReply(text) : text } : {}) });
     },
     finalText(text) {
-      if (gen.text === text && !finalContentOnly) return;
+      if (gen.text === text && !finalContentOnly && (!projectReply || projectReply(gen.text) === text)) return;
+      const visibleBefore = !structured && projectReply ? projectReply(gen.text) : undefined;
       gen.text = text;
       if (structured && live()) writeFrame({ type: "final_text", text });
+      else if (visibleBefore !== undefined && live() && text.startsWith(visibleBefore)) raw.write(text.slice(visibleBefore.length));
     },
     sceneState(data) {
       if (structured && live()) writeFrame({ type: "lehui_scene", data });
@@ -150,6 +152,9 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
     album(data) {
       gen.album = data;
       if (structured && live()) writeFrame({ type: "album", data });
+    },
+    interactions(interactionOnly) {
+      if (structured && live()) writeFrame({ type: "interactions", interactionOnly });
     },
     song: card => cardFrame("song", card),
     playerCommand: card => cardFrame("player_command", card),

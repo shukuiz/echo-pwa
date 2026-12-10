@@ -1,28 +1,35 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 
 type ScrollMode = "follow" | "anchor" | "free";
 type Position = "end" | "start" | "last-anchor";
 const EDGE = 3;
 const FOLLOW_DISTANCE = 120;
+const PREPEND_DISTANCE = 200;
 const UP_KEYS = ["ArrowUp", "PageUp", "Home"];
 
 export function MessageScroller({ children, autoScroll, defaultScrollPosition = "end", scrollPreviousItemPeek = 64,
-  preserveScrollOnPrepend = false, followOnAppend = false, ready = true, streaming, label, viewportClassName = "", contentClassName = "" }: {
+  preserveScrollOnPrepend = false, followOnAppend = false, ready = true, streaming, label, viewportClassName = "", contentClassName = "",
+  onNearStart, onSettledAtEnd, viewportRef }: {
   children: ReactNode; autoScroll: boolean; defaultScrollPosition?: Position; scrollPreviousItemPeek?: number;
   preserveScrollOnPrepend?: boolean; followOnAppend?: boolean; ready?: boolean; streaming?: boolean; label: string;
   viewportClassName?: string; contentClassName?: string;
+  onNearStart?: () => void; onSettledAtEnd?: () => void;
+  viewportRef?: RefObject<HTMLDivElement>;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const jump = useRef<() => void>();
   const [below, setBelow] = useState(false);
+  const callbacks = useRef({ onNearStart, onSettledAtEnd });
+  callbacks.current = { onNearStart, onSettledAtEnd };
 
   useLayoutEffect(() => {
-    if (!ready || !viewport.current || !content.current || !spacer.current) return;
-    const el = viewport.current, transcript = content.current, tail = spacer.current;
+    const element = (viewportRef ?? viewport).current;
+    if (!ready || !element || !content.current || !spacer.current) return;
+    const el = element, transcript = content.current, tail = spacer.current;
     let rows: HTMLElement[] = [];
     let anchor: HTMLElement | undefined;
     let mode: ScrollMode = "free";
@@ -30,12 +37,23 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
     let lastTop = el.scrollTop, appliedTop: number | undefined;
     let initialized = false;
     let touchY: number | undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
 
     function top(row: HTMLElement) {
       return row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     }
     function bottom() {
       return Math.max(0, top(tail) - el.clientHeight);
+    }
+    function checkSettled() {
+      clearTimeout(settleTimer);
+      if (touchY !== undefined || mode !== "follow" || bottom() - el.scrollTop > EDGE || !callbacks.current.onSettledAtEnd) return;
+      settleTimer = setTimeout(() => {
+        if (touchY === undefined && mode === "follow" && bottom() - el.scrollTop <= EDGE) callbacks.current.onSettledAtEnd?.();
+      }, 500);
+    }
+    function checkStart() {
+      if (initialized && mode === "free" && el.scrollTop < PREPEND_DISTANCE) callbacks.current.onNearStart?.();
     }
     function remember() {
       let low = 0, high = rows.length;
@@ -49,6 +67,7 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       visible = row ? { row, offset: top(row) - el.scrollTop } : undefined;
       setBelow(bottom() - el.scrollTop > EDGE);
       lastTop = el.scrollTop;
+      checkSettled();
     }
     function move(target: number) {
       const next = Math.max(0, target);
@@ -109,25 +128,41 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       mode = "free";
       el.style.setProperty("overflow-anchor", "auto");
       appliedTop = undefined;
+      clearTimeout(settleTimer);
     }
     function onScroll() {
       const current = el.scrollTop;
+      const movingUp = current < lastTop - 0.5;
       if (appliedTop !== undefined && Math.abs(current - appliedTop) < 1) {
         appliedTop = undefined;
-      } else if (current < lastTop - 0.5 && bottom() - current > EDGE) release();
+      } else if (movingUp && bottom() - current > EDGE) {
+        release();
+        checkStart();
+      }
       else if (mode === "free" && current > lastTop && bottom() - current <= (followOnAppend ? FOLLOW_DISTANCE : EDGE)) followEnd();
       remember();
     }
-    const wheel = (event: WheelEvent) => { if (event.deltaY < 0) release(); };
-    const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY; };
+    const wheel = (event: WheelEvent) => {
+      clearTimeout(settleTimer);
+      if (event.deltaY < 0) { release(); checkStart(); }
+      else if (callbacks.current.onSettledAtEnd && mode === "free" && bottom() - el.scrollTop <= EDGE) { followEnd(); checkSettled(); }
+    };
+    const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY; clearTimeout(settleTimer); };
     const touchMove = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
-      if (y !== undefined && touchY !== undefined && y > touchY + 1) release();
+      if (y !== undefined && touchY !== undefined && y > touchY + 1) {
+        release();
+        if (el.scrollTop <= EDGE) checkStart();
+      }
       touchY = y;
     };
+    const touchEnd = () => { touchY = undefined; checkSettled(); };
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || (event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")) return;
-      if (UP_KEYS.includes(event.key) || (event.key === " " && event.shiftKey)) release();
+      if (UP_KEYS.includes(event.key) || (event.key === " " && event.shiftKey)) {
+        release();
+        if (el.scrollTop <= EDGE) checkStart();
+      }
     };
     jump.current = () => { followEnd(); remember(); el.focus({ preventScroll: true }); };
     updateRows();
@@ -140,6 +175,8 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
     el.addEventListener("wheel", wheel, { passive: true });
     el.addEventListener("touchstart", touchStart, { passive: true });
     el.addEventListener("touchmove", touchMove, { passive: true });
+    el.addEventListener("touchend", touchEnd, { passive: true });
+    el.addEventListener("touchcancel", touchEnd, { passive: true });
     el.addEventListener("keydown", keydown);
     el.addEventListener("message-scroller:release", release);
     const toEnd = () => { followEnd(); remember(); };
@@ -148,19 +185,22 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
       el.removeEventListener("message-scroller:end", toEnd);
       resize.disconnect();
       mutation.disconnect();
+      clearTimeout(settleTimer);
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", wheel);
       el.removeEventListener("touchstart", touchStart);
       el.removeEventListener("touchmove", touchMove);
+      el.removeEventListener("touchend", touchEnd);
+      el.removeEventListener("touchcancel", touchEnd);
       el.removeEventListener("keydown", keydown);
       el.removeEventListener("message-scroller:release", release);
       jump.current = undefined;
       el.style.removeProperty("overflow-anchor");
     };
-  }, [autoScroll, defaultScrollPosition, followOnAppend, preserveScrollOnPrepend, ready, scrollPreviousItemPeek]);
+  }, [autoScroll, defaultScrollPosition, followOnAppend, preserveScrollOnPrepend, ready, scrollPreviousItemPeek, viewportRef]);
 
   return <div className="echo-message-scroller">
-    <div ref={viewport} data-message-viewport tabIndex={0} aria-label={label}
+    <div ref={viewportRef ?? viewport} data-message-viewport tabIndex={0} aria-label={label}
       className={`echo-message-viewport ${viewportClassName}`}>
       <MessageScrollerContent contentRef={content} className={contentClassName} aria-busy={streaming || undefined}>
         {children}

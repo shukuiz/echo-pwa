@@ -22,11 +22,16 @@ export const ALBUM_HINT = "她有一个自己的相册（你看不到里面）�
 
 export const WRITE_LETTER_HINT = "\n【邮局】如果你自己想给她写一封信，在回复末尾单独一行写 [[echo:write_letter:想写的缘由]]。这只会登记待寄，之后才会写，别在聊天里告诉她。";
 
-// Keep the previous prompt verbatim when album interactions are disabled.
-export function chatActionHint(albumEnabled, { call = false, codex = false } = {}) {
+export function chatActionHint(albumEnabled, { call = false, codex = false, allowPat } = {}) {
   if (call) return ALBUM_HINT + "\n\n" + CALL_HINT;
-  if (!albumEnabled) return codex ? ECHO_ACTIONS_HINT + "\n\n" + ALBUM_HINT : ALBUM_HINT + ECHO_ACTIONS_HINT;
-  return ECHO_ACTIONS_HINT.replace(/^\[\[echo:shot:mine\]\][\s\S]*?(?=^\[\[echo:memory:)/m, `[[echo:shot:mine:6]]          —— 把最近 6 条聊天存进她的相册
+  const actions = allowPat === undefined ? ECHO_ACTIONS_HINT : ECHO_ACTIONS_HINT.replace(
+    "\n【译文】",
+    "\n[[echo:react:🥺]]              —— 对她刚发的最后一条消息回应一个表情。只能用 🥵、🥺、🙄、❗️、❓，偶尔用，不要每条都用。\n" +
+    (allowPat ? "[[echo:pat]]                    —— 偶尔拍一拍她。她拍你时，顺着当下的话接着聊。\n" : "她拍你时，顺着当下的话接着聊。\n") +
+    "\n不用提她熬夜、催她睡觉或起床，也不用例行问她吃没吃饭。\n\n【译文】",
+  );
+  if (!albumEnabled) return codex ? actions + "\n\n" + ALBUM_HINT : ALBUM_HINT + actions;
+  return actions.replace(/^\[\[echo:shot:mine\]\][\s\S]*?(?=^\[\[echo:memory:)/m, `[[echo:shot:mine:6]]          —— 把最近 6 条聊天存进她的相册
 [[echo:shot:echo:6|图注]]      —— 把最近 6 条聊天存进你自己的相册，写一句为什么想留着。条数可填 1 到 30，条数和图注都可以省略。
 [[echo:ask_photo:理由|目标]]   —— 请她选图给你看。理由用自然的话说，目标可以省略，也可以写「最近的截图」或已知的照片 ID。她可以拒绝。
 [[echo:send_photo:照片ID]]     —— 从下面的文字清单选一张你自己存的照片，发到聊天给她看。

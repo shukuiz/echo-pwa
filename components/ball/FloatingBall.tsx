@@ -25,6 +25,7 @@ import ModelTab from "./ModelTab";
 import { useBallMusic } from "./BallMusicSlot";
 import { currentConnection, connectionForPreset, setWindowModel, useWindowModel } from "@/lib/window-model";
 import { applyModelPreset } from "@/lib/settings-sync";
+import { haptic } from "@/lib/haptic";
 
 type Tab = "log" | "preset" | "book" | "model";
 type DateTab = Tab | "music";
@@ -73,7 +74,7 @@ export default function FloatingBall() {
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [lehuiTop, setLehuiTop] = useState<number>();
   const [dateAnchor, setDateAnchor] = useState<Point>();
-  const start = useRef<{ point: Point; moved: boolean; long: boolean; t: number } | null>(null);
+  const start = useRef<{ point: Point; moved: boolean; long: boolean; buzzed: boolean; t: number } | null>(null);
   const fadeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const wake = () => {
@@ -168,20 +169,17 @@ export default function FloatingBall() {
     }
     setOpen(true);
   };
-  const openLyricSettings = () => {
-    navigator.vibrate?.(10);
-    setLyricSettings(true);
-  };
   const onDown = (e: React.PointerEvent) => {
     if (!e.isPrimary || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const gesture = { point: { x: e.clientX, y: e.clientY }, moved: false, long: false, t: performance.now() };
+    const gesture = { point: { x: e.clientX, y: e.clientY }, moved: false, long: false, buzzed: false, t: performance.now() };
     start.current = gesture;
     wake();
     longTimer.current = setTimeout(() => {
       if (start.current !== gesture || gesture.moved) return;
       gesture.long = true;
-      openLyricSettings();
+      gesture.buzzed = haptic();
+      setLyricSettings(true);
     }, LONG_PRESS_MS);
   };
   const onMove = (e: React.PointerEvent) => {
@@ -201,7 +199,8 @@ export default function FloatingBall() {
     if (!s) return;
     const action = pressAction(s.point, { x: e.clientX, y: e.clientY }, performance.now() - s.t, s.moved, s.long);
     if (action === "tap") showPanel();
-    if (action === "long") openLyricSettings();
+    if (s.long && !s.buzzed) haptic();
+    if (action === "long") { haptic(); setLyricSettings(true); }
     if (action === "drag" && !date) {
       const viewportX = lehui ? view.x : 0, viewportY = lehui ? view.y : 0;
       saveBall({ side: e.clientX < viewportX + view.width / 2 ? "left" : "right",

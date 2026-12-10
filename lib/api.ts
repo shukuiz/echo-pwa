@@ -125,6 +125,7 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
 export type GenSnapshot = {
+  interactionOnly?: boolean;
   room?: Msg["room"];
   album?: Msg["album"];
   card?: Extract<Card, { type: "song" | "player_command" }>;
@@ -140,6 +141,13 @@ export type HistoryMessage = Pick<Msg, "role"> &
   Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
+    quote?: Msg["quote"];
+    reaction?: Msg["reaction"];
+    kind?: Msg["kind"];
+    patSelf?: boolean;
+    patQuiet?: boolean;
+    patSuffix?: string;
+    interactionOnly?: boolean;
     status?: ReplyStatus | null;
     card?: Card | null;
     album?: Msg["album"];
@@ -315,16 +323,21 @@ export type Favorite = { id: string; title: string; note: string; source: string
 // ---------- 记忆本（字段对齐 Serein：Scene / Event / 喜好 + 人设；见 docs/MEMORY_GATEWAY.md） ----------
 export type RecallHit = { id: string; tab?: string; kind?: MemoryKind; title: string; text: string; score: number };
 
-export interface ChatMsgInput {
+type TurnPart = Pick<Msg, "text" | "quote" | "kind" | "patSelf" | "patSuffix">;
+export type ChatInteractions = { charName: string; allowPat: boolean; patSuffix: string };
+
+export interface ChatMsgInput extends TurnPart {
+  id?: string;
   role: Role;
-  text: string;
+  reaction?: Msg["reaction"];
   sticker?: StickerRef;
   stickerImages?: string[];
   letterIds?: string[];
   usedSticker?: boolean;
   /** 发送时间（毫秒）：后端据此在隔得久的地方标出时间线 */
   at?: number;
-  originals?: { id: string; text: string; at: number }[];
+  originals?: (Pick<Msg, "id" | "text" | "at" | "kind">)[];
+  turnParts?: TurnPart[];
   attachmentMeta?: { text: string; files: Omit<NonNullable<Msg["files"]>[number], "text">[] };
   /** 图片（base64 dataURL）：随消息发给后端，由 Codex/模型看图；不会持久化 */
   images?: string[];
@@ -345,6 +358,8 @@ async function chatStream(
     onStepSupport?: () => void;
     onInnerVoiceRequested?: () => void;
     onInnerVoice?: (text: string, content?: string) => void;
+    onInteractions?: (interactionOnly: boolean) => void;
+    interactions?: ChatInteractions;
     /** 这一轮的 tokens 用量（回复写完时到） */
     onUsage?: (usage: Usage) => void;
     /** 前端自己的消息 id：后端按这个存，之后删除 / 重新生成才对得上 */
@@ -373,7 +388,7 @@ async function chatStreamInner(
     res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, pillIds: opts.pillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, pillIds: opts.pillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui, interactions: opts.interactions }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -395,6 +410,7 @@ async function chatStreamInner(
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
+    if (event.type === "interactions") opts.onInteractions?.(event.interactionOnly === true);
     if (event.type === "lehui_scene" && event.data) opts.onLehuiScene?.(event.data);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "inner_voice_mode") opts.onInnerVoiceRequested?.();
@@ -495,8 +511,13 @@ export const api = {
     method: "POST", body: JSON.stringify({
       id: message.id, windowId, text: message.text, room: message.room, sticker: message.sticker, stickerLabel: message.stickerLabel, letterIds: message.letterIds,
       imageCount: message.images?.length, files: message.files?.map(({ name, bytes, chars }) => ({ name, bytes, chars })),
+      quote: message.quote, kind: message.kind, patSelf: message.patSelf, patQuiet: message.patQuiet, patSuffix: message.patSuffix,
     }),
   }),
+  setReaction: (id: string, emoji: string | null, windowId?: string) =>
+    jsonFetch<{ reaction: NonNullable<Msg["reaction"]> | null }>(`/api/chat/messages/${encodeURIComponent(id)}/reaction`, {
+      method: "PATCH", body: JSON.stringify({ emoji, windowId }),
+    }),
   // 聊天历史
   /** store、桌面小组件、聊天页共用一份请求。冷启动拉全量，之后按版本拉增量。 */
   getHistory: (signal?: AbortSignal, maxAge?: number) => {

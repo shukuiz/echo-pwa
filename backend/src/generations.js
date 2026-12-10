@@ -93,13 +93,14 @@ class Generation {
   snapshot() {
     return {
       genId: this.genId, messageId: this.messageId, windowId: this.windowId, via: this.via, model: this.model,
-      status: this.status, text: this.projectReply ? this.projectReply(this.text) : this.text, reasoning: this.reasoning, note: this.note,
+      status: this.status, text: this.projectReply ? this.projectReply(this.text, this.status === "streaming") : this.text, reasoning: this.reasoning, note: this.note,
       innerVoiceRequested: this.innerVoiceRequested,
       ...(this.steps.length ? { steps: this.steps } : {}),
       ...(this.room ? { room: this.room } : {}),
       ...(this.album ? { album: this.album } : {}),
       ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),
+      ...(this.interactionOnly ? { interactionOnly: true } : {}),
       ...(this.error ? { errorKind: this.error.kind, errorMessage: this.error.message, actions: this.error.actions } : {}),
       startedAt: this.startedAt, firstAt: this.firstAt, lastAt: this.lastAt, finishedAt: this.finishedAt,
     };
