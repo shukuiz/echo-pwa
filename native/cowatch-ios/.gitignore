@@ -1,0 +1,5 @@
+/Config/*-Info.plist
+/EchoCowatch.xcodeproj/
+/build/
+/Payload/
+/*.ipa

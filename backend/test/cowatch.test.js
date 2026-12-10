@@ -1,0 +1,557 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import Fastify from "fastify";
+import { installAuth } from "../src/auth.js";
+import { createLehui } from "../src/lehui.js";
+
+const origin = "https://echo.example";
+const password = "cowatch-fixture-password-123";
+const token = "cowatch-test-token";
+const heartbeat = "/api/cowatch/heartbeat";
+const audio = "/api/cowatch/audio";
+const status = "/api/cowatch/status";
+const image = "/api/cowatch/last.jpg";
+
+async function setup(t, {
+  configured = true, login = true, siliconflow = {}, now, talkOptions = {},
+  fetchImpl = () => { throw new Error("Unexpected SiliconFlow request"); },
+} = {}) {
+  const { default: cowatchRoute } = await import("../src/routes/cowatch.js");
+  const dir = await mkdtemp(join(tmpdir(), "echo-cowatch-test-"));
+  const app = Fastify();
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const env = {
+    ECHO_DATA_DIR: dir,
+    ...siliconflow,
+    ...(configured && { ECHO_COWATCH_TOKEN: token }),
+    ...(login && { ECHO_AUTH_ORIGIN: origin, ECHO_AUTH_PASSWORD: password }),
+  };
+  const secured = installAuth(app, env);
+  const frameDir = join(dir, "echo-cowatch");
+  const lehui = createLehui({ dir });
+  const messages = [];
+  const fakeTalk = { generateReply: async () => "", getHistory: async () => ({ messages }),
+    appendMessage: async row => { messages.push(row); }, push: async () => true, ...talkOptions };
+  await app.register(cowatchRoute, { secured, env, fetchImpl, now, lehui, talkOptions: fakeTalk });
+  return { app, frameDir, dir, messages, lehui };
+}
+
+function post(app, payload, value = token) {
+  const headers = value === null ? {} : { "x-cowatch-token": value };
+  return app.inject({ method: "POST", url: heartbeat, headers, payload });
+}
+
+async function loginHeaders(app) {
+  const login = await app.inject({
+    method: "POST", url: "/api/auth/login", headers: { origin }, payload: { password },
+  });
+  assert.equal(login.statusCode, 200);
+  return { cookie: login.headers["set-cookie"].split(";")[0] };
+}
+
+test("heartbeat requires the token and accepts it without a session or Origin", async (t) => {
+  const { app } = await setup(t);
+  assert.equal((await post(app, { seq: 1 }, null)).statusCode, 401);
+  assert.equal((await post(app, { seq: 1 }, "wrong-token")).statusCode, 401);
+  const response = await post(app, { seq: 1 });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { ok: true, seq: 1, messages: [] });
+});
+
+test("heartbeat returns 503 when the server token is absent", async (t) => {
+  const { app } = await setup(t, { configured: false });
+  assert.equal((await post(app, { seq: 1 })).statusCode, 503);
+  assert.equal((await post(app, { seq: 1 }, null)).statusCode, 503);
+});
+
+test("status and the latest image require a session, including in legacy direct mode", async (t) => {
+  for (const login of [true, false]) {
+    const { app } = await setup(t, { login });
+    for (const url of [status, image]) {
+      assert.equal((await app.inject({ url, headers: { "x-cowatch-token": token } })).statusCode, 401);
+    }
+  }
+});
+
+test("status keeps 50 metadata records and serves only the latest image", async (t) => {
+  const { app, frameDir } = await setup(t);
+  const headers = await loginHeaders(app);
+  const firstFrame = await readFile(new URL("../../public/wallpapers/default.jpg", import.meta.url));
+  const latestFrame = await readFile(new URL("../../public/wallpapers/desktop-photo.jpg", import.meta.url));
+  assert.equal((await app.inject({ url: image, headers })).statusCode, 404);
+  await post(app, { seq: 1, event: "start" });
+  for (let seq = 2; seq <= 53; seq++) {
+    const frame = seq === 2 ? firstFrame : seq === 53 ? latestFrame : undefined;
+    assert.equal((await post(app, { seq, changed: 0.5, memMB: 20, frame: frame?.toString("base64") })).statusCode, 200);
+  }
+  await post(app, { seq: 54, event: "stop" });
+
+  const response = await app.inject({ url: status, headers });
+  assert.equal(response.statusCode, 200);
+  const stats = response.json();
+  assert.equal(stats.total, 54);
+  assert.equal(stats.recent.length, 50);
+  assert.equal(stats.recent[0].seq, 5);
+  assert.equal(stats.recent.at(-1).seq, 54);
+  assert.equal(stats.recent.find(({ seq }) => seq === 53).memMB, 20);
+  assert.ok(stats.recent.every((entry) => !Object.hasOwn(entry, "frame")));
+  assert.equal(stats.lastStart.seq, 1);
+  assert.equal(stats.lastStop.seq, 54);
+  assert.equal(stats.firstAt, stats.lastStart.receivedAt);
+  assert.equal(stats.lastAt, stats.lastStop.receivedAt);
+
+  const latest = await app.inject({ url: image, headers });
+  assert.equal(latest.statusCode, 200);
+  assert.equal(latest.headers["content-type"], "image/jpeg");
+  assert.equal(latest.headers["cache-control"], "no-store");
+  assert.deepEqual(latest.rawPayload, latestFrame);
+  await assert.rejects(readdir(frameDir), { code: "ENOENT" });
+});
+
+test("heartbeat rejects bodies larger than 512 KiB", async (t) => {
+  const { app } = await setup(t);
+  assert.equal((await post(app, { seq: 1, frame: "a".repeat(512 * 1024) })).statusCode, 413);
+});
+
+function wav() {
+  const buffer = Buffer.alloc(44 + 64_000);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(16_000, 24);
+  buffer.writeUInt32LE(32_000, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(buffer.length - 44, 40);
+  return buffer;
+}
+
+function postAudio(app, { payload = wav(), value = token, type = "audio/wav" } = {}) {
+  const headers = { "content-type": type, ...(value === null ? {} : { "x-cowatch-token": value }) };
+  return app.inject({ method: "POST", url: audio, headers, payload });
+}
+
+async function readStatus(app, headers) {
+  const response = await app.inject({ url: status, headers });
+  assert.equal(response.statusCode, 200);
+  return response.json();
+}
+
+test("audio uses the shared token and accepts only valid 16 kHz mono PCM WAV up to 1 MiB", async (t) => {
+  let submitted = 0;
+  const { app } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "asr-fixture-key" },
+    fetchImpl: async () => { submitted++; return Response.json({ text: "" }); },
+  });
+  assert.equal((await postAudio(app, { value: null })).statusCode, 401);
+  assert.equal((await postAudio(app, { value: "wrong-token" })).statusCode, 401);
+  assert.equal((await postAudio(app, { type: "application/octet-stream" })).statusCode, 400);
+  for (const change of [
+    (file) => file.write("RIFX", 0),
+    (file) => file.write("AVI ", 8),
+    (file) => file.writeUInt16LE(3, 20),
+    (file) => file.writeUInt16LE(2, 22),
+    (file) => file.writeUInt32LE(48_000, 24),
+    (file) => file.writeUInt16LE(8, 34),
+    (file) => file.writeUInt32LE(64_002, 40),
+  ]) {
+    const payload = wav();
+    change(payload);
+    assert.equal((await postAudio(app, { payload })).statusCode, 400);
+  }
+  assert.equal((await postAudio(app, { payload: Buffer.alloc(1) })).statusCode, 400);
+  assert.equal((await postAudio(app, { payload: Buffer.alloc(1024 * 1024 + 1) })).statusCode, 413);
+  assert.equal(submitted, 0);
+  assert.equal((await postAudio(app)).statusCode, 202);
+  const unconfigured = await setup(t, { configured: false });
+  assert.equal((await postAudio(unconfigured.app)).statusCode, 503);
+});
+
+test("audio accepts at most 12 segments in any rolling minute", async (t) => {
+  let clock = 1_000;
+  let submitted = 0;
+  const { app } = await setup(t, {
+    now: () => clock,
+    siliconflow: { ECHO_SILICONFLOW_KEY: "asr-fixture-key" },
+    fetchImpl: async () => { submitted++; return Response.json({ text: "" }); },
+  });
+  for (let i = 0; i < 12; i++) assert.equal((await postAudio(app)).statusCode, 202);
+  clock += 59_999;
+  assert.equal((await postAudio(app)).statusCode, 429);
+  clock++;
+  assert.equal((await postAudio(app)).statusCode, 202);
+  assert.equal(submitted, 13);
+});
+
+test("without an eligible SiliconFlow key, audio reports 503 and vision skips new frames", async (t) => {
+  let submitted = 0;
+  const { app, lehui } = await setup(t, { fetchImpl: async () => { submitted++; } });
+  const headers = await loginHeaders(app);
+  const response = await postAudio(app);
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.json().message, "没有配置硅基流动 key");
+  await lehui.saveSettings({ baseUrl: "https://api.siliconflow.cn.example/v1", model: "image", size: "512x512", apiKey: "unrelated-key" });
+  assert.equal((await postAudio(app)).statusCode, 503);
+  assert.equal((await post(app, { seq: 1, frame: "/9j/2Q==" })).statusCode, 200);
+  const result = await readStatus(app, headers);
+  assert.equal(result.hasKey, false);
+  assert.deepEqual(result.transcripts, []);
+  assert.deepEqual(result.visions, []);
+  assert.equal(submitted, 0);
+});
+
+test("audio forwards multipart WAV, reuses the saved key and records cleaned text after accepting the upload", async (t) => {
+  let finish;
+  const upstream = new Promise((resolve) => { finish = resolve; });
+  let request;
+  const { app, lehui } = await setup(t, {
+    now: () => 1_000,
+    fetchImpl: (url, options) => { request = { url, ...options }; return upstream; },
+  });
+  await lehui.saveSettings({ baseUrl: "https://api.siliconflow.cn/v1", model: "image", size: "512x512", apiKey: "saved-asr-key" });
+  const headers = await loginHeaders(app);
+  assert.equal((await postAudio(app)).statusCode, 202);
+  assert.deepEqual((await readStatus(app, headers)).transcripts, []);
+  assert.equal(String(request.url), "https://api.siliconflow.cn/v1/audio/transcriptions");
+  assert.equal(request.headers.Authorization, "Bearer saved-asr-key");
+  assert.equal(request.body.get("model"), "FunAudioLLM/SenseVoiceSmall");
+  const file = request.body.get("file");
+  assert.equal(file.type, "audio/wav");
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), wav());
+  finish(Response.json({ text: "<|zh|><|NEUTRAL|> 你好<|Speech|>，世界 <|withitn|>" }));
+  await setImmediate();
+  const result = await readStatus(app, headers);
+  assert.deepEqual(result.transcripts, [{ ts: 1_000, text: "你好，世界" }]);
+  assert.equal(result.hasKey, true);
+  assert.equal(result.asrModel, "FunAudioLLM/SenseVoiceSmall");
+  assert.equal(JSON.stringify(result).includes("saved-asr-key"), false);
+});
+
+test("status keeps the newest 30 transcripts by segment time even when ASR finishes out of order", async (t) => {
+  let clock = 0;
+  const pending = [];
+  const { app } = await setup(t, {
+    now: () => clock,
+    siliconflow: { ECHO_SILICONFLOW_KEY: "asr-fixture-key", ECHO_COWATCH_ASR_MODEL: "test-asr" },
+    fetchImpl: (_url, { body }) => new Promise((resolve) => {
+      assert.equal(body.get("model"), "test-asr");
+      pending.push(resolve);
+    }),
+  });
+  const headers = await loginHeaders(app);
+  for (let i = 0; i < 33; i++) {
+    clock = i * 10_000;
+    assert.equal((await postAudio(app)).statusCode, 202);
+    // The last four upstream responses arrive in reverse order.
+    if (i < 29) pending[i](Response.json({ text: String(i) }));
+  }
+  for (let i = 32; i >= 29; i--) pending[i](Response.json({ text: String(i) }));
+  await setImmediate();
+  const { transcripts } = await readStatus(app, headers);
+  assert.deepEqual(transcripts, Array.from({ length: 30 }, (_, i) => ({ ts: (i + 3) * 10_000, text: String(i + 3) })));
+});
+
+test("a saved SiliconFlow .com key stays out of status even if the provider echoes it", async (t) => {
+  const key = "fixture-com-key";
+  const requests = [];
+  let visionRequested;
+  const visionStarted = new Promise((resolve) => { visionRequested = resolve; });
+  const { app, lehui } = await setup(t, {
+    fetchImpl: async (url, { headers }) => {
+      requests.push({ origin: url.origin, auth: headers.Authorization });
+      if (url.pathname.endsWith("/transcriptions")) return Response.json({ text: `听到 ${key}` });
+      visionRequested();
+      return Response.json({ choices: [{ message: { content: `看到 ${key}` } }] });
+    },
+  });
+  await lehui.saveSettings({ baseUrl: "https://api.siliconflow.com/v1", model: "image", size: "512x512", apiKey: key });
+  const headers = await loginHeaders(app);
+  assert.equal((await postAudio(app)).statusCode, 202);
+  assert.equal((await post(app, { seq: 1, frame: "/9j/2Q==" })).statusCode, 200);
+  // Vision reads the saved key asynchronously, independently of the heartbeat.
+  await visionStarted;
+  await setImmediate();
+  const result = await readStatus(app, headers);
+  assert.deepEqual(requests, Array(2).fill({ origin: "https://api.siliconflow.com", auth: `Bearer ${key}` }));
+  assert.equal(result.transcripts[0].text, "听到 〔已隐藏〕");
+  assert.equal(result.visions[0].text, "看到 〔已隐藏〕");
+  assert.equal(JSON.stringify(result).includes(key), false);
+});
+
+test("vision skips frames within eight seconds and while a request is in flight", async (t) => {
+  let clock = 1_000;
+  let finishSecond;
+  const second = new Promise((resolve) => { finishSecond = resolve; });
+  const requests = [];
+  const { app, lehui } = await setup(t, {
+    now: () => clock,
+    siliconflow: { ECHO_SILICONFLOW_KEY: "vision-fixture-key", ECHO_COWATCH_VISION_MODEL: "test-vision" },
+    fetchImpl: (url, options) => {
+      requests.push({ url, ...options });
+      return requests.length === 2 ? second : Promise.resolve(Response.json({ choices: [{ message: { content: " 第一张图 " } }] }));
+    },
+  });
+  await lehui.saveSettings({ baseUrl: "https://api.siliconflow.com/v1", model: "image", size: "512x512", apiKey: "ignored-key" });
+  const headers = await loginHeaders(app);
+  const frame = "/9j/2Q==";
+  assert.equal((await post(app, { seq: 1, audioChunks: 3 })).statusCode, 200);
+  assert.equal(requests.length, 0);
+  assert.equal((await post(app, { seq: 2, frame })).statusCode, 200);
+  assert.equal(requests.length, 1);
+  const request = requests[0];
+  assert.equal(String(request.url), "https://api.siliconflow.cn/v1/chat/completions");
+  assert.equal(request.headers.Authorization, "Bearer vision-fixture-key");
+  const payload = JSON.parse(request.body);
+  assert.equal(payload.model, "test-vision");
+  assert.equal(payload.enable_thinking, false);
+  assert.equal(payload.max_tokens, 200);
+  assert.deepEqual(payload.messages[0].content.find(({ type }) => type === "image_url"), {
+    type: "image_url", image_url: { url: `data:image/jpeg;base64,${frame}` },
+  });
+  await setImmediate();
+  assert.deepEqual((await readStatus(app, headers)).visions, [{ ts: 1_000, text: "第一张图" }]);
+  clock += 7_999;
+  assert.equal((await post(app, { seq: 3, frame })).statusCode, 200);
+  assert.equal(requests.length, 1);
+  clock++;
+  assert.equal((await post(app, { seq: 4, frame })).statusCode, 200);
+  assert.equal(requests.length, 2);
+  clock += 8_000;
+  assert.equal((await post(app, { seq: 5, frame })).statusCode, 200);
+  assert.equal(requests.length, 2);
+  finishSecond(Response.json({ choices: [{ message: { content: "第二张图" } }] }));
+  await setImmediate();
+  const result = await readStatus(app, headers);
+  assert.equal(result.visionModel, "test-vision");
+  assert.equal(result.recent[0].audioChunks, 3);
+  assert.deepEqual(result.visions, [{ ts: 1_000, text: "第一张图" }, { ts: 9_000, text: "第二张图" }]);
+});
+
+test('cowatch transcript tags become plain hints', async () => {
+  const { cleanTranscript } = await import('../src/cowatch-media.js');
+  assert.equal(cleanTranscript('🎼最羸弱的时候。😊'), '（有背景音乐）最羸弱的时候。');
+  assert.equal(cleanTranscript('章鱼中邪了。😡'), '（语气生气）章鱼中邪了。');
+  assert.equal(cleanTranscript('<|zh|>你好😊'), '你好');
+  assert.equal(cleanTranscript('🎼😊'), '');
+});
+
+function api(app, path, payload, headers = { "x-cowatch-token": token }) {
+  return app.inject({ method: payload === undefined ? "GET" : "POST", url: "/api/cowatch/" + path, headers, payload });
+}
+
+async function eventually(check) {
+  const deadline = Date.now() + 2000;
+  do {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  } while (Date.now() < deadline);
+  assert.fail("等待共看结果超时");
+}
+
+test("共看入口逐一验证暗号，限制字数、频率、档位与游标", async t => {
+  const { app } = await setup(t);
+  const missing = await setup(t, { configured: false });
+  for (const [path, body] of [["say", { text: "在吗" }], ["settings"], ["settings", { level: "quiet" }], ["inbox?after=0"]]) {
+    assert.equal((await api(app, path, body, {})).statusCode, 401);
+    assert.equal((await api(app, path, body, { "x-cowatch-token": "wrong" })).statusCode, 401);
+    assert.equal((await api(missing.app, path, body)).statusCode, 503);
+  }
+  assert.deepEqual((await api(app, "settings")).json(), { level: "sometimes" });
+  assert.equal((await api(app, "settings", { level: "constructor" })).statusCode, 400);
+  assert.equal((await api(app, "inbox?after=-1")).statusCode, 400);
+  for (const text of ["", "  ", "鸟".repeat(501), 123]) assert.equal((await api(app, "say", { text })).statusCode, 400);
+  for (let i = 0; i < 30; i++) assert.equal((await api(app, "say", { text: "🐦".repeat(500) })).statusCode, 202);
+  assert.equal((await api(app, "say", { text: "还有呢" })).statusCode, 429);
+});
+
+test("四档的最短间隔、每视频、滚动小时和当地每日预算", async () => {
+  const { canComment } = await import("../src/cowatch-talk.js");
+  const at = Date.parse("2026-12-09T06:00:00Z");
+  assert.equal(canComment("mute", [], 0, at, 200), false);
+  for (const [level, gap, hour, video] of [["quiet", 180000, 4, Infinity], ["sometimes", 60000, 10, 1], ["chatty", 30000, 30, 2]]) {
+    assert.equal(canComment(level, [at - gap + 1], 0, at, 200), false);
+    assert.equal(canComment(level, [at - gap], 0, at, 200), true);
+    if (Number.isFinite(video)) assert.equal(canComment(level, [], video, at, 200), false);
+    const full = Array.from({ length: hour }, (_, i) => at - 3599999 + i * gap);
+    assert.equal(canComment(level, full, 0, at, 200), false);
+    assert.equal(canComment(level, full, 0, at + 1, 200), true);
+    assert.equal(canComment(level, [at - 7200000], 0, at, 1), false);
+    assert.equal(canComment(level, [at - 86400000], 0, at, 1), true);
+  }
+});
+
+test("换视频优先比较博主和标题，只剩字幕时比较连续字", async () => {
+  const { videoFields, switchedVideo } = await import("../src/cowatch-talk.js");
+  const first = videoFields("博主：@小王\n标题：夜市！\n字幕：今晚去逛街");
+  assert.equal(switchedVideo(first, videoFields("博主: 小王\n标题: 夜市\n字幕：摊主收工了")), false);
+  assert.equal(switchedVideo(first, videoFields("博主：小李")), true);
+  assert.equal(switchedVideo(first, videoFields("标题：开箱")), true);
+  assert.equal(switchedVideo(first, videoFields("字幕：今晚去吃饭")), false);
+  assert.equal(switchedVideo(first, videoFields("字幕：猫在水里游泳")), true);
+  assert.equal(switchedVideo(first, videoFields("字幕：嗯")), false);
+  assert.deepEqual(videoFields("博主：未知\n标题：\n字幕：完整对白"), { 字幕: "完整对白" });
+});
+
+test("静音下麦克风和打字合并回复，视频声音只作素材，通知按游标确认", async t => {
+  const turns = [], pushes = [];
+  const captions = ["🎼这是视频😡", "🎼啊！", "<|zh|>你看这个😡"];
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    talkOptions: { debounceMs: 60, generateReply: async turn => { turns.push(turn); return "看到了！"; },
+      push: async m => { pushes.push(m); return true; } },
+    fetchImpl: async url => Response.json(url.pathname.endsWith("transcriptions")
+      ? { text: captions.shift() } : { choices: [{ message: { content: "博主：小王" } }] }),
+  });
+  await api(app, "settings", { level: "mute" });
+  await post(app, { seq: 1, event: "start", frame: "/9j/2Q==" });
+  await postAudio(app);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await app.inject({ method: "POST", url: audio + "?source=mic", payload: wav(),
+      headers: { "x-cowatch-token": token, "content-type": "audio/wav" } })).statusCode, 202);
+  }
+  await eventually(() => messages.length === 1);
+  await api(app, "say", { text: "好可爱" });
+  await eventually(async () => (await api(app, "inbox")).json().length === 1);
+  assert.deepEqual(turns.map(t => t.user), ["你看这个\n好可爱"]);
+  assert.ok(turns[0].context.includes("视频里的声音：（有背景音乐，语气生气）这是视频"));
+  assert.ok(turns[0].context.includes("画面：博主：小王"));
+  assert.deepEqual(messages.map(m => [m.role, m.text, m.source]), [
+    ["user", "你看这个", "共看"], ["user", "好可爱", "共看"], ["echo", "看到了！", "共看"],
+  ]);
+  const [out] = (await api(app, "inbox")).json();
+  assert.deepEqual(Object.keys(out).sort(), ["id", "text", "ts"]);
+  assert.deepEqual((await post(app, { seq: 2, micChunks: 2, notified: 0 })).json().messages, [out]);
+  const stats = await readStatus(app, await loginHeaders(app));
+  assert.equal(stats.level, "mute");
+  assert.equal(stats.transcripts.length, 1);
+  assert.equal(stats.talk.length, 3);
+  assert.deepEqual((await post(app, { seq: 3, event: "stop", after: out.id, notified: 1 })).json().messages, []);
+  assert.deepEqual((await api(app, "inbox")).json(), []);
+  assert.deepEqual(pushes, []);
+});
+
+test("同视频不重复，换视频重算，空回复不占额度，超时离线只补推待确认的话", async t => {
+  const { createCowatchTalk } = await import("../src/cowatch-talk.js");
+  const dir = await mkdtemp(join(tmpdir(), "echo-cowatch-level-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { ECHO_DATA_DIR: dir, ECHO_COWATCH_DAILY_CAP: "2" };
+  let clock = 1000, calls = 0;
+  const pushed = [], messages = [];
+  const deps = { env, now: () => clock, getHistory: async () => ({ messages }), appendMessage: async m => { messages.push(m); },
+    generateReply: async () => ++calls === 1 ? "  " : "挺有意思", push: async m => { pushed.push(m.id); return true; } };
+  const talk = await createCowatchTalk(deps);
+  t.after(() => talk.close());
+  const see = title => talk.observe("vision", clock, "标题：" + title);
+  see("离线");
+  assert.equal(calls, 0);
+  talk.heartbeat("start", clock);
+  see("滑冰");
+  await setImmediate();
+  assert.deepEqual(talk.inbox(), []);
+  see("滑冰");
+  await eventually(() => talk.inbox().length === 1);
+  for (let i = 0; i < 3; i++) { clock += 20000; talk.heartbeat(null, clock); }
+  see("滑冰");
+  assert.equal(calls, 2);
+  see("滑雪");
+  await eventually(() => talk.inbox().length === 2);
+  const [a, b] = talk.inbox();
+  await talk.acknowledge(a.id);
+  await talk.flush();
+  assert.deepEqual(pushed, []);
+  clock += 30000;
+  await talk.flush();
+  await talk.flush();
+  assert.deepEqual(pushed, [b.id]);
+  assert.deepEqual(talk.inbox(), []);
+  await talk.setLevel("chatty");
+  await talk.close();
+  const restored = await createCowatchTalk(deps);
+  t.after(() => restored.close());
+  assert.equal(restored.level(), "chatty");
+  clock += 30000;
+  restored.heartbeat("start", clock);
+  restored.observe("vision", clock, "标题：冲浪");
+  await setImmediate();
+  assert.equal(calls, 3);
+});
+
+test("生成期间静音或结束直播会丢弃迟来的主动话语", async t => {
+  let finish;
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    fetchImpl: async () => Response.json({ text: "节目开始" }),
+    talkOptions: { generateReply: () => new Promise(resolve => { finish = resolve; }) },
+  });
+  for (const stop of [false, true]) {
+    await post(app, { seq: 1, event: "start" });
+    await api(app, "settings", { level: "chatty" });
+    await postAudio(app);
+    await eventually(() => !!finish);
+    if (stop) await post(app, { seq: 2, event: "stop" });
+    else await api(app, "settings", { level: "mute" });
+    finish("迟到的点评");
+    finish = undefined;
+    await setImmediate();
+  }
+  assert.deepEqual(messages, []);
+});
+
+test("后端重启后继续回复已接收的话，待送通知保留原 id，不重复写聊天", async t => {
+  const { createCowatchTalk } = await import("../src/cowatch-talk.js");
+  const dir = await mkdtemp(join(tmpdir(), "echo-cowatch-restart-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const messages = [];
+  const deps = { env: { ECHO_DATA_DIR: dir }, now: () => 2000, getHistory: async () => ({ messages }),
+    appendMessage: async m => { messages.push(m); }, generateReply: async turn => turn.user + "！", push: async () => false };
+  const first = await createCowatchTalk(deps);
+  await first.setLevel("mute");
+  await first.say("这里");
+  await first.close();
+  const second = await createCowatchTalk({ ...deps, debounceMs: 1 });
+  second.heartbeat("start", 2000);
+  await eventually(() => second.inbox().length > 0);
+  const [m] = second.inbox();
+  await second.close();
+  const third = await createCowatchTalk(deps);
+  t.after(() => third.close());
+  assert.equal(third.level(), "mute");
+  assert.deepEqual(third.inbox(), [m]);
+  assert.deepEqual(messages.map(m => [m.role, m.text]), [["user", "这里"], ["echo", "这里！"]]);
+  await third.acknowledge(m.id);
+  assert.deepEqual(third.inbox(), []);
+});
+
+test("她开口会中断慢速点评，优先回答合并后的问题", async t => {
+  let pending;
+  const turns = [];
+  const { app, messages } = await setup(t, {
+    siliconflow: { ECHO_SILICONFLOW_KEY: "fixture" },
+    fetchImpl: async () => Response.json({ text: "视频配音" }),
+    talkOptions: { debounceMs: 5, generateReply: async ({ user, signal }) => {
+      turns.push(user);
+      if (user) return "一起看吧";
+      pending = signal;
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    } },
+  });
+  await post(app, { seq: 1, event: "start" });
+  await postAudio(app);
+  await eventually(() => !!pending);
+  await api(app, "say", { text: "陪我看" });
+  await eventually(async () => (await api(app, "inbox")).json().length > 0);
+  assert.equal(pending.aborted, true);
+  assert.deepEqual(turns, ["", "陪我看"]);
+  assert.deepEqual(messages.map(m => m.text), ["陪我看", "一起看吧"]);
+});

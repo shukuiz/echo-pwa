@@ -1,0 +1,71 @@
+name: echo 共看 iOS 测试包
+
+on:
+  push:
+    paths:
+      - 'native/cowatch-ios/**'
+      - '.github/workflows/cowatch-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: native/cowatch-ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project and set connection defaults
+        env:
+          COWATCH_SERVER_URL: ${{ secrets.COWATCH_SERVER_URL }}
+          COWATCH_TOKEN: ${{ secrets.COWATCH_TOKEN }}
+        run: |
+          xcodegen generate
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          for path in (Path('Config/App-Info.plist'), Path('Config/Broadcast-Info.plist')):
+              info = plistlib.loads(path.read_bytes())
+              info['CowatchServerURL'] = os.environ.get('COWATCH_SERVER_URL') or 'https://echo-api.heimao030.top'
+              info['CowatchToken'] = os.environ.get('COWATCH_TOKEN', '')
+              path.write_bytes(plistlib.dumps(info))
+          PY
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild -project EchoCowatch.xcodeproj -scheme EchoCowatch \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package unsigned IPA
+        run: |
+          app="build/Build/Products/Release-iphoneos/echo共看.app"
+          shopt -s nullglob
+          extensions=("$app"/PlugIns/*.appex)
+          if [[ ! -d "$app" || ${#extensions[@]} -eq 0 || ! -d "${extensions[0]}" ]]; then
+            echo "::error::The built app is missing its embedded broadcast extension"
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$app" Payload/
+          zip -qr echo-cowatch-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-cowatch-unsigned
+          path: native/cowatch-ios/echo-cowatch-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish test IPA as prerelease (direct download for 全能签)
+        if: github.ref == 'refs/heads/feat/cowatch-test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete cowatch-test --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create cowatch-test echo-cowatch-unsigned.ipa -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "echo 共看测试包" \
+            --notes "录屏共看测试小包（未签名，用全能签安装）。commit $GITHUB_SHA"

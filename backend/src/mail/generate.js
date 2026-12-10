@@ -85,7 +85,7 @@ async function recall(query) {
     [row.date || row.created_at, row.source || row.kind, row.title, cut(row.body_md, 380)].filter(Boolean).join(" · ")).join("\n");
 }
 
-export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。") {
+export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。", { signal, ...paperOptions } = {}) {
   if (cfg.apiMode === "codex") {
     const bridge = codexBridge();
     if (bridge.busy) throw mailError(409, "角色正在回复，稍后再写信");
@@ -98,8 +98,8 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
     try {
       const result = await bridge.runTurn({
         text: prompt, cfg: { ...cfg.codex, showThinking: false },
-        paper: { prompt: paperPrompt, items: [], ...(opening ? { presetOpening: opening.codex } : {}) },
-        shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
+        paper: { prompt: paperPrompt, items: [], ...paperOptions, ...(opening ? { presetOpening: opening.codex } : {}) },
+        signal, shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
       });
       if (expired || !["completed", "done", "success", "succeeded"].includes(result?.status)) throw mailError(502, "Codex 没有写完这封信");
       return text;
@@ -117,7 +117,7 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
     headers: { "Content-Type": "application/json", ...authHeaders(cfg),
       ...(isSereinGateway(cfg) && win?.sereinWindowId ? { "X-Serein-Window-ID": win.sereinWindowId } : {}) },
     body: JSON.stringify(responses ? { model: cfg.model, input: messages, store: false } : { model: cfg.model, messages, stream: false }),
-    signal: AbortSignal.timeout(75_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75_000)]) : AbortSignal.timeout(75_000),
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});

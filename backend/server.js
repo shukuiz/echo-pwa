@@ -34,6 +34,7 @@ import lehuiRoute from "./src/routes/lehui.js";
 import mailRoute from "./src/routes/mail.js";
 import { startMail } from "./src/mail/index.js";
 import serverRoute from "./src/routes/server.js";
+import cowatchRoute from "./src/routes/cowatch.js";
 import { codexBridge } from "./src/codex.js";
 import { startProactive } from "./src/proactive.js";
 
@@ -85,6 +86,7 @@ await app.register(keychainRoute, { secured });
 await app.register(serverRoute, { secured });
 await app.register(mailRoute, { secured });
 await app.register(lehuiRoute, { secured });
+await app.register(cowatchRoute, { secured });
 
 const PORT = Number(process.env.ECHO_PORT || 8787);
 const HOST = process.env.ECHO_HOST || "0.0.0.0";
