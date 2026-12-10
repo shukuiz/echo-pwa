@@ -12,6 +12,7 @@ import SettingsScreen from "../SettingsScreen";
 export default function AboutPage() {
   const { toast } = useStore();
   const [today, setToday] = useState<number>();
+  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     let active = true;
     api.getUsage(1).then(({ rows }) => {
@@ -21,6 +22,23 @@ export default function AboutPage() {
     return () => { active = false; };
   }, []);
 
+  // 清掉旧缓存和 Service Worker 再重载，拿到最新版；聊天记录和设置不受影响。
+  async function refreshApp() {
+    setRefreshing(true);
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.() ?? [];
+      await Promise.all(regs.map(r => r.update().catch(() => {})));
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter(k => !k.endsWith("-music-covers")).map(k => caches.delete(k)));
+      }
+      await Promise.all(regs.map(r => r.unregister().catch(() => false)));
+    } catch { /* 清不掉也照样重载 */ }
+    const url = new URL(window.location.href);
+    url.searchParams.set("r", String(Date.now()));
+    window.location.replace(url.toString());
+  }
+
   return <SettingsScreen title="关于">
     <SettingsGroup>
       <div className="ios-row">
@@ -28,6 +46,7 @@ export default function AboutPage() {
         <span className="ios-value">v{APP_VERSION}</span>
       </div>
       <button type="button" className="ios-row" onClick={openUpdateNotes}>更新公告</button>
+      <button type="button" className="ios-row" disabled={refreshing} onClick={refreshApp}>{refreshing ? "正在刷新…" : "刷新应用"}</button>
       <SettingsLink href="/tokens?from=settings" value={today === undefined ? undefined : fmtK(today)}>tokens 日志</SettingsLink>
     </SettingsGroup>
     <div className="mt-5">
