@@ -77,8 +77,8 @@ test("页面先过滤，未知读数不覆盖，连续两次认出同一新博�
   see("页面：聊天\n博主：小李\n剧名：《Lilith》\n标题：冰粉");
   see("页面：聊天\n聊天里的用户说《Lilith》第58集");
   assert.equal(session.videos.length, 1);
-  assert.equal(session.interludes.length, 1);
-  assert.equal(session.interludes[0].text, "中途她去回消息了");
+  // 只是切出去、祂没说话，不记小插曲。
+  assert.deepEqual(session.interludes, []);
   assert.ok(session.observations.every(row => !row.text?.includes("Lilith")));
   video("博主：小王\n标题：冰粉");
   assert.equal(session.videos.length, 1);
@@ -160,7 +160,9 @@ test("普通视频和聊天页照样能点评，只留下小记、小插曲和�
   assert.equal(detail.videos.length, 1);
   assert.deepEqual(detail.memories, []);
   assert.equal(detail.ordinary, "今天一起刷了美食");
-  assert.equal(detail.interludes[0].text, "中途她去回消息了");
+  assert.deepEqual(detail.interludes.map(item => item.text), ["她去回消息时，祂说：我看见了。"]);
+  assert.equal(await talk.removeRecord(id, detail.interludes[0].key), true);
+  assert.deepEqual((await talk.detail(id)).interludes, []);
   assert.equal(await recentCowatchLine(dir), "");
 });
 
@@ -212,7 +214,7 @@ test("同一场离开剧三分钟出一张卡，回来续看在结束时改原�
   await eventually(async () => edits.length === 1 && (await talk.detail(id)).memories[0]?.label === "《山海》第40–58集");
   const detail = await talk.detail(id);
   assert.equal(detail.ordinary, "今天一起刷了猫猫和美食");
-  assert.equal(detail.interludes.length, 1);
+  assert.deepEqual(detail.interludes, []);
   assert.equal(detail.memories.length, 1);
   assert.equal(scenes.length, 1);
   assert.equal(prompts.length, 2);
@@ -220,7 +222,7 @@ test("同一场离开剧三分钟出一张卡，回来续看在结束时改原�
   assert.match(edits[0].scene.content, /她说：「我觉得这封是假的」/);
   assert.doesNotMatch(prompts[1], /橘猫|排骨/);
   assert.match(await recentCowatchLine(dir), /《山海》第58集/);
-  for (const key of [detail.memories[0].key, detail.interludes[0].key, "ordinary"]) {
+  for (const key of [detail.memories[0].key, "ordinary"]) {
     assert.equal(await talk.removeRecord(id, key), true);
     assert.equal(await talk.removeRecord(id, key), true);
   }

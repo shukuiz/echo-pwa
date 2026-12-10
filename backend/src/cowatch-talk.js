@@ -5,7 +5,7 @@ import { readChat } from "./chat-store.js";
 import { configForChatModel, getConfig } from "./config.js";
 import { codexHistoryItems } from "./codex.js";
 import { cowatchJSON, createCowatchMemory } from "./cowatch-memory.js";
-import { advanceCowatchFrame, createCowatchSessions, legacyCowatch, ordinaryVideoLine, recentCowatchLabel, saveRecentCowatch, videoLabel } from "./cowatch-sessions.js";
+import { advanceCowatchFrame, createCowatchSessions, interludeLine, legacyCowatch, ordinaryVideoLine, recentCowatchLabel, saveRecentCowatch, videoLabel } from "./cowatch-sessions.js";
 import { synthesizeCowatch, writeCowatchVoice } from "./cowatch-voice.js";
 import { extractInnerVoice } from "./inner-voice.js";
 import { localTime } from "./local-time.js";
@@ -136,10 +136,13 @@ export async function createCowatchTalk({
   // 通知队列与场次用同一条写入队列。写盘中断时按消息 id 重放。
   async function finishMessageWrite() {
     if (!state.messageWrite) return;
-    const { sessionId, row } = state.messageWrite;
+    const { sessionId, row, interlude } = state.messageWrite;
     const session = await readSession(sessionId);
-    if (session && !session.messages.some(item => item.id === row.id)) {
-      await putSession({ ...session, messages: [...session.messages, row] });
+    const hasMessage = session?.messages.some(item => item.id === row.id);
+    const hasInterlude = !interlude || (session?.interludes || []).some(item => item.key === interlude.key);
+    if (session && (!hasMessage || !hasInterlude)) {
+      await putSession({ ...session, messages: hasMessage ? session.messages : [...session.messages, row],
+        interludes: hasInterlude ? session.interludes : [...(session.interludes || []), interlude] });
     }
     await save({ messageWrite: null });
   }
@@ -148,8 +151,8 @@ export async function createCowatchTalk({
     writes = run.catch(() => {});
     return run;
   }
-  async function saveMessage(sessionId, row, patch) {
-    await save({ ...patch, messageWrite: { sessionId, row } });
+  async function saveMessage(sessionId, row, patch, interlude = null) {
+    await save({ ...patch, messageWrite: interlude ? { sessionId, row, interlude } : { sessionId, row } });
     await finishMessageWrite();
     recent = [...recent.slice(-9), { role: row.role, text: row.zh || row.ja, ts: row.at }];
     armDelivery();
@@ -358,7 +361,10 @@ export async function createCowatchTalk({
         const times = state.times.filter(ts => at - ts < 2 * 86400_000);
         if (!direct) times.push(at);
         await saveMessage(sessionId, { id: "cowatch-" + id, role: "echo", ...line, voice, at, videoId: videoId || null, proactive: !direct },
-          { times, lastEchoAt: at, lastId: id, outbox: [...state.outbox, message], waiting: remaining() });
+          { times, lastEchoAt: at, lastId: id, outbox: [...state.outbox, message], waiting: remaining() },
+          // 每次切出去只记祂在那页说的第一句。
+          !direct && page !== "video" && pageCount === 0 && interludeLine(page, line.zh || line.ja)
+            ? { key: "cowatch-" + id, text: interludeLine(page, line.zh || line.ja) } : null);
         retryDelay = 5000;
         if (!direct) {
           if (page !== "video") pageCount++;

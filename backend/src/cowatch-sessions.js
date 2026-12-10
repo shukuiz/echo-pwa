@@ -34,8 +34,16 @@ const pageTypes = new Map([
 ]);
 const topics = new Set(["猫猫", "宠物", "美食", "搞笑", "游戏", "日常", "其他"]);
 const interludeText = {
-  settings: "中途她去看了设置", chat: "中途她去回消息了", desktop: "中途她回到了桌面", other: "中途她打开了别的页面",
+  settings: "她去看设置时", chat: "她去回消息时", desktop: "她回到桌面时", other: "她在别的页面时",
 };
+
+/** 切出视频本身不记；只有祂在那一页真的吐槽了，才记一句「她去回消息时，祂说：…」。 */
+export function interludeLine(page, said) {
+  const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
+  if (!Object.hasOwn(interludeText, page) || !text) return null;
+  const chars = Array.from(text);
+  return interludeText[page] + "，祂说：" + (chars.length > 40 ? chars.slice(0, 40).join("") + "…" : text);
+}
 
 function readable(value) {
   if (!value) return false;
@@ -109,13 +117,8 @@ export function advanceCowatchFrame(session, ts, text, remember, roleName) {
   let showKey = null, videoId = null;
   if (frame.page !== "video") {
     state.pending = state.evidence = null;
-    if (Object.hasOwn(interludeText, frame.page)) {
-      if (frame.page !== prior.interludePage) interludes.push({ key: randomUUID(), text: interludeText[frame.page] });
-      state.interludePage = frame.page;
-    }
     rows.push({ kind: "page", page: frame.page, ts });
   } else {
-    state.interludePage = null;
     const drama = identifyVideo(frame, roleName);
     const next = identity(frame, drama);
     const before = prior.identity || {};
