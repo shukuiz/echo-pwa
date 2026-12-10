@@ -410,7 +410,6 @@ function Chat() {
     if (activeDraftKey.current !== draftKey) return;
     chatRows.viewportRef.current?.dispatchEvent(new Event("message-scroller:end"));
     appendLocalMessage(pat);
-    if (requestReply) setWaitingPat({ key: draftKey, id: pat.id });
   }
 
   function respondToMessage(id: string, emoji: string) {

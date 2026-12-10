@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.38.0";
+export const APP_VERSION = "0.38.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "滑动引用、回应、拍一拍和触感",
+    version: APP_VERSION, date: "2026-12-10", title: "拍一拍不再自动回复，加了刷新应用",
+    items: [
+      { t: "拍一拍", d: "拍完祂不会马上回复了，可以接着打字，等你发出消息时祂会一起看到。" },
+      { t: "刷新应用", d: "在「设置 → 关于」点「刷新应用」，会清掉旧缓存并重新载入最新版，聊天记录和设置都不受影响。" },
+    ],
+  },
+  {
+    version: "0.38.0", date: "2026-12-10", title: "滑动引用、回应、拍一拍和触感",
     items: [
       { t: "滑动引用", d: "在聊天里向左或向右滑气泡，就能引用这一句。发出后点引用可以跳回原消息。引用同步和让祂读到引用需要新版 Echo 后端。" },
       { t: "回应和拍一拍", d: "长按气泡可以选表情回应，双击头像可以拍一拍。拍一拍需要新版 Echo 后端，表情回应与祂的主动互动还需要后端启用登录。" },
