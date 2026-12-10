@@ -10,7 +10,7 @@ import { GIcon } from "@/components/glass/Wall";
 import { whilePageVisible } from "@/lib/page-visibility";
 import type { ChatWindow } from "@/lib/api";
 import type { RGB } from "@/lib/color";
-import { CHAT_WIDGET_STYLES, chatWidgetSize, DEFAULT_CHAT_WIDGET, DEFAULT_CHAT_WIDGET_APPEARANCE, type ChatWidgetAppearance, type ChatWidgetStyle } from "@/lib/chat-widget";
+import { CHAT_WIDGET_STYLES, chatWidgetBinding, chatWidgetSize, DEFAULT_CHAT_WIDGET, DEFAULT_CHAT_WIDGET_APPEARANCE, type ChatWidgetAppearance, type ChatWidgetStyle } from "@/lib/chat-widget";
 import { isMedia } from "./widgets";
 import { DesktopGlyph } from "./DesktopIcons";
 import { ChatWidgetPreview } from "./ChatWidget";
@@ -226,12 +226,12 @@ export function WidgetSheet({ w, globalA, tintColor, desktopTintStrength = 70, d
         </div>
         <div className="sec">
           <label className="chat-widget-binding">绑定会话
-            <select className="fld" value={chat.windowId ?? ""} onChange={(event) =>
+            <select className="fld" value={chatWidgetBinding(chat.windowId, activeChatWindow) ?? ""} onChange={(event) =>
               onChange({ chat: { ...chat, windowId: event.target.value || null, lastSeen: undefined } })}>
               <option value="">当前聊天（随换窗）</option>
-              {chat.windowId && !chatWindows.some((window) => window.id === chat.windowId) &&
-                <option value={chat.windowId}>窗口 {chat.windowId}</option>}
-              {chatWindows.map(({ id, title }) => <option key={id} value={id}>{title}{id === activeChatWindow ? "（当前）" : "（历史）"}</option>)}
+              {chatWindows.filter(({ id }) => id === activeChatWindow).map(({ id, title }) => (
+                <option key={id} value={id}>{title}（当前）</option>
+              ))}
             </select>
           </label>
           <label className="tgl chat-widget-privacy">

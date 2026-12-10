@@ -9,7 +9,7 @@ import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import type { VisionModel } from "@/lib/vision";
 import { StickerImage, useMessageExpression } from "./StickerImage";
-import { Fragment, memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ComponentProps } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
@@ -69,7 +69,8 @@ export function Avatar({ mine = false, hidden = false, override, onPat }: {
 const voicePeaks = new Map<string, number[]>();
 const fallbackPeaks = (id: string) => Array.from({ length: 28 }, (_, i) => 5 + ((id.charCodeAt(i % id.length) * 17 + i * 29) % 15));
 
-function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press, staticView, picked }: { m: Msg; text: string; part?: number; clipKey: string; onRegen: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; textOpen: boolean; press: Record<string, unknown>; staticView?: boolean; picked?: boolean }) {
+function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, control, staticView, picked }: { m: Msg; text: string; part?: number; clipKey: string; onRegen: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; textOpen: boolean; control: BubbleControl; staticView?: boolean; picked?: boolean }) {
+  const interaction = useBubbleInteraction(control);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [peaks, setPeaks] = useState(() => voicePeaks.get(clipKey) || fallbackPeaks(`${m.id}:${part}`));
@@ -106,7 +107,7 @@ function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press,
     return () => cancelAnimationFrame(frame);
   }, [playing]);
   if (m.voices?.[part]?.pending) {
-    return <div {...press} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div></div>;
+    return <div {...interaction} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div><BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} /></div>;
   }
   const dur = clip?.dur || m.voices?.[part]?.dur || 0;
   const toggle = async () => {
@@ -126,7 +127,7 @@ function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press,
   const bars = Math.max(6, Math.floor((width - 108) / 5));
   const shown = Array.from({ length: bars }, (_, i) => peaks[Math.floor(i * peaks.length / bars)] || 6);
   return (
-    <div {...press} data-cssg data-who="ai" className={`g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md${picked ? " part-picked" : ""}`} style={{ width }}>
+    <div {...interaction} data-cssg data-who="ai" className={`g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md${picked ? " part-picked" : ""}`} style={{ width }}>
       <div className="voice-bar">
         <button type="button" aria-label={playing ? "暂停" : "播放"} onClick={toggle} className="voice-play press">
           <span className="voice-dot">{playing ? <IconStop size={12} /> : <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z" /></svg>}</span>
@@ -139,6 +140,7 @@ function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, press,
         <span className="voice-dur">{dur ? fmtDur(dur * 1000) : "语音"}</span>
       </div>
       {textOpen && text && <div className="voice-text">{stripTr(text)}</div>}
+      <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
     </div>
   );
 }
@@ -168,22 +170,80 @@ export function ThinkLine({ think, defaultOpen = false, live = false, translate 
   );
 }
 
-function InteractiveBubble({ children, part, reaction, onHold, onSwipe }: {
-  children: React.ReactNode;
+type BubbleControl = {
   part: number;
   reaction?: Msg["reaction"];
   onHold?: (el: HTMLElement) => void;
   onSwipe?: () => void;
-}) {
-  const gesture = useMessagePress({
-    hold: onHold && (el => onHold(el.querySelector<HTMLElement>(".ec-bubble") ?? el)),
-    swipe: onSwipe,
-  });
-  return <div className="ec-bubble-interaction" data-part={part} data-swipeable={onSwipe ? "" : undefined} {...gesture}>
-    {children}
+};
+
+function useBubbleInteraction({ part, onHold, onSwipe }: Pick<BubbleControl, "part" | "onHold" | "onSwipe">) {
+  const gesture = useMessagePress({ hold: onHold, swipe: onSwipe });
+  return {
+    "data-part": part,
+    "data-swipeable": onSwipe ? "" : undefined,
+    ...gesture,
+  };
+}
+
+function BubbleOverlays({ reaction, swipeable }: { reaction?: Msg["reaction"]; swipeable: boolean }) {
+  return <>
     {reaction && <span className="ec-reaction" aria-label={`表情回应 ${reaction.emoji}`}>{reaction.emoji}</span>}
-    {onSwipe && <span className="ec-swipe-reply" aria-hidden>↩</span>}
+    {swipeable && <span className="ec-swipe-reply" aria-hidden>↩</span>}
+  </>;
+}
+
+function TextBubble({ control, mine, bubbleClass, picked, text, streaming }: {
+  control: BubbleControl; mine: boolean; bubbleClass: string; picked: boolean; text: string; streaming: boolean;
+}) {
+  const interaction = useBubbleInteraction(control);
+  return <div
+    {...interaction}
+    data-cssg
+    data-who={mine ? "me" : "ai"}
+    data-hue={mine ? "me" : undefined}
+    data-tint={mine ? "0.22" : undefined}
+    className={`${bubbleClass}${picked ? " part-picked" : ""}`}
+  >
+    {text}
+    {streaming && <span className="ec-stream-caret animate-blink" aria-hidden />}
+    <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
   </div>;
+}
+
+function ImageBubble({ src, onZoom, control }: { src: string; onZoom: () => void; control: BubbleControl }) {
+  const interaction = useBubbleInteraction(control);
+  return <button type="button" onClick={onZoom} aria-label="查看图片" {...interaction} className="press rounded-xl">
+    <img src={src} alt="" className="ec-image block h-24 w-24 rounded-xl object-cover" />
+    <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
+  </button>;
+}
+
+function FileBubble({ control, ...props }: ComponentProps<typeof FileChip> & { control: BubbleControl }) {
+  const interaction = useBubbleInteraction(control);
+  return <FileChip {...props} interaction={interaction}
+    overlay={<BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />} />;
+}
+
+function StickerBubble({ who, sticker, alt, control }: {
+  who: "me" | "ai"; sticker: string | NonNullable<ReturnType<typeof useMessageExpression>["sticker"]>; alt: string; control: BubbleControl;
+}) {
+  const interaction = useBubbleInteraction(control);
+  return <div {...interaction} className="ep-message-sticker" data-who={who}>
+    {typeof sticker === "string"
+      // eslint-disable-next-line @next/next/no-img-element -- 截图表情已转换成本机 data URL
+      ? <span className="ep-sticker-art"><img src={sticker} alt={alt} /></span>
+      : <StickerImage sticker={sticker} />}
+    <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
+  </div>;
+}
+
+function MissingBubble({ who, text, control }: { who: "me" | "ai"; text: string; control: BubbleControl }) {
+  const interaction = useBubbleInteraction(control);
+  return <p {...interaction} className="ep-message-sticker-missing" data-who={who} data-onwp>
+    {text}
+    <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
+  </p>;
 }
 
 export function PatLine({ m, onDelete }: {
@@ -266,10 +326,11 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
   const images = capture ? capture.media.images : picture ? [albumFileUrl(picture.id), ...sent] : sent;
   const hasImages = images.length > 0;
   const interactions = !capture && !selecting && m.status !== "streaming";
-  function bubbleControl(part: number, text: string, segmented = false) {
+  function bubbleControl(part: number, text: string, segmented = false, reaction?: Msg["reaction"]): BubbleControl {
     const snapshot = stripTr(text).trim();
     return {
       part,
+      reaction,
       onHold: interactions ? (el: HTMLElement) => onMenu(el, m, part) : undefined,
       onSwipe: interactions && onQuote && snapshot ? () => onQuote(m, snapshot, segmented ? part : undefined) : undefined,
     };
@@ -334,50 +395,36 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {hasImages && (
           <div className={`mb-1.5 flex flex-wrap gap-1.5 ${mine ? "justify-end" : ""}`}>
             {images.map((src, i) => (
-              <InteractiveBubble key={i} {...bubbleControl(0, picture?.caption || "图片")}
-                reaction={i === 0 && !parts.length && !expression.sticker ? m.reaction : undefined}>
-                <button type="button" onClick={() => setZoom(src)} aria-label="查看图片" className="press block overflow-hidden rounded-xl">
-                  <img src={src} alt="" className="ec-image h-24 w-24 object-cover" />
-                </button>
-              </InteractiveBubble>
+              <ImageBubble key={i} src={src} onZoom={() => setZoom(src)}
+                control={bubbleControl(0, picture?.caption || "图片", false, i === 0 && !parts.length && !expression.sticker ? m.reaction : undefined)} />
             ))}
           </div>
         )}
         {picture?.caption && <p className="mb-1 text-[13px]" data-onwp>{picture.caption}</p>}
         {m.album?.request && <AlbumRequest id={m.id} request={m.album.request} capture={!!capture} />}
-        {!hasImages && !!m.imageCount && <InteractiveBubble {...bubbleControl(0, "图片")}
-          reaction={firstBubble < 0 ? m.reaction : undefined}>
-          <p className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>此处没有可预览的原图</p>
-        </InteractiveBubble>}
+        {!hasImages && !!m.imageCount && <MissingBubble who={messageSide(m.role)} text="此处没有可预览的原图"
+          control={bubbleControl(0, "图片", false, firstBubble < 0 ? m.reaction : undefined)} />}
         {m.letterIds?.map(id => <LetterCard key={id} id={id} prepared={capture ? capture.media.letters[id] ?? null : undefined} />)}
         {!!m.files?.length && (
           <div className={`mb-1.5 flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
             {m.files.map((f, i) => (
-              <InteractiveBubble key={i} {...bubbleControl(0, `附件：${f.name}`)}
-                reaction={i === 0 && !parts.length && !hasImages && !expression.sticker ? m.reaction : undefined}>
-                <FileChip mine={mine} name={f.name} bytes={f.bytes} chars={f.chars}
-                  cacheKey={fileKey(m.id, i)} text={f.text} toast={toast} />
-              </InteractiveBubble>
+              <FileBubble key={i} mine={mine} name={f.name} bytes={f.bytes} chars={f.chars}
+                cacheKey={fileKey(m.id, i)} text={f.text} toast={toast}
+                control={bubbleControl(0, `附件：${f.name}`, false, i === 0 && !parts.length && !hasImages && !expression.sticker ? m.reaction : undefined)} />
             ))}
           </div>
         )}
         {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
-          {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; return (
+          {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; const control = bubbleControl(i, !mine && m.voices?.[i] ? (stripTr(p).trim() || "语音") : p, parts.length > 1, i === firstBubble ? m.reaction : undefined); return (
             <Fragment key={i}>
-            {(!mine && m.voices?.[i] || splitTr(p).text || !trs.length) &&
-              <InteractiveBubble {...bubbleControl(i, p, parts.length > 1)} reaction={i === firstBubble ? m.reaction : undefined}>
-            {!mine && m.voices?.[i] ? <VoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} press={{ "data-part": i }} picked={!!pickedParts?.includes(i)} /> : <div
-              data-part={i}
-              data-cssg
-              data-who={mine ? "me" : "ai"}
-              data-hue={mine ? "me" : undefined}
-              data-tint={mine ? "0.22" : undefined}
-              className={`${bubbleClass}${pickedParts?.includes(i) ? " part-picked" : ""}`}
-            >
-              {splitTr(p).text}
-              {!capture && m.status === "streaming" && i === parts.length - 1 && <span className="ec-stream-caret animate-blink" aria-hidden />}
-            </div>}
-              </InteractiveBubble>}
+            {!mine && m.voices?.[i] ? <VoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
+              control={control}
+              mine={mine}
+              bubbleClass={bubbleClass}
+              picked={!!pickedParts?.includes(i)}
+              text={splitTr(p).text}
+              streaming={!capture && m.status === "streaming" && i === parts.length - 1}
+            />}
             {trs.length > 0 && translateShow !== "off" && (
               translateShow === "tap" && !openParts.includes(i)
                 ? <button type="button" onClick={() => toggleTranslation(i)} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
@@ -387,15 +434,11 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
           ); })}
         </div>}
         {mine && <div className="clear-both" />}
-        {expression.sticker && <InteractiveBubble {...bubbleControl(0, expressionName)}
-          reaction={!parts.length ? m.reaction : undefined}><div className="ep-message-sticker" data-who={messageSide(m.role)} data-part="0">{typeof expression.sticker === "string"
-          // eslint-disable-next-line @next/next/no-img-element -- 截图表情已转换成本机 data URL
-          ? <span className="ep-sticker-art"><img src={expression.sticker} alt={capture?.media.expression.name || "表情"} /></span>
-          : <StickerImage sticker={expression.sticker} />}</div></InteractiveBubble>}
-        {expression.unavailable && <InteractiveBubble {...bubbleControl(0, expressionName)}
-          reaction={!parts.length && !hasImages ? m.reaction : undefined}>
-          <p className="ep-message-sticker-missing" data-who={messageSide(m.role)} data-onwp>{capture?.media.expression.name || "表情包不在这台设备上"}</p>
-        </InteractiveBubble>}
+        {expression.sticker && <StickerBubble who={messageSide(m.role)} sticker={expression.sticker}
+          alt={capture?.media.expression.name || "表情"}
+          control={bubbleControl(0, expressionName, false, !parts.length ? m.reaction : undefined)} />}
+        {expression.unavailable && <MissingBubble who={messageSide(m.role)} text={capture?.media.expression.name || "表情包不在这台设备上"}
+          control={bubbleControl(0, expressionName, false, !parts.length && !hasImages ? m.reaction : undefined)} />}
         {translation && translateShow !== "off" && (
           translateShow === "tap" && !showTranslation ? (
             <button type="button" onClick={() => setShowTranslation(true)} className="mt-1 min-h-11 px-2 text-left text-[13px] text-mute">看翻译</button>

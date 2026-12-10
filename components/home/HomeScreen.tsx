@@ -124,8 +124,7 @@ export default function HomeScreen() {
   const [wallpaper, setWallpaper] = useState<RGB>();
   const useChatMaterial = adding || b.items.some(item => item.kind === "w" && item.type === "chat");
   const tiles = useMemo(() => desktopTiles(b.items, b.desktop.folders), [b.items, b.desktop.folders]);
-  const chat = useChatWidgetData(b.items, ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
-  const chatRef = useRef(chat); chatRef.current = chat;
+  const chat = useChatWidgetData(ready && (adding || b.items.some((item) => item.kind === "w" && item.type === "chat")));
   const tilesRef = useRef(tiles); tilesRef.current = tiles;
   const { tint, icons, dock, pageCount } = b.desktop;
   const liquid = b.theme === "glass" && !tint.reduceTransparency;
@@ -212,19 +211,12 @@ export default function HomeScreen() {
     if (it.kind === "app") { router.push(APPS[it.app].href); return; }
     if (it.type === "chat") {
       if (reply && !keyboard && !g?.takeReplyTap(id)) return;
-      const binding = it.chat?.windowId ?? null;
-      const target = chatRef.current.conversation(binding);
-      if (target.readOnly && target.windowId) {
-        router.push(`/chat/windows?id=${encodeURIComponent(target.windowId)}`);
-      } else {
-        const params = new URLSearchParams({ widget: "1" });
-        if (binding) params.set("window", binding);
-        if (reply) {
-          beginWidgetReply();
-          params.set("reply", "1");
-        }
-        router.push(`/chat?${params}`, { scroll: !reply });
+      const params = new URLSearchParams({ widget: "1" });
+      if (reply) {
+        beginWidgetReply();
+        params.set("reply", "1");
       }
+      router.push(`/chat?${params}`, { scroll: !reply });
       return;
     }
     if (it.type === "photo") pickFor(it, "photos");
@@ -355,7 +347,7 @@ export default function HomeScreen() {
   function addWidget(type: WidgetType, size: WidgetSize, chatStyle?: ChatWidgetStyle, musicStyle?: MusicWidgetStyle) {
     const currentChat = chatStyle ? chat.conversation(null) : undefined;
     const w = newWidget(type, size, chatStyle && currentChat ? {
-      ...DEFAULT_CHAT_WIDGET, style: chatStyle, windowId: currentChat.windowId,
+      ...DEFAULT_CHAT_WIDGET, style: chatStyle, windowId: null,
       lastSeen: seenChatMessage(currentChat.messages, currentChat.windowId),
     } : undefined, musicStyle);
     const g = gridRef.current, cur = g?.PG.cur ?? 0;

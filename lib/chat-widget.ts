@@ -13,6 +13,12 @@ export const CHAT_WIDGET_STYLES = [
 
 export type ChatWidgetStyle = (typeof CHAT_WIDGET_STYLES)[number]["id"];
 export type ChatWidgetMessage = Pick<Msg, "id" | "role" | "text" | "at" | "status">;
+export type ChatWidgetConversation = {
+  windowId: string | null;
+  messages: readonly ChatWidgetMessage[];
+  readOnly: boolean;
+  typing: boolean;
+};
 type SeenMessage = { id: string; at: number; windowId: string | null };
 
 export type ChatWidgetAppearance = { mode: "desktop" | "custom" | "none"; color: string; strength: number; opacity: number };
@@ -63,6 +69,32 @@ export const DEFAULT_CHAT_WIDGET: ChatWidgetSettings = { style: "a", windowId: n
 
 export function chatWidgetSize(style: ChatWidgetStyle) {
   return CHAT_WIDGET_STYLES.find(({ id }) => id === style)?.size ?? "m";
+}
+
+/** 绑定的窗口已只读（不是当前活动窗口）时当作未绑定，跟随当前活动窗口。 */
+export function chatWidgetBinding(binding: string | null | undefined, activeId: string | null): string | null {
+  return binding && activeId && binding === activeId ? binding : null;
+}
+
+export function resolveChatWidgetConversation(input: {
+  binding: string | null;
+  history?: { windowId: string | null; messages: readonly ChatWidgetMessage[] };
+  activeId: string | null;
+  liveMessages?: readonly ChatWidgetMessage[];
+  typingHere?: boolean;
+  streamingWindows?: readonly string[];
+}): ChatWidgetConversation {
+  const windowId = input.history?.windowId ?? input.activeId;
+  // 等服务器确认当前窗口后再显示消息，不先用旧窗口或本机旧记录画预览。
+  const messages = input.history
+    ? (input.typingHere && input.liveMessages ? input.liveMessages : input.history.messages)
+    : [];
+  return {
+    windowId,
+    messages,
+    readOnly: false,
+    typing: !!input.typingHere || (!!windowId && !!input.streamingWindows?.includes(windowId)),
+  };
 }
 
 const validWindow = (id: unknown): id is string => typeof id === "string" && /^w[0-9a-z-]{1,40}$/.test(id);

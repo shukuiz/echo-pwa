@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.39.0";
+export const APP_VERSION = "0.39.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "桌面新增「额度」小应用",
+    version: APP_VERSION, date: "2026-12-10", title: "修好气泡、聊天组件和滑动引用",
+    items: [
+      { t: "气泡样式", d: "聊天气泡不再多套一层外框，自定义样式里的小三角和连续气泡圆角都恢复正常。" },
+      { t: "桌面聊天组件", d: "换窗后桌面聊天组件会跟着当前窗口走，显示最新聊天，点一下直接进入当前聊天。" },
+      { t: "滑动引用", d: "在 iPhone 聊天页左右滑气泡就能引用这一句，上下翻聊天记录不会被误判。" },
+    ],
+  },
+  {
+    version: "0.39.0", date: "2026-12-10", title: "桌面新增「额度」小应用",
     items: [
       { t: "AI Studio", d: "从桌面打开「额度 → AI Studio」，按账号和模型查看今天的用量和实测上限，点模型看最近 7 个额度日。需要新版 Echo 后端接通 AIStudio2API。" },
       { t: "Codex", d: "在「额度 → Codex」查看各账号 5 小时和本周的已用百分比与重置倒计时。需要新版 Echo 后端接通已登录的 Codex 账号。两页都可以点右上角刷新。" },
