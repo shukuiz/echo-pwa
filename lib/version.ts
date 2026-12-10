@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.40.0";
+export const APP_VERSION = "0.40.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-11", title: "共看搬家",
+    version: APP_VERSION, date: "2026-12-11", title: "共看的剧情记得更稳了",
+    items: [
+      { t: "一场一部剧只记一张", d: "从桌面打开「共看」，在场次详情的「这场记下了」看剧名、集数和小插曲，也可以逐条删除。普通视频只留一句小记。需要新版 Echo 后端和硅基流动，剧情卡同步和删除还需要接通 Serein。" },
+      { t: "通知朗读下载更快", d: "换上新版 iPhone 共看小壳后，日语朗读有更充足的下载时间。新版后端把语音文件压小了一半，生成朗读仍需在「设置 → 语音」接通 MiniMax。" },
+    ],
+  },
+  {
+    version: "0.40.0", date: "2026-12-11", title: "共看搬家",
     items: [
       { t: "独立的共看记录", d: "从桌面打开「共看」，按场回看视频和对话，也能在共看设置调整开口频率和麦克风。麦克风默认关闭。需要新版 Echo 后端并启用登录。" },
       { t: "日语朗读和通知回复", d: "换上新版 iPhone 共看小壳后，通知上方是日语，下方是中文。长按通知可直接打字回复，或让祂安静 10 分钟。日语朗读需要后端已接通「设置 → 语音」的 MiniMax。" },

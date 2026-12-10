@@ -32,7 +32,9 @@ test("共看复用聊天模型、人设和近期消息，素材不写入真实�
   t.after(() => talk.close());
   await talk.setLevel("mute");
   await talk.heartbeat("start", 100000);
-  await talk.observe("vision", 100000, "一只蓝鸟\n标题：《蓝鸟守候》第3集");
+  const frame = "一只蓝鸟\n页面：视频\n剧名：《蓝鸟守候》\n标题：《蓝鸟守候》第3集";
+  await talk.observe("vision", 100000, frame);
+  await talk.observe("vision", 100000, frame);
   await talk.observe("audio", 100000, "鸟鸣");
   await talk.say("你看呢");
   for (let i = 0; i < 200 && !talk.inbox().length; i++) await delay(5);

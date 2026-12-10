@@ -196,6 +196,18 @@ export async function writeCowatchScene(scene, env) {
   return id;
 }
 
+export async function findCowatchScene(cue, env) {
+  // write_scene 会生成新编号。回应丢失时，先从现有场景找回这个场次的编号。
+  for (let offset = 0; ; ) {
+    const page = await call("GET", "/api/buckets/light?include_archive=true&limit=500&offset=" + offset, null, { env });
+    if (!Array.isArray(page?.buckets)) throw new SereinError("Serein 未返回剧情卡列表");
+    const found = page.buckets.find(item => item.scene_cues?.includes(cue));
+    if (found?.id) return found.id;
+    offset += page.buckets.length;
+    if (!page.buckets.length || offset >= page.count) return null;
+  }
+}
+
 export async function editCowatchScene(id, scene, env) {
   const current = await sceneTool("read_memory", { memory_type: "scene", memory_id: id }, env);
   if (current?.status === "not_found") {
@@ -209,4 +221,18 @@ export async function editCowatchScene(id, scene, env) {
   }
   if (!["ok", "updated", "unchanged"].includes(result?.status)) throw new SereinError("Serein 未确认更新看法");
   return id;
+}
+
+export async function deleteCowatchScene(id, env) {
+  const current = await sceneTool("read_memory", { memory_type: "scene", memory_id: id }, env);
+  if (current?.status === "not_found") return;
+  const updatedAt = current?.metadata?.updated_at ?? current?.updated_at;
+  if (!updatedAt) throw new SereinError("Serein 找不到剧情卡的当前版本");
+  const result = await sceneTool("set_scene_status", {
+    scene_id: id, expected_updated_at: updatedAt, status: "deleted",
+  }, env);
+  if (result?.status === "conflict") throw new SereinError("剧情卡刚刚被修改，请再试一次", 409);
+  if (!["ok", "updated", "unchanged", "not_found"].includes(result?.status)) {
+    throw new SereinError("Serein 未确认删除剧情卡");
+  }
 }

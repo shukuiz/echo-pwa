@@ -29,7 +29,9 @@ export type CowatchDetail = {
   durationMs: number;
   videos: { id: string; label: string; startedAt: number }[];
   messages: { id: string; role: "user" | "echo"; at: number; ja: string; zh: string; voice: string | null; videoId: string | null }[];
-  memories: { key: string; title: string; content: string; aiTake?: string }[];
+  memories: { key: string; title: string; label?: string; content: string; aiTake?: string; pending?: boolean }[];
+  interludes?: { key: string; text: string }[];
+  ordinary?: string;
 };
 
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" });

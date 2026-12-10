@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import notify
+import OSLog
 import UserNotifications
 
 struct CowatchMessage: Decodable {
@@ -24,6 +25,7 @@ actor CowatchNotifications {
     static let reply = "ECHO_COWATCH_REPLY"
     static let quiet = "ECHO_COWATCH_QUIET"
     static let wakeName = "com.shukuiz.echo.cowatch.notifications"
+    private static let logger = Logger(subsystem: "com.shukuiz.echo.cowatch", category: "Notifications")
 
     private let config: CowatchConfig
     private let defaults: UserDefaults
@@ -50,6 +52,9 @@ actor CowatchNotifications {
         guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
             if fromExtension { notify_post(Self.wakeName) }
             return
+        }
+        if settings.soundSetting != .enabled {
+            Self.logger.notice("通知声音未启用，soundSetting=\(settings.soundSetting.rawValue)")
         }
 
         var failed = false
@@ -78,6 +83,8 @@ actor CowatchNotifications {
                 acknowledge(message.id)
             } catch {
                 // 每条都独立尝试。主 App 若正好能运行，也可以代投失败的通知。
+                let failure = error as NSError
+                Self.logger.error("通知提交失败 id=\(message.id) \(failure.domain, privacy: .public) \(failure.code)")
                 failed = true
             }
         }
@@ -91,27 +98,50 @@ actor CowatchNotifications {
 
     private func sound(for message: CowatchMessage) async -> UNNotificationSound {
         guard defaults.object(forKey: "CowatchReadJapanese") as? Bool != false,
-              let id = message.sessionId, UUID(uuidString: id) != nil,
-              let voice = message.voice, voice == "cowatch-\(message.id).wav",
-              let group = CowatchConfig.groupID,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
-              let request = try? config.voice(session: id, name: voice) else { return .default }
+              let voice = message.voice else { return .default }
+        guard let id = message.sessionId, UUID(uuidString: id) != nil,
+              voice == "cowatch-\(message.id).wav" else {
+            Self.logger.error("朗读编号无效 id=\(message.id)")
+            return .default
+        }
+        guard let group = CowatchConfig.groupID,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+            Self.logger.error("App Group 不可用，无法保存通知朗读 id=\(message.id)")
+            return .default
+        }
         let files = FileManager.default
         let folder = container.appendingPathComponent("Library/Sounds", isDirectory: true)
         let name = "cowatch-\(id)-\(message.id).wav"
         let destination = folder.appendingPathComponent(name)
+        var stage = "创建下载请求"
         do {
             if !files.fileExists(atPath: destination.path) {
+                let request = try config.voice(session: id, name: voice)
                 // download 把响应流直接写进临时文件，避免在插件里累积整段音频。
+                stage = "下载"
                 let (temporary, response) = try await CowatchHTTP.soundSession.download(for: request)
                 defer { try? files.removeItem(at: temporary) }
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "audio/wav",
-                      let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 970_000 else { return .default }
+                let http = response as? HTTPURLResponse
+                guard http?.statusCode == 200, http?.mimeType == "audio/wav" else {
+                    Self.logger.error("朗读下载响应无效 id=\(message.id) HTTP=\(http?.statusCode ?? 0) MIME=\(http?.mimeType ?? "无", privacy: .public)")
+                    return .default
+                }
+                stage = "校验 WAV"
+                let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                // 已排队的旧版朗读仍可能是 16 kHz WAV。
+                guard size > 44, size <= 960_044 else {
+                    Self.logger.error("朗读 WAV 大小无效 id=\(message.id) bytes=\(size)")
+                    return .default
+                }
                 let wave = temporary.appendingPathExtension("wav")
                 defer { try? files.removeItem(at: wave) }
                 try files.moveItem(at: temporary, to: wave)
                 let duration = try wavDuration(at: wave)
-                guard duration > 0, duration < 30 else { return .default }
+                guard duration > 0, duration < 30 else {
+                    Self.logger.error("朗读 WAV 时长无效 id=\(message.id) seconds=\(duration)")
+                    return .default
+                }
+                stage = "写入 Library/Sounds"
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 do { try files.moveItem(at: wave, to: destination) }
                 catch {
@@ -120,7 +150,11 @@ actor CowatchNotifications {
             }
             cleanSounds(in: folder, keeping: destination)
             return UNNotificationSound(named: UNNotificationSoundName(rawValue: name))
-        } catch { return .default }
+        } catch {
+            let failure = error as NSError
+            Self.logger.error("通知朗读\(stage, privacy: .public)失败 id=\(message.id) \(failure.domain, privacy: .public) \(failure.code)")
+            return .default
+        }
     }
 
     private func wavDuration(at url: URL) throws -> Double {

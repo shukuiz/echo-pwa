@@ -98,7 +98,7 @@ struct CowatchConfig {
     }
 
     func voice(session: String, name: String) throws -> URLRequest {
-        try request(path: "voice/\(session)/\(name)", timeout: 3)
+        try request(path: "voice/\(session)/\(name)", timeout: CowatchHTTP.soundTimeout)
     }
 
     private func request(path: String, contentType: String = "application/json", body: Data? = nil, timeout: TimeInterval = 10) throws -> URLRequest {
@@ -174,7 +174,8 @@ struct Heartbeat: Encodable {
 
 enum CowatchHTTP {
     static let session = makeSession(timeout: 10)
-    static let soundSession = makeSession(timeout: 3)
+    static let soundTimeout: TimeInterval = 10
+    static let soundSession = makeSession(timeout: soundTimeout)
 
     private static func makeSession(timeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral

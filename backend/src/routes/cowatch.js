@@ -218,6 +218,20 @@ export default async function cowatchRoute(app, {
     const session = await talk.detail(req.params.id);
     return session || reply.code(404).send({ message: "找不到这场共看" });
   });
+  app.delete("/api/cowatch/sessions/:id/records/:key", privateRoute, async (req, reply) => {
+    const { id, key } = req.params;
+    if (!cowatchId(id) || (key !== "ordinary" && !/^[a-f0-9:-]{32,73}$/.test(key))) {
+      return reply.code(404).send({ message: "找不到这条共看记录" });
+    }
+    try {
+      if (await talk.removeRecord(id, key)) return { ok: true };
+      return reply.code(404).send({ message: "找不到这条共看记录" });
+    } catch (error) {
+      return error?.status === 409
+        ? reply.code(409).send({ message: "剧情卡刚被修改，请再试一次" })
+        : reply.code(502).send({ message: "暂时删不了这条记录，请稍后再试" });
+    }
+  });
 
   async function serveVoice(req, reply) {
     const { id, name } = req.params;
