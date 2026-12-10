@@ -6,7 +6,7 @@
 // 美化页用「草稿」：改动立刻预览，点「保存」才落盘；桌面编辑、设置页的重点色仍是自动保存。
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { BEAUTY_STORAGE_KEY } from "./browser-preferences";
+import { BEAUTY_STORAGE_KEY, preferenceSignature } from "./browser-preferences";
 import { accentFamily } from "./color";
 import { tintVariables } from "./tint-adapt";
 
@@ -24,7 +24,7 @@ export function loadBeauty(): Beauty {
 }
 
 /** 比较用：去掉 savedAt，只看真正的外观字段 */
-const sig = (b: Beauty) => JSON.stringify({ ...b, savedAt: 0 });
+const sig = (b: Beauty) => preferenceSignature({ ...b, savedAt: 0 });
 function writeLocal(b: Beauty) {
   try { localStorage.setItem(BEAUTY_STORAGE_KEY, JSON.stringify(b)); return true; } catch { return false; }
 }
@@ -38,6 +38,7 @@ export type SaveResult = { local: boolean; cloud: "ok" | "offline" | "skipped" }
 type Ctx = {
   b: Beauty;
   ready: boolean;
+  cloudReady: boolean;
   /** 改外观：立刻生效；不在草稿里时自动保存（桌面编辑、设置页） */
   setB: (patch: Partial<Beauty> | ((prev: Beauty) => Partial<Beauty>)) => void;
   /** 美化页的草稿：有没改完没保存的 */
@@ -48,7 +49,7 @@ type Ctx = {
   save: (patch?: Pick<Beauty, "innerVoiceStyle">) => Promise<SaveResult>;
   discard: () => void;
   /** 登录后从后端拉美化备份（BeautySync 调用，AuthGate 之外不能请求私有接口） */
-  syncCloud: () => Promise<void>;
+  syncCloud: () => () => void;
 };
 const BeautyCtx = createContext<Ctx | null>(null);
 
@@ -57,6 +58,7 @@ const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffe
 export function BeautyProvider({ children }: { children: React.ReactNode }) {
   const [b, setState] = useState<Beauty>(defaultBeauty);
   const [ready, setReady] = useState(false);
+  const [cloudReady, setCloudReady] = useState(false);
   const [dirty, setDirty] = useState(false);
   const saveT = useRef<ReturnType<typeof setTimeout>>();
   const bRef = useRef(b);
@@ -174,24 +176,30 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
     }
   }, [persist]);
 
-  const syncCloud = useCallback(async () => {
-    try {
-      const remote = await api.getBeauty();
+  const syncCloud = useCallback(() => {
+    let active = true;
+    const deadline = window.setTimeout(() => setCloudReady(true), 3500);
+    void api.getBeauty().then(remote => {
+      if (!active) return;
       const mine = savedRef.current;
       if (remote.beauty && remote.savedAt > (mine.savedAt || 0)) {
         // 云端更新：比如重新添加到主屏幕后本地是空的。正在编辑草稿时不打断
         const next = migrateBeauty({ ...(remote.beauty as object), savedAt: remote.savedAt });
         writeLocal(next);
         savedRef.current = next;
-        if (draft.current === 0) setState(next);
+        if (draft.current === 0) setState(current => sig(current) === sig(next) ? current : next);
       } else if (mine.savedAt && (!remote.beauty || remote.savedAt < mine.savedAt)) {
-        await api.putBeauty(mine, mine.savedAt);
+        void api.putBeauty(mine, mine.savedAt).catch(() => {});
       }
-    } catch {}
+    }).catch(() => {}).finally(() => {
+      window.clearTimeout(deadline);
+      if (active) setCloudReady(true);
+    });
+    return () => { active = false; window.clearTimeout(deadline); };
   }, []);
 
   return (
-    <BeautyCtx.Provider value={{ b, ready, setB, dirty, beginDraft, endDraft, save, discard, syncCloud }}>
+    <BeautyCtx.Provider value={{ b, ready, cloudReady, setB, dirty, beginDraft, endDraft, save, discard, syncCloud }}>
       {children}
     </BeautyCtx.Provider>
   );
@@ -200,7 +208,7 @@ export function BeautyProvider({ children }: { children: React.ReactNode }) {
 /** 放在登录之后（StoreProvider 里）：拉一次云端美化备份 */
 export function BeautySync() {
   const { ready, syncCloud } = useBeauty();
-  useEffect(() => { if (ready) syncCloud(); }, [ready, syncCloud]);
+  useEffect(() => { if (ready) return syncCloud(); }, [ready, syncCloud]);
   return null;
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CHAT_CACHE_KEY, STATE_STORAGE_KEY, applyBrowserTheme } from "./browser-preferences";
+import { CHAT_CACHE_KEY, STATE_STORAGE_KEY, applyBrowserTheme, preferenceSignature } from "./browser-preferences";
 import { hydrateSettings } from "./settings-sync";
 import { hydrateHistoryMessage, mergeChatHistory } from "./chat-history";
 import { migrateVoiceMarks, restoreVoiceBars, savedVoiceKeys } from "./chat-voice";
@@ -68,6 +68,7 @@ const defaultState: State = {
 type Ctx = State & {
   ready: boolean;
   historyReady: boolean;
+  settingsReady: boolean;
   refreshChatHistory: (signal?: AbortSignal) => Promise<string | undefined>;
   startChatWindow: (id: string) => void;
   dismissWindowReminder: (id: string) => Promise<void>;
@@ -83,6 +84,7 @@ const StoreCtx = createContext<Ctx | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<State>(defaultState);
   const [ready, setReady] = useState(false);
+  const [settingsReady, setSettingsReady] = useState(false);
   const [historyReady, setHistoryReady] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -107,6 +109,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...p, theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : p.theme,
           settings: {
             ...p.settings,
+            charName: typeof saved.settings?.charName === "string" ? saved.settings.charName : "",
             ...(typeof saved.settings?.splitBubbles === "boolean" ? { splitBubbles: saved.settings.splitBubbles } : {}),
             ...(typeof saved.settings?.patMySuffix === "string" ? { patMySuffix: saved.settings.patMySuffix } : {}),
             ...(typeof saved.settings?.patEchoSuffix === "string" ? { patEchoSuffix: saved.settings.patEchoSuffix } : {}),
@@ -133,7 +136,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         const saved = JSON.parse(raw) as Partial<State>;
         voiceMigration.current = migrateVoiceMarks(saved.messages, saved.settings?.splitBubbles !== false).catch(() => {});
-        setState({ ...defaultState, theme: saved.theme === "dark" ? "dark" : "light", settings: { ...defaultState.settings, ...saved.settings, charName: "", tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
+        setState({ ...defaultState, theme: saved.theme === "dark" ? "dark" : "light", settings: { ...defaultState.settings, ...saved.settings, tools: { ...defaultState.settings.tools, ...saved.settings?.tools } } });
       }
     } catch {}
     setReady(true);
@@ -144,7 +147,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!ready) return;
     try {
       const persist = ECHO_AUTH_ENABLED
-        ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
+        ? { theme: state.theme, settings: { charName: state.settings.charName, avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
           splitBubbles: state.settings.splitBubbles,
           patMySuffix: state.settings.patMySuffix, patEchoSuffix: state.settings.patEchoSuffix,
           patEchoEnabled: state.settings.patEchoEnabled, hapticFeedback: state.settings.hapticFeedback,
@@ -152,7 +155,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           thinkTranslate: state.settings.thinkTranslate,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
           messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
-        : { theme: state.theme, settings: { ...state.settings, charName: undefined } };
+        : { theme: state.theme, settings: state.settings };
       localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(persist));
     } catch {}
   }, [state, ready]);
@@ -201,27 +204,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let request = 0;
     let initial = true;
     const initialSettingsVersion = settingsVersion.current;
+    const deadline = window.setTimeout(() => setSettingsReady(true), 3500);
     const refresh = () => {
       const ticket = ++request;
-      if (document.hidden) {
-        // 切回前台时先用通用称呼，等服务端确认这期间是否换过角色。
-        setState(prev => prev.settings.charName
-          ? { ...prev, settings: { ...prev.settings, charName: "" } } : prev);
-        return;
-      }
+      if (document.hidden) return;
       void api.getSettings().then(cfg => {
         if (ticket !== request) return;
         const hydrate = initial && settingsVersion.current === initialSettingsVersion;
         initial = false;
-        setState(prev => ({ ...prev, settings: hydrate ? hydrateSettings(prev.settings, cfg)
-          : { ...prev.settings, charName: cfg.charName ?? "" } }));
-      }).catch(() => {});
+        setState(prev => {
+          const settings = hydrate ? hydrateSettings(prev.settings, cfg)
+            : { ...prev.settings, charName: cfg.charName ?? prev.settings.charName };
+          return preferenceSignature(settings) === preferenceSignature(prev.settings) ? prev : { ...prev, settings };
+        });
+      }).catch(() => {}).finally(() => {
+        if (ticket !== request) return;
+        window.clearTimeout(deadline);
+        setSettingsReady(true);
+      });
     };
     refresh();
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("online", refresh);
     return () => {
       request++;
+      window.clearTimeout(deadline);
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("online", refresh);
     };
@@ -267,7 +274,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <StoreCtx.Provider value={{ ...state, ready, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow, dismissWindowReminder }}>
+    <StoreCtx.Provider value={{ ...state, ready, settingsReady, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow, dismissWindowReminder }}>
       <label aria-hidden="true" className="opacity-0 pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden"
         data-echo-haptic={state.settings.hapticFeedback === false ? "off" : "on"}>
         <input type="checkbox" tabIndex={-1} {...{ switch: "" }} />

@@ -1,6 +1,6 @@
 import { delBlob, getBlob, listBlobKeys, putBlob, rememberMissingBlob } from "./idb";
 import { blobDuration } from "./wav";
-import { messageBubbleParts } from "./chat-presentation";
+import { messageBubbleParts, splitTextIntoBubbles } from "./chat-presentation";
 import type { Msg } from "./model";
 
 type Clip = { blob: Blob; dur: number };
@@ -42,6 +42,14 @@ export function makeVoiceClip(key: string, synthesize: () => Promise<Blob>) {
   return task;
 }
 
+export const favoriteVoiceKey = (favoriteId: string, index: number) => `fav-voice:${favoriteId}:${index}`;
+
+export async function removeVoiceClip(key: string) {
+  await generating.get(key)?.catch(() => {});
+  clips.delete(key);
+  await delBlob(key);
+}
+
 /** 删气泡时把同一句话的剩余录音移到新的序号。先读完再覆盖。 */
 export async function removeVoiceParts(message: Msg, parts: string[], removed: number[]) {
   if (!message.voices) return;
@@ -69,7 +77,7 @@ export async function migrateVoiceMarks(messages: unknown, split: boolean) {
   if (!Array.isArray(messages)) return;
   await Promise.all(messages.map(async row => {
     if (row?.role !== "echo" || typeof row.id !== "string" || typeof row.text !== "string" || !row.voice || row.voice.pending) return;
-    const parts = split ? messageBubbleParts({ role: "echo", text: row.text }, true) : [row.text];
+    const parts = row.voiceParts ?? (split ? splitTextIntoBubbles(row.text, false, false) : [row.text]);
     const key = voiceClipKeys(row, parts)[row.voice.part ?? 0];
     if (key) await rememberMissingBlob(key);
   }));
@@ -79,6 +87,12 @@ export async function migrateVoiceMarks(messages: unknown, split: boolean) {
 export function restoreVoiceBars(message: Msg, keys: Set<string>): Msg {
   if (message.role !== "echo" || !message.text || !keys.size) return message;
   const layouts = message.voiceParts ? [message.voiceParts] : [messageBubbleParts(message, true), [message.text]];
+  // 手动转语音的旧记录可能只剩音频键，优先保留确实有录音的旧分句。
+  if (!message.voiceParts) {
+    const legacy = splitTextIntoBubbles(message.text, false, false);
+    const current = new Set(voiceClipKeys(message, layouts[0]));
+    if (voiceClipKeys(message, legacy).some(key => keys.has(key) && !current.has(key))) layouts.unshift(legacy);
+  }
   for (const parts of layouts) {
     const voices = { ...message.voices };
     const matches = voiceClipKeys(message, parts).map((key, index) => keys.has(key) ? index : -1).filter(i => i >= 0);

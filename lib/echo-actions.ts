@@ -144,7 +144,7 @@ const TR_ALL = /\[\[tr:([^\]]*)\]\]/g;
 
 /** 去掉译文暗号（含流式时写到一半的） */
 export function stripTr(text: string): string {
-  return String(text ?? "").replace(TR_ALL, "").replace(/\[\[tr:[^\]]*$/, "").replace(/[ \t]+(\n|$)/g, "$1").trim();
+  return String(text ?? "").replace(TR_ALL, "").replace(/\[\[tr:[^\]]*\]?$/, "").replace(/[ \t]+(\n|$)/g, "$1").trim();
 }
 
 /** 拆出正文和译文 */
@@ -159,5 +159,5 @@ export function splitTr(text: string): { text: string; trs: string[] } {
 
 /** 复制、截图时把译文写成括号 */
 export function inlineTr(text: string): string {
-  return String(text ?? "").replace(TR_ALL, (_, t: string) => (t.trim() ? `（${t.trim()}）` : "")).replace(/\[\[tr:[^\]]*$/, "");
+  return String(text ?? "").replace(TR_ALL, (_, t: string) => (t.trim() ? `（${t.trim()}）` : "")).replace(/\[\[tr:[^\]]*\]?$/, "");
 }

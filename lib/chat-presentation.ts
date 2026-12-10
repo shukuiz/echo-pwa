@@ -1,43 +1,80 @@
 import { stripTr, type EchoAction } from "./echo-actions";
 import type { Msg } from "./model";
 
-/** 同一套规则用于流式和已完成的回复，后面的文字不会把已经断开的句子合回去。 */
-export function splitTextIntoBubbles(text: string): string[] {
+// 外语和只含标点、表情的片段可以连续等待同一份译文。
+function canGroupWithTranslation(text: string) {
+  return /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)
+    || !/\p{Script=Han}/u.test(text);
+}
+
+/** 记录原文区间，合并时保留空格和换行，单独删除气泡仍能精确定位。 */
+export function splitTextIntoBubbles(text: string, streaming = false, groupTranslations = true): string[] {
   const s = String(text ?? "");
-  if (!s.trim()) return [s];
-  const ellipses: string[] = [];
-  // 译文暗号和省略号一样先遮住，别在里面断句
-  const masked = s.replace(/```[^\n]*(?:[\s\S]*?\n[ \t]*```[^\n]*|[\s\S]*$)|\[\[tr:[^\]]*\]\]|\.{2,}|……|···/g, (m) => {
-    ellipses.push(m);
-    return `\uE000${ellipses.length - 1}\uE001`;
-  });
-  const restore = (p: string) => p.replace(/\uE000(\d+)\uE001/g, (_, i) => ellipses[Number(i)]).trim();
-  const parts: string[] = [];
-  const onlyTr = (p: string) => !p.replace(/\[\[tr:[^\]]*\]\]/g, "").trim();
-  // 只剩译文暗号的一段（句号后紧跟 [[tr:…]]，或译文单独一行）并回上一句，不然会多一个空气泡；
-  // 拼接时保留原来的换行，让每个气泡仍是原文里连续的一段（删气泡靠这个定位）
-  const add = (p: string, newLine: boolean) => {
-    if (parts.length && onlyTr(p)) parts[parts.length - 1] += (newLine ? "\n" : "") + p;
-    else parts.push(p);
-  };
-  for (const line of masked.split("\n")) {
-    const plain = restore(line);
-    if (!plain) continue;
-    let first = true;
-    for (const piece of line.split(/(?<=[。！？!?])|(?<=\.)(?![0-9a-zA-Z])/)) {
-      const p = restore(piece);
-      if (!p) continue;
-      const leading = p.match(/^(?:\[\[tr:[^\]]*\]\][ \t]*)+/)?.[0]?.trimEnd();
-      if (leading && parts.length) {
-        const indent = piece.match(/^[ \t]+/)?.[0] ?? "";
-        add(indent + leading, first);
-        const rest = p.slice(leading.length).trimStart();
-        if (rest) parts.push(rest);
-      } else add(p, first);
-      first = false;
+  type Span = { start: number; end: number };
+  const parts: Span[] = [];
+  let line: Span[] = [];
+  let start = 0;
+  const openQuotes = new Set<string>();
+  function sentence(end: number) {
+    const raw = s.slice(start, end);
+    if (raw.trim()) line.push({ start: start + raw.length - raw.trimStart().length, end: start + raw.trimEnd().length });
+    start = end;
+    openQuotes.clear();
+  }
+  function flush(pair: boolean, unfinished = false) {
+    let first = line.length;
+    if (pair && first) {
+      const last = line[first - 1];
+      // 译文至少归给紧邻的那一句。流式末句的第一个汉字也可能是日语。
+      if (unfinished || canGroupWithTranslation(s.slice(last.start, last.end))) {
+        first--;
+        while (first && canGroupWithTranslation(s.slice(line[first - 1].start, line[first - 1].end))) first--;
+      }
+    }
+    parts.push(...line.slice(0, first));
+    if (first < line.length) parts.push({ start: line[first].start, end: line[line.length - 1].end });
+    line = [];
+  }
+  // 代码和省略号整段跳过，不把其中的换行或句号当边界。
+  const special = /```[^\n]*(?:[\s\S]*?\n[ \t]*```[^\n]*|[\s\S]*$)|\.{2,}|\[\[tr:[^\]]*(?:\]\]|\]?$)|\n/;
+  // 老版手动转语音的键含当时的分句原文，恢复时沿用旧句界。
+  const ending = groupTranslations
+    ? /(?:[。！？!?]|\.(?![0-9a-zA-Z]))[。！？!?]*[\p{Pe}\p{Pf}"']*|["']/u
+    : /[。！？!?]|\.(?![0-9a-zA-Z])/;
+  const tokens = new RegExp(special.source + "|" + ending.source, "gu");
+  for (let match = tokens.exec(s); match; match = tokens.exec(s)) {
+    const token = match[0], at = match.index;
+    if (token.startsWith("```") || token.startsWith("..")) continue;
+    if (token.startsWith("[[tr:")) {
+      sentence(at);
+      flush(groupTranslations);
+      const last = parts[parts.length - 1];
+      if (last) last.end = at + token.length;
+      else parts.push({ start: at, end: at + token.length });
+      start = at + token.length;
+    } else if (token === "\n") {
+      sentence(at);
+      flush(false);
+      start = at + 1;
+    } else if (token === '"' || token === "'") {
+      // don't、it's 等词内的撇号不参与引号配对。
+      if (token === "'" && /[a-z0-9]/i.test(s.charAt(at - 1)) && /[a-z0-9]/i.test(s.charAt(at + 1))) continue;
+      if (!openQuotes.delete(token)) openQuotes.add(token);
+    } else {
+      for (const quote of token.matchAll(/["']/g)) {
+        if (!openQuotes.delete(quote[0])) {
+          // 从开引号重新扫描，让它成为下一句的第一个字符。
+          tokens.lastIndex = at + quote.index;
+          break;
+        }
+      }
+      sentence(tokens.lastIndex);
     }
   }
-  return parts.length ? parts : [s];
+  const unfinished = !!s.slice(start).trim();
+  sentence(s.length);
+  flush(streaming, unfinished);
+  return parts.length ? parts.map(part => s.slice(part.start, part.end)) : [s];
 }
 
 /** 显式暗号占自己的原文，连续的无参暗号依次念末尾尚未选中的句子。 */
@@ -87,8 +124,8 @@ export function planVoiceReply(text: string, actions: readonly EchoAction[]) {
   return { parts, targets };
 }
 
-export function messageBubbleParts(m: Pick<Msg, "role" | "text" | "voiceParts">, split: boolean) {
-  return m.voiceParts ?? (m.role === "echo" && split ? splitTextIntoBubbles(m.text) : [m.text]);
+export function messageBubbleParts(m: Pick<Msg, "role" | "text" | "voiceParts"> & { status?: Msg["status"] }, split: boolean) {
+  return m.voiceParts ?? (m.role === "echo" && split ? splitTextIntoBubbles(m.text, m.status === "streaming") : [m.text]);
 }
 
 export function voiceLayout(text: string, actions: readonly EchoAction[]) {

@@ -165,8 +165,15 @@ html.dark .ec-window-reminder-stay { background: #414147; color: #f5f5f7; }
 
 /* 首次读取壁纸时避免先露出另一套聊天样式，保留已排好的消息与滚动位置。 */
 html:not([data-chat-wallpaper-ready]) .chat-shell[data-echo-page="chat"]:not(.shot-capture-host) { opacity: 0; pointer-events: none; }
-html.wall-on:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) { background-image: none; }
-html:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) #g-wall { visibility: hidden; }
+html.wall-on:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)),
+html.wall-on:not([data-chat-wallpaper-ready]):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) #g-wall {
+  background-color: var(--chat-loading-color, var(--ds-solid));
+}
+html.wall-on:is(:not([data-wallpaper-applied]), .echo-chat-wall:not([data-chat-wallpaper-ready])):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)),
+html.wall-on:is(:not([data-wallpaper-applied]), .echo-chat-wall:not([data-chat-wallpaper-ready])):has(.chat-shell[data-echo-page="chat"]:not(.shot-capture-host)) #g-wall {
+  background-color: var(--chat-loading-color, var(--ds-solid));
+  background-image: none;
+}
 .ec-stream-caret { display: inline-block; width: 0; height: 0; position: relative; }
 .ec-stream-caret::after { content: ""; position: absolute; left: 2px; bottom: -2px; width: 2px; height: 1em; background: currentColor; }
 /* 药丸 */
@@ -364,3 +371,28 @@ html.dark .msgmenu .ec-message-menu button.danger { color: #ff6962; }
 @media (prefers-reduced-motion: reduce) {
   .ec-msg [data-swipeable], .ec-swipe-reply { transition: none; }
 }
+
+:is(.ec-page, .ios-favorite) .voice-bubble { padding:6px 12px 6px 6px; max-width:100%; }
+:is(.ec-page, .ios-favorite) .voice-bar { display:flex; align-items:center; gap:6px; min-height:36px; }
+:is(.ec-page, .ios-favorite) .voice-play { display:grid; place-items:center; width:44px; height:44px; margin:-4px -4px -4px -4px; flex:none; background:none; border:0; }
+:is(.ec-page, .ios-favorite) .voice-dot { display:grid; place-items:center; width:32px; height:32px; border-radius:999px; background:var(--hl, currentColor); color:var(--hl-ink, #fff); }
+:is(.ec-page, .ios-favorite) .voice-peaks { display:flex; align-items:center; gap:2px; flex:1; min-width:0; height:44px; margin:-4px 0; background:none; border:0; padding:0; overflow:hidden; }
+:is(.ec-page, .ios-favorite) .voice-peaks i, :is(.ec-page, .ios-favorite) .voice-pending i { display:block; width:3px; min-height:4px; border-radius:2px; background:var(--hl, currentColor); opacity:.32; flex:none; }
+:is(.ec-page, .ios-favorite) .voice-peaks i.played { opacity:1; }
+:is(.ec-page, .ios-favorite) .voice-dur { font-size:13px; font-variant-numeric:tabular-nums; flex:none; min-width:30px; text-align:right; }
+:is(.ec-page, .ios-favorite) .voice-text { margin:6px 2px 2px 8px; padding-top:6px; border-top:1px solid rgba(0,0,0,.08); font-size:15px; line-height:22px; white-space:pre-wrap; word-break:break-word; }
+:is(.ec-page, .ios-favorite) .voice-tr { margin-top:4px; font-size:13px; line-height:19px; opacity:.7; }
+:is(.ec-page, .ios-favorite) .voice-jump { animation:echo-voice-jump .65s ease-in-out infinite alternate; }
+:is(.ec-page, .ios-favorite) .voice-pending { gap:2px; padding-left:1px; opacity:.7; animation:echo-voice-breathe 1.4s ease-in-out infinite; }
+.ios-favorite .voice-bubble {
+  background: var(--ios-bubble); color: var(--ios-text); text-shadow: none; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.ios-favorite .voice-text {
+  border-color: var(--ios-separator); -webkit-user-select: text; user-select: text;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.ec-page, .ios-favorite) :is(.voice-jump, .voice-pending) { animation: none; }
+}
+@keyframes echo-voice-jump { to { transform:scaleY(1.18); } }
+@keyframes echo-voice-breathe { 50% { opacity:.4; } }

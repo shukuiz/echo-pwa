@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.39.1";
+export const APP_VERSION = "0.39.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "修好气泡、聊天组件和滑动引用",
+    version: APP_VERSION, date: "2026-12-11", title: "收藏语音、外语译文和聊天首屏",
+    items: [
+      { t: "收藏语音", d: "收藏本里可以重播语音、展开并复制文字。删掉原聊天也能听。同步语音收藏需要新版后端，换设备后点播放会重新朗读，需要接通语音服务。" },
+      { t: "外语译文", d: "聊天里每句外语跟着自己的译文。旧回复里几句话共用一份翻译时，会放在同一个气泡里。逐句翻译提示需要新版后端。" },
+      { t: "进入聊天", d: "从桌面或收藏本进入聊天时，先看到聊天背景，再一起显示角色名、消息和输入框。" },
+    ],
+  },
+  {
+    version: "0.39.1", date: "2026-12-10", title: "修好气泡、聊天组件和滑动引用",
     items: [
       { t: "气泡样式", d: "聊天气泡不再多套一层外框，自定义样式里的小三角和连续气泡圆角都恢复正常。" },
       { t: "桌面聊天组件", d: "换窗后桌面聊天组件会跟着当前窗口走，显示最新聊天，点一下直接进入当前聊天。" },

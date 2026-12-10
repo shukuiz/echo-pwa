@@ -318,7 +318,7 @@ export async function blobFetch(path: string, opts: RequestInit = {}, format: "m
 // ---------- 收藏本 ----------
 export type EchoSkill = { id:string; name:string; desc:string; prompt:string; builtin:boolean; enabled:boolean; at:number };
 
-export type FavoriteMsg = { id: string; role: Role; text: string; at: number };
+export type FavoriteMsg = { id: string; role: Role; text: string; at: number; voice?: boolean };
 export type Favorite = { id: string; title: string; note: string; source: string; messages: FavoriteMsg[]; createdAt: number };
 
 // ---------- 记忆本（字段对齐 Serein：Scene / Event / 喜好 + 人设；见 docs/MEMORY_GATEWAY.md） ----------
@@ -595,12 +595,12 @@ export const api = {
   deleteFavorite: (id: string) => jsonFetch(`/api/favorites/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }),
 
   // 美化设置云端备份（不含图片）
-  getBeauty: () => jsonFetch<{ beauty: unknown; savedAt: number }>("/api/beauty", { cache: "no-store" }),
+  getBeauty: (signal?: AbortSignal) => jsonFetch<{ beauty: unknown; savedAt: number }>("/api/beauty", { cache: "no-store", signal }),
   putBeauty: (beauty: unknown, savedAt: number) =>
     jsonFetch<{ ok: true; savedAt: number }>("/api/beauty", { method: "PUT", body: JSON.stringify({ beauty, savedAt }) }),
 
   // 设置（Key 只走后端，前端拿到的已脱敏）
-  getSettings: () => readJson<EchoSettings>("/api/settings"),
+  getSettings: (signal?: AbortSignal) => readJson<EchoSettings>("/api/settings", { signal }),
   getEventideState: () => readJson<EventideState | null>("/api/eventide/state"),
   saveSettings: (patch: Record<string, unknown>) => jsonFetch<EchoSettings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
   createPreset: (p: { name: string; url: string; apiKey?: string; model?: string; activate?: boolean }) =>

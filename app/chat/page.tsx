@@ -28,7 +28,8 @@ import { refreshLive, resumeGenerations, startGeneration, stopGeneration, useLiv
 import { addFavorite } from "@/lib/favorites";
 import { createMemory } from "@/lib/memory";
 import { useChatRecords } from "@/components/chat/useChatRecords";
-import { GIcon } from "@/components/glass/Wall";
+import { engine } from "@/components/glass/engine";
+import { GIcon, WallScreen } from "@/components/glass/Wall";
 import { makeVoiceClip, removeVoiceParts, voiceClipKeys } from "@/lib/chat-voice";
 import { playBlob, startRecording, stopPlaying, unlockAudio, type Recorder } from "@/lib/wav";
 import { saveChatShot } from "@/lib/shot";
@@ -75,20 +76,24 @@ const fmtTime = (t: number) => {
 };
 const REACTIONS = ["🥵", "🥺", "🙄", "❗️", "❓"];
 const PAT_COOLDOWN_MS = 3000;
+function ChatBackdrop() {
+  return <WallScreen gl={false} fixed page="chat" className="chat-shell ec-page">{null}</WallScreen>;
+}
+
 export default function ChatPage() {
   return (
-    <Suspense>
+    <Suspense fallback={<ChatBackdrop />}>
       <Chat />
     </Suspense>
   );
 }
 
 function Chat() {
-  const { messages, set, toast, settings, ready, historyReady, chatWindowId, refreshChatHistory, remindSwitch, dismissWindowReminder } = useStore();
+  const { messages, set, toast, settings, ready, settingsReady, historyReady, chatWindowId, refreshChatHistory, remindSwitch, dismissWindowReminder } = useStore();
   const [confirmedReminderWindow, setConfirmedReminderWindow] = useState<string>();
   const [dismissingReminder, setDismissingReminder] = useState<string>();
   const cn = charNameOf(settings);
-  const { ready: beautyReady } = useBeauty();
+  const { ready: beautyReady, cloudReady } = useBeauty();
   const recordAction = useChatRecords();
   const params = useSearchParams();
   const router = useRouter();
@@ -176,8 +181,17 @@ function Chat() {
   const [voiceText, setVoiceText] = useState<string[]>([]);
   const [work, setWork] = useState<Work | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [winTitle, setWinTitle] = useState("");
-  useEffect(() => { api.getWindows().then((l) => setWinTitle(l.windows.find((w) => w.id === l.activeId)?.title || "")).catch(() => {}); }, []);
+  const [entryHistoryReady, setEntryHistoryReady] = useState(false);
+  const [windows, setWindows] = useState<Awaited<ReturnType<typeof api.getWindows>> | null>();
+  useEffect(() => {
+    let mounted = true;
+    const fallback = () => { if (mounted) setWindows(current => current ?? null); };
+    const deadline = window.setTimeout(fallback, 3500);
+    api.getWindows().then(list => {
+      if (mounted) setWindows(list.activeId || list.windows.length ? list : null);
+    }).catch(fallback).finally(() => window.clearTimeout(deadline));
+    return () => { mounted = false; window.clearTimeout(deadline); };
+  }, []);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const messagesRef = useRef<Msg[]>(messages);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -187,6 +201,17 @@ function Chat() {
   const fromWidget = params.get("widget") === "1";
   const reply = params.get("reply") === "1";
   const boundWindow = params.get("window");
+  const activeWindow = windows?.activeId ?? chatWindowId;
+  const winTitle = windows?.windows.find(w => w.id === activeWindow)?.title;
+  const boundMismatch = fromWidget && boundWindow && activeWindow && boundWindow !== activeWindow;
+  useEffect(() => {
+    if (windows !== undefined && boundMismatch && boundWindow) router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
+  }, [windows, boundMismatch, boundWindow, router]);
+  const chatReady = ready && settingsReady && entryHistoryReady && beautyReady && cloudReady && windows !== undefined
+    && (!draftReady || draft.key === draftKey) && !boundMismatch;
+  useLayoutEffect(() => {
+    if (chatReady && document.documentElement.hasAttribute("data-chat-wallpaper-ready")) engine.prepareChatAppearance();
+  }, [chatReady]);
   const quotedId = params.get("letter");
   const [quotedLetter, setQuotedLetter] = useState<Letter>();
   const [letterHint, setLetterHint] = useState<string>();
@@ -238,11 +263,11 @@ function Chat() {
       field.setSelectionRange(pendingCaret.current, pendingCaret.current);
       pendingCaret.current = null;
     }
-  }, [input, ready, beautyReady]);
+  }, [input, chatReady]);
 
   useLayoutEffect(() => {
-    if (reply && ready && beautyReady) focusWidgetReply(inputRef.current);
-  }, [reply, ready, beautyReady]);
+    if (reply && chatReady) focusWidgetReply(inputRef.current);
+  }, [reply, chatReady]);
 
   useEffect(() => {
     if (!work) return;
@@ -278,9 +303,10 @@ function Chat() {
     return whilePageVisible(() => {
       const controller = new AbortController();
       const open = async () => {
-        if (liveRef.current) { void refreshLive(); return; }
+        if (liveRef.current) { setEntryHistoryReady(true); void refreshLive(); return; }
         const active = await refreshVisibleHistory(controller.signal);
         if (controller.signal.aborted) return;
+        setEntryHistoryReady(true);
         if (fromWidget && active && boundWindow && active !== boundWindow) {
           router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
           return;
@@ -290,6 +316,7 @@ function Chat() {
         }
       };
       void open();
+      const deadline = window.setTimeout(() => setEntryHistoryReady(true), 3500);
       const timer = window.setInterval(() => {
         if (!liveRef.current) void refreshVisibleHistory(controller.signal);
       }, 10_000);
@@ -297,6 +324,7 @@ function Chat() {
       return () => {
         controller.abort();
         setConfirmedReminderWindow(undefined);
+        window.clearTimeout(deadline);
         window.clearInterval(timer);
         window.removeEventListener("online", open);
       };
@@ -881,8 +909,16 @@ function Chat() {
     const picked = groupKeys(keys).filter((g) => g.text.trim());
     if (!picked.length) return;
     try {
-      const { source } = await addFavorite(picked.map((g) => ({ id: g.m.id, role: g.m.role, text: g.text, at: g.m.at })));
-      toast(source === "local" ? "收藏好啦（先存在本机）" : "收藏好啦 ♡");
+      const rows = picked.flatMap(({ m, text, parts }) => {
+        const base = { id: m.id, role: m.role, at: m.at };
+        const hasVoice = (i: number) => !!m.voices?.[i] && !m.voices[i].pending;
+        if (!parts.some(hasVoice)) return [{ ...base, text }];
+        const bubbles = bubbleParts(m);
+        const clips = voiceClipKeys(m, bubbles);
+        return parts.map(i => ({ ...base, text: bubbles[i], ...(hasVoice(i) ? { voice: true, clipKey: clips[i] } : {}) }));
+      });
+      const { source, copyFailed } = await addFavorite(rows);
+      toast(copyFailed ? "已收藏，原录音未存下，播放时会重新朗读" : source === "local" ? "收藏好啦（先存在本机）" : "收藏好啦 ♡");
       setSel(null); setAnchor(null);
     } catch (e) {
       toast((e as Error).message || "收藏失败了");
@@ -956,9 +992,9 @@ function Chat() {
   jumpChat.current = chatRows.jumpTo;
   useEffect(() => {
     const id = params.get("focus");
-    if (!id || !historyReady) return;
+    if (!id || !chatReady || !historyReady) return;
     if (!jumpChat.current(id, undefined, params.get("end") ?? undefined)) toast("这条聊天记录已经不在了");
-  }, [params, historyReady, toast]);
+  }, [params, chatReady, historyReady, toast]);
 
   const quiet = settings.quietThink;
   // 给气泡的回调保持同一个引用（内部转调最新的实现），配合 memo 让流式输出只重渲染最后一条
@@ -1154,7 +1190,7 @@ function Chat() {
     </div>
   );
 
-  if (!ready || !beautyReady || (fromWidget && boundWindow && boundWindow !== chatWindowId)) return null;
+  if (!chatReady) return <ChatBackdrop />;
 
   return (
     <PageShell

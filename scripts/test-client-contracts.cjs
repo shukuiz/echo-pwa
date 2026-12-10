@@ -78,6 +78,16 @@ test("触感走 iOS 原生开关或 8 ms 震动，尊重用户开关和手势", 
   assert.deepEqual(calls, ["switch", 8]);
 });
 
+test("弱网兜底后，相同设置即使字段顺序不同仍相等，角色名和桌面顺序有改动时能识别", () => {
+  const { preferenceSignature } = loadModule("browser-preferences");
+  const local = { charName: "小舟", desktop: { items: ["聊天", "收藏"], blur: 2 } };
+  const remote = { desktop: { blur: 2, items: ["聊天", "收藏"] }, charName: "小舟" };
+  assert.equal(preferenceSignature(local), preferenceSignature(remote));
+  assert.notEqual(preferenceSignature(local), preferenceSignature({ ...remote, charName: "舟舟" }));
+  remote.desktop.items.reverse();
+  assert.notEqual(preferenceSignature(local), preferenceSignature(remote));
+});
+
 test("心声纸条直接静态编译并渲染自定义纸条，展开不等待异步", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -391,6 +401,87 @@ test("聊天分气泡按已有规则保护翻译、数字与省略号", () => {
   assert.deepEqual(splitTextIntoBubbles("先等……再走。晚安！"), ["先等……再走。", "晚安！"]);
   assert.deepEqual(splitTextIntoBubbles("English.[[tr:中文！]] Next.[[tr:下一句。]]"), ["English.[[tr:中文！]]", "Next.[[tr:下一句。]]"]);
   assert.deepEqual(splitTextIntoBubbles("值是 3.14。下一句"), ["值是 3.14。", "下一句"]);
+});
+
+test("同一行共用译文的外语保留原文区间，已有语音继续使用存下的下标", () => {
+  const { splitTextIntoBubbles, messageBubbleParts, removeBubbleParts } = loadModule("chat-presentation");
+  const first = "怯えないで、私の可愛いlilith。";
+  const second = "痛くはしませんから……ただ、少しだけ熱くて、気持ちよくなるかもしれませんよ。";
+  const tr = "[[tr:别害怕，我可爱的lilith。不会弄痛你的……只是，可能会有一点点发热、变得很舒服哦。]]";
+  const pair = first + second + tr;
+  assert.deepEqual(splitTextIntoBubbles(pair), [pair]);
+  const mixed = "看这里。再听听！" + pair + "好了。";
+  assert.deepEqual(splitTextIntoBubbles(mixed), ["看这里。", "再听听！", pair, "好了。"]);
+  assert.equal(removeBubbleParts(mixed, [2]), "看这里。再听听！好了。");
+  const own = first + "[[tr:别怕。]]";
+  assert.deepEqual(splitTextIntoBubbles(own + second + tr), [own, second + tr]);
+  assert.deepEqual(splitTextIntoBubbles(first + "\n" + second + tr), [first, second + tr]);
+  const legacy = { role: "echo", text: pair, voiceParts: [first, second + tr], voices: { 1: {} } };
+  assert.deepEqual(messageBubbleParts(legacy, true), legacy.voiceParts);
+  assert.equal(removeBubbleParts(pair, [0], messageBubbleParts(legacy, false)), second + tr);
+  const spaced = "Wait.  Please! [[tr:等一等！]]";
+  assert.deepEqual(splitTextIntoBubbles(spaced + " 好。"), [spaced, "好。"]);
+});
+
+test("流式外语先成组，译文补全时气泡保持原位，未翻译的外语收尾后分句", () => {
+  const { messageBubbleParts } = loadModule("chat-presentation");
+  const { splitTr } = loadModule("echo-actions");
+  const english = "Wait. Stay!";
+  for (const text of [english, "大丈夫だよ。待っていて。"]) {
+    const pair = text + "[[tr:等一等。]]";
+    for (let end = 1; end <= pair.length; end++) {
+      const prefix = pair.slice(0, end);
+      const parts = messageBubbleParts({ role: "echo", text: "听听。" + prefix, status: "streaming" }, true);
+      assert.deepEqual(parts, ["听听。", prefix.trimEnd()]);
+      if (prefix.includes("[[tr:")) assert.equal(splitTr(parts[1]).text, text);
+    }
+    assert.deepEqual(messageBubbleParts({ role: "echo", text: pair, status: "done" }, true), [pair]);
+  }
+  assert.deepEqual(messageBubbleParts({ role: "echo", text: english, status: "done" }, true), ["Wait.", "Stay!"]);
+});
+
+for (const pair of [
+  "「大丈夫だよ。」[[tr:「没关系哦。」]]",
+  '"大丈夫だよ。"[[tr:没关系哦。]]',
+  '"Wait!"[[tr:等等！]]',
+  "本当に！？[[tr:真的吗！？]]",
+  "Wait?! Stay![[tr:等等？！别走！]]",
+  "Miss you! ❤️[[tr:想你！❤️]]",
+]) {
+  test("译文与整句同组，逐字输出也保持同一气泡：" + pair, () => {
+    const { splitTextIntoBubbles } = loadModule("chat-presentation");
+    for (let end = 1; end <= pair.length; end++) {
+      const prefix = pair.slice(0, end);
+      assert.deepEqual(splitTextIntoBubbles("听听。" + prefix, true), ["听听。", prefix.trimEnd()]);
+    }
+    assert.deepEqual(splitTextIntoBubbles(pair), [pair]);
+  });
+}
+
+test("句末收进闭合符号，句间表情也能与前后外语共用译文", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  assert.deepEqual(splitTextIntoBubbles('("Wait?!") Stay!'), ['("Wait?!")', "Stay!"]);
+  assert.deepEqual(splitTextIntoBubbles('(Wait?!") Stay!'), ['(Wait?!', '") Stay!']);
+  const pair = "Wait! ❤️！ Stay![[tr:等等！别走！]]";
+  assert.deepEqual(splitTextIntoBubbles("先听。" + pair), ["先听。", pair]);
+  assert.deepEqual(splitTextIntoBubbles("真好！？下一句。"), ["真好！？", "下一句。"]);
+});
+
+test("句末直引号按本句配对，词内撇号保留", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  assert.deepEqual(splitTextIntoBubbles('她说。"Wait!"[[tr:等等！]]'), ["她说。", '"Wait!"[[tr:等等！]]']);
+  assert.deepEqual(splitTextIntoBubbles('别怕。"大丈夫だよ。"[[tr:没关系哦。]]'), ["别怕。", '"大丈夫だよ。"[[tr:没关系哦。]]']);
+  assert.deepEqual(splitTextIntoBubbles('你好！"哈哈"下一句。'), ["你好！", '"哈哈"下一句。']);
+  assert.deepEqual(splitTextIntoBubbles("好的。'真的吗？'"), ["好的。", "'真的吗？'"]);
+  assert.deepEqual(splitTextIntoBubbles('"Wait!" 她说。'), ['"Wait!"', "她说。"]);
+  assert.deepEqual(splitTextIntoBubbles("I don't.'It's fine!'"), ["I don't.", "'It's fine!'"]);
+});
+
+test("流式外语后暂收未写完的中文，中文句末到达后分开", () => {
+  const { splitTextIntoBubbles } = loadModule("chat-presentation");
+  assert.deepEqual(splitTextIntoBubbles("Wait! 等我", true), ["Wait! 等我"]);
+  assert.deepEqual(splitTextIntoBubbles("Wait! 等我。", true), ["Wait!", "等我。"]);
+  assert.deepEqual(splitTextIntoBubbles("Wait! 等我"), ["Wait!", "等我"]);
 });
 
 test("句子再多也拆开，只有超长整段和代码保持一个气泡", () => {
@@ -2604,6 +2695,7 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
     if (name === "@/components/ui/code-block") return from("ui/code-block.tsx", resolve);
     if (name === "@/components/ProactiveThinking") return from("ProactiveThinking.tsx", resolve);
     if (name === "./ChatTrace") return from("chat/ChatTrace.tsx", resolve);
+    if (name === "./VoiceBar") return from("chat/VoiceBar.tsx", resolve);
     if (name === "./useMessagePress") return from("chat/useMessagePress.ts", resolve);
     if (name === "./ThoughtText") return { ThoughtText: () => null };
     if (name === "./StickerImage") return { useMessageExpression: message => ({ text: message.text }) };
@@ -2719,6 +2811,10 @@ test("重开聊天后只回放当前服务器消息匹配的音频，每条语�
   const mixed = { ...serverRow, voiceParts: parts, voices: { 0: { dur: 5 } } };
   assert.deepEqual(reopened.restoreVoiceBars(mixed, await reopened.savedVoiceKeys()).voices, { 0: { dur: 5 }, 1: {}, 2: {} });
   assert.equal(reopened.restoreVoiceBars({ ...serverRow, genId: "edited" }, await reopened.savedVoiceKeys()).voices, undefined);
+  const quoted = { role: "echo", id: "quoted", text: "等等！？下一句。" };
+  const oldParts = ["等等！", "？", "下一句。"];
+  const quotedKeys = reopened.voiceClipKeys(quoted, oldParts);
+  assert.deepEqual(reopened.restoreVoiceBars(quoted, new Set([quotedKeys[1]])).voiceParts, oldParts);
   const legacyRow = { role: "echo", id: "legacy", text: "一句。第二句。", voice: { part: 1, dur: 2 } };
   await reopened.migrateVoiceMarks([legacyRow], true);
   assert.deepEqual(Object.keys(reopened.restoreVoiceBars(legacyRow, await reopened.savedVoiceKeys()).voices), ["1"]);
@@ -2730,6 +2826,49 @@ test("重开聊天后只回放当前服务器消息匹配的音频，每条语�
   const remainingKeys = remaining.voiceClipKeys(message, parts.slice(1));
   assert.deepEqual(await Promise.all(remainingKeys.map(async key => (await remaining.loadVoiceClip(key)).blob.text())), ["1", "2"]);
   assert.equal(await remaining.loadVoiceClip(keys[2]), undefined);
+});
+
+test("同一语音两次收藏各存一份，删聊天、重做原音和删除另一份收藏都不串音", async () => {
+  const blobs = new Map();
+  const storage = {
+    getBlob: async key => blobs.get(key), putBlob: async (key, blob) => blobs.set(key, blob),
+    delBlob: async key => blobs.delete(key),
+  };
+  const voice = loadTypeScript(path.join(__dirname, "../lib/chat-voice.ts"), {}, name =>
+    name === "./idb" ? storage : name === "./wav" ? { blobDuration: async () => 2 } : loadModule(name.slice(2)));
+  let count = 0;
+  const api = {
+    addFavorite: async ({ messages }) => {
+      assert.ok(messages.every(m => !Object.hasOwn(m, "clipKey")));
+      return { id: String(++count), messages };
+    },
+    getFavoritePage: async () => ({}), deleteFavorite: async () => ({}),
+  };
+  const favorites = loadTypeScript(path.join(__dirname, "../lib/favorites.ts"), {}, name => {
+    if (name === "./api") return { api };
+    if (name === "./chat-voice") return voice;
+    if (name === "./idb") return storage;
+    return name === "./mock" ? {} : loadModule(name.slice(2));
+  });
+  const msg = { id: "m", role: "echo", at: 1, voices: { 1: {} } };
+  const parts = ["文字。", "Hello.[[tr:你好。]]"];
+  const key = voice.voiceClipKeys(msg, parts)[1];
+  await voice.makeVoiceClip(key, async () => new Blob(["原音"]));
+  const rows = [{ id: msg.id, role: msg.role, at: msg.at, text: parts[0] },
+    { id: msg.id, role: msg.role, at: msg.at, text: parts[1], voice: true, clipKey: key }];
+  const a = await favorites.addFavorite(rows);
+  await voice.makeVoiceClip(key, async () => new Blob(["重做"]));
+  const b = await favorites.addFavorite(rows);
+  await voice.removeVoiceParts(msg, parts, [0, 1]);
+  const first = voice.favoriteVoiceKey(a.item.id, 1), second = voice.favoriteVoiceKey(b.item.id, 1);
+  assert.equal(await (await voice.loadVoiceClip(first)).blob.text(), "原音");
+  assert.equal(await (await voice.loadVoiceClip(second)).blob.text(), "重做");
+  await favorites.removeFavorite(a.item, a.source);
+  assert.equal(await voice.loadVoiceClip(first), undefined);
+  assert.ok(blobs.has(second));
+  const missing = await favorites.addFavorite(rows);
+  assert.equal(missing.item.messages[1].voice, true);
+  assert.equal(await voice.loadVoiceClip(voice.favoriteVoiceKey(missing.item.id, 1)), undefined);
 });
 
 test("回复流忽略穿插的心跳，首段错误帧仍带说明和重试动作", async () => {
@@ -3738,6 +3877,7 @@ test("聊天气泡、语音条与媒体不套外壳，.ec-bubble 是 .ec-bubbles
     if (name === "@/components/ui/spinner" || name === "./spinner") return { Spinner: icon };
     if (name === "@/components/ProactiveThinking" || name === "./ChatTrace" || name === "./ThoughtText" || name === "./InnerVoiceNote" || name === "@/components/music/CloudControls" || name === "@/components/album/PhotoViewer" || name === "./AlbumMessage" || name === "./LetterCard") return { ProactiveThinking: () => null, ChatTrace: () => null, ThoughtText: () => null, SongCard: () => null, AlbumRequest: () => null, default: () => null };
     if (name === "./FilePreview") return { FileChip: ({ interaction, overlay, name: fileName, mine }) => React.createElement("div", { ...interaction, className: `ec-file file-card ${mine ? "mine" : ""}` }, fileName, overlay) };
+    if (name === "./VoiceBar") return from("chat/VoiceBar.tsx", resolve);
     if (name === "./useMessagePress") return from("chat/useMessagePress.ts", resolve);
     if (name === "./StickerImage") return {
       useMessageExpression: message => ({ text: message.text, sticker: message.sticker ? "data:image/png;base64,ST" : undefined }),
