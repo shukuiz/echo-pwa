@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type RefAttributes } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { api } from "@/lib/api";
@@ -143,9 +143,10 @@ function FileAudio({ blob, onError }: { blob: Blob; onError: (error: string) => 
   </div>;
 }
 
-export function FileChip({ name, mine, bytes, chars, cacheKey, text, fileId, excerpt, toast }: {
+export function FileChip({ name, mine, bytes, chars, cacheKey, text, fileId, excerpt, toast, interaction, overlay }: {
   name: string; mine?: boolean; bytes?: number; chars?: number; cacheKey?: string; text?: string;
   fileId?: string; excerpt?: string; toast?: (message: string) => void;
+  interaction?: HTMLAttributes<HTMLDivElement> & RefAttributes<HTMLDivElement>; overlay?: ReactNode;
 }) {
   const { ext, preview, label } = fileCardKind(name);
   const [expanded, setExpanded] = useState(false);
@@ -221,7 +222,7 @@ export function FileChip({ name, mine, bytes, chars, cacheKey, text, fileId, exc
   const { head, tail } = fileNameParts(name);
   const size = bytes ?? (text ? new TextEncoder().encode(text).length : undefined);
   const percent = progress?.total ? Math.min(100, Math.floor(progress.read * 100 / progress.total)) : 0;
-  return <div className={`ec-file file-card ${mine ? "mine" : ""}`}>
+  return <div {...interaction} className={`ec-file file-card ${mine ? "mine" : ""}`}>
     <button type="button" className="file-card-head" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       <FileGlyph name={name} />
       <span className="file-card-info">
@@ -245,6 +246,7 @@ export function FileChip({ name, mine, bytes, chars, cacheKey, text, fileId, exc
       </div>
       {error && <small role="alert">{error}</small>}
     </div>}
+    {overlay}
     {previewing && createPortal(<FilePreview file={previewing} onClose={() => setPreviewing(undefined)} toast={toast || setError} />, document.body)}
   </div>;
 }

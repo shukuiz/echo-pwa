@@ -1,13 +1,26 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.38.1";
+export const APP_VERSION = "0.38.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "拍一拍不再自动回复，加了刷新应用",
+    version: APP_VERSION, date: "2026-12-10", title: "滑动引用修好了",
+    items: [
+      { t: "滑动引用修好了", d: "在 iPhone 聊天页左右滑文字气泡、语音条、图片、贴纸或文件，气泡会顺手跟着滑并出现引用箭头，松手后输入框上方会挂出引用条，上下翻聊天记录也不会被误判。引用同步仍使用 0.38.0 的后端支持。" },
+    ],
+  },
+  {
+    version: "0.38.2", date: "2026-12-10", title: "修好气泡小三角和聊天组件",
+    items: [
+      { t: "气泡样式", d: "聊天气泡不再多套一层外框，自定义样式里的小三角和连续气泡圆角都恢复正常，长按、滑动引用和表情回应照常能用。" },
+      { t: "桌面聊天组件", d: "换窗后桌面聊天组件会自动跟着新窗口走，显示最新聊天记录，点一下或点回复都会直接进入当前聊天。" },
+    ],
+  },
+  {
+    version: "0.38.1", date: "2026-12-10", title: "拍一拍不再自动回复，加了刷新应用",
     items: [
       { t: "拍一拍", d: "拍完祂不会马上回复了，可以接着打字，等你发出消息时祂会一起看到。" },
       { t: "刷新应用", d: "在「设置 → 关于」点「刷新应用」，会清掉旧缓存并重新载入最新版，聊天记录和设置都不受影响。" },

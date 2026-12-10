@@ -149,6 +149,7 @@ export function MessageScroller({ children, autoScroll, defaultScrollPosition = 
     };
     const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY; clearTimeout(settleTimer); };
     const touchMove = (event: TouchEvent) => {
+      if (event.defaultPrevented) return;
       const y = event.touches[0]?.clientY;
       if (y !== undefined && touchY !== undefined && y > touchY + 1) {
         release();
