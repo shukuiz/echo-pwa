@@ -173,3 +173,40 @@ export function resumeAsText(packet, cap = 60_000) {
   }
   return parts.join("\n\n");
 }
+
+// 共看的剧情卡和看法沿用记忆核心的工具入口与 Gateway Key。
+async function sceneTool(name, args, env) {
+  const data = await call("POST", "/v1/tools/call", { name, arguments: args }, { env });
+  return data?.result;
+}
+
+export async function writeCowatchScene(scene, env) {
+  const domainError = detail => /domain|主域|领域/i.test(JSON.stringify(detail ?? ""));
+  let result, retry = false;
+  try {
+    result = await sceneTool("write_scene", { ...scene, domain: "cowatch" }, env);
+    retry = result?.status && result.status !== "ok" && domainError(result);
+  } catch (error) {
+    if (![400, 422].includes(error.status) || !domainError(error.detail)) throw error;
+    retry = true;
+  }
+  if (retry) result = await sceneTool("write_scene", scene, env);
+  const id = typeof result === "string" ? result.match(/\[scene_id:([^\]\s]+)\]/)?.[1] : result?.scene_id || result?.id;
+  if (!id || (result?.status && result.status !== "ok")) throw new SereinError("Serein 未确认写入剧情卡");
+  return id;
+}
+
+export async function editCowatchScene(id, scene, env) {
+  const current = await sceneTool("read_memory", { memory_type: "scene", memory_id: id }, env);
+  if (current?.status === "not_found") {
+    throw Object.assign(new SereinError("Serein 里已删除这条看法", 404), { code: "not_found" });
+  }
+  const updatedAt = current?.metadata?.updated_at ?? current?.updated_at;
+  if (!updatedAt) throw new SereinError("Serein 找不到看法的当前版本");
+  const result = await sceneTool("edit_scene", { scene_id: id, expected_updated_at: updatedAt, ...scene }, env);
+  if (result?.status === "not_found") {
+    throw Object.assign(new SereinError("Serein 里已删除这条看法", 404), { code: "not_found" });
+  }
+  if (!["ok", "updated", "unchanged"].includes(result?.status)) throw new SereinError("Serein 未确认更新看法");
+  return id;
+}

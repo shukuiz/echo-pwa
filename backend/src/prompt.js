@@ -1,3 +1,4 @@
+import { recentCowatchLine } from "./cowatch-sessions.js";
 import { readRoleName } from "./role-name.js";
 import { shared, sharedMemory } from "./shared-memory.js";
 // 拼接 System Prompt：说明书(AGENTS/CLAUDE) + 文字记忆(about-you/about-us) + 结构化记忆(store)
@@ -9,7 +10,7 @@ export async function buildSystemPrompt() {
 }
 
 /** 同上，另外分出「说明书」和「记忆」两块原文，tokens 日志按它们估占比 */
-export async function buildSystemPromptParts() {
+export async function buildSystemPromptParts({ includeCowatch = false } = {}) {
   const character = await readRoleName(DATA_DIR, "");
   const agents = await readText(paths.agents(DATA_DIR));
   const aboutYou = await readText(paths.aboutYou(DATA_DIR));
@@ -41,9 +42,10 @@ export async function buildSystemPromptParts() {
     summary: memoryBlock("【今日总结记忆】", "summary"),
   };
   const { manual, ...recall } = blocks;
-  const memory = Object.values(recall).filter(Boolean).join("\n\n");
+  const cowatch = includeCowatch ? await recentCowatchLine() : "";
+  const memory = [...Object.values(recall), cowatch].filter(Boolean).join("\n\n");
   const memoryIds = Object.fromEntries(["persona", "text", "summary"].map(tab => [
     tab === "text" ? "memory" : tab, byTab(tab).map(item => item.id).filter(Boolean),
   ]));
-  return { memoryIds, text: [manual, memory].filter(Boolean).join("\n\n"), manual, memory, blocks };
+  return { memoryIds, cowatch, text: [manual, memory].filter(Boolean).join("\n\n"), manual, memory, blocks };
 }

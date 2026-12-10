@@ -1,0 +1,29 @@
+.cowatch-page .ios-main > .ios-group { margin-top: 12px; }
+.cowatch-page .ios-row-text { padding: 12px 0; }
+.cowatch-page a.ios-row:active, .cowatch-active:active { background: var(--ios-fill); }
+.cowatch-row-time { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-weight: 600; }
+.cowatch-row-time span { color: var(--ios-secondary); font-size: .8125rem; font-weight: 400; }
+.cowatch-video-name { display: block; margin-top: 4px; }
+.cowatch-active { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 12px 0; padding: 0 13px; border-radius: 12px; background: var(--ios-card); font-size: .9375rem; }
+.cowatch-active span { flex: 1; }
+.cowatch-section { margin-top: 24px; }
+.cowatch-section .ios-segments { margin: 0; }
+.cowatch-skeleton { display: grid; gap: 8px; margin-top: 14px; }
+.cowatch-skeleton span { height: 65px; border-radius: 12px; background: var(--ios-fill); }
+.cowatch-retry { min-height: 44px; padding: 0 8px; text-decoration: underline; }
+.cowatch-timeline { display: grid; gap: 16px; margin-top: 18px; }
+.cowatch-video { display: grid; gap: 8px; }
+.cowatch-video header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--ios-separator); }
+.cowatch-video h2 { font-size: .9375rem; font-weight: 600; }
+.cowatch-video time { white-space: nowrap; }
+.cowatch-message { display: grid; gap: 3px; justify-items: start; }
+.cowatch-message.is-user { justify-items: end; }
+.cowatch-message time { padding: 0 8px; font-size: .6875rem; }
+.cowatch-bubble { max-width: 86%; border-radius: 17px 17px 17px 5px; padding: 9px 13px; background: var(--ios-card); white-space: pre-wrap; }
+.is-user .cowatch-bubble { border-radius: 17px 17px 5px 17px; background: var(--ios-action); color: var(--ios-action-text); }
+.cowatch-translation { color: var(--ios-secondary); font-size: .875rem; margin-top: 3px; }
+.cowatch-play { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: 1px 0 -4px -9px; }
+.cowatch-memory :is(h3,h4) { font-size: .9375rem; font-weight: 600; }
+.cowatch-memory h4 { margin-top: 10px; }
+.cowatch-memory p { margin-top: 4px; font-size: .875rem; white-space: pre-wrap; }
+.cowatch-feedback { margin: 8px 4px 0; }

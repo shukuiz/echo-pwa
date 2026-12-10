@@ -12,6 +12,7 @@ import { codexBridge } from "../codex.js";
 import { isSereinGateway } from "../connection.js";
 import { stripThink } from "../thinking.js";
 import { DEFAULT_INNER_VOICE_ADDRESS } from "../inner-voice.js";
+import { legacyCowatch } from "../cowatch-sessions.js";
 import { calendar, lengths, mailError } from "./rules.js";
 
 export const defaultPrompt = readFileSync(new URL("./letter-prompt.md", import.meta.url), "utf8");
@@ -85,7 +86,7 @@ async function recall(query) {
     [row.date || row.created_at, row.source || row.kind, row.title, cut(row.body_md, 380)].filter(Boolean).join(" · ")).join("\n");
 }
 
-export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。") {
+export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一封独立的私人信。只输出要求的三个标签，不调用其他工具。", { signal, contextOnlyWindow, ...paperOptions } = {}) {
   if (cfg.apiMode === "codex") {
     const bridge = codexBridge();
     if (bridge.busy) throw mailError(409, "角色正在回复，稍后再写信");
@@ -98,8 +99,8 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
     try {
       const result = await bridge.runTurn({
         text: prompt, cfg: { ...cfg.codex, showThinking: false },
-        paper: { prompt: paperPrompt, items: [], ...(opening ? { presetOpening: opening.codex } : {}) },
-        shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
+        paper: { prompt: paperPrompt, items: [], ...paperOptions, ...(opening ? { presetOpening: opening.codex } : {}) },
+        signal, shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
       });
       if (expired || !["completed", "done", "success", "succeeded"].includes(result?.status)) throw mailError(502, "Codex 没有写完这封信");
       return text;
@@ -110,14 +111,24 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
   if (!cfg.apiKey || !cfg.proxyUrl) throw mailError(400, "请先在 Echo 设置里配置写信模型");
   const responses = cfg.provider === "openai" && /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(cfg.model) &&
     !/-(?:chat|codex)(?:-|$)/i.test(cfg.model);
-  const messages = [...(opening?.messages ?? []), { role: "user", content: prompt }];
-  const win = await activeWindow();
+  let messages = [...(opening?.messages ?? []), { role: "user", content: prompt }];
+  const serein = isSereinGateway(cfg);
+  const win = serein && !contextOnlyWindow ? await activeWindow() : null;
+  if (serein && contextOnlyWindow) {
+    // 共看素材和对话使用网关的附件格式，避免进入日常原话档案。
+    messages = messages.map(message => message.role === "system" ? message : {
+      ...message, content: '<attachment type="echo-cowatch">\n' +
+        message.content.replace(/<\/attachment/gi, "&lt;/attachment") + "\n</attachment>",
+    });
+  }
+  const payload = responses ? { model: cfg.model, input: messages, store: false } : { model: cfg.model, messages, stream: false };
+  if (serein && contextOnlyWindow) payload.serein = { memory: false, window_id: contextOnlyWindow };
   const response = await fetch(`${cfg.proxyUrl}${responses ? "/responses" : "/chat/completions"}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(cfg),
-      ...(isSereinGateway(cfg) && win?.sereinWindowId ? { "X-Serein-Window-ID": win.sereinWindowId } : {}) },
-    body: JSON.stringify(responses ? { model: cfg.model, input: messages, store: false } : { model: cfg.model, messages, stream: false }),
-    signal: AbortSignal.timeout(75_000),
+      ...(win?.sereinWindowId ? { "X-Serein-Window-ID": win.sereinWindowId } : {}) },
+    body: JSON.stringify(payload),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75_000)]) : AbortSignal.timeout(75_000),
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -144,7 +155,7 @@ export async function generateLetter(settings, job, letters, now) {
     music.history.list({ limit: 5 }).catch(() => []),
   ]);
   const opening = await taskPreset(cfg, { persona, at: now });
-  const recent = messages.filter(row => chatText(row)).slice(-10);
+  const recent = messages.filter(row => !legacyCowatch(row) && chatText(row)).slice(-10);
   const { date, time, weekday, timeOfDay } = calendar(now);
   const weather = "";
   const variable = {
@@ -162,7 +173,7 @@ export async function generateLetter(settings, job, letters, now) {
       return `《${row.name}》 ${at.date} ${at.time} · 她在听 · 未确认一起听`;
     }).join("\n"),
     "人设／说明书": opening ? "" : cut(persona.manual + "\n" + (persona.memory.split(/(?=【)/).find(s => s.startsWith("【人设记忆】")) || ""), 9000),
-    "近期3–5条角色聊天原句": messages.filter(row => row.role === "echo" && chatText(row)).slice(-5).map(row => cut(chatText(row), 500)).join("\n"),
+    "近期3–5条角色聊天原句": messages.filter(row => !legacyCowatch(row) && row.role === "echo" && chatText(row)).slice(-5).map(row => cut(chatText(row), 500)).join("\n"),
     "最近3封的标题、开头一句、正文最后一句、用过的意象": letters.filter(row => row.from !== "user").slice(0, 3).map(row => {
       const { paragraphs } = letterParts(row.body, row.character || character);
       if (paragraphs.length > 1 && /^[^\n]{1,24}[:：]$/.test(paragraphs[0])) paragraphs.shift();

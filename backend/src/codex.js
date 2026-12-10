@@ -1,6 +1,7 @@
 // Codex（ChatGPT 订阅）连接：后端常驻一个 `codex app-server`（JSON-RPC over stdio，一行一条 JSON），
 // echo 只用其中一条长期对话（thread），每条消息只把新的那句话发过去，Codex 自己保管上下文。
 // 这是 echo 自己的实现，按 Codex app-server 公开协议（`codex app-server generate-ts`）编写。
+import { legacyCowatch } from "./cowatch-sessions.js";
 import { readRoleName } from "./role-name.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -47,7 +48,7 @@ export function codexHistoryItems(messages, context) {
   });
   const rows = [];
   let left = 30_000;
-  for (const message of messages.slice(-30).reverse()) {
+  for (const message of messages.filter(message => !legacyCowatch(message)).slice(-30).reverse()) {
     if (!message || !["user", "echo", "assistant"].includes(message.role)) continue;
     const text = String(message.text ?? message.content ?? "").slice(-left);
     if (!text.trim()) continue;
@@ -64,12 +65,13 @@ export function codexCarryOverItems(messages, recap) {
   const item = (role, text) => ({
     type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }],
   });
+  const daily = messages.filter(message => !legacyCowatch(message));
   if (recap) {
-    return [item("developer", header + "\n\n" + recapReference(recap)), ...codexHistoryItems(messages.slice(-20))];
+    return [item("developer", header + "\n\n" + recapReference(recap)), ...codexHistoryItems(daily.slice(-20))];
   }
   const rows = [];
   let left = 30_000;
-  for (const message of messages.slice(-80).reverse()) {
+  for (const message of daily.slice(-80).reverse()) {
     const text = String(message.text || "").slice(-left);
     if (!text) continue;
     rows.unshift(item(message.role === "assistant" ? "assistant" : "user", text));
@@ -335,18 +337,19 @@ export class CodexBridge extends EventEmitter {
   }
 
   /** 拿到可用的 thread：有存档就接上，没有（或接不上）就开新的 */
-  async ensureThread(cfg, albumEnabled = false, allowPat) {
+  async ensureThread(cfg, albumEnabled = false, allowPat, cowatch = "") {
     await this.ensure();
     const state = await this.loadState();
     const currentName = await readRoleName(this.dataDir, "");
-    if (this.threadId && this.threadLoaded && this.threadAlbumEnabled === albumEnabled && this.threadRoleName === currentName && this.threadAllowPat === allowPat) {
+    if (this.threadId && this.threadLoaded && this.threadAlbumEnabled === albumEnabled && this.threadRoleName === currentName && this.threadAllowPat === allowPat && (this.threadCowatch || "") === cowatch) {
       return { threadId: this.threadId, fresh: false };
     }
     this.threadLoaded = false;
     this.threadRoleName = currentName;
     this.threadAlbumEnabled = albumEnabled;
     this.threadAllowPat = allowPat;
-    const dev = await codexDeveloperInstructions(this.dataDir, { albumEnabled, currentName, allowPat });
+    this.threadCowatch = cowatch;
+    const dev = [await codexDeveloperInstructions(this.dataDir, { albumEnabled, currentName, allowPat }), cowatch].filter(Boolean).join("\n\n");
     let note = "";
     if (this.threadId) {
       try {
@@ -417,6 +420,7 @@ export class CodexBridge extends EventEmitter {
     this.threadAlbumEnabled = albumEnabled === true;
     this.threadRoleName = currentName;
     this.threadAllowPat = allowPat;
+    this.threadCowatch = "";
     await this.saveState({ threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: old || undefined, injected: items.length, carryOver: false, carryOverWindowId: undefined });
     return { threadId, injected: items.length, previous: old };
   }
@@ -427,6 +431,7 @@ export class CodexBridge extends EventEmitter {
     const old = (await this.loadState()).threadId;
     this.threadId = "";
     this.threadLoaded = false;
+    this.threadCowatch = "";
     await this.saveState({ threadId: "", lastTurnId: "", previous: old || undefined, resetAt: Date.now(), carryOver: true, carryOverAt: Date.now(), carryOverWindowId: sourceWindowId });
     return { ok: true };
   }
@@ -441,7 +446,7 @@ export class CodexBridge extends EventEmitter {
    * 跑一轮。handlers: { onContent(text), onThought(text), onTool(label) }；返回 { status, error, note }
    * regenerate=true 时先把上一轮从 Codex 的记录里撤掉，再重新问。
    */
-  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {}, albumEnabled = false, allowPat, paper, shouldStop, signal }) {
+  async runTurn({ text, images = [], cfg = DEFAULT_CODEX, regenerate = false, handlers = {}, albumEnabled = false, allowPat, paper, shouldStop, signal, cowatch }) {
     if (this.busy) throw Object.assign(new Error("上一条还在回复中，等它说完再发吧"), { code: "busy" });
     this.preparing = true;
     let threadId, note;
@@ -449,7 +454,7 @@ export class CodexBridge extends EventEmitter {
       // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
       ({ threadId, note } = paper
         ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona, presetOpening: paper.presetOpening, albumEnabled, allowPat })
-        : await this.ensureThread(cfg, albumEnabled, allowPat));
+        : await this.ensureThread(cfg, albumEnabled, allowPat, cowatch));
       if (signal?.aborted || shouldStop?.()) {
         if (paper) await this.releaseEphemeralThread(threadId);
         return { status: "interrupted" };
