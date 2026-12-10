@@ -3719,3 +3719,235 @@ test("历史消息保留引用快照、表情回应和拍一拍的空后缀", ()
   assert.equal(pat.patSelf, true);
   assert.equal(pat.patSuffix, "");
 });
+
+test("聊天气泡、语音条与媒体不套外壳，.ec-bubble 是 .ec-bubbles 的直接子元素", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const from = (file, resolver) => loadTypeScript(path.join(__dirname, "..", "components", file), {}, resolver);
+  const icon = () => React.createElement("svg");
+  const resolve = name => {
+    if (name.startsWith("@/lib/")) {
+      if (name === "@/lib/store") return { useStore: () => ({ settings: {} }), useCharName: () => "祂", CharName: () => "祂" };
+      if (name === "@/lib/chat-voice") return loadTypeScript(path.join(__dirname, "../lib/chat-voice.ts"), {}, n => n === "./idb" ? {} : loadModule(n.slice(2)));
+      if (name === "@/lib/chat-files") return { fileKey: (id, i) => `${id}:${i}` };
+      if (name === "@/lib/chat-photos") return { chatPhotoKey: (id, i) => `${id}:${i}` };
+      if (name === "@/lib/idb") return { useBlobUrls: () => [] };
+      return loadModule(name.slice(6));
+    }
+    if (name === "@/components/Icons" || name === "@/components/glass/Wall") return { IconChevron: icon, IconClock: icon, IconImage: icon, IconMusic: icon, IconRetry: icon, IconSpark: icon, IconStop: icon, IconTool: icon, IconHand: icon, GIcon: icon };
+    if (name === "@/components/ui/spinner" || name === "./spinner") return { Spinner: icon };
+    if (name === "@/components/ProactiveThinking" || name === "./ChatTrace" || name === "./ThoughtText" || name === "./InnerVoiceNote" || name === "@/components/music/CloudControls" || name === "@/components/album/PhotoViewer" || name === "./AlbumMessage" || name === "./LetterCard") return { ProactiveThinking: () => null, ChatTrace: () => null, ThoughtText: () => null, SongCard: () => null, AlbumRequest: () => null, default: () => null };
+    if (name === "./FilePreview") return { FileChip: ({ interaction, overlay, name: fileName, mine }) => React.createElement("div", { ...interaction, className: `ec-file file-card ${mine ? "mine" : ""}` }, fileName, overlay) };
+    if (name === "./useMessagePress") return from("chat/useMessagePress.ts", resolve);
+    if (name === "./StickerImage") return {
+      useMessageExpression: message => ({ text: message.text, sticker: message.sticker ? "data:image/png;base64,ST" : undefined }),
+      StickerImage: () => null,
+    };
+    return require(name);
+  };
+  const { default: MessageBubble } = from("chat/MessageBubble.tsx", resolve);
+  const noop = () => {};
+  const textHtml = renderToStaticMarkup(React.createElement(MessageBubble, {
+    m: { id: "m1", role: "echo", text: "第一句。第二句。", status: "done", at: 1, reaction: { emoji: "🥺", at: 2 } },
+    split: true, groupFirst: true, quiet: true, showThinkingSummary: false, translateShow: "off",
+    onMenu: noop, onAction: noop, onQuote: noop, onSpeak: noop, onVoice: async () => undefined, toast: noop,
+  }));
+  assert.doesNotMatch(textHtml, /ec-bubble-interaction/);
+  assert.match(textHtml, /<div class="ec-bubbles[^"]*"><div data-part="0" data-swipeable=""[^>]*class="[^"]*\bec-bubble\b[^"]*">第一句。<span class="ec-reaction"[^>]*>🥺<\/span><span class="ec-swipe-reply"[^>]*>↩<\/span><\/div><div data-part="1" data-swipeable=""[^>]*class="[^"]*\bec-bubble\b[^"]*">第二句。<span class="ec-swipe-reply"[^>]*>↩<\/span><\/div><\/div>/);
+
+  const voiceHtml = renderToStaticMarkup(React.createElement(MessageBubble, {
+    m: { id: "m2", role: "echo", text: "语音一句", voiceParts: ["语音一句"], voices: { 0: { dur: 3 } }, status: "done", at: 1, reaction: { emoji: "❤️", at: 2 } },
+    split: false, groupFirst: true, quiet: true, showThinkingSummary: false, translateShow: "off",
+    onMenu: noop, onAction: noop, onQuote: noop, onSpeak: noop, onVoice: async () => undefined, toast: noop,
+  }));
+  assert.doesNotMatch(voiceHtml, /ec-bubble-interaction/);
+  assert.match(voiceHtml, /<div class="ec-bubbles[^"]*"><div data-part="0" data-swipeable=""[^>]*class="[^"]*\bec-bubble\b[^"]*voice-bubble[^"]*"[^>]*>.*<span class="ec-reaction"[^>]*>❤️<\/span><span class="ec-swipe-reply"[^>]*>↩<\/span><\/div><\/div>/);
+
+  const mediaHtml = renderToStaticMarkup(React.createElement(MessageBubble, {
+    m: { id: "m3", role: "user", text: "", images: ["data:image/png;base64,IMG"], files: [{ name: "notes.txt", bytes: 8, text: "hi" }], sticker: true, status: "done", at: 1, reaction: { emoji: "👍", at: 2 } },
+    split: false, groupFirst: true, quiet: true, showThinkingSummary: false, translateShow: "off",
+    onMenu: noop, onAction: noop, onQuote: noop, onSpeak: noop, onVoice: async () => undefined, toast: noop,
+  }));
+  assert.doesNotMatch(mediaHtml, /ec-bubble-interaction/);
+  assert.match(mediaHtml, /<button type="button" aria-label="查看图片" data-part="0" data-swipeable="" class="press rounded-xl"><img src="data:image\/png;base64,IMG"[^>]*class="ec-image[^"]*rounded-xl[^"]*"\/><span class="ec-swipe-reply"/);
+  assert.match(mediaHtml, /<div data-part="0" data-swipeable="" class="ec-file file-card mine">notes\.txt<span class="ec-swipe-reply"/);
+  assert.match(mediaHtml, /<div data-part="0" data-swipeable="" class="ep-message-sticker" data-who="me">.*<span class="ec-reaction"[^>]*>👍<\/span><span class="ec-swipe-reply"/);
+
+  const css = fs.readFileSync(path.join(__dirname, "../app/chat-components.css"), "utf8");
+  assert.doesNotMatch(css, /\.ec-bubble-interaction/);
+  assert.match(css, /\.ec-msg \[data-part\] \{ position: relative; \}/);
+  assert.match(css, /\.ec-msg \.file-card\[data-part\] \{ overflow: visible; \}/);
+  assert.match(css, /\.msgrow\.flash \[data-part\]:not\(\.bub\)/);
+});
+
+test("桌面聊天组件遇到只读旧窗口时当作未绑定，跟随当前窗口且不先显示旧数据", () => {
+  const { chatWidgetBinding, resolveChatWidgetConversation } = loadModule("chat-widget");
+  assert.equal(chatWidgetBinding("w1", "w2"), null);
+  assert.equal(chatWidgetBinding("w2", "w2"), "w2");
+  assert.equal(chatWidgetBinding("w1", null), null);
+  assert.equal(chatWidgetBinding(null, "w2"), null);
+
+  const stale = [{ id: "old", role: "echo", text: "旧窗口记录", at: 1 }];
+  const fresh = [{ id: "new", role: "echo", text: "新窗口最新消息", at: 2 }];
+  // 服务器还没回当前窗口前，不拿旧记录先画预览
+  assert.deepEqual(resolveChatWidgetConversation({
+    binding: "w1", history: undefined, activeId: "w2", liveMessages: stale, typingHere: false, streamingWindows: [],
+  }), { windowId: "w2", messages: [], readOnly: false, typing: false });
+  // 绑定的旧窗口已只读，跟随当前活动窗口显示最新消息
+  assert.deepEqual(resolveChatWidgetConversation({
+    binding: "w1", history: { windowId: "w2", messages: fresh }, activeId: "w2", streamingWindows: ["w2"],
+  }), { windowId: "w2", messages: fresh, readOnly: false, typing: true });
+  // 当前窗口正在本机流式回复时，显示本机实时内容
+  const live = [...fresh, { id: "live", role: "echo", text: "正在写", at: 3, status: "streaming" }];
+  assert.deepEqual(resolveChatWidgetConversation({
+    binding: "w1", history: { windowId: "w2", messages: fresh }, activeId: "w2", liveMessages: live, typingHere: true, streamingWindows: [],
+  }), { windowId: "w2", messages: live, readOnly: false, typing: true });
+
+  const widgetData = fs.readFileSync(path.join(__dirname, "../components/home/useChatWidgetData.ts"), "utf8");
+  const home = fs.readFileSync(path.join(__dirname, "../components/home/HomeScreen.tsx"), "utf8");
+  const seen = fs.readFileSync(path.join(__dirname, "../components/chat/useChatWidgetSeen.ts"), "utf8");
+  assert.doesNotMatch(widgetData, /api\.getWindow\(|readOnly:\s*true|history\?\.messages \?\?/);
+  assert.match(widgetData, /watchPageVisibility/);
+  assert.doesNotMatch(home, /\/chat\/windows\?id=|params\.set\("window"/);
+  assert.match(home, /windowId:\s*null/);
+  assert.match(seen, /chatWidgetBinding/);
+});
+
+test("触屏左右滑气泡会阻止竖滚并触发引用，竖向滚动不误触且不阻止默认滚动", () => {
+  const listeners = new Map();
+  const optionsByType = new Map();
+  const styleMap = new Map();
+  const el = {
+    dataset: {},
+    style: {
+      setProperty: (k, v) => styleMap.set(k, v),
+      removeProperty: (k) => styleMap.delete(k),
+    },
+    addEventListener(type, fn, opts) {
+      listeners.set(type, fn);
+      optionsByType.set(type, opts);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+  let swipes = 0;
+  let holds = 0;
+  let haptics = 0;
+  let pendingTimer = null;
+  const cleanups = [];
+  const { useMessagePress } = loadTypeScript(
+    path.join(__dirname, "../components/chat/useMessagePress.ts"),
+    {
+      window: { innerWidth: 390, ontouchstart: null },
+      navigator: { maxTouchPoints: 5 },
+      setTimeout: (fn) => { pendingTimer = fn; return 1; },
+      clearTimeout: () => { pendingTimer = null; },
+    },
+    (name) => {
+      if (name === "react") {
+        return {
+          useRef: (initial) => ({ current: initial }),
+          useCallback: (fn) => fn,
+          useEffect: (fn) => { const off = fn(); if (off) cleanups.push(off); },
+        };
+      }
+      if (name === "@/lib/haptic") {
+        return {
+          haptic: () => { haptics += 1; return true; },
+          usesSwitchHaptics: () => true,
+        };
+      }
+      return require(name);
+    },
+  );
+
+  const props = useMessagePress({ hold: () => { holds += 1; }, swipe: () => { swipes += 1; } });
+  props.ref(el);
+  assert.equal(optionsByType.get("touchmove")?.passive, false);
+
+  const touchEvent = (type, x, y, id = 1) => {
+    let prevented = false;
+    const touch = { identifier: id, clientX: x, clientY: y };
+    const touches = type === "touchend" || type === "touchcancel" ? [] : [touch];
+    const event = {
+      target: el,
+      touches,
+      changedTouches: [touch],
+      cancelable: true,
+      preventDefault: () => { prevented = true; },
+      get defaultPrevented() { return prevented; },
+    };
+    listeners.get(type)(event);
+    return event;
+  };
+
+  // 向右横滑超过阈值：阻止竖滚、更新位移与箭头状态、松手触发引用和触感
+  touchEvent("touchstart", 120, 200);
+  const rightMid = touchEvent("touchmove", 142, 203);
+  assert.equal(rightMid.defaultPrevented, true);
+  assert.equal(el.dataset.swipe, "right");
+  assert.equal(el.dataset.swipeReady, "false");
+  assert.ok(parseFloat(styleMap.get("--ec-swipe-x")) > 0);
+  const rightFull = touchEvent("touchmove", 184, 206);
+  assert.equal(rightFull.defaultPrevented, true);
+  assert.equal(el.dataset.swipeReady, "true");
+  touchEvent("touchend", 184, 206);
+  assert.equal(swipes, 1);
+  assert.equal(haptics, 1);
+  assert.equal(el.dataset.swipe, undefined);
+  assert.equal(styleMap.has("--ec-swipe-x"), false);
+  assert.equal(styleMap.has("translate"), false);
+
+  // 向左横滑同样能触发引用
+  touchEvent("touchstart", 260, 220);
+  const leftFull = touchEvent("touchmove", 196, 216);
+  assert.equal(leftFull.defaultPrevented, true);
+  assert.equal(el.dataset.swipe, "left");
+  assert.equal(el.dataset.swipeReady, "true");
+  assert.ok(parseFloat(styleMap.get("--ec-swipe-x")) < 0);
+  touchEvent("touchend", 196, 216);
+  assert.equal(swipes, 2);
+  assert.equal(haptics, 2);
+
+  // 未到阈值松手只弹回、不触发引用
+  touchEvent("touchstart", 160, 220);
+  const shortSwipe = touchEvent("touchmove", 190, 222);
+  assert.equal(shortSwipe.defaultPrevented, true);
+  assert.equal(el.dataset.swipeReady, "false");
+  touchEvent("touchend", 190, 222);
+  assert.equal(swipes, 2);
+  assert.equal(haptics, 2);
+
+  // 竖向滚动（含轻度斜滑）：不调用 preventDefault、不位移、不触发引用
+  touchEvent("touchstart", 180, 300);
+  const vertical1 = touchEvent("touchmove", 186, 332);
+  const vertical2 = touchEvent("touchmove", 260, 340);
+  touchEvent("touchend", 260, 340);
+  assert.equal(vertical1.defaultPrevented, false);
+  assert.equal(vertical2.defaultPrevented, false);
+  assert.equal(el.dataset.swipe, undefined);
+  assert.equal(styleMap.has("--ec-swipe-x"), false);
+  assert.equal(swipes, 2);
+
+  // 长按菜单不受影响
+  touchEvent("touchstart", 180, 240);
+  assert.equal(typeof pendingTimer, "function");
+  pendingTimer();
+  touchEvent("touchend", 180, 240);
+  assert.equal(holds, 1);
+
+  // 触屏设备上 pointerType=touch 不重复接管
+  props.onPointerDown({ isPrimary: true, button: 0, pointerType: "touch", pointerId: 9, clientX: 120, clientY: 200, currentTarget: el, target: el });
+  props.onPointerMove({ pointerId: 9, clientX: 200, clientY: 200, currentTarget: el });
+  props.onPointerUp({ pointerId: 9 });
+  assert.equal(swipes, 2);
+
+  cleanups.forEach((off) => off());
+  assert.equal(listeners.size, 0);
+
+  const css = fs.readFileSync(path.join(__dirname, "../app/chat-components.css"), "utf8");
+  assert.doesNotMatch(css, /touch-action:\s*pan-y\s+pinch-zoom/);
+  assert.match(css, /\.ec-msg \[data-swipeable\] \{[^}]*touch-action:\s*pan-y;/);
+  assert.match(css, /\.ec-msg \[data-swipeable\] :is\(button,[^)]*\) \{ touch-action:\s*pan-y; \}/);
+});
