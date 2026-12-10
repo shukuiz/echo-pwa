@@ -68,17 +68,30 @@ export function normalizePCM16kWav(buffer, maxSeconds = 29.99) {
   return pcm16kToWav(pcm);
 }
 
+// 通知声音按提醒音量播放，又要盖过正在播的视频：保持 16 kHz 清晰度，把说话响度拉到约 -16 dBFS，
+// 峰值用软限幅收住，避免爆音。
+const targetRms = 5200, maxGain = 8, knee = 0.7 * 32767;
+function soften(value) {
+  const size = Math.abs(value);
+  if (size <= knee) return value;
+  const room = 32767 - knee;
+  return Math.sign(value) * (knee + room * Math.tanh((size - knee) / room));
+}
+
 export function notificationWav(audio) {
   const normalized = normalizePCM16kWav(audio);
   if (!normalized) return null;
   const pcm = normalized.subarray(44);
-  const compact = Buffer.alloc(Math.ceil(pcm.length / 4) * 2);
-  for (let source = 0, target = 0; source < pcm.length; source += 4, target += 2) {
-    const first = pcm.readInt16LE(source);
-    const second = source + 2 < pcm.length ? pcm.readInt16LE(source + 2) : first;
-    compact.writeInt16LE(Math.round((first + second) / 2), target);
+  const count = pcm.length / 2;
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i += 2) { const v = pcm.readInt16LE(i); sum += v * v; }
+  const rms = Math.sqrt(sum / count);
+  const gain = rms > 0 ? Math.min(maxGain, Math.max(1, targetRms / rms)) : 1;
+  const loud = Buffer.alloc(pcm.length);
+  for (let i = 0; i < pcm.length; i += 2) {
+    loud.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(soften(pcm.readInt16LE(i) * gain)))), i);
   }
-  return pcmToWav(compact, 8_000);
+  return pcmToWav(loud, sampleRate);
 }
 
 export async function synthesizeCowatch(ja, signal) {
@@ -90,7 +103,7 @@ export async function synthesizeCowatch(ja, signal) {
 }
 
 export async function writeCowatchVoice(file, audio) {
-  // 下载与网页回放共用单声道 8 kHz WAV，体积约为原来的一半。
+  // 下载与网页回放共用响度拉齐后的 16 kHz 单声道 WAV（30 秒内约 1 MB 以下）。
   const compact = notificationWav(audio);
   if (!compact) return false;
   const temporary = file + ".tmp";

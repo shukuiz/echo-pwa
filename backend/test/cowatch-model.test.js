@@ -46,7 +46,7 @@ test("共看复用聊天模型、人设和近期消息，素材不写入真实�
   assert.equal(prompt.includes("旧版共看原话"), false);
   assert.deepEqual((await readChat()).messages.map(m => m.text), ["昨天的鹦鹉", "旧版共看原话"]);
   const [out] = talk.inbox();
-  assert.equal(out.ja, "");
+  assert.equal(out.ja, undefined);
   assert.deepEqual((await talk.detail(out.sessionId)).messages.map(m => m.zh), ["你看呢", "它还会点头呢。"]);
   await talk.acknowledge(talk.inbox()[0].id);
   await mutateChat(chat => { chat.messages.push({ id: "window-choice", role: "echo", text: "换好了",

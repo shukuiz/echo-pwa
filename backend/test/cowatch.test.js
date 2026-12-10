@@ -422,7 +422,7 @@ test("静音下麦克风和打字合并回复，视频声音只作素材，通�
   assert.deepEqual(session.messages.map(m => [m.role, m.zh]), [
     ["user", "你看这个"], ["user", "好可爱"], ["echo", "看到了！"],
   ]);
-  assert.equal(out.ja, "");
+  assert.equal(out.ja, undefined);
   assert.equal(out.title, "祂");
   assert.deepEqual((await post(app, { seq: 2, micChunks: 2, notified: 0 })).json().messages, [out]);
   const stats = await readStatus(app, await loginHeaders(app));
@@ -682,7 +682,7 @@ test("桌面设置和记录需要登录，插件用令牌获取相同设置和 W
   await eventually(async () => (await api(app, "inbox")).json().length > 0);
   const [out] = (await api(app, "inbox")).json();
   assert.equal(out.title, "新角色");
-  assert.equal(out.text, "鳥が来たよ。\n小鸟来了。");
+  assert.equal(out.text, "小鸟来了。\n鳥が来たよ。");
   const audioPath = out.sessionId + "/" + out.voice;
   assert.equal((await api(app, "voice/" + audioPath, undefined, {})).statusCode, 401);
   const fromToken = await api(app, "voice/" + audioPath);
@@ -882,7 +882,7 @@ test("朗读合成沿用配置的音色和速度，响应慢时仍发送通知",
   assert.equal((await api(app, "inbox")).json()[0].voice, null);
 });
 
-test("通知 WAV 降到 8 kHz 单声道 PCM，采样长度短于 30 秒并保留标准 WAV 头", async () => {
+test("通知 WAV 保持 16 kHz 单声道 PCM，响度拉齐、不爆音，并保留标准 WAV 头", async () => {
   const { notificationWav, pcm16kToWav } = await import("../src/cowatch-voice.js");
   const pcm = Buffer.alloc(16_000 * 2 * 29);
   pcm.writeInt16LE(1000, 0);
@@ -894,14 +894,36 @@ test("通知 WAV 降到 8 kHz 单声道 PCM，采样长度短于 30 秒并保留
   assert.equal(wav.toString("latin1", 8, 16), "WAVEfmt ");
   assert.equal(wav.readUInt16LE(20), 1);
   assert.equal(wav.readUInt16LE(22), 1);
-  assert.equal(wav.readUInt32LE(24), 8000);
-  assert.equal(wav.readUInt32LE(28), 16_000);
+  assert.equal(wav.readUInt32LE(24), 16_000);
+  assert.equal(wav.readUInt32LE(28), 32_000);
   assert.equal(wav.readUInt16LE(34), 16);
   assert.equal(wav.toString("latin1", 36, 40), "data");
   assert.equal(wav.readUInt32LE(4), wav.length - 8);
-  assert.equal(wav.readUInt32LE(40), pcm.length / 2);
+  assert.equal(wav.readUInt32LE(40), pcm.length);
   assert.equal(wav.readUInt32LE(40) / wav.readUInt32LE(28), 29);
-  assert.equal(wav.readInt16LE(44), 2000);
-  assert.equal(wav.readInt16LE(46), -2000);
+  // 几乎静音时增益封顶 8 倍；超过拐点的峰值被软限幅压住，正负对称。
+  assert.equal(wav.readInt16LE(44), 8000);
+  const peak = wav.readInt16LE(46);
+  assert.ok(peak > 22_937 && peak < 24_000);
+  assert.equal(wav.readInt16LE(48), -peak);
+  assert.equal(wav.readInt16LE(50), -8000);
   assert.equal(notificationWav(pcm16kToWav(Buffer.alloc(16_000 * 2 * 30))), null);
+});
+
+test("通知 WAV 把偏小的说话声拉到约 -16 dBFS，已够响的不再放大", async () => {
+  const { notificationWav, pcm16kToWav } = await import("../src/cowatch-voice.js");
+  const tone = amplitude => {
+    const pcm = Buffer.alloc(16_000 * 2);
+    for (let i = 0; i < 16_000; i++) pcm.writeInt16LE(Math.round(amplitude * Math.sin(i / 5)), i * 2);
+    return pcm16kToWav(pcm);
+  };
+  const rms = wav => {
+    let sum = 0;
+    for (let i = 44; i < wav.length; i += 2) sum += wav.readInt16LE(i) ** 2;
+    return Math.sqrt(sum / ((wav.length - 44) / 2));
+  };
+  const quiet = notificationWav(tone(1770));
+  assert.ok(Math.abs(rms(quiet) - 5200) < 300, String(rms(quiet)));
+  const loud = tone(20_000);
+  assert.ok(Math.abs(rms(notificationWav(loud)) - rms(loud)) < 1500);
 });

@@ -353,7 +353,8 @@ export async function createCowatchTalk({
         const name = "cowatch-" + id + ".wav";
         const voice = state.readJapanese && await writeCowatchVoice(sessions.voiceFile(sessionId, name), audio).catch(() => false) ? name : null;
         text = [line.ja, line.zh].filter(Boolean).join("\n");
-        const message = { id, ts: at, text, ...line, title, sessionId, videoId: videoId || null, voice };
+        // 横幅只露两三行：中文放第一行，日语跟在后面（下拉展开看全）。不带 ja/zh，旧版插件会直接用 text 当正文。
+        const message = { id, ts: at, text: [line.zh, line.ja].filter(Boolean).join("\n"), title, sessionId, videoId: videoId || null, voice };
         const times = state.times.filter(ts => at - ts < 2 * 86400_000);
         if (!direct) times.push(at);
         await saveMessage(sessionId, { id: "cowatch-" + id, role: "echo", ...line, voice, at, videoId: videoId || null, proactive: !direct },
