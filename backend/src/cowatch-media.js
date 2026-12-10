@@ -1,6 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { parseCowatchFrame } from "./cowatch-sessions.js";
 
-const visionPrompt = "用中文客观描述这张抖音截图里的视频内容：画面主体是谁、在做什么、场景氛围，原样摘出视频字幕和标题。如果是评论区，摘出最有意思的两三条评论。忽略点赞数、评论数、分享数、时间、电量、导航栏、按钮和系统弹窗。原样保留书名号、剧名和第几部、第几集。另外把可辨认的博主名、标题、字幕各写在单独一行，分别以「博主：」「标题：」「字幕：」开头，看不清的字段省略。不要评价，不超过 100 字。";
+const visionPrompt = [
+  "先判断当前页面，只能用一行「页面：视频 / 设置 / 聊天 / 桌面 / 其他 / 未知」中的一个值。只有正在播放的视频算视频；聊天截图、图文、系统弹窗、设置、评论区盖住画面时都不算。",
+  "另用一两句话描述眼前发生什么，供同伴聊天，忽略点赞数、时间和电量。非视频页到此为止，不要写以下字段。",
+  "视频页可以逐行原样摘录「博主：」「标题：」「字幕：」。只填清楚读到的内容，不确定就省略，不能猜。",
+  "只有画面片头、角标或播放器明确标出剧名时才填「剧名：」，必须原样抄；能看到第几集才填「集数：第N集」。人名、聊天文字、评论和对白里的书名号不算剧名。标题里的短剧、合集和集数标识请保留。",
+  "普通视频可另写一行「题材：猫猫 / 宠物 / 美食 / 搞笑 / 游戏 / 日常 / 其他」，只写一个值。",
+].join("\n");
 
 // SenseVoice 的表情标签转成声音事件和语气提示。
 const soundTags = new Map([
@@ -194,7 +201,7 @@ export function createCowatchMedia({ env, lehui, fetchImpl, now, onResult, micGr
       const content = result?.choices?.[0]?.message?.content;
       if (typeof content !== "string") return;
       const text = content.replaceAll(key.apiKey, "〔已隐藏〕").trim();
-      remember(visions, ts, text);
+      remember(visions, ts, text, { page: parseCowatchFrame(text).page });
       if (text) await onResult("vision", ts, text, sessionId);
     } catch {
       // 不记录上游错误详情或画面内容。

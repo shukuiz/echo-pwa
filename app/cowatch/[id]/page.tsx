@@ -3,17 +3,46 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeEmpty, NativePage } from "@/components/NativePage";
 import { GIcon } from "@/components/glass/Wall";
-import { apiUrl } from "@/lib/api";
+import { apiUrl, jsonFetch } from "@/lib/api";
 import { cowatchAPI, CowatchLoading, dateLabel, durationLabel, timeLabel, useCowatchRead, type CowatchDetail } from "../shared";
 
-function Session({ session }: { session: CowatchDetail }) {
+function Session({ session, reload }: { session: CowatchDetail; reload: () => void }) {
   const audio = useRef<HTMLAudioElement>();
+  const deletion = useRef<AbortController>();
   const [playing, setPlaying] = useState<string>();
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState<string>();
+  const [deleteError, setDeleteError] = useState("");
   const messages = [...session.messages].sort((a, b) => a.at - b.at);
   const videoIds = new Set(session.videos.map(video => video.id));
   const unassigned = messages.filter(message => !message.videoId || !videoIds.has(message.videoId));
-  useEffect(() => () => audio.current?.pause(), []);
+  const records = [
+    ...session.memories.map(card => ({ ...card, label: card.label || card.title })),
+    ...(session.ordinary ? [{ key: "ordinary", label: session.ordinary }] : []),
+    ...(session.interludes || []).map(item => ({ key: item.key, label: item.text })),
+  ];
+  useEffect(() => () => {
+    audio.current?.pause();
+    deletion.current?.abort();
+  }, []);
+
+  async function remove(key: string) {
+    if (deletion.current) return;
+    const controller = new AbortController();
+    deletion.current = controller;
+    setDeleting(key);
+    setDeleteError("");
+    try {
+      await jsonFetch(`${cowatchAPI}/sessions/${session.id}/records/${encodeURIComponent(key)}`,
+        { method: "DELETE", signal: controller.signal, redirect: "error" });
+      if (!controller.signal.aborted) reload();
+    } catch (failure) {
+      if (!controller.signal.aborted) setDeleteError(failure instanceof Error ? failure.message : "暂时删不了这条记录");
+    } finally {
+      deletion.current = undefined;
+      if (!controller.signal.aborted) setDeleting(undefined);
+    }
+  }
 
   function play(voice: string) {
     audio.current?.pause();
@@ -50,26 +79,33 @@ function Session({ session }: { session: CowatchDetail }) {
   }
 
   return <>
+    <section className="cowatch-section">
+      <h2 className="ios-group-title">这场记下了</h2>
+      {records.length ? <div className="ios-group">
+        {records.map(record => <article className="cowatch-memory" key={record.key}>
+          <header>
+            <h3>{record.label}</h3>
+            <button type="button" className="cowatch-delete" disabled={!!deleting} aria-label={`删除${record.label}`}
+              onClick={() => void remove(record.key)}>{deleting === record.key ? "正在删除…" : "删除"}</button>
+          </header>
+          {"content" in record && <>
+            <p>{record.content.replace(/^【一起看的剧，不是真实发生的事】\n/, "")}</p>
+            {record.aiTake && <p>祂的看法：{record.aiTake}</p>}
+            {record.pending && <p className="ios-caption">等待同步到记忆</p>}
+          </>}
+        </article>)}
+      </div> : <p className="ios-caption cowatch-feedback">这场还没有记下内容。</p>}
+      {deleteError && <p className="ios-caption cowatch-feedback" role="alert">{deleteError}</p>}
+    </section>
     {error && <p className="ios-caption cowatch-feedback" role="alert">{error}</p>}
     <div className="cowatch-timeline">
       {unassigned.map(bubble)}
-      {session.videos.map(video => <section className="cowatch-video" key={video.id}>
+      {session.videos.filter(video => messages.some(message => message.videoId === video.id)).map(video => <section className="cowatch-video" key={video.id}>
         <header><h2>{video.label || "未识别视频"}</h2><time className="ios-caption">{timeLabel(video.startedAt)}</time></header>
         {messages.filter(message => message.videoId === video.id).map(bubble)}
       </section>)}
-      {!session.videos.length && !messages.length && <NativeEmpty icon="cowatch" title="这场还没有对话" />}
+      {!messages.length && <NativeEmpty icon="cowatch" title="这场还没有对话" />}
     </div>
-    <section className="cowatch-section">
-      <h2 className="ios-group-title">这场的剧情记忆</h2>
-      {session.memories.length ? <>
-        {session.memories.map(card => <article className="ios-card cowatch-memory" key={card.key}>
-          <h3>{card.title}</h3>
-          <p>{card.content}</p>
-          {card.aiTake && <><h4>祂的看法</h4><p>{card.aiTake}</p></>}
-        </article>)}
-        <p className="ios-caption cowatch-feedback">在记忆网页里可改</p>
-      </> : <p className="ios-caption cowatch-feedback">这场还没有写入剧情记忆。</p>}
-    </section>
   </>;
 }
 
@@ -77,6 +113,6 @@ export default function CowatchSessionPage({ params }: { params: { id: string } 
   const { data, error, retry } = useCowatchRead<CowatchDetail>(`${cowatchAPI}/sessions/${encodeURIComponent(params.id)}`, 10_000);
   return <NativePage title="共看详情" className="cowatch-page" back="/cowatch" backLabel="记录"
     sub={data && `${dateLabel(data.startedAt)} · ${durationLabel(data.durationMs)}`}>
-    {data ? <Session key={data.id} session={data} /> : <CowatchLoading error={error} retry={retry} />}
+    {data ? <Session key={data.id} session={data} reload={retry} /> : <CowatchLoading error={error} retry={retry} />}
   </NativePage>;
 }

@@ -7,6 +7,10 @@ const sampleRate = 16_000;
 const bytesPerSecond = sampleRate * 2;
 
 export function pcm16kToWav(pcm) {
+  return pcmToWav(pcm, sampleRate);
+}
+
+function pcmToWav(pcm, rate) {
   if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 !== 0) return null;
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
@@ -15,8 +19,8 @@ export function pcm16kToWav(pcm) {
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
   header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(bytesPerSecond, 28);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
   header.writeUInt16LE(2, 32);
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
@@ -64,6 +68,19 @@ export function normalizePCM16kWav(buffer, maxSeconds = 29.99) {
   return pcm16kToWav(pcm);
 }
 
+export function notificationWav(audio) {
+  const normalized = normalizePCM16kWav(audio);
+  if (!normalized) return null;
+  const pcm = normalized.subarray(44);
+  const compact = Buffer.alloc(Math.ceil(pcm.length / 4) * 2);
+  for (let source = 0, target = 0; source < pcm.length; source += 4, target += 2) {
+    const first = pcm.readInt16LE(source);
+    const second = source + 2 < pcm.length ? pcm.readInt16LE(source + 2) : first;
+    compact.writeInt16LE(Math.round((first + second) / 2), target);
+  }
+  return pcmToWav(compact, 8_000);
+}
+
 export async function synthesizeCowatch(ja, signal) {
   const cfg = normVoice((await getConfig()).voice);
   if (!cfg.enabled || !cfg.apiKey) return null;
@@ -73,13 +90,13 @@ export async function synthesizeCowatch(ja, signal) {
 }
 
 export async function writeCowatchVoice(file, audio) {
-  // iOS 通知要求短于 30 秒，规范化为标准 44 字节 PCM WAV 并校验采样长度。
-  const normalized = normalizePCM16kWav(audio, 29.99);
-  if (!normalized) return false;
+  // 下载与网页回放共用单声道 8 kHz WAV，体积约为原来的一半。
+  const compact = notificationWav(audio);
+  if (!compact) return false;
   const temporary = file + ".tmp";
   await mkdir(dirname(file), { recursive: true });
   try {
-    await writeFile(temporary, normalized, { mode: 0o600 });
+    await writeFile(temporary, compact, { mode: 0o600 });
     await rename(temporary, file);
     return true;
   } finally {
