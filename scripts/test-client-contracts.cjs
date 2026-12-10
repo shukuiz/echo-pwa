@@ -52,6 +52,60 @@ function mountTheme(script, state, beauty) {
   return { classes: [...classes], document, window, root, meta };
 }
 
+test("触感走 iOS 原生开关或 8 ms 震动，尊重用户开关和手势", () => {
+  const calls = [];
+  const label = { dataset: { echoHaptic: "on" }, click: () => calls.push("switch") };
+  const navigator = {
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) Version/18.6",
+    userActivation: { isActive: true },
+    vibrate: duration => { calls.push(duration); return true; },
+  };
+  const { haptic, usesSwitchHaptics } = loadModule("haptic", {
+    document: { querySelector: () => label }, navigator,
+  });
+  assert.equal(usesSwitchHaptics(), true);
+  assert.equal(haptic(), true);
+  navigator.userActivation.isActive = false;
+  assert.equal(haptic(), false);
+  navigator.userActivation.isActive = true;
+  label.dataset.echoHaptic = "off";
+  assert.equal(haptic(), false);
+  navigator.userAgent = "Mozilla/5.0 (Linux; Android 15) Chrome/141.0";
+  assert.equal(haptic(), false);
+  label.dataset.echoHaptic = "on";
+  assert.equal(usesSwitchHaptics(), false);
+  assert.equal(haptic(), true);
+  assert.deepEqual(calls, ["switch", 8]);
+});
+
+test("心声纸条直接静态编译并渲染自定义纸条，展开不等待异步", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const style = { css: ".iv-note { color: black }", html: "" };
+  const compiled = { css: style.css };
+  const examined = [];
+  const { default: InnerVoiceNote } = loadTypeScript(
+    path.join(__dirname, "../components/chat/InnerVoiceNote.tsx"), {}, name => {
+      if (name === "@/lib/beauty") return { useBeauty: () => ({ b: { innerVoiceStyle: style } }) };
+      if (name === "@/lib/inner-voice-template") return {
+        compileInnerVoiceStyle: input => { examined.push(input); return compiled; },
+      };
+      if (name === "@/components/Icons") return { IconChevron: () => null };
+      if (name === "./StyledInnerVoicePaper") return ({ text, compiled: input }) => {
+        assert.equal(input, compiled);
+        return React.createElement("em", null, text);
+      };
+      return require(name);
+    },
+  );
+  const note = expanded => renderToStaticMarkup(React.createElement(InnerVoiceNote, { text: "纸条", expanded }));
+  assert.match(note(false), /<details class="ec-inner-voice">.*<em>纸条<\/em><\/details>/);
+  assert.match(note(true), /<details class="ec-inner-voice" open="">.*<em>纸条<\/em><\/details>/);
+  assert.deepEqual(examined, [style, style]);
+  const { compileInnerVoiceStyle } = loadModule("inner-voice-template");
+  assert.equal(compileInnerVoiceStyle(style), compileInnerVoiceStyle(style));
+});
+
 test("聊天小组件的四种样式只接受各自尺寸，并清理无效绑定和已读游标", () => {
   const { newWidget, cleanHomeItems } = loadModule("beauty-data");
   const { cleanChatWidget } = loadModule("chat-widget");
@@ -748,7 +802,7 @@ function mountHomeGrid(items, dockItems = []) {
   }, (specifier) => {
     if (specifier === "@/components/glass/engine") return { engine };
     if (specifier === "@/lib/page-visibility") return { watchPageVisibility: () => () => {} };
-    assert.match(specifier, /^@\/lib\/(?:glassclock|desktop)$/);
+    assert.match(specifier, /^@\/lib\/(?:glassclock|desktop|haptic)$/);
     return loadModule(specifier.split("/").at(-1));
   });
   const elements = new Map([...items, ...dockItems].map(({ id }) => {
@@ -2538,7 +2592,7 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
   const icon = () => React.createElement("svg");
   const resolve = name => {
     if (name.startsWith("@/lib/")) {
-      if (name === "@/lib/store") return { useStore: () => ({ settings: {} }) };
+      if (name === "@/lib/store") return { useStore: () => ({ settings: {} }), useCharName: () => "祂" };
       if (name === "@/lib/chat-voice") return loadTypeScript(path.join(__dirname, "../lib/chat-voice.ts"), {}, n => n === "./idb" ? {} : loadModule(n.slice(2)));
       if (name === "@/lib/chat-files" || name === "@/lib/chat-photos") return {};
       if (name === "@/lib/idb") return { useBlobUrls: () => [] };
@@ -2550,6 +2604,7 @@ test("普通回复和主动消息的思考显示在自己的气泡上方，语�
     if (name === "@/components/ui/code-block") return from("ui/code-block.tsx", resolve);
     if (name === "@/components/ProactiveThinking") return from("ProactiveThinking.tsx", resolve);
     if (name === "./ChatTrace") return from("chat/ChatTrace.tsx", resolve);
+    if (name === "./useMessagePress") return from("chat/useMessagePress.ts", resolve);
     if (name === "./ThoughtText") return { ThoughtText: () => null };
     if (name === "./StickerImage") return { useMessageExpression: message => ({ text: message.text }) };
     if (name === "./InnerVoiceNote") return () => "纸条内容";
@@ -3607,9 +3662,60 @@ test("接续生成只接受当前窗口仍在写的那条，已完成的回复�
       generations: [active("elsewhere", "w2"), active("expired", "w1", "done"), active("done", "w1"), current],
     }) } };
     if (name === "./sticker-contract") return { parseStickerMarkers: text => ({ text }) };
+    if (name === "./echo-actions") return loadModule("echo-actions");
     return {};
   });
   await resumeGenerations(update => { rows = update(rows); }, "w1", new AbortController().signal, () => rows);
   assert.deepEqual(rows.map(row => [row.id, row.status]), [["done", "done"], ["current", "streaming"]]);
   assert.equal(rows[0], done);
+});
+
+test("聊天渲染窗口首次取末尾 50 条，每次向前扩 50 条，跳转可直接展开到目标", () => {
+  const { chatRenderStart, olderChatStart, revealChatStart } = loadModule("chat-render-window");
+  const rows = Array.from({ length: 170 }, (_, i) => ({ id: String(i) }));
+  assert.equal(chatRenderStart([]), 0);
+  const initial = chatRenderStart(rows);
+  assert.equal(initial, 120);
+  const older = olderChatStart(initial);
+  assert.equal(older, 70);
+  assert.equal(chatRenderStart([...rows, { id: "170" }], rows[older].id), 70);
+  assert.equal(chatRenderStart(rows.slice(1), rows[older].id), 69);
+  assert.equal(olderChatStart(20), 0);
+  assert.equal(revealChatStart(rows, older, "8"), 8);
+  assert.equal(revealChatStart(rows, older, "150"), 70);
+  assert.equal(revealChatStart(rows, older, "deleted"), 70);
+});
+
+test("拍自己和祂拍我都留在历史里，但不影响待回复的消息", () => {
+  const { pendingUserMessages } = loadModule("chat-send");
+  const rows = [
+    { id: "text", role: "user", text: "在吗" },
+    { id: "self", role: "user", kind: "pat", patSelf: true, text: "" },
+    { id: "incoming", role: "echo", kind: "pat", text: "" },
+    { id: "pat", role: "user", kind: "pat", text: "" },
+    { id: "quiet", role: "user", kind: "pat", patQuiet: true, text: "" },
+  ];
+  assert.deepEqual(pendingUserMessages(rows).map(m => m.id), ["text", "pat"]);
+});
+
+test("前端隐藏拍一拍和回应暗号，流式中没有写完的暗号也不显示", () => {
+  const { parseEchoActions, stripInteractionMarkers } = loadModule("echo-actions");
+  assert.equal(parseEchoActions("来了\n[[echo:react:🥺]]\n[[echo:pat]]").text, "来了");
+  assert.equal(parseEchoActions("来了[[echo:react:👋]]").text, "来了");
+  assert.equal(stripInteractionMarkers("来了\n[[echo:re", true).trimEnd(), "来了");
+  const file = ["[[echo:file:例子.md]]", "```markdown", "[[echo:pat]]", "```"].join("\n");
+  assert.equal(parseEchoActions(file).actions[0].content, "[[echo:pat]]");
+});
+
+test("历史消息保留引用快照、表情回应和拍一拍的空后缀", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  const quote = { id: "original", who: "ai", text: "上一句", part: 1 };
+  const reaction = { emoji: "🥺", at: 10 };
+  const row = hydrateHistoryMessage({ id: "reply", role: "user", text: "收到", quote, reaction });
+  assert.deepEqual(row.quote, quote);
+  assert.deepEqual(row.reaction, reaction);
+  const pat = hydrateHistoryMessage({ id: "pat", role: "user", kind: "pat", patSelf: true, patSuffix: "" });
+  assert.equal(pat.kind, "pat");
+  assert.equal(pat.patSelf, true);
+  assert.equal(pat.patSuffix, "");
 });

@@ -13,6 +13,8 @@ export type Card =
 
 export type ChatFile = { name: string; chars: number; text: string; bytes?: number };
 export type ProactiveThinking = { tags: string[]; summary: string };
+export type MessageQuote = { id: string; part?: number; who: "me" | "ai"; text: string };
+export type MessageReaction = { emoji: string; at: number };
 
 export type Msg = {
   id: string;
@@ -21,6 +23,13 @@ export type Msg = {
   proactiveThinking?: ProactiveThinking;
   role: Role;
   text: string;
+  quote?: MessageQuote;
+  reaction?: MessageReaction;
+  kind?: "pat";
+  patSelf?: boolean;
+  patQuiet?: boolean;
+  patSuffix?: string;
+  interactionOnly?: boolean;
   status?: ReplyStatus;
   errorMessage?: string;
   /** 出错原因分类和可以做的事（重试 / 去设置 / 重新登录） */
@@ -115,6 +124,10 @@ export type Settings = {
   messageSoundType: "soft" | "bell" | "tap";
   showStatusBar: boolean;
   splitBubbles: boolean;
+  patMySuffix?: string;
+  patEchoSuffix?: string;
+  patEchoEnabled?: boolean;
+  hapticFeedback?: boolean;
   /** 展开思考框时自动把英文思考翻成中文（免费接口，失败就显示原文） */
   thinkTranslate: boolean;
   translateShow: "below" | "tap" | "off";

@@ -49,6 +49,10 @@ const defaultState: State = {
     messageSoundType: "soft",
     showStatusBar: true,
     splitBubbles: true,
+    patMySuffix: "的脑袋",
+    patEchoSuffix: "的小脸",
+    patEchoEnabled: true,
+    hapticFeedback: true,
     thinkTranslate: true,
     translateShow: "below",
     mute: false,
@@ -104,6 +108,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           settings: {
             ...p.settings,
             ...(typeof saved.settings?.splitBubbles === "boolean" ? { splitBubbles: saved.settings.splitBubbles } : {}),
+            ...(typeof saved.settings?.patMySuffix === "string" ? { patMySuffix: saved.settings.patMySuffix } : {}),
+            ...(typeof saved.settings?.patEchoSuffix === "string" ? { patEchoSuffix: saved.settings.patEchoSuffix } : {}),
+            ...(typeof saved.settings?.patEchoEnabled === "boolean" ? { patEchoEnabled: saved.settings.patEchoEnabled } : {}),
+            ...(typeof saved.settings?.hapticFeedback === "boolean" ? { hapticFeedback: saved.settings.hapticFeedback } : {}),
             ...(typeof saved.settings?.quietThink === "boolean" ? { quietThink: saved.settings.quietThink } : {}),
             ...(typeof saved.settings?.showStatusBar === "boolean" ? { showStatusBar: saved.settings.showStatusBar } : {}),
             ...(typeof saved.settings?.thinkTranslate === "boolean" ? { thinkTranslate: saved.settings.thinkTranslate } : {}),
@@ -138,6 +146,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const persist = ECHO_AUTH_ENABLED
         ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
           splitBubbles: state.settings.splitBubbles,
+          patMySuffix: state.settings.patMySuffix, patEchoSuffix: state.settings.patEchoSuffix,
+          patEchoEnabled: state.settings.patEchoEnabled, hapticFeedback: state.settings.hapticFeedback,
           quietThink: state.settings.quietThink, showStatusBar: state.settings.showStatusBar, translateShow: state.settings.translateShow,
           thinkTranslate: state.settings.thinkTranslate,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
@@ -258,6 +268,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <StoreCtx.Provider value={{ ...state, ready, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow, dismissWindowReminder }}>
+      <label aria-hidden="true" className="opacity-0 pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden"
+        data-echo-haptic={state.settings.hapticFeedback === false ? "off" : "on"}>
+        <input type="checkbox" tabIndex={-1} {...{ switch: "" }} />
+      </label>
       {children}
       {toastText && (
         <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+64px)] z-[70] flex justify-center">

@@ -76,6 +76,7 @@ export default function SettingsPage() {
           <SettingsLink href="/settings/reply-timeout">回复等待</SettingsLink>
           <SettingsLink href="/settings/translation" value={translation ? translation.label : undefined}>翻译显示</SettingsLink>
           <SettingsLink href="/settings/context" value={contextSummary}>上下文与换窗</SettingsLink>
+          <SettingsLink href="/settings/interaction" value="拍一拍、触感">互动</SettingsLink>
         </SettingsGroup>
         <SettingsGroup title="记忆">
           <SettingsLink href="/settings/memory">记忆检索</SettingsLink>

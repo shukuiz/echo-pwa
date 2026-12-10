@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { haptic } from "@/lib/haptic";
 import { GIcon } from "./glass/Wall";
 
 export function NativePage({ title, sub, right, footer, back = "/", backLabel = "桌面", onBack, className = "", compactTitle = false, children }: {
@@ -57,10 +58,13 @@ export function NativeSegments<T extends string>({ label, value, options, onChan
   </div>;
 }
 
-export function NativeSwitch({ label, checked, onChange, disabled }: {
-  label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;
+export function NativeSwitch({ label, checked, onChange, disabled, hapticFeedback = true }: {
+  label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean; hapticFeedback?: boolean;
 }) {
-  return <button type="button" className="ios-switch" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}><span /></button>;
+  return <button type="button" className="ios-switch" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => {
+    if (hapticFeedback) haptic();
+    onChange(!checked);
+  }}><span /></button>;
 }
 
 export function NativeIcon({ name, file = false }: { name: string; file?: boolean }) {

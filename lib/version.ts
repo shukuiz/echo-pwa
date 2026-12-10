@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.37.0";
+export const APP_VERSION = "0.38.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "本窗前情、换窗提醒和设置分组",
+    version: APP_VERSION, date: "2026-12-10", title: "滑动引用、回应、拍一拍和触感",
+    items: [
+      { t: "滑动引用", d: "在聊天里向左或向右滑气泡，就能引用这一句。发出后点引用可以跳回原消息。引用同步和让祂读到引用需要新版 Echo 后端。" },
+      { t: "回应和拍一拍", d: "长按气泡可以选表情回应，双击头像可以拍一拍。拍一拍需要新版 Echo 后端，表情回应与祂的主动互动还需要后端启用登录。" },
+      { t: "互动设置", d: "在「设置 → 聊天 → 互动」可以改拍一拍的后缀、设置祂会不会主动拍你，以及开关触感。iPhone 的聊天触感依赖 iOS 18 引入的系统开关，iOS 26.5 起禁止网页用脚本触发这类触感。" },
+      { t: "聊天更轻快", d: "进入聊天先显示最近 50 条，往上翻会加载更早的消息。心声纸条点开即可查看。" },
+    ],
+  },
+  {
+    version: "0.37.0", date: "2026-12-10", title: "本窗前情、换窗提醒和设置分组",
     items: [
       { t: "本窗前情（小本本）", d: "聊到 60 条后，祂会开始整理前面的聊天。在「设置 → 聊天 → 上下文与换窗」可以查看、修改小本本，也可以补整理漏掉的消息。需要新版 Echo 后端和反重力或硅基流动。" },
       { t: "300 条换窗提醒", d: "聊到 300 条，聊天底部会出现换窗提醒。点「再聊聊」就会关闭这一窗的提醒。需要新版 Echo 后端。" },

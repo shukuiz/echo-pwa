@@ -71,7 +71,7 @@ async function waitForStickerSight(unseen: Map<string, string[]>, options: Stick
 
 export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boolean, library: StickerLibrary, sight?: StickerSight) {
   // 按 10 条一块滚动，避免每轮都移走历史开头。
-  const usable = history.filter((m) => m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || m.imageCount || (m.images && m.images.length));
+  const usable = history.filter((m) => m.kind === "pat" || m.card?.type === "song" || m.card?.type === "player_command" || m.text || m.expression || m.sticker || m.files?.length || m.imageCount || (m.images && m.images.length));
   const pendingIds = new Set(pending.map(m => m.id));
   const context = usable.filter(m => !pendingIds.has(m.id));
   const recent = context.slice(Math.max(0, Math.floor((context.length - 20) / 10) * 10));
@@ -104,8 +104,12 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
   };
   const inputFor = (m: Msg, i: number) => {
     return {
+      id: m.id,
       role: m.role,
       text: textOf(m, i),
+      ...(m.quote ? { quote: m.quote } : {}),
+      ...(m.reaction ? { reaction: m.reaction } : {}),
+      ...(m.kind === "pat" ? { kind: m.kind, patSelf: m.patSelf, patSuffix: m.patSuffix } : {}),
       ...(m.at ? { at: m.at } : {}),
       ...(m.letterIds?.length ? { letterIds: m.letterIds } : {}),
       ...(i === lastUser && m.files?.length ? { attachmentMeta: {
@@ -131,17 +135,22 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
   }
   const input: ChatMsgInput[] = recent.map(inputFor);
   if (pending.length) {
-    const text = (await Promise.all(pending.map(async m => {
+    const parts = await Promise.all(pending.map(async m => {
       const files = m.files && await Promise.all(m.files.map(async (file, i) => ({
         ...file, text: file.text || await loadFileText(fileKey(m.id, i)),
       })));
-      return textOf({ ...m, files }, -1);
-    }))).join("\n\n");
+      return {
+        text: textOf({ ...m, files }, -1),
+        ...(m.quote ? { quote: m.quote } : {}),
+        ...(m.kind === "pat" ? { kind: m.kind, patSelf: m.patSelf, patSuffix: m.patSuffix } : {}),
+      };
+    }));
+    const text = parts.map(part => part.text).join("\n\n");
     const images = pending.flatMap(m => m.images ?? []).slice(0, 4);
     const letterIds = pending.flatMap(m => m.letterIds ?? []).slice(-5);
     const stickerImages = pending.flatMap(m => pictures.get(m.id) || []);
-    const originals = pending.map(({ id, text, at, sticker }) => ({ id, text: sticker ? "" : text, at }));
-    input.push({ role: "user", text, originals, ...(images.length ? { images } : {}), ...(stickerImages.length ? { stickerImages } : {}), ...(letterIds.length ? { letterIds } : {}) });
+    const originals = pending.map(({ id, text, at, sticker, kind }) => ({ id, text: sticker ? "" : text, at, ...(kind ? { kind } : {}) }));
+    input.push({ role: "user", text, originals, ...(parts.some(part => part.quote || part.kind) ? { turnParts: parts } : {}), ...(images.length ? { images } : {}), ...(stickerImages.length ? { stickerImages } : {}), ...(letterIds.length ? { letterIds } : {}) });
   }
   return input;
 }

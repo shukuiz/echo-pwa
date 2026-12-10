@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { changeStickers, downloadFile, exportStickers, libraryBytes, restoreStickers, useStickers, type StickerPreferences } from "@/lib/stickers";
+import { haptic } from "@/lib/haptic";
 import StickerNameManager from "./StickerNameManager";
 import { useStore, CharName } from "@/lib/store";
 import SettingsScreen from "../SettingsScreen";
@@ -32,7 +33,7 @@ export default function StickerSettings() {
         <button type="button" className="ep-item" disabled={busy} onClick={() => void transfer(async () => downloadFile(await exportStickers(library), "echo-stickers.json"), "已生成表情包文件")}>导出表情包文件</button>
         <button type="button" className="ep-item" disabled={busy} onClick={() => restore.current?.click()}>从文件恢复</button>
         <input ref={restore} type="file" hidden accept=".json,application/json" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void transfer(() => restoreStickers(file), "已恢复表情包"); }} />
-        <label className="ep-settings-row ep-toggle">打字时推荐表情<input type="checkbox" role="switch" checked={preferences.recommendations} onChange={(e) => update({ recommendations: e.target.checked })} /></label>
+        <label className="ep-settings-row ep-toggle">打字时推荐表情<input type="checkbox" role="switch" checked={preferences.recommendations} onChange={(e) => { haptic(); update({ recommendations: e.target.checked }); }} /></label>
       </section>
       <section className="ep-page-card ep-surface ep-form">
         {([["stickerRate", "表情包频率"], ["kaomojiRate", "颜文字频率"]] as const).map(([field, label]) =>

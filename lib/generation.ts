@@ -7,9 +7,9 @@
 import { acknowledgeStoryNote, storyListeningNote } from "./erbian/db";
 import { uid, type Msg } from "./model";
 import { useSyncExternalStore } from "react";
-import { api, ApiError, type GenSnapshot } from "./api";
+import { api, ApiError, type ChatInteractions, type GenSnapshot } from "./api";
 import { cloudMusicNow, receivePlayerCommand } from "./cloud-player";
-import { fileCardFromActions, parseEchoActions, type EchoAction } from "./echo-actions";
+import { fileCardFromActions, parseEchoActions, stripInteractionMarkers, type EchoAction } from "./echo-actions";
 
 import { planVoiceReply, voiceLayout } from "./chat-presentation";
 import { mergeStep, type ChatStep } from "./chat-steps";
@@ -67,7 +67,7 @@ function patchIf(echoId: string, genId: string, fn: (m: Msg) => Partial<Msg>) {
 }
 
 function streamDisplay(text: string) {
-  return parseStickerMarkers(text.replace(/^[ \t]*\[\[echo:[^\n]*$/gm, "").replace(/\[\[tr:[^\]]*\]?$/, ""), true).text;
+  return parseStickerMarkers(stripInteractionMarkers(text, true).replace(/^[ \t]*\[\[echo:[^\n]*$/gm, "").replace(/\[\[tr:[^\]]*\]?$/, ""), true).text;
 }
 
 function applySnapshot(echoId: string, s: GenSnapshot) {
@@ -86,6 +86,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
       reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
       innerVoice: s.innerVoice,
       innerVoiceRequested: s.innerVoiceRequested,
+      interactionOnly: s.interactionOnly,
       note: s.note || undefined,
       model: s.model || undefined,
       status: s.status,
@@ -123,6 +124,7 @@ function poll(echoId: string, genId: string, misses = 0) {
 export async function startGeneration(opts: {
   set: SetMessages; history: Msg[]; echoId?: string; regenerate?: boolean; model?: string; modelConnection?: string; skillIds?: string[]; replyOnly?: boolean; windowId?: string; room?: Msg["room"];
   pillIds?: string[];
+  interactions?: ChatInteractions;
   stickerFallback?: VisionModel;
   /** 回复里带了「小动作」暗号时回调：正文已经剥干净，动作交给页面去执行 */
   onSticker?: (messageId: string, stickerId: string) => Promise<void>;
@@ -153,6 +155,7 @@ export async function startGeneration(opts: {
   let song: Extract<Msg["card"], { type: "song" }> | undefined;
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
   let stepSupport = false;
+  let interactionOnly = false;
   try {
     const library = await readyStickerLibrary();
     controller.signal.throwIfAborted();
@@ -176,6 +179,7 @@ export async function startGeneration(opts: {
     const userId = latestUser?.id;
     await api.chatStream(input, {
       room, storyTitle: storyNote?.title, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
+      interactions: opts.interactions,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, pillIds: opts.pillIds,
       signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onStepSupport: () => { stepSupport = true; },
@@ -188,6 +192,7 @@ export async function startGeneration(opts: {
         patchIf(echoId, genId, () => ({ text: streamDisplay(text) }));
       },
       onAlbum: data => { album = data; patchIf(echoId, genId, () => ({ album })); },
+      onInteractions: only => { interactionOnly = only; },
       onSong: card => { song = card; patchIf(echoId, genId, () => ({ card })); },
       onPlayerCommand: card => { command = card; patchIf(echoId, genId, () => ({ card })); },
       onNote: (t) => patchIf(echoId, genId, () => ({ note: t })),
@@ -213,7 +218,7 @@ export async function startGeneration(opts: {
     if (name?.id) void opts.onSticker?.(echoId, name.id);
     setMsgs?.((ms) => ms.map((m) => {
       if (m.id !== echoId || m.genId !== genId) return m;
-      return { ...m, text, voiceParts: plan?.parts, expression: name ? name.id || name.name : undefined, status: m.status === "stopped" ? "stopped" : "done" };
+      return { ...m, text, voiceParts: plan?.parts, expression: name ? name.id || name.name : undefined, ...(interactionOnly ? { interactionOnly: true } : {}), status: m.status === "stopped" ? "stopped" : "done" };
     }));
     setLive(null);
     const onAction = opts.onAction;
