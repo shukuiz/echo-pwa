@@ -1,5 +1,4 @@
 import notify
-import Darwin
 import UIKit
 import UserNotifications
 
@@ -13,11 +12,11 @@ final class CowatchNotificationsDelegate: NSObject, UIApplicationDelegate, UNUse
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let reply = UNTextInputNotificationAction(identifier: CowatchNotifications.reply, title: "回复",
-            options: [], textInputButtonTitle: "发送", textInputPlaceholder: "跟 echo 说…")
+            options: [], textInputButtonTitle: "发送", textInputPlaceholder: "跟祂说…")
+        let quiet = UNNotificationAction(identifier: CowatchNotifications.quiet, title: "安静 10 分钟", options: [])
         center.setNotificationCategories([UNNotificationCategory(identifier: CowatchNotifications.category,
-            actions: [reply], intentIdentifiers: [], options: [])])
+            actions: [reply, quiet], intentIdentifiers: [], options: [])])
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-
         notify_register_dispatch(CowatchNotifications.wakeName, &wakeToken, .main) { [weak self] _ in
             Task { @MainActor in await self?.collectIfNeeded() }
         }
@@ -25,22 +24,17 @@ final class CowatchNotificationsDelegate: NSObject, UIApplicationDelegate, UNUse
     }
 
     func collectIfNeeded() async {
+        guard !collecting else { return }
         let defaults = CowatchConfig.groupDefaults ?? .standard
         let config = CowatchConfig.load(from: defaults)
-        let notifications = CowatchNotifications(config: config, defaults: defaults)
-        guard notifications.needsHost, !collecting else { return }
         collecting = true
         defer { collecting = false }
         do {
-            let (data, response) = try await CowatchHTTP.session.data(for: config.inbox(after: notifications.lastID))
+            let (data, response) = try await CowatchHTTP.session.data(for: config.inbox())
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
             let messages = try JSONDecoder().decode([CowatchMessage].self, from: data)
-            let before = notifications.lastID
-            await notifications.deliver(messages, fromExtension: false)
-            if notifications.lastID > before {
-                _ = try await CowatchHTTP.session.data(for: config.inbox(after: notifications.lastID))
-            }
-        } catch { /* 游标会随下次心跳或主 App 恢复时再次同步。 */ }
+            await CowatchNotifications(config: config).deliver(messages, fromExtension: false)
+        } catch { /* 服务器仍会按每条通知的确认期限处理。 */ }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -50,40 +44,67 @@ final class CowatchNotificationsDelegate: NSObject, UIApplicationDelegate, UNUse
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        guard response.actionIdentifier == CowatchNotifications.reply,
-              let input = response as? UNTextInputNotificationResponse else { completionHandler(); return }
         let defaults = CowatchConfig.groupDefaults ?? .standard
         let config = CowatchConfig.load(from: defaults)
-        let text = input.userText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { completionHandler(); return }
+        let info = response.notification.request.content.userInfo
+        let draft: CowatchReply?
+        let action: URLRequest?
+        if response.actionIdentifier == CowatchNotifications.reply,
+           let input = response as? UNTextInputNotificationResponse {
+            let text = input.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { completionHandler(); return }
+            let message = CowatchReply(text: text, sessionId: info["sessionId"] as? String, videoId: info["videoId"] as? String)
+            draft = message
+            action = try? config.say(message)
+        } else if response.actionIdentifier == CowatchNotifications.quiet {
+            draft = nil
+            action = try? config.quiet()
+        } else {
+            completionHandler()
+            return
+        }
+
         let app = UIApplication.shared
-        var token: UIBackgroundTaskIdentifier = .invalid
+        var taskID: UIBackgroundTaskIdentifier = .invalid
         var request: URLSessionDataTask?
         var finished = false
+        func complete() {
+            if taskID != .invalid {
+                let id = taskID
+                taskID = .invalid
+                app.endBackgroundTask(id)
+            }
+            completionHandler()
+        }
         func finish(_ success: Bool) {
             guard !finished else { return }
             finished = true
             if !success {
                 let content = UNMutableNotificationContent()
-                content.title = "echo"
-                content.body = "后台回复发送失败，点开共看可以重新发送。"
-                defaults.set(text, forKey: "CowatchUnsentReply")
-                center.add(UNNotificationRequest(identifier: "cowatch-unsent", content: content, trigger: nil),
-                           withCompletionHandler: nil)
+                content.title = info["roleName"] as? String ?? "祂"
+                if let draft {
+                    draft.saveDraft(defaults)
+                    content.body = "回复还没发出，打开共看可以重发。"
+                } else {
+                    content.body = "暂时没能暂停发言。"
+                }
+                center.add(UNNotificationRequest(identifier: "cowatch-action-error", content: content, trigger: nil)) { _ in
+                    DispatchQueue.main.async { complete() }
+                }
+                return
             }
-            if token != .invalid { app.endBackgroundTask(token) }
-            completionHandler()
+            complete()
         }
-        token = app.beginBackgroundTask(withName: "共看回复") {
+        guard let action else { finish(false); return }
+        taskID = app.beginBackgroundTask(withName: "共看通知操作") {
             request?.cancel()
             finish(false)
         }
-        do {
-            request = CowatchHTTP.session.dataTask(with: try config.say(text)) { _, response, error in
-                let accepted = error == nil && (response as? HTTPURLResponse)?.statusCode == 202
-                DispatchQueue.main.async { finish(accepted) }
-            }
-            request?.resume()
-        } catch { finish(false) }
+        request = CowatchHTTP.session.dataTask(with: action) { _, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let accepted = error == nil && (200..<300).contains(code)
+            DispatchQueue.main.async { finish(accepted) }
+        }
+        request?.resume()
     }
 }

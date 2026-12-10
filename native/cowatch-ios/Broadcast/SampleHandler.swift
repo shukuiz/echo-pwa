@@ -12,6 +12,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let uploadSlot = DispatchSemaphore(value: 1)
     private var activeUpload: URLSessionDataTask?
     private var mic: CowatchAudio?
+    private let micState = NSLock()
+    private var settingsReady = false
+    private var micStopping = false
     private var notifications: CowatchNotifications?
     private var audio: CowatchAudio?
     private var previousThumbnail: [UInt8]?
@@ -25,10 +28,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let defaults = CowatchConfig.groupDefaults
         config = CowatchConfig.load(from: defaults)
+        micState.lock()
         audio = CowatchAudio(config: config)
-        mic = CowatchAudio(config: config, microphone: true)
-        notifications = CowatchNotifications(config: config, defaults: defaults ?? .standard)
-        notifications?.startBroadcast()
+        mic = nil
+        settingsReady = false
+        micStopping = false
+        micState.unlock()
+        notifications = CowatchNotifications(config: config)
+        (defaults ?? .standard).set(0, forKey: "CowatchInbox." + config.server + ".count")
         appGroupOK = defaults != nil
         previousThumbnail = nil
         nextFrameAt = 0
@@ -47,11 +54,25 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard broadcasting else { return }
         if sampleBufferType == .audioMic {
-            mic?.enqueue(sampleBuffer)
+            let micAllowed = CowatchConfig.groupDefaults?.bool(forKey: CowatchSettings.microphoneKey) ?? false
+            micState.lock()
+            let channel: CowatchAudio?
+            if !micStopping && settingsReady && micAllowed {
+                if mic == nil { mic = CowatchAudio(config: config, microphone: true) }
+                channel = mic
+            } else {
+                mic = nil
+                channel = nil
+            }
+            micState.unlock()
+            channel?.enqueue(sampleBuffer)
             return
         }
         if sampleBufferType == .audioApp {
-            audio?.enqueue(sampleBuffer)
+            micState.lock()
+            let channel = audio
+            micState.unlock()
+            channel?.enqueue(sampleBuffer)
             return
         }
         guard sampleBufferType == .video, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
@@ -107,9 +128,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         broadcasting = false
+        micState.lock()
+        micStopping = true
+        settingsReady = false
+        let channels = [audio, mic].compactMap { $0 }
+        micState.unlock()
         let audioDeadline = DispatchTime.now() + 3
         let drained = DispatchGroup()
-        for channel in [audio, mic].compactMap({ $0 }) {
+        for channel in channels {
             drained.enter()
             channel.finish { drained.leave() }
         }
@@ -124,8 +150,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let stopped = DispatchSemaphore(value: 0)
         _ = upload(heartbeat(event: "stop")) { stopped.signal() }
         _ = stopped.wait(timeout: .now() + 2)
+        micState.lock()
         audio = nil
         mic = nil
+        micState.unlock()
     }
 
     private func grayscaleThumbnail(_ image: CIImage) -> [UInt8] {
@@ -153,10 +181,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func heartbeat(width: Int = 0, height: Int = 0, jpeg: Data? = nil, changed: Double = 0,
                            event: String? = nil) -> Heartbeat {
         defer { seq += 1 }
+        micState.lock()
+        let currentAudio = audio
+        let currentMic = mic
+        micState.unlock()
         return Heartbeat(
             seq: seq, w: width, h: height, bytes: jpeg?.count ?? 0, changed: changed,
-            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString(), audioChunks: audio?.sentChunks,
-            micChunks: mic?.sentChunks, notified: notifications?.count, after: notifications?.lastID
+            appGroupOK: appGroupOK, event: event, frame: jpeg?.base64EncodedString(), audioChunks: currentAudio?.sentChunks,
+            micChunks: currentMic?.sentChunks,
+            notified: (CowatchConfig.groupDefaults ?? .standard).integer(forKey: "CowatchInbox." + config.server + ".count")
         )
     }
 
@@ -165,13 +198,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
             completion()
             return nil
         }
-        let task = CowatchHTTP.session.dataTask(with: request) { [notifications] data, response, _ in
+        let task = CowatchHTTP.session.dataTask(with: request) { [weak self, notifications] data, response, _ in
+            defer { completion() }
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
-                  let ack = try? JSONDecoder().decode(HeartbeatReply.self, from: data),
-                  !ack.messages.isEmpty, let notifications else { completion(); return }
-            Task {
-                await notifications.deliver(ack.messages, fromExtension: true)
-                completion()
+                  let ack = try? JSONDecoder().decode(HeartbeatReply.self, from: data) else { return }
+            if let settings = ack.settings, let self {
+                self.micState.lock()
+                settings.save(to: CowatchConfig.groupDefaults)
+                if !self.micStopping { self.settingsReady = true }
+                self.micState.unlock()
+            }
+            if !ack.messages.isEmpty, let notifications {
+                Task { await notifications.deliver(ack.messages, fromExtension: true) }
             }
         }
         task.resume()

@@ -38,6 +38,7 @@ final class CowatchAudio {
     }
 
     func enqueue(_ buffer: CMSampleBuffer) {
+        guard microphoneEnabled else { return }
         let total = CMSampleBufferGetNumSamples(buffer)
         guard total > 0, total <= Int(Int32.max) else { return }
         var offset = 0
@@ -67,7 +68,12 @@ final class CowatchAudio {
         }
     }
 
+    private var microphoneEnabled: Bool {
+        !microphone || CowatchConfig.groupDefaults?.bool(forKey: CowatchSettings.microphoneKey) == true
+    }
+
     private func consume(_ input: PCMInput) {
+        guard microphoneEnabled else { return }
         if resampler?.inputRate != input.sampleRate {
             resampler?.convert([], endOfStream: true, output: append)
             resampler = Resampler(inputRate: input.sampleRate)
@@ -178,7 +184,7 @@ final class CowatchAudio {
     }
 
     private func upload(_ wav: Data) {
-        guard let request = try? config.request(forWAV: wav, microphone: microphone) else { return }
+        guard microphoneEnabled, let request = try? config.request(forWAV: wav, microphone: microphone) else { return }
         uploading = true
         CowatchHTTP.session.dataTask(with: request) { [self] _, response, error in
             let accepted = error == nil && (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true

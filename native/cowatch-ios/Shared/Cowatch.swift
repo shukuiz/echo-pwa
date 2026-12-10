@@ -41,10 +41,10 @@ struct CowatchConfig {
     var server: String
     var token: String
 
-    static var groupDefaults: UserDefaults? {
+    static let groupDefaults: UserDefaults? = {
         guard let groupID else { return nil }
         return UserDefaults(suiteName: groupID)
-    }
+    }()
 
     static var bundleID: String { Bundle.main.bundleIdentifier ?? "" }
 
@@ -72,33 +72,49 @@ struct CowatchConfig {
         return upload
     }
 
-    func say(_ text: String) throws -> URLRequest {
-        try request(path: "say", body: JSONEncoder().encode(["text": text]))
+    func say(_ reply: CowatchReply) throws -> URLRequest {
+        try request(path: "say", body: JSONEncoder().encode(reply))
     }
 
-    func settings(_ level: CowatchLevel? = nil) throws -> URLRequest {
-        try request(path: "settings", body: level.map { try JSONEncoder().encode(["level": $0]) })
+    func settings(microphone: Bool? = nil, level: CowatchLevel? = nil) throws -> URLRequest {
+        struct Patch: Encodable {
+            let microphone: Bool?
+            let level: CowatchLevel?
+        }
+        let body = microphone == nil && level == nil ? nil : try JSONEncoder().encode(Patch(microphone: microphone, level: level))
+        return try request(path: "plugin/settings", body: body)
     }
 
-    func inbox(after: Int64) throws -> URLRequest {
-        var req = try request(path: "inbox")
-        guard let url = req.url else { throw CowatchError.missingConfiguration }
-        req.url = url.appending(queryItems: [URLQueryItem(name: "after", value: String(after))])
-        return req
+    func inbox() throws -> URLRequest {
+        try request(path: "inbox")
     }
 
-    private func request(path: String, contentType: String = "application/json", body: Data? = nil) throws -> URLRequest {
+    func acknowledge(_ id: Int64) throws -> URLRequest {
+        try request(path: "ack", body: JSONEncoder().encode(["ids": [id]]))
+    }
+
+    func quiet() throws -> URLRequest {
+        try request(path: "quiet", body: Data("{}".utf8))
+    }
+
+    func voice(session: String, name: String) throws -> URLRequest {
+        try request(path: "voice/\(session)/\(name)", timeout: 3)
+    }
+
+    private func request(path: String, contentType: String = "application/json", body: Data? = nil, timeout: TimeInterval = 10) throws -> URLRequest {
         guard let url = URL(string: server), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, !token.isEmpty else {
             throw CowatchError.missingConfiguration
         }
 
-        let endpoint = url.appendingPathComponent("api").appendingPathComponent("cowatch")
-            .appendingPathComponent(path)
-        var request = URLRequest(url: endpoint, timeoutInterval: 10)
+        let base = url.appendingPathComponent("api").appendingPathComponent("cowatch")
+        let endpoint = path.split(separator: "/").reduce(base) { $0.appendingPathComponent(String($1)) }
+        var request = URLRequest(url: endpoint, timeoutInterval: timeout)
         request.httpMethod = body == nil ? "GET" : "POST"
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if body != nil {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
         request.setValue(token, forHTTPHeaderField: "X-Cowatch-Token")
         request.httpBody = body
         return request
@@ -153,19 +169,21 @@ struct Heartbeat: Encodable {
     var audioChunks: Int? = nil
     var micChunks: Int? = nil
     var notified: Int? = nil
-    var after: Int64? = nil
     var connectionTest: Bool? = nil
 }
 
 enum CowatchHTTP {
-    static let session: URLSession = {
+    static let session = makeSession(timeout: 10)
+    static let soundSession = makeSession(timeout: 3)
+
+    private static func makeSession(timeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
         config.urlCache = nil
         config.httpShouldSetCookies = false
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-    }()
+    }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(
@@ -196,7 +214,6 @@ private func physicalFootprintMB() -> Double {
 enum CowatchLevel: String, Codable, CaseIterable {
     case mute, quiet, sometimes, chatty
 
-    static let key = "CowatchLevel"
     var title: String {
         switch self {
         case .mute: return "静音"
@@ -204,5 +221,34 @@ enum CowatchLevel: String, Codable, CaseIterable {
         case .sometimes: return "偶尔"
         case .chatty: return "话痨"
         }
+    }
+}
+
+struct CowatchReply: Codable {
+    let text: String
+    var sessionId: String? = nil
+    var videoId: String? = nil
+
+    static func loadDraft(_ defaults: UserDefaults) -> Self? {
+        if let data = defaults.data(forKey: "CowatchUnsentReply"),
+           let draft = try? JSONDecoder().decode(Self.self, from: data) { return draft }
+        return defaults.string(forKey: "CowatchUnsentReply").map { Self(text: $0) }
+    }
+
+    func saveDraft(_ defaults: UserDefaults) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: "CowatchUnsentReply")
+    }
+}
+
+struct CowatchSettings: Codable {
+    static let microphoneKey = "CowatchMicrophoneEnabled"
+    let level: CowatchLevel
+    var microphone: Bool
+    let readJapanese: Bool
+    let rememberPlot: Bool
+
+    func save(to defaults: UserDefaults?) {
+        defaults?.set(microphone, forKey: Self.microphoneKey)
+        defaults?.set(readJapanese, forKey: "CowatchReadJapanese")
     }
 }

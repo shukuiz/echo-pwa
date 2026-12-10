@@ -21,16 +21,16 @@ private struct CowatchView: View {
     @State private var config: CowatchConfig
     @State private var result = ""
     @State private var testing = false
-    @State private var level: CowatchLevel
+    @State private var settings: CowatchSettings?
     @State private var syncing = false
     @State private var draft = ""
+    @State private var restoredReply: CowatchReply?
     @State private var sending = false
     @Environment(\.scenePhase) private var phase
 
     init() {
         let defaults = CowatchConfig.groupDefaults
         groupDefaults = defaults
-        _level = State(initialValue: CowatchLevel(rawValue: (defaults ?? .standard).string(forKey: CowatchLevel.key) ?? "") ?? .sometimes)
         _config = State(initialValue: CowatchConfig.load(from: defaults ?? .standard))
     }
 
@@ -39,9 +39,9 @@ private struct CowatchView: View {
             Form {
                 Section {
                     VStack(spacing: 3) {
-                        BroadcastPicker()
+                        BroadcastPicker(microphone: settings?.microphone ?? false)
                             .frame(width: 72, height: 64)
-                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                         Text("开始共看")
                             .font(.headline)
                             .accessibilityHidden(true)
@@ -50,23 +50,37 @@ private struct CowatchView: View {
                     .padding(.vertical, 8)
                 }
 
-                Section("开口频率") {
-                    Picker("开口频率", selection: Binding(get: { level }, set: { selected in
-                        let previous = level
-                        level = selected
-                        syncing = true
-                        Task { await syncLevel(selected, previous: previous) }
-                    })) {
-                        ForEach(CowatchLevel.allCases, id: \.self) { Text($0.title).tag($0) }
+                Section("共看设置") {
+                    if let settings {
+                        Picker("开口频率", selection: Binding(get: { settings.level }, set: { selected in
+                            syncing = true
+                            Task { await syncSettings(level: selected) }
+                        })) {
+                            ForEach(CowatchLevel.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Toggle("让祂听见我说话", isOn: Binding(get: { settings.microphone }, set: { enabled in
+                            syncing = true
+                            Task { await syncSettings(microphone: enabled) }
+                        }))
+                        .tint(Color(uiColor: .systemGreen))
+                        .disabled(groupDefaults == nil)
+                    } else if syncing {
+                        ProgressView("正在读取共看设置…")
+                    } else {
+                        Button("重新读取设置") {
+                            syncing = true
+                            Task { await syncSettings() }
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .disabled(syncing)
-                    Text("开录屏时打开麦克风，就能直接跟 echo 说话")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
+                .disabled(syncing)
                 Section {
                     HStack {
-                        TextField("跟 echo 说…", text: $draft)
+                        TextField("跟祂说…", text: $draft)
+                            .onChange(of: draft) { value in
+                                if value.isEmpty { restoredReply = nil }
+                            }
                         Button("发送") {
                             sending = true
                             Task { await sendDraft() }
@@ -86,7 +100,8 @@ private struct CowatchView: View {
                         config = trimmedConfig
                         config.save(to: groupDefaults ?? .standard)
                         syncing = true
-                        Task { await syncLevel() }
+                        settings = nil
+                        Task { await syncSettings() }
                         result = groupDefaults == nil ? "已保存到本机，录屏插件会使用打包时的配置" : "已保存"
                     }
                     .disabled(syncing)
@@ -106,39 +121,48 @@ private struct CowatchView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            .navigationTitle("echo 共看")
+            .navigationTitle("共看")
+            .tint(.primary)
             .task {
                 restoreDraft()
                 syncing = true
-                await syncLevel()
+                await syncSettings()
             }
-            .onChange(of: phase) { if $0 == .active { restoreDraft() } }
+            .onChange(of: phase) { value in
+                if value == .active {
+                    restoreDraft()
+                    if !syncing {
+                        settings = nil
+                        syncing = true
+                        Task { await syncSettings() }
+                    }
+                }
+            }
         }
     }
 
     private var defaults: UserDefaults { groupDefaults ?? .standard }
 
     private func restoreDraft() {
-        if draft.isEmpty { draft = defaults.string(forKey: "CowatchUnsentReply") ?? "" }
+        guard draft.isEmpty, let saved = CowatchReply.loadDraft(defaults) else { return }
+        restoredReply = saved
+        draft = saved.text
     }
 
     @MainActor
-    private func syncLevel(_ selected: CowatchLevel? = nil, previous: CowatchLevel? = nil) async {
+    private func syncSettings(microphone: Bool? = nil, level: CowatchLevel? = nil) async {
         defer { syncing = false }
         do {
-            let request = try CowatchConfig.load(from: defaults).settings(selected)
+            let request = try CowatchConfig.load(from: defaults).settings(microphone: microphone, level: level)
             let (data, response) = try await CowatchHTTP.session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let saved = try JSONDecoder().decode(LevelResponse.self, from: data)
-            level = saved.level
-            defaults.set(level.rawValue, forKey: CowatchLevel.key)
+            let saved = try JSONDecoder().decode(CowatchSettings.self, from: data)
+            saved.save(to: groupDefaults)
+            settings = saved
         } catch {
-            if let previous { level = previous }
-            result = "档位同步失败，请检查连接"
+            result = "共看设置同步失败，请检查连接"
         }
     }
-
-    private struct LevelResponse: Decodable { let level: CowatchLevel }
 
     @MainActor
     private func sendDraft() async {
@@ -146,12 +170,14 @@ private struct CowatchView: View {
         let input = draft
         guard input.unicodeScalars.count <= 500 else { result = "最多可以发 500 字"; return }
         do {
-            let request = try CowatchConfig.load(from: defaults).say(input)
+            let reply = CowatchReply(text: input, sessionId: restoredReply?.sessionId, videoId: restoredReply?.videoId)
+            let request = try CowatchConfig.load(from: defaults).say(reply)
             let (_, response) = try await CowatchHTTP.session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 202 else { throw URLError(.badServerResponse) }
             if input == draft { draft = "" }
             defaults.removeObject(forKey: "CowatchUnsentReply")
-            result = "已发给 echo"
+            restoredReply = nil
+            result = "已发给祂"
         } catch { result = "发送失败，请再试一次" }
     }
 
@@ -196,16 +222,19 @@ private struct CowatchView: View {
 }
 
 private struct BroadcastPicker: UIViewRepresentable {
+    let microphone: Bool
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 72, height: 64))
         if let bundleID = Bundle.main.bundleIdentifier {
             picker.preferredExtension = bundleID + ".broadcast"
         }
-        picker.showsMicrophoneButton = true
+        picker.showsMicrophoneButton = microphone
         picker.accessibilityLabel = "开始共看"
         picker.subviews.compactMap { $0 as? UIButton }.first?.accessibilityLabel = "开始共看"
         return picker
     }
 
-    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {}
+    func updateUIView(_ picker: RPSystemBroadcastPickerView, context: Context) {
+        picker.showsMicrophoneButton = microphone
+    }
 }
