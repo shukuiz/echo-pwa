@@ -16,7 +16,8 @@ async function agy(prompt, model) {
         "-p", prompt, "--model", model, "--output-format", "text", "--disable-slash-commands", "--print-timeout", "120s",
       ], {
         cwd, timeout: TIMEOUT, killSignal: "SIGKILL", maxBuffer: 512 * 1024,
-        env: { ...process.env, HTTPS_PROXY: process.env.HTTPS_PROXY, ALL_PROXY: process.env.ALL_PROXY },
+        // systemd 下没有 HOME，反重力要靠 HOME 找登录态
+        env: { ...process.env, HOME: process.env.HOME || os.homedir(), HTTPS_PROXY: process.env.HTTPS_PROXY, ALL_PROXY: process.env.ALL_PROXY },
       }, (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
         if (error.code === "ENOENT") return reject(new RecapModelError("服务端找不到反重力程序"));
