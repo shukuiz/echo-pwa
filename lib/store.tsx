@@ -12,6 +12,7 @@ type State = {
   theme: "light" | "dark";
   messages: Msg[];
   chatWindowId?: string;
+  remindSwitch: boolean;
   memory: MemoryItem[];
   reminders: Reminder[];
   settings: Settings;
@@ -21,6 +22,7 @@ type State = {
 const defaultState: State = {
   theme: "light",
   messages: [],
+  remindSwitch: false,
   memory: [],
   reminders: [],
   files: [],
@@ -64,6 +66,7 @@ type Ctx = State & {
   historyReady: boolean;
   refreshChatHistory: (signal?: AbortSignal) => Promise<string | undefined>;
   startChatWindow: (id: string) => void;
+  dismissWindowReminder: (id: string) => Promise<void>;
   set: <K extends keyof State>(key: K, value: State[K] | ((prev: State[K]) => State[K])) => void;
   toast: (text: string) => void;
   resetAll: () => void;
@@ -103,6 +106,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             ...(typeof saved.settings?.splitBubbles === "boolean" ? { splitBubbles: saved.settings.splitBubbles } : {}),
             ...(typeof saved.settings?.quietThink === "boolean" ? { quietThink: saved.settings.quietThink } : {}),
             ...(typeof saved.settings?.showStatusBar === "boolean" ? { showStatusBar: saved.settings.showStatusBar } : {}),
+            ...(typeof saved.settings?.thinkTranslate === "boolean" ? { thinkTranslate: saved.settings.thinkTranslate } : {}),
             ...(["below", "tap", "off"].includes(saved.settings?.translateShow ?? "") ? { translateShow: saved.settings!.translateShow } : {}),
             ...(typeof saved.settings?.showThinkingSummary === "boolean" ? { showThinkingSummary: saved.settings.showThinkingSummary } : {}),
             ...(typeof saved.settings?.messageBanner === "boolean" ? { messageBanner: saved.settings.messageBanner } : {}),
@@ -135,6 +139,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ? { theme: state.theme, settings: { avatarMe: state.settings.avatarMe, avatarEcho: state.settings.avatarEcho,
           splitBubbles: state.settings.splitBubbles,
           quietThink: state.settings.quietThink, showStatusBar: state.settings.showStatusBar, translateShow: state.settings.translateShow,
+          thinkTranslate: state.settings.thinkTranslate,
           showThinkingSummary: state.settings.showThinkingSummary, messageBanner: state.settings.messageBanner,
           messageSound: state.settings.messageSound, messageSoundType: state.settings.messageSoundType } }
         : { theme: state.theme, settings: { ...state.settings, charName: undefined } };
@@ -149,11 +154,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (signal?.aborted || request < appliedHistoryRequest.current) return;
     appliedHistoryRequest.current = request;
     const incoming = (history.messages || []).map(hydrateHistoryMessage);
+    const remindSwitch = history.remindSwitch === true;
     setState((prev) => {
       if (messageVersion.current !== version) return prev;
       const messages = mergeChatHistory(prev.messages, incoming, prev.chatWindowId === history.windowId);
-      return messages === prev.messages && prev.chatWindowId === history.windowId
-        ? prev : { ...prev, chatWindowId: history.windowId, messages };
+      return messages === prev.messages && prev.chatWindowId === history.windowId && prev.remindSwitch === remindSwitch
+        ? prev : { ...prev, chatWindowId: history.windowId, messages, remindSwitch };
     });
     // 音频索引只补已确认的消息，读盘不挡聊天首屏。
     void Promise.resolve(voiceMigration.current).then(savedVoiceKeys).then(keys => {
@@ -241,11 +247,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const startChatWindow = useCallback((id: string) => {
     messageVersion.current++;
-    setState((prev) => ({ ...prev, chatWindowId: id, messages: [] }));
+    setState((prev) => ({ ...prev, chatWindowId: id, messages: [], remindSwitch: false }));
+  }, []);
+
+  const dismissWindowReminder = useCallback(async (id: string) => {
+    await api.dismissWindowReminder(id);
+    appliedHistoryRequest.current = ++historyRequest.current;
+    setState(prev => prev.chatWindowId === id && prev.remindSwitch ? { ...prev, remindSwitch: false } : prev);
   }, []);
 
   return (
-    <StoreCtx.Provider value={{ ...state, ready, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow }}>
+    <StoreCtx.Provider value={{ ...state, ready, historyReady, set, toast, resetAll, refreshChatHistory, startChatWindow, dismissWindowReminder }}>
       {children}
       {toastText && (
         <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+64px)] z-[70] flex justify-center">

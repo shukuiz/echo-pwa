@@ -8,6 +8,7 @@ tsconfig.tsbuildinfo
 
 backend/data/auth-sessions.json*
 backend/data/keychain.json*
+backend/data/keychain-recap.json*
 backend/data/keychain.key*
 
 backend/data/music-history.json*

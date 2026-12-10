@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GIcon } from "./glass/Wall";
 
-export function NativePage({ title, sub, right, footer, back = "/", backLabel = "桌面", onBack, className = "", children }: {
+export function NativePage({ title, sub, right, footer, back = "/", backLabel = "桌面", onBack, className = "", compactTitle = false, children }: {
   title: string; sub?: ReactNode; right?: ReactNode; footer?: ReactNode; back?: string; backLabel?: string;
-  onBack?: () => void; className?: string; children: ReactNode;
+  onBack?: () => void; className?: string; compactTitle?: boolean; children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const bar = useRef<HTMLElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
+    if (compactTitle) return;
     const measure = () => {
       if (heading.current && bar.current) setCollapsed(heading.current.getBoundingClientRect().bottom <= bar.current.getBoundingClientRect().bottom);
     };
@@ -19,16 +20,16 @@ export function NativePage({ title, sub, right, footer, back = "/", backLabel = 
     window.addEventListener("resize", measure);
     measure();
     return () => { window.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); };
-  }, []);
+  }, [compactTitle]);
   const label = <><GIcon n="back" s={28} w={2.4} />{backLabel}</>;
   return <div className={`ios-page ${className}`}>
     <header ref={bar} className="ios-nav">
       {onBack ? <button className="ios-back" onClick={onBack}>{label}</button> : <Link className="ios-back" href={back}>{label}</Link>}
-      {collapsed && <strong className="ios-small-title" aria-hidden>{title}</strong>}
+      {compactTitle ? <h1 className="ios-small-title">{title}</h1> : collapsed && <strong className="ios-small-title" aria-hidden>{title}</strong>}
       <div className="ios-nav-actions">{right}</div>
     </header>
     <main className="ios-main">
-      <h1 ref={heading} className="ios-title">{title}</h1>
+      {!compactTitle && <h1 ref={heading} className="ios-title">{title}</h1>}
       {sub && <div className="ios-subtitle">{sub}</div>}
       {children}
     </main>

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings } from "@/lib/api";
 import { readKeychain, subscribeKeychain, type LocalKeychainEntry } from "@/lib/keychain";
 import { balanceLabel } from "@/lib/keychain-types";
@@ -9,40 +8,16 @@ import { applyChatConnection } from "@/lib/settings-sync";
 import { useUndo } from "@/components/useUndo";
 import { useStore } from "@/lib/store";
 import { setWindowModel } from "@/lib/window-model";
-import VisionSettings from "./VisionSettings";
-import MemoryModelSettingsSection from "./MemoryModelSettings";
-import ThinkingSettingsSection, { type ThinkTarget } from "./ThinkingSettings";
-import { CODEX_NAME, CodexEditor } from "./CodexSettings";
+import { CodexEditor } from "./CodexSettings";
+import { OFFICIAL, connectionChoices, connectionId, connectionIsCurrent, type Connection } from "./chat-connections";
+import { SettingsGroup, SettingsLink } from "./SettingsList";
 
-const OFFICIAL = {
-  openai: { name: "OpenAI", url: "https://api.openai.com/v1", suggestedModel: "gpt-4o-mini" },
-  anthropic: { name: "Claude", url: "https://api.anthropic.com/v1", suggestedModel: "claude-sonnet-4-5" },
-  deepseek: { name: "DeepSeek", url: "https://api.deepseek.com/v1", suggestedModel: "deepseek-chat" },
-};
-type Provider = keyof typeof OFFICIAL;
-
-type Connection =
-  | { kind: "official"; provider: Provider; name: string; url: string; keyMask: string; model: string; workspaceId: string }
-  | { kind: "custom"; id: string; name: string; url: string; keyMask: string; model: string }
-  | { kind: "codex"; name: string; url: string; keyMask: string; model: string };
 type ApiConnection = Exclude<Connection, { kind: "codex" }>;
 
 type Feedback = { kind: "working" | "success" | "error"; message: string };
 
 const NEW_CONNECTION: Connection = { kind: "custom", id: "", name: "", url: "", keyMask: "", model: "" };
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
-
-function connectionId(connection: Connection) {
-  if (connection.kind === "codex") return "codex";
-  return connection.kind === "official" ? `official-${connection.provider}` : `custom-${connection.id}`;
-}
-
-function connectionIsCurrent(connection: Connection, config: EchoSettings) {
-  if (connection.kind === "codex") return config.apiMode === "codex";
-  return connection.kind === "official"
-    ? config.apiMode === "official" && config.provider === connection.provider
-    : config.apiMode === "custom" && config.activePresetId === connection.id;
-}
 
 function InlineStatus({ value }: { value: Feedback | null }) {
   const color = value?.kind === "error" ? "font-medium text-rose" : "text-mute";
@@ -345,19 +320,7 @@ export default function ChatConnectionSettings() {
     }
   }
 
-  const connections: Connection[] = config ? [
-    ...(Object.keys(OFFICIAL) as Provider[]).map((provider): Connection => ({
-      kind: "official", provider, ...OFFICIAL[provider],
-      keyMask: config.officialKeyMasks[provider] || "",
-      model: config.apiMode === "official" && config.provider === provider ? config.model : config.officialModels?.[provider] || "",
-      workspaceId: provider === "anthropic" ? config.anthropicWorkspaceId : "",
-    })),
-    { kind: "codex", name: CODEX_NAME, url: "", keyMask: "", model: config.codex?.model || "跟随 Codex 默认模型" },
-    ...config.presets.filter(({ id }) => !deleting.includes(id)).map((preset): Connection => ({
-      kind: "custom", id: preset.id, name: preset.name, url: preset.url, keyMask: preset.keyMask,
-      model: config.apiMode === "custom" && config.activePresetId === preset.id ? config.model : preset.model || "",
-    })),
-  ] : [];
+  const connections = config ? connectionChoices(config).filter((c) => c.kind !== "custom" || !deleting.includes(c.id)) : [];
   const current = config && connections.find((connection) => connectionIsCurrent(connection, config));
   const editCandidates = edit?.model ? [edit.model]
     : edit?.kind === "official" ? [OFFICIAL[edit.provider].suggestedModel] : [];
@@ -369,117 +332,104 @@ export default function ChatConnectionSettings() {
 
   return (
     <>
-      <SettingsDrawer title="聊天连接" open>
-        <div className="space-y-4">
-          {config ? (
-            <>
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0">
-                  <p className="text-[13px] text-mute">当前连接</p>
-                  <p className="mt-0.5 break-words text-[17px] font-semibold">{current?.name ?? "未选择"}</p>
-                  {current && <p className="mt-1 break-all font-mono text-[13px] text-mute">{current.model || "未设置默认聊天模型"}</p>}
-                </div>
-                {current && !edit && (
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" disabled={pending} onClick={() => openEditor(current)}
-                      className="btn-primary min-h-11 px-4 disabled:opacity-50">编辑连接</button>
-                    <button type="button" disabled={pending} onClick={testCurrent}
-                      className="btn-ghost min-h-11 px-4 disabled:opacity-50">
-                      {testStatus?.kind === "working" ? "测试中…" : "测试连接"}
-                    </button>
-                  </div>
-                )}
+      <div className="ios-group p-4 space-y-4">
+        {config ? (
+          <>
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0">
+                <p className="text-[13px] text-mute">当前连接</p>
+                <p className="mt-0.5 break-words text-[17px] font-semibold">{current?.name ?? "未选择"}</p>
+                {current && <p className="mt-1 break-all font-mono text-[13px] text-mute">{current.model || "未设置默认聊天模型"}</p>}
               </div>
-              <InlineStatus value={testStatus} />
-              {typeof config.sereinHookEnabled === "boolean" && (
-                <label className="flex min-h-11 items-center gap-2 text-[14px]">
-                  <input type="checkbox" checked={config.sereinHookEnabled} disabled={pending}
-                    onChange={(event) => void saveSereinHook(event.target.checked)} />
-                  所有模型都接 Serein 记忆
-                </label>
+              {current && !edit && (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={pending} onClick={() => openEditor(current)}
+                    className="btn-primary min-h-11 px-4 disabled:opacity-50">编辑连接</button>
+                  <button type="button" disabled={pending} onClick={testCurrent}
+                    className="btn-ghost min-h-11 px-4 disabled:opacity-50">
+                    {testStatus?.kind === "working" ? "测试中…" : "测试连接"}
+                  </button>
+                </div>
               )}
-              {editor?.connection.kind === "codex" && (
-                <CodexEditor config={config} activate={editor.activate} onClose={() => setEditor(null)}
-                  onSaved={(next, message) => applyConfig(next, message)} />
-              )}
-              {editor && editor.connection.kind !== "codex" && (
-                <ConnectionEditor key={connectionId(editor.connection)} connection={editor.connection} candidates={editCandidates} activate={editor.activate}
-                  onClose={() => setEditor(null)} onSaved={(next) => {
-                    if (editor.connection.kind === "custom" && !editor.connection.id) setShowConnections(true);
-                    applyConfig(next, editor.activate ? "已保存并设为当前连接。" : "已保存连接。");
-                  }} />
-              )}
-              {!editor && (
-                <button type="button" disabled={pending} onClick={() => openEditor(NEW_CONNECTION)}
-                  className="btn-ghost min-h-11 px-4 disabled:opacity-50">添加自定义连接</button>
-              )}
-              <details className="border-t border-line pt-2" hidden={Boolean(editor)} open={showConnections || !current}
-                  onToggle={(event) => setShowConnections(event.currentTarget.open)}>
-                  <summary className="cursor-pointer rounded-lg py-2 text-[15px] font-medium">已保存的连接</summary>
-                  <ul className="divide-y divide-line">
-                    {connections.map((connection) => {
-                      const isCurrent = connectionIsCurrent(connection, config);
-                      const customId = connection.kind === "custom" ? connection.id : undefined;
-                      const linkedId = customId ? config.presets.find((preset) => preset.id === customId)?.keychainId : undefined;
-                      const balance = linkedId ? keychain.find((entry) => entry.id === linkedId)?.balance : undefined;
-                      return (
-                        <li key={connectionId(connection)} id={customId ? "connection-" + customId : undefined}
-                          className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5${customId && customId === focusId ? " rounded-lg bg-fog px-2" : ""}`}>
-                          <div className="min-w-0 flex-1 basis-[10rem]">
-                            <p className="break-words text-[14px] font-medium">{connection.name}
-                              {isCurrent && <span className="ml-2 text-[12px] font-normal text-rose">当前</span>}
-                            </p>
-                            {!isCurrent && <p className="mt-0.5 break-all text-[12px] text-mute">{connection.model || "待设置默认模型"}</p>}
-                            {linkedId && <p className="mt-0.5 text-[12px] tabular-nums text-mute">
-                              {balance?.supported ? `可用余额 · ${balanceLabel(balance)}` : balance ? "余额 · 站内查询" : "暂无余额记录"}
-                            </p>}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {!isCurrent && (
-                              <>
-                                <button type="button" disabled={pending} onClick={() => openEditor(connection)}
-                                  aria-label={`编辑 ${connection.name}`} className="btn-ghost min-h-11 px-3 text-[13px] disabled:opacity-50">编辑</button>
-                                <button type="button" disabled={pending} onClick={() => makeCurrent(connection)}
-                                  aria-label={`将 ${connection.name} 设为当前`} className="btn-ghost min-h-11 px-3 text-[13px] disabled:opacity-50">设为当前</button>
-                              </>
-                            )}
-                            {connection.kind === "custom" && (
-                              <button type="button" disabled={pending} onClick={() => remove(connection)}
-                                aria-label={`删除 ${connection.name}`} className="btn-ghost min-h-11 px-3 text-[13px] text-rose disabled:opacity-50">删除</button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-              </details>
-            </>
-          ) : settingsStatus?.kind === "error" ? (
-            <button type="button" onClick={() => {
-              setSettingsStatus({ kind: "working", message: "正在读取聊天连接…" });
-              setAttempt((value) => value + 1);
-            }} className="btn-ghost min-h-11 px-4">重新加载</button>
-          ) : null}
-          <InlineStatus value={settingsStatus} />
-        </div>
-      </SettingsDrawer>
-      <VisionSettings connections={connections.flatMap((connection) => {
-        if (connection.kind === "official") return connection.keyMask ? [{ id: `official:${connection.provider}`, name: connection.name, model: connection.model }] : [];
-        if (connection.kind === "custom") return [{ id: `custom:${connection.id}`, name: connection.name, model: connection.model }];
-        return [{ id: "codex", name: connection.name, model: connection.model || "Codex 默认模型" }];
-      })} />
-      {config && (
-        <ThinkingSettingsSection config={config} onSaved={(next) => {
-          setConfig(next);
-          set("settings", current => ({ ...current, presets: next.presets, officialThinking: next.officialThinking, codexThinking: next.codex?.thinking }));
-        }}
-          targets={connections.filter((c) => c.kind !== "official" || !!c.keyMask || connectionIsCurrent(c, config)).map((c): ThinkTarget => ({
-            key: connectionId(c), name: c.name, kind: c.kind, provider: c.kind === "official" ? c.provider : c.kind,
-            id: c.kind === "custom" ? c.id : undefined, model: c.model, current: connectionIsCurrent(c, config),
-          }))} />
-      )}
-      <MemoryModelSettingsSection owner={config?.memoryOwner ?? (config ? "echo" : undefined)}
-        sereinSettingsUrl={config?.sereinSettingsUrl} />
+            </div>
+            <InlineStatus value={testStatus} />
+            {typeof config.sereinHookEnabled === "boolean" && (
+              <label className="flex min-h-11 items-center gap-2 text-[14px]">
+                <input type="checkbox" checked={config.sereinHookEnabled} disabled={pending}
+                  onChange={(event) => void saveSereinHook(event.target.checked)} />
+                所有模型都接 Serein 记忆
+              </label>
+            )}
+            {editor?.connection.kind === "codex" && (
+              <CodexEditor config={config} activate={editor.activate} onClose={() => setEditor(null)}
+                onSaved={(next, message) => applyConfig(next, message)} />
+            )}
+            {editor && editor.connection.kind !== "codex" && (
+              <ConnectionEditor key={connectionId(editor.connection)} connection={editor.connection} candidates={editCandidates} activate={editor.activate}
+                onClose={() => setEditor(null)} onSaved={(next) => {
+                  if (editor.connection.kind === "custom" && !editor.connection.id) setShowConnections(true);
+                  applyConfig(next, editor.activate ? "已保存并设为当前连接。" : "已保存连接。");
+                }} />
+            )}
+            {!editor && (
+              <button type="button" disabled={pending} onClick={() => openEditor(NEW_CONNECTION)}
+                className="btn-ghost min-h-11 px-4 disabled:opacity-50">添加自定义连接</button>
+            )}
+            <details className="border-t border-line pt-2" hidden={Boolean(editor)} open={showConnections || !current}
+                onToggle={(event) => setShowConnections(event.currentTarget.open)}>
+                <summary className="cursor-pointer rounded-lg py-2 text-[15px] font-medium">已保存的连接</summary>
+                <ul className="divide-y divide-line">
+                  {connections.map((connection) => {
+                    const isCurrent = connectionIsCurrent(connection, config);
+                    const customId = connection.kind === "custom" ? connection.id : undefined;
+                    const linkedId = customId ? config.presets.find((preset) => preset.id === customId)?.keychainId : undefined;
+                    const balance = linkedId ? keychain.find((entry) => entry.id === linkedId)?.balance : undefined;
+                    return (
+                      <li key={connectionId(connection)} id={customId ? "connection-" + customId : undefined}
+                        className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5${customId && customId === focusId ? " rounded-lg bg-fog px-2" : ""}`}>
+                        <div className="min-w-0 flex-1 basis-[10rem]">
+                          <p className="break-words text-[14px] font-medium">{connection.name}
+                            {isCurrent && <span className="ml-2 text-[12px] font-normal text-rose">当前</span>}
+                          </p>
+                          {!isCurrent && <p className="mt-0.5 break-all text-[12px] text-mute">{connection.model || "待设置默认模型"}</p>}
+                          {linkedId && <p className="mt-0.5 text-[12px] tabular-nums text-mute">
+                            {balance?.supported ? `可用余额 · ${balanceLabel(balance)}` : balance ? "余额 · 站内查询" : "暂无余额记录"}
+                          </p>}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {!isCurrent && (
+                            <>
+                              <button type="button" disabled={pending} onClick={() => openEditor(connection)}
+                                aria-label={`编辑 ${connection.name}`} className="btn-ghost min-h-11 px-3 text-[13px] disabled:opacity-50">编辑</button>
+                              <button type="button" disabled={pending} onClick={() => makeCurrent(connection)}
+                                aria-label={`将 ${connection.name} 设为当前`} className="btn-ghost min-h-11 px-3 text-[13px] disabled:opacity-50">设为当前</button>
+                            </>
+                          )}
+                          {connection.kind === "custom" && (
+                            <button type="button" disabled={pending} onClick={() => remove(connection)}
+                              aria-label={`删除 ${connection.name}`} className="btn-ghost min-h-11 px-3 text-[13px] text-rose disabled:opacity-50">删除</button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+            </details>
+          </>
+        ) : settingsStatus?.kind === "error" ? (
+          <button type="button" onClick={() => {
+            setSettingsStatus({ kind: "working", message: "正在读取聊天连接…" });
+            setAttempt((value) => value + 1);
+          }} className="btn-ghost min-h-11 px-4">重新加载</button>
+        ) : null}
+        <InlineStatus value={settingsStatus} />
+      </div>
+      <SettingsGroup title="预设">
+        <SettingsLink href="/settings/presets" value={config?.modelPresets &&
+          (config.modelPresets.find((item) => item.id === config.activeModelPresetId)?.name || `${config.modelPresets.length} 个`)}>
+          模型预设
+        </SettingsLink>
+      </SettingsGroup>
       {undo.notice}
     </>
   );

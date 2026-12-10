@@ -6,7 +6,7 @@
 import { onReadsReset, refreshRead } from "./read-cache";
 
 type Row = { id?: string | null };
-export type HistorySnapshot<M extends Row> = { windowId?: string; messages: M[]; version?: string };
+export type HistorySnapshot<M extends Row> = { windowId?: string; messages: M[]; version?: string; remindSwitch?: boolean };
 export type HistoryReply<M extends Row> = Omit<HistorySnapshot<M>, "messages"> & {
   messages?: M[];
   full?: boolean; unchanged?: boolean; delta?: boolean;
@@ -15,22 +15,24 @@ export type HistoryReply<M extends Row> = Omit<HistorySnapshot<M>, "messages"> &
 
 /** 把服务器的回复合并到内存里那份上；合不上返回 null（调用方补拉全量） */
 export function applyHistoryReply<M extends Row>(base: HistorySnapshot<M> | null, reply: HistoryReply<M>): HistorySnapshot<M> | null {
+  const { windowId, version, remindSwitch } = reply;
+  const meta = { windowId, ...(version ? { version } : {}), ...(typeof remindSwitch === "boolean" ? { remindSwitch } : {}) };
   if (reply.unchanged) {
-    if (!base || base.windowId !== reply.windowId) return null;
-    return base.version === reply.version ? base : { ...base, version: reply.version };
+    if (!base || base.windowId !== windowId) return null;
+    return base.version === version && base.remindSwitch === remindSwitch ? base : { ...meta, messages: base.messages };
   }
   if (!reply.delta) {
     if (!Array.isArray(reply.messages)) return null;
-    return { windowId: reply.windowId, messages: reply.messages, ...(reply.version ? { version: reply.version } : {}) };
+    return { ...meta, messages: reply.messages };
   }
-  if (!base || base.windowId !== reply.windowId || !Array.isArray(reply.messages)) return null;
+  if (!base || base.windowId !== windowId || !Array.isArray(reply.messages)) return null;
   const drop = new Set(reply.deleted ?? []);
   const changed = new Map(reply.messages.map(m => [m.id, m]));
   const kept = base.messages.filter(m => !drop.has(m.id ?? "")).map(m => changed.get(m.id) ?? m);
   const have = new Set(kept.map(m => m.id));
   const messages = [...kept, ...reply.messages.filter(m => !have.has(m.id))];
   if (messages.length !== reply.count || (messages.at(-1)?.id ?? null) !== (reply.lastId ?? null)) return null;
-  return { windowId: reply.windowId, messages, version: reply.version };
+  return { ...meta, messages };
 }
 
 let mirror: HistorySnapshot<Row> | null = null;

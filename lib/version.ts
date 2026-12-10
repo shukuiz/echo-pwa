@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.36.0";
+export const APP_VERSION = "0.37.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-09", title: "药丸、晚潮事件和梦境",
+    version: APP_VERSION, date: "2026-12-10", title: "本窗前情、换窗提醒和设置分组",
+    items: [
+      { t: "本窗前情（小本本）", d: "聊到 60 条后，祂会开始整理前面的聊天。在「设置 → 聊天 → 上下文与换窗」可以查看、修改小本本，也可以补整理漏掉的消息。需要新版 Echo 后端和反重力或硅基流动。" },
+      { t: "300 条换窗提醒", d: "聊到 300 条，聊天底部会出现换窗提醒。点「再聊聊」就会关闭这一窗的提醒。需要新版 Echo 后端。" },
+      { t: "设置页整理", d: "设置首页按用途分组，点每一行进入对应设置。头像和名字从顶部进入，更新公告在最下面的「关于」。" },
+    ],
+  },
+  {
+    version: "0.36.0", date: "2026-12-09", title: "药丸、晚潮事件和梦境",
     items: [
       { t: "药丸", d: "长按自己发过的聊天气泡，点「吃药」，选好后点「挂上」。输入框上方可以取消。药丸随下一条消息，在第一次点「让祂回复」时生效，聊天记录里只留你的原话。需要新版 Echo 后端。" },
       { t: "晚潮事件", d: "在「设置 → 身体状态」可以看角色的当前周期、七项档位和正在经历的事件。主聊天的一轮互动也会影响后续状态。需要新版 Echo 后端和晚潮服务。" },

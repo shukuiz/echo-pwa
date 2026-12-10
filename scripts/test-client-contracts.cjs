@@ -303,9 +303,10 @@ test("启动同步读取头像并保留缺省字段的本地值", () => {
     avatarMe: "server", quietThink: false, splitBubbles: false, modelPresets: null,
   }), {
     ...settings, apiKey: "", apiMode: "codex", model: "current", models: ["current"],
-    translateShow: "below", mute: false, avatarMe: "server", avatarEcho: undefined, showStatusBar: undefined, defaultHand: undefined,
+    mute: false, avatarMe: "server", avatarEcho: undefined, showStatusBar: undefined, defaultHand: undefined,
     codexEnabled: undefined, claudeEnabled: undefined, tools: undefined,
   });
+  assert.equal(hydrateSettings(settings, { translateShow: "below" }).translateShow, "below");
 });
 
 test("连接保存采用返回的连接字段，保留独立的显示和预设状态", () => {
@@ -2288,23 +2289,29 @@ test("聊天记录内存里有一份时只拉新增并合并，合不上或换�
   const m = (id, text = id) => ({ id, role: "user", text });
 
   // 冷启动：内存里没有 → 全量（不带 since）
-  replies = [{ windowId: "w1", version: "w1.e.3", messages: [m("a"), m("b"), m("c")] }];
-  assert.deepEqual((await read()).messages.map(x => x.id), ["a", "b", "c"]);
+  replies = [{ windowId: "w1", version: "w1.e.3", messages: [m("a"), m("b"), m("c")], remindSwitch: true }];
+  const initial = await read();
+  assert.deepEqual(initial.messages.map(x => x.id), ["a", "b", "c"]);
+  assert.equal(initial.remindSwitch, true);
   assert.deepEqual(urls, ["/api/chat/history"]);
 
   // 没变：带 since，返回同一份
   const before = historyMirror();
-  replies = [{ windowId: "w1", version: "w1.e.3", unchanged: true }];
+  replies = [{ windowId: "w1", version: "w1.e.3", unchanged: true, remindSwitch: false }];
   const same = await read();
   assert.equal(urls.at(-1), "/api/chat/history?since=w1.e.3");
   assert.equal(same.messages, before.messages);
+  assert.equal(same.remindSwitch, false, "关闭换窗提醒时聊天版本不需要变化");
 
   // 增量：删 b、改 a、加 d（附件信息跟着消息走）、生成中不出现，写完才作为新消息
-  replies = [{ windowId: "w1", version: "w1.e.5", delta: true, deleted: ["b"], count: 3, lastId: "d",
+  replies = [{ windowId: "w1", version: "w1.e.5", delta: true, deleted: ["b"], count: 3, lastId: "d", remindSwitch: true,
     messages: [m("a", "改过"), { ...m("d"), files: [{ name: "a.txt", chars: 1 }] }] }];
   const merged = await read();
   assert.deepEqual(merged.messages.map(x => [x.id, x.text]), [["a", "改过"], ["c", "c"], ["d", "d"]]);
   assert.deepEqual(merged.messages[2].files, [{ name: "a.txt", chars: 1 }]);
+  assert.equal(merged.remindSwitch, true);
+  assert.equal(applyHistoryReply(merged, { windowId: "w1", version: merged.version, unchanged: true }).remindSwitch,
+    undefined, "后端省略提醒时也要清掉旧状态");
   assert.deepEqual(before.messages.map(x => x.id), ["a", "b", "c"], "不改动之前给出去的数组");
   assert.equal(historyMirror().version, "w1.e.5");
 
@@ -2325,6 +2332,7 @@ test("聊天记录内存里有一份时只拉新增并合并，合不上或换�
   replies = [{ windowId: "w2", version: "w2.f.0", full: true, messages: [] }];
   const switched = await read();
   assert.deepEqual([switched.windowId, switched.messages], ["w2", []]);
+  assert.equal(switched.remindSwitch, undefined, "旧窗口的提醒不能进入新窗口");
   // 窗口对不上的增量不能合并（补拉全量）
   replies = [
     { windowId: "w3", version: "w3.g.1", delta: true, deleted: [], count: 1, lastId: "z", messages: [m("z")] },

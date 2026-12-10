@@ -1,0 +1,63 @@
+.recap-context, .recap-notebook { padding-top: 12px; }
+.recap-context .settings-group > .ios-group-title { margin-top: 24px; }
+.recap-context > .settings-group:first-child > .ios-group-title { margin-top: 8px; }
+.recap-context :is(.recap-provider, .recap-field-row) { cursor: pointer; }
+.recap-context .recap-provider { min-height: 60px; }
+.recap-context .recap-provider:has(input:focus-visible) { outline: 2px solid var(--ios-text); outline-offset: -3px; }
+.recap-context .recap-provider > svg { flex: none; }
+.recap-model-fields { border-top: .5px solid var(--ios-separator); }
+.recap-field-row > span { flex: none; }
+.recap-input {
+  min-height: 44px;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  text-align: right;
+  font-size: 16px;
+  color: var(--ios-text);
+}
+.recap-save-row { justify-content: flex-end; }
+.recap-backlog {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  border-radius: 10px;
+  background: var(--ios-card);
+  padding: 4px 10px 4px 16px;
+  font-size: 13px;
+  color: var(--ios-secondary);
+}
+.recap-backlog > p { flex: 1 1 115px; }
+.recap-inline-action {
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ios-text);
+}
+.recap-load-error, .recap-notice, .recap-meta { font-size: 13px; color: var(--ios-secondary); }
+.recap-load-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 8px 0; }
+.recap-notice { margin: 8px 16px 12px; }
+.recap-meta { margin: 0 16px 14px; font-variant-numeric: tabular-nums; }
+.recap-notebook .recap-note { border-radius: 10px; }
+.recap-note + .recap-note { margin-top: 14px; }
+.recap-note-copy { margin-top: 6px; white-space: pre-wrap; font-size: 16px; line-height: 1.5; }
+.recap-note-field { display: grid; gap: 8px; }
+.recap-note-field textarea { resize: vertical; }
+.recap-notebook-action {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+  border-radius: 10px;
+  background: var(--ios-card);
+  color: var(--ios-text);
+  text-align: center;
+}
+.ios-nav-actions > button.recap-header-action { font-weight: 400; }
+:is(.recap-inline-action, .recap-notebook-action):active { background: var(--ios-fill); }
+:is(.recap-inline-action, .recap-notebook-action, .recap-input, .recap-note-field textarea):focus-visible {
+  outline: 2px solid var(--ios-text);
+  outline-offset: -2px;
+}

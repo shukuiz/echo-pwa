@@ -7,8 +7,9 @@
 // POST /api/windows/switch          换窗 { selection, skipShadow?, skipContinuity? }
 import { getConfig } from "../config.js";
 import { sereinCore, latestShadow, readResume, resumeCandidates } from "../serein-client.js";
-import { continuityMode, listWindows, normSelection, readWindow, switchWindow } from "../windows.js";
-import { activeWindow } from "../windows-store.js";
+import { continuityMode, isSwitching, listWindows, normSelection, readWindow, switchWindow } from "../windows.js";
+import { activeWindow, patchActiveWindow, validWindowId } from "../windows-store.js";
+import { withChatLock } from "../chat-store.js";
 
 const MODE_LABEL = { resume: "Serein 网关 · /resume", codex: "Codex · 新线程预装资料", prompt: "普通接口 · 资料放进系统提示" };
 
@@ -44,6 +45,17 @@ export default async function windowsRoute(app) {
     return resumeCandidates({ kind, q: String(q.q || "").slice(0, 200), offset: Math.max(0, Number(q.offset) || 0), limit: 30 });
   }));
   app.get("/api/windows/:id", guard(async (req) => readWindow(String(req.params.id))));
+  app.post("/api/windows/reminder/dismiss", { bodyLimit: 4096 }, guard(async (req, reply) => {
+    const windowId = req.body?.windowId;
+    if (!validWindowId(windowId)) return reply.code(400).send({ message: "需要当前窗口的编号" });
+    return withChatLock(async () => {
+      if (isSwitching() || (await activeWindow())?.id !== windowId) {
+        return reply.code(409).send({ message: "当前窗口正在切换，请刷新聊天" });
+      }
+      await patchActiveWindow({ switchReminderDismissed: true });
+      return { ok: true, remindSwitch: false };
+    });
+  }));
   app.post("/api/windows/switch", { bodyLimit: 32 * 1024 }, guard(async (req) => {
     const b = req.body || {};
     return switchWindow({ selection: b.selection, skipShadow: b.skipShadow === true, skipContinuity: b.skipContinuity === true });

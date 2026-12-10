@@ -5,7 +5,6 @@
 // 强制 CoT：提示词原文就在这里，可以改，可以「恢复默认」，后端原样使用。
 import type { ThinkEffort, ThinkFormat, ThinkMode, ThinkingSettings } from "@/lib/model";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { SettingsDrawer } from "@/components/Chrome";
 import { api, type EchoSettings, type ThinkingPlan } from "@/lib/api";
 import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, currentConnection, useWindowModel } from "@/lib/window-model";
@@ -44,7 +43,7 @@ function extraError(text: string) {
 
 type ThinkingProps = { config: EchoSettings; targets: ThinkTarget[]; onSaved: (next: EchoSettings) => void };
 
-function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
+export default function ThinkingSettings({ config, targets, onSaved }: ThinkingProps) {
   const { settings, set, toast, chatWindowId } = useStore();
   const savedWindowModel = useWindowModel(chatWindowId);
   const actualWindowModel = availableWindowModel(savedWindowModel, settings);
@@ -69,7 +68,7 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
   // 切换连接 / 保存后：草稿回到已保存的值
   useEffect(() => { setDraft(saved); }, [saved, target?.key]);
   useEffect(() => { setStatus(null); }, [targetKey]);
-  // 当前连接变了（在上面切换了当前连接），跟着切过去
+  // 当前聊天连接变化时，跟着切过去
   useEffect(() => {
     if (currentTargetKey && previousCurrent.current !== currentTargetKey) setTargetKey(currentTargetKey);
     previousCurrent.current = currentTargetKey;
@@ -270,9 +269,4 @@ function ThinkingBody({ config, targets, onSaved }: ThinkingProps) {
       </div>
     </>
   );
-}
-
-// 折叠时不挂载内容，展开才去取思考预览
-export default function ThinkingSettingsSection(props: ThinkingProps) {
-  return <SettingsDrawer title="思考"><ThinkingBody {...props} /></SettingsDrawer>;
 }

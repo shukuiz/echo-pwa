@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Toggle } from "@/components/Chrome";
 import { api, type CodexEffort, type CodexModel, type CodexStatus, type EchoSettings } from "@/lib/api";
 
-export const CODEX_NAME = "Codex（ChatGPT 订阅）";
+import { CODEX_NAME } from "./chat-connections";
 const EFFORT_NAME: Record<CodexEffort, string> = { minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "超高" };
 const ALL_EFFORTS: CodexEffort[] = ["minimal", "low", "medium", "high", "xhigh"];
 const PLAN_NAME: Record<string, string> = { plus: "Plus", pro: "Pro", team: "Team", free: "免费版", business: "Business", enterprise: "Enterprise", edu: "Edu" };

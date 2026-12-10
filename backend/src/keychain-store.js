@@ -121,13 +121,20 @@ export function publicEntry(entry, preset) {
   };
 }
 
-export function keychainStore({ dataDir = DATA_DIR, env = process.env, log = console.warn } = {}) {
-  const filename = path.join(dataDir, "keychain.json");
+const keychainFiles = { default: "keychain.json", recap: "keychain-recap.json" };
+
+export function keychainStore({ dataDir = DATA_DIR, env = process.env, log = console.warn, scope = "default" } = {}) {
+  const filename = path.join(dataDir, keychainFiles[scope]);
   let keyPromise;
   let writes = Promise.resolve();
 
   function key() {
-    keyPromise ??= masterKey(dataDir, env, log, async () => (await read()).some((entry) => !entry.deleted)).catch((error) => {
+    keyPromise ??= masterKey(dataDir, env, log, async () => {
+      for (const file of Object.values(keychainFiles)) {
+        if ((await read(path.join(dataDir, file))).some(entry => !entry.deleted)) return true;
+      }
+      return false;
+    }).catch((error) => {
       keyPromise = undefined;
       // 配置错误只报告格式，绝不输出环境变量内容。
       if (error.message.startsWith("ECHO_KEYCHAIN_KEY")) log(error.message);
@@ -136,9 +143,9 @@ export function keychainStore({ dataDir = DATA_DIR, env = process.env, log = con
     return keyPromise;
   }
 
-  async function read() {
+  async function read(file = filename) {
     try {
-      return JSON.parse(await fs.readFile(filename, "utf8")).entries;
+      return JSON.parse(await fs.readFile(file, "utf8")).entries;
     } catch (error) {
       if (error.code === "ENOENT") return [];
       throw error;

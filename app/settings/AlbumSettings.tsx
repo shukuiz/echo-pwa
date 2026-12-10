@@ -22,6 +22,7 @@ export default function AlbumSettings() {
     catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
+  if (!settings) return error ? <p role="status" className="px-4 py-3">{error}</p> : null;
   return <div className="album-settings">
     <div><span>相册互动<small>祂可以请求看图，也可以发来祂存的照片</small></span>
       <NativeSwitch label="相册互动" checked={settings?.enabled === true} disabled={!settings || busy} onChange={enabled => update({ enabled })} /></div>

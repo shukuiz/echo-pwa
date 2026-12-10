@@ -55,6 +55,7 @@ export function PageShell({
   page,
   back,
   backLabel,
+  compactTitle,
 }: {
   title: string;
   sub?: React.ReactNode;
@@ -68,6 +69,7 @@ export function PageShell({
   page?: "chat";
   back?: string;
   backLabel?: string;
+  compactTitle?: boolean;
 }) {
   const router = useRouter();
   const path = usePathname();
@@ -77,7 +79,7 @@ export function PageShell({
     if (openDrawers().length) router.back();
     else router.push("/");
   } : undefined;
-  return <NativePage title={title} sub={sub} right={right} footer={footer} back={back} backLabel={backLabel} onBack={settingsBack}>{children}</NativePage>;
+  return <NativePage title={title} sub={sub} right={right} footer={footer} back={back} backLabel={backLabel} onBack={settingsBack} compactTitle={compactTitle}>{children}</NativePage>;
 }
 
 /** 聊天页同款顶栏（44 高、返回在左、标题居中 17px、右侧按钮）。放在 `.ec-page .ec-nav-glass` 里就是聊天页的样子，乐会唱片架也用它。 */

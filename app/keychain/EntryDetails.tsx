@@ -173,7 +173,7 @@ export default function EntryDetails({ entry, refreshing, onRetry, onDelete }: {
     </div>
 
     <div className="kc-detail-actions">
-      {entry.presetId ? <Link href={`/settings?connection=${encodeURIComponent(entry.presetId)}`} className="ios-group ios-row">
+      {entry.presetId ? <Link href={`/settings/connections?connection=${encodeURIComponent(entry.presetId)}`} className="ios-group ios-row">
         <span className="ios-row-text">已关联预设：{entry.presetName}</span><NativeChevron />
       </Link> : entry.pending?.makePreset ? <p className="ios-caption">联网后创建接口预设</p>
         : <button className="ios-button" disabled={busy} onClick={() => change(() => createKeychainPreset(entry), "创建预设失败")}>用它建接口预设</button>}

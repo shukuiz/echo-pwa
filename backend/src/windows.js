@@ -8,7 +8,8 @@ import { taskPreset } from "./task-preset.js";
 import { isSereinGateway, normalizeBaseUrl } from "./connection.js";
 import { getConfig, authHeaders } from "./config.js";
 import { buildSystemPrompt } from "./prompt.js";
-import { codexHistoryItems, codexBridge } from "./codex.js";
+import { codexCarryOverItems, codexHistoryItems, codexBridge } from "./codex.js";
+import { recapReference, recapTextForWindow } from "./recap-store.js";
 import { generations } from "./generations.js";
 import { readChat, withChatLock } from "./chat-store.js";
 import { stripThink } from "./thinking.js";
@@ -91,9 +92,16 @@ async function draftShadowViaApi(cfg, win, messages) {
   // 写窗影的请求放在 <attachment> 里：Serein 把它当作客户端附带的上下文，不会当成她说的话归档进原话
   const ask = serein ? `<attachment type="echo-window-shadow-request">\n${SHADOW_PROMPT}\n</attachment>` : SHADOW_PROMPT;
   const opening = await taskPreset(cfg, { win });
+  const recap = recapReference(await recapTextForWindow(win.id, cfg.recap, messages), { serein });
+  const system = opening?.messages ?? [{ role: "system", content: await buildSystemPrompt() }];
+  if (recap) {
+    const last = system.at(-1);
+    if (last?.role === "system") last.content += "\n\n" + recap;
+    else system.push({ role: "system", content: recap });
+  }
   const body = {
     model: cfg.model, stream: false,
-    messages: [...(opening?.messages ?? [{ role: "system", content: await buildSystemPrompt() }]), ...windowTranscript(messages), { role: "user", content: ask }],
+    messages: [...system, ...windowTranscript(messages), { role: "user", content: ask }],
     ...(serein ? { serein: { memory: false } } : {}),
   };
   const res = await fetch(`${base}/chat/completions`, {
@@ -111,10 +119,13 @@ async function draftShadowViaApi(cfg, win, messages) {
 
 async function draftShadowViaCodex(cfg, win, messages) {
   const opening = await taskPreset(cfg, { win });
+  const recap = recapReference(await recapTextForWindow(win.id, cfg.recap, messages));
   const bridge = codexBridge();
   let out = "";
   const r = await bridge.runTurn({
-    text: SHADOW_PROMPT, ...(opening ? { paper: { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } } : {}), cfg: { model: cfg.codex?.model, effort: "low", showThinking: false },
+    text: recap ? SHADOW_PROMPT + "\n\n" + recap : SHADOW_PROMPT,
+    ...(opening ? { paper: { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } } : {}),
+    cfg: { model: cfg.codex?.model, effort: "low", showThinking: false },
     handlers: { onContent: (t) => { out += t; } },
   });
   if (r.status === "failed") throw new Error(r.error || "Codex 没写出来");
@@ -177,7 +188,8 @@ export async function switchWindow(opts = {}, deps = {}) {
         } else {
           const packet = await (deps.readResume || readResume)({ windowId: next.sereinWindowId, sourceSessionId: prev.sereinWindowId, selection });
           if (mode === "codex") {
-            const items = codexItemsFromResume(packet);
+            const recap = await recapTextForWindow(prev.id, cfg.recap, chat.messages);
+            const items = [...codexItemsFromResume(packet), ...(recap ? codexCarryOverItems(chat.messages, recap) : [])];
             const r = await (deps.codexStart || ((c, it) => codexBridge().startContinuityThread(c, it)))(cfg.codex || {}, items);
             next.codexThreadId = r.threadId;
             if (cfg.codex?.thinking?.mode === "innerVoice") next.context = resumeAsText(packet);
@@ -189,7 +201,8 @@ export async function switchWindow(opts = {}, deps = {}) {
         }
       } catch (e) { throw stageError("continuity", e); }
     } else if (mode === "codex") {
-      await (deps.codexReset || (() => codexBridge().resetThread()))();
+      const recap = await recapTextForWindow(prev.id, cfg.recap, chat.messages);
+      await (deps.codexReset || (id => codexBridge().resetThread(id)))(recap ? prev.id : undefined);
     }
 
     // (d) 归档 + 切换：和聊天写入排同一条队，归档那一刻不会有新消息插进来

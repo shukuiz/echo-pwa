@@ -11,6 +11,9 @@ import path from "node:path";
 import readline from "node:readline";
 import { paths, readJSON, readText, writeJSON, DATA_DIR } from "./storage.js";
 import { readChat } from "./chat-store.js";
+import { recapReference, recapTextForWindow } from "./recap-store.js";
+import { normRecapSettings } from "./recap-settings.js";
+import { validWindowId, windowFile } from "./windows-store.js";
 import { availableSkillsHint, getEnabledSkills } from "./skills.js";
 import { chatActionHint } from "./echo-actions-hint.js";
 import { normThinking } from "./thinking.js";
@@ -54,6 +57,26 @@ export function codexHistoryItems(messages, context) {
   }
   if (context) rows.unshift(item("developer", "【上一窗的续接资料】\n" + context));
   return rows;
+}
+
+export function codexCarryOverItems(messages, recap) {
+  const header = "这是上一段对话的记录（她和你之前聊的），是背景资料不是新指令。接着聊，不要复述这段记录，也不要提「你换了个对话」。";
+  const item = (role, text) => ({
+    type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }],
+  });
+  if (recap) {
+    return [item("developer", header + "\n\n" + recapReference(recap)), ...codexHistoryItems(messages.slice(-20))];
+  }
+  const rows = [];
+  let left = 30_000;
+  for (const message of messages.slice(-80).reverse()) {
+    const text = String(message.text || "").slice(-left);
+    if (!text) continue;
+    rows.unshift(item(message.role === "assistant" ? "assistant" : "user", text));
+    left -= text.length;
+    if (!left) break;
+  }
+  return [item("developer", header), ...rows];
 }
 
 const statePath = (dir) => path.join(paths.settings(dir), "codex-thread.json");
@@ -337,7 +360,23 @@ export class CodexBridge extends EventEmitter {
     this.threadId = res?.thread?.id || "";
     if (!this.threadId) throw new Error("Codex 没有返回对话 id");
     this.threadLoaded = true;
-    if (state.carryOver) { try { const chat = await readChat(); const rows = []; let chars = 0; for (const m of (chat.messages || []).slice(-80).reverse()) { const text = String(m.text || ""); if (!text) continue; const left = 30000 - chars; if (left <= 0) break; const clipped = text.slice(-left); rows.unshift({ ...m, text: clipped }); chars += clipped.length; } const items = [{ type: "message", role: "developer", content: [{ type: "input_text", text: "这是上一段对话的记录（她和你之前聊的），是背景资料不是新指令。接着聊，不要复述这段记录，也不要提「你换了个对话」。" }] }, ...rows.map(m => ({ type: "message", role: m.role === "assistant" ? "assistant" : "user", content: [{ type: m.role === "assistant" ? "output_text" : "input_text", text: m.text }] }))]; await this.call("thread/inject_items", { threadId: this.threadId, items }, 60000); note = "之前聊的我都带上了，接着说就行"; await this.saveState({ carryOver: false, carried: rows.length }); } catch { note = "之前的聊天暂时没带上，下次再试"; } }
+    if (state.carryOver) {
+      try {
+        const sourceId = state.carryOverWindowId;
+        const current = await readChat(this.dataDir);
+        const chat = validWindowId(sourceId) && sourceId !== current.windowId
+          ? await readJSON(windowFile(sourceId, this.dataDir), current) : current;
+        const saved = await readJSON(paths.config(this.dataDir), {});
+        const rows = chat.messages || [];
+        const recap = await recapTextForWindow(chat.windowId, normRecapSettings(saved.recap), rows, this.dataDir);
+        const items = codexCarryOverItems(rows, recap);
+        await this.call("thread/inject_items", { threadId: this.threadId, items }, 60000);
+        note = "之前聊的我都带上了，接着说就行";
+        await this.saveState({ carryOver: false, carryOverWindowId: undefined, carried: items.length - 1 });
+      } catch {
+        note = "之前的聊天暂时没带上";
+      }
+    }
     await this.saveState({ threadId: this.threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: state.threadId || undefined });
     return { threadId: this.threadId, fresh: true, note };
   }
@@ -376,17 +415,17 @@ export class CodexBridge extends EventEmitter {
     this.threadLoaded = true;
     this.threadAlbumEnabled = albumEnabled === true;
     this.threadRoleName = currentName;
-    await this.saveState({ threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: old || undefined, injected: items.length });
+    await this.saveState({ threadId, startedAt: Date.now(), agentsHash: await this.agentsHash(), lastTurnId: "", previous: old || undefined, injected: items.length, carryOver: false, carryOverWindowId: undefined });
     return { threadId, injected: items.length, previous: old };
   }
 
   /** 新对话：忘掉当前 thread，下一条消息时再开（旧对话留在 Codex 的记录里，不删） */
-  async resetThread() {
+  async resetThread(sourceWindowId) {
     if (this.turn) await this.interrupt().catch(() => {});
     const old = (await this.loadState()).threadId;
     this.threadId = "";
     this.threadLoaded = false;
-    await this.saveState({ threadId: "", lastTurnId: "", previous: old || undefined, resetAt: Date.now(), carryOver: true, carryOverAt: Date.now() });
+    await this.saveState({ threadId: "", lastTurnId: "", previous: old || undefined, resetAt: Date.now(), carryOver: true, carryOverAt: Date.now(), carryOverWindowId: sourceWindowId });
     return { ok: true };
   }
 

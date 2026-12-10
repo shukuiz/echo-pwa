@@ -80,7 +80,9 @@ export default function ChatPage() {
 }
 
 function Chat() {
-  const { messages, set, toast, settings, ready, chatWindowId, refreshChatHistory } = useStore();
+  const { messages, set, toast, settings, ready, chatWindowId, refreshChatHistory, remindSwitch, dismissWindowReminder } = useStore();
+  const [confirmedReminderWindow, setConfirmedReminderWindow] = useState<string>();
+  const [dismissingReminder, setDismissingReminder] = useState<string>();
   const cn = charNameOf(settings);
   const { ready: beautyReady } = useBeauty();
   const recordAction = useChatRecords();
@@ -240,6 +242,12 @@ function Chat() {
 
   useEffect(() => () => { clearAll(); clearTimeout(keyboardTimer.current); }, []);
 
+  const refreshVisibleHistory = useCallback(async (signal: AbortSignal) => {
+    const active = await refreshChatHistory(signal).catch(() => undefined);
+    if (!signal.aborted && active) setConfirmedReminderWindow(active);
+    return active;
+  }, [refreshChatHistory]);
+
   // 回到聊天页、从后台切回来：接上后端还在写的回复（离开页面不会取消生成）
   useEffect(() => {
     if (!ready) return;
@@ -248,7 +256,7 @@ function Chat() {
       const controller = new AbortController();
       const open = async () => {
         if (liveRef.current) { void refreshLive(); return; }
-        const active = await refreshChatHistory(controller.signal).catch(() => undefined);
+        const active = await refreshVisibleHistory(controller.signal);
         if (controller.signal.aborted) return;
         if (fromWidget && active && boundWindow && active !== boundWindow) {
           router.replace(`/chat/windows?id=${encodeURIComponent(boundWindow)}`);
@@ -260,16 +268,46 @@ function Chat() {
       };
       void open();
       const timer = window.setInterval(() => {
-        if (!liveRef.current) void refreshChatHistory(controller.signal).catch(() => {});
+        if (!liveRef.current) void refreshVisibleHistory(controller.signal);
       }, 10_000);
       window.addEventListener("online", open);
       return () => {
         controller.abort();
+        setConfirmedReminderWindow(undefined);
         window.clearInterval(timer);
         window.removeEventListener("online", open);
       };
     });
-  }, [set, ready, fromWidget, boundWindow, chatWindowId, refreshChatHistory, router]);
+  }, [set, ready, fromWidget, boundWindow, chatWindowId, refreshVisibleHistory, router]);
+
+  const reachedReminderThreshold = messages.length - Number(!!liveMsg) >= 300;
+  useEffect(() => {
+    if (!chatWindowId || !reachedReminderThreshold || document.hidden) return;
+    const controller = new AbortController();
+    void refreshVisibleHistory(controller.signal);
+    return () => controller.abort();
+  }, [chatWindowId, reachedReminderThreshold, refreshVisibleHistory]);
+
+  function openWindowSwitch(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (!busy) return;
+    event.preventDefault();
+    toast(`${cn} 还在回复，等这条说完再换窗`);
+  }
+
+  async function stayInWindow(id: string) {
+    setDismissingReminder(id);
+    try {
+      await dismissWindowReminder(id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setConfirmedReminderWindow(undefined);
+        void refreshChatHistory().catch(() => {});
+      }
+      toast((error as Error).message || "提醒没能关闭，可以再试一次");
+    } finally {
+      setDismissingReminder(current => current === id ? undefined : current);
+    }
+  }
 
   // 从工作台带入的预设指令：自动发送
   useEffect(() => {
@@ -1030,7 +1068,7 @@ function Chat() {
         </button>
         <span className="ec-capsep" aria-hidden />
         <Link href="/chat/window" className={`ec-capbtn ec-capwin press ${busy ? "opacity-50" : ""}`} aria-label="换窗" aria-disabled={busy}
-          onClick={(e) => { if (busy) { e.preventDefault(); toast(`${cn} 还在回复，等这条说完再换窗`); } }}>
+          onClick={openWindowSwitch}>
           <GIcon n="win" s={19} />
         </Link>
         </div>
@@ -1100,6 +1138,16 @@ function Chat() {
           );
         })}
         {working && <Marker className="ml-10 py-2">{working}</Marker>}
+        {chatWindowId && confirmedReminderWindow === chatWindowId && remindSwitch && reachedReminderThreshold && (
+          <div className="ec-window-reminder">
+            <p>这一窗聊了 300 条啦，要换窗吗？<br />小本本会一起带过去。</p>
+            <div className="ec-window-reminder-actions">
+              <Link href="/chat/window" className="ec-window-reminder-switch press" aria-disabled={busy} onClick={openWindowSwitch}>换窗</Link>
+              <button type="button" className="ec-window-reminder-stay press" disabled={dismissingReminder === chatWindowId}
+                onClick={() => void stayInWindow(chatWindowId)}>再聊聊</button>
+            </div>
+          </div>
+        )}
         {workOpen && <div className="h-[260px]" aria-hidden />}
       </MessageScroller>
 
