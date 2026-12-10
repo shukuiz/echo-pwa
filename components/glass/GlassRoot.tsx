@@ -18,10 +18,11 @@ const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffe
 export default function GlassRoot() {
   const ref = useRef<HTMLCanvasElement>(null);
   const wall = useRef<HTMLDivElement>(null);
-  const { b, ready } = useBeauty();
+  const { b, ready, cloudReady } = useBeauty();
   const path = usePathname();
   const desktop = path === "/";
   const chat = path === "/chat";
+  const waitingForCloud = chat && !b.savedAt && !cloudReady;
   const { mode, dim, blur, color, imageKey } = b.chatWallpaper;
   const { tint, referenceWall } = b.desktop;
   const fallback = desktop && referenceWall ? DESKTOP_WP : DEFAULT_WP;
@@ -80,17 +81,28 @@ export default function GlassRoot() {
   useBeforePaint(() => {
     if (!chat || !ready) return;
     const html = document.documentElement;
-    html.classList.toggle("echo-chat-wall", mode !== "desktop" || dim > 0 || blur > 0);
+    html.classList.toggle("echo-chat-wall", waitingForCloud || mode !== "desktop" || dim > 0 || blur > 0);
     html.style.setProperty("--echo-chat-wall-dim", String(dim / 100));
     html.style.setProperty("--echo-chat-wall-blur", blur + "px");
     return () => html.classList.remove("echo-chat-wall");
-  }, [chat, dim, blur, mode, ready]);
+  }, [chat, dim, blur, mode, ready, waitingForCloud]);
   useBeforePaint(() => { if (ready) engine.setLook(b); }, [b, ready]);
+  useBeforePaint(() => {
+    if (chat) return () => { delete document.documentElement.dataset.chatWallpaperReady; };
+  }, [chat]);
   useBeforePaint(() => {
     if (!ready) return;
     const html = document.documentElement;
     let current = true;
     let frame = 0;
+    // 在本机图片读取或解码期间沿用页面背景。图片不可用时也能进入聊天。
+    html.style.setProperty("--chat-loading-color", mode === "color" ? color : "var(--ds-solid)");
+    if (waitingForCloud) return () => { html.style.removeProperty("--chat-loading-color"); };
+    const reveal = () => {
+      engine.prepareChatAppearance();
+      html.dataset.chatWallpaperReady = "";
+    };
+    const deadline = chat ? window.setTimeout(reveal, 3500) : undefined;
     const decode = async (url: string) => {
       if (decodedWallpaper.current?.url === url) return decodedWallpaper.current;
       const image = new Image();
@@ -106,14 +118,15 @@ export default function GlassRoot() {
       decodedWallpaper.current = decoded;
       engine.setWallpaper(decoded?.url ?? fallback, decoded?.image);
       frame = window.requestAnimationFrame(() => {
-        engine.prepareChatAppearance();
-        html.dataset.chatWallpaperReady = "";
+        window.clearTimeout(deadline);
+        reveal();
       });
     };
     const clean = () => {
       current = false;
+      window.clearTimeout(deadline);
+      html.style.removeProperty("--chat-loading-color");
       window.cancelAnimationFrame(frame);
-      if (chat) delete html.dataset.chatWallpaperReady;
     };
     if (chat && mode === "color") {
       const canvas = document.createElement("canvas");
@@ -133,7 +146,7 @@ export default function GlassRoot() {
       return show(next || fallback);
     }).catch(() => show(fallback));
     return clean;
-  }, [b.wp, userWallpaperKey, ready, fallback, chat, mode, color, imageKey]);
+  }, [b.wp, userWallpaperKey, ready, fallback, chat, mode, color, imageKey, waitingForCloud]);
   // 霞鹜新致宋只在选中时才下载
   useEffect(() => {
     if (!ready || b.font !== "song" || b.songOrig || document.getElementById("zhisong-face")) return;

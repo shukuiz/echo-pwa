@@ -7,10 +7,10 @@ import { test, after } from "node:test";
 import Fastify from "fastify";
 
 const fingerprint = body => createHash("sha256").update(body).digest("hex");
-// 用相同的测试数据和模拟上游在 d43b2a5 捕获的完整请求。
+// 用固定数据和模拟上游捕获的完整请求。0.39.2 更新了两个 API 请求中的逐句译文提示。
 const baseline = {
-  completions: "e812b14e78a6727287e417f41af32b8cfdf244971b313471a65485c506007a20",
-  responses: "e83828b37078b9f41aaaaa53b9c80879be22786ecb96e2b62c9a8acfd0de9690",
+  completions: "9888d1e21892543bf1637f552bda4f6db312a156bd363661566bbcb5b1411f48",
+  responses: "94d01c524d443665b23f5796a1f86b21ff138342992a3f5d45e81fa73f130629",
   codex: "c9ce7f90bdfb314ed008fb67734cb07d258583ac7c2a985bb046d746d6bff721",
 };
 

@@ -6,7 +6,12 @@ import { NativeEmpty, NativePage, NativeSearch } from "@/components/NativePage";
 import { useUndo } from "@/components/useUndo";
 import { GIcon } from "@/components/glass/Wall";
 import { useStore, charNameOf } from "@/lib/store";
-import { type Favorite, type FavSource, listFavorites, removeFavorite } from "@/lib/favorites";
+import { type Favorite, type FavoriteMsg, type FavSource, listFavorites, removeFavorite } from "@/lib/favorites";
+import VoiceBar from "@/components/chat/VoiceBar";
+import { favoriteVoiceKey, makeVoiceClip } from "@/lib/chat-voice";
+import { inlineTr, splitTr } from "@/lib/echo-actions";
+import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
+import { availableWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const fmt = (t: number) => {
@@ -16,8 +21,32 @@ const fmt = (t: number) => {
   return `${d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "年"}${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 };
 
-export default function FavoritesPage() {
+function FavoriteVoice({ message, clipKey, model }: { message: FavoriteMsg; clipKey: string; model?: WindowModel }) {
   const { settings, toast } = useStore();
+  const [textOpen, setTextOpen] = useState(false);
+  const [trOpen, setTrOpen] = useState(false);
+  const { text, trs } = splitTr(message.text);
+  async function regenerate() {
+    if (!text.trim()) { toast("这段收藏没有可朗读的文字"); return; }
+    if (settings.mute) { toast("打开聊天声音后，就可以重新朗读了"); return; }
+    try {
+      return (await makeVoiceClip(clipKey, () => speakWithWorldbook(text, "chatTone", model))).blob;
+    } catch { toast("这段语音暂时没能读出来，稍后再点一下"); }
+  }
+  return <div className="py-1.5">
+    <small className="ios-caption">{message.role === "user" ? "我" : charNameOf(settings)}</small>
+    <VoiceBar key={clipKey} clipKey={clipKey} text={text} textOpen={textOpen} onRegen={regenerate} toast={toast} />
+    {trs.length > 0 && settings.translateShow !== "off" && <>
+      {settings.translateShow === "tap" && <button type="button" className="ios-text-button" aria-expanded={trOpen} onClick={() => setTrOpen(!trOpen)}>{trOpen ? "收起译文" : "看翻译"}</button>}
+      {(settings.translateShow !== "tap" || trOpen) && <div className="ios-caption whitespace-pre-wrap">{trs.join(" ")}</div>}
+    </>}
+    <button type="button" className="ios-text-button" aria-expanded={textOpen} onClick={() => setTextOpen(!textOpen)}>{textOpen ? "收起文字" : "查看文字"}</button>
+  </div>;
+}
+
+export default function FavoritesPage() {
+  const { settings, toast, chatWindowId } = useStore();
+  const model = availableWindowModel(useWindowModel(chatWindowId), settings);
   const router = useRouter();
   const undo = useUndo();
   const [list, setList] = useState<Favorite[] | null>(null);
@@ -66,7 +95,7 @@ export default function FavoritesPage() {
   const shown = list ?? [];
 
   async function copy(f: Favorite) {
-    const text = f.messages.length === 1 ? f.messages[0].text : f.messages.map((m) => `${m.role === "user" ? "我" : charNameOf(settings)}：${m.text}`).join("\n");
+    const text = f.messages.length === 1 ? inlineTr(f.messages[0].text) : f.messages.map((m) => `${m.role === "user" ? "我" : charNameOf(settings)}：${inlineTr(m.text)}`).join("\n");
     try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败"); }
   }
 
@@ -75,7 +104,7 @@ export default function FavoritesPage() {
     setTotal(count => Math.max(0, count - 1));
     undo.enqueue({
       label: "已从收藏本移除",
-      commit: () => removeFavorite(f.id, source),
+      commit: () => removeFavorite(f, source),
       restore: () => {
         setList(items => [f, ...(items || []).filter(item => item.id !== f.id)].sort((a, b) => b.createdAt - a.createdAt));
         setTotal(count => count + 1);
@@ -101,7 +130,7 @@ export default function FavoritesPage() {
             <small className="ios-caption">{fmt(f.createdAt)} · 来自聊天 · {f.messages.length} 条</small>
           </button>
           <div className="ios-favorite-messages">
-            {msgs.map((m) => <p key={m.id}><span>{m.role === "user" ? "我" : charNameOf(settings)}</span><span className={expanded ? "" : "ios-clamp"}>{m.text}</span></p>)}
+            {msgs.map((m, i) => m.voice ? <FavoriteVoice key={i} message={m} clipKey={favoriteVoiceKey(f.id, i)} model={model} /> : <p key={i}><span>{m.role === "user" ? "我" : charNameOf(settings)}</span><span className={expanded ? "" : "ios-clamp"}>{inlineTr(m.text)}</span></p>)}
             {!expanded && f.messages.length > 2 && <button className="ios-text-button" onClick={() => setOpen(f.id)}>查看其余 {f.messages.length - 2} 条</button>}
           </div>
           <div className="ios-actions">

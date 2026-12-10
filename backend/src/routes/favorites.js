@@ -21,6 +21,7 @@ function cleanMessages(list) {
       id: typeof m.id === "string" ? m.id.slice(0, 64) : uid(),
       role: m.role === "user" ? "user" : "echo",
       text: m.text.slice(0, MAX_TEXT),
+      ...(typeof m.voice === "boolean" ? { voice: m.voice } : {}),
       at: Number.isFinite(m.at) ? m.at : Date.now(),
     });
   }

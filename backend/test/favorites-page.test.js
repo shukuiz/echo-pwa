@@ -30,4 +30,10 @@ test("收藏搜索分页沿用旧全量响应，删除游标项后也能继续�
   const search = (await app.inject("/api/favorites?limit=24&q=" + encodeURIComponent("词"))).json();
   assert.deepEqual(search.favorites.map(row => row.id), ["b"]);
   assert.equal(search.total, 1);
+  const message = { id: "same", role: "echo", at: 1, text: "第一句。" };
+  const added = (await app.inject({ method: "POST", url: "/api/favorites", payload: {
+    messages: [{ ...message, voice: true, clipKey: "本机" }, { ...message, voice: false }, { ...message, voice: "true" }],
+  } })).json();
+  assert.deepEqual(added.messages, [{ ...message, voice: true }, { ...message, voice: false }, message]);
+  assert.deepEqual((await app.inject("/api/favorites")).json().favorites[0].messages, added.messages);
 });

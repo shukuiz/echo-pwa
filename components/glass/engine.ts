@@ -217,6 +217,7 @@ class GlassEngine {
   }
 
   dispose() {
+    delete document.documentElement.dataset.wallpaperApplied;
     this.setVisible(false);
     this.clearPending();
     this.unwatch?.();
@@ -506,6 +507,7 @@ class GlassEngine {
 
   setWallpaper(url: string, decoded?: HTMLImageElement) {
     if (url !== this.wpUrl) {
+      document.documentElement.toggleAttribute("data-wallpaper-applied", this.loadedUrl === url);
       this.wpUrl = url;
       if (this.wallpaperLoad) this.wallpaperLoad.onload = this.wallpaperLoad.onerror = null;
       this.wallpaperLoad = null;
@@ -535,6 +537,7 @@ class GlassEngine {
     this.wallpaperLoad = null;
     this.img = image;
     this.loadedUrl = url;
+    document.documentElement.dataset.wallpaperApplied = "";
     this.imgReady = true;
     this.invalidate();
   }

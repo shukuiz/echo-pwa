@@ -4,6 +4,14 @@ export const CHAT_CACHE_KEY = "echo-chat-last-v1";
 export const BEAUTY_STORAGE_KEY = "echo-beauty-v1";
 export const THEME_COLORS = { light: "#e2e0df", dark: "#1c1b1e" } as const;
 
+// 云端和本机可能以不同顺序写入同一组字段。数组顺序（如桌面布局）仍须保留。
+export function preferenceSignature(value: object): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+  });
+}
+
 type Theme = keyof typeof THEME_COLORS;
 
 // 也在样式表加载前固定 iOS 恢复时看到的页面画布和浏览器配色。

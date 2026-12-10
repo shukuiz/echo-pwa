@@ -4,22 +4,20 @@ import { playerActionText } from "@/lib/cloud-music";
 import { ChatTrace } from "./ChatTrace";
 import { ThoughtText } from "./ThoughtText";
 import { hasTaskTrace } from "@/lib/chat-steps";
-import { Spinner } from "@/components/ui/spinner";
+import VoiceBar from "./VoiceBar";
 import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import type { VisionModel } from "@/lib/vision";
 import { StickerImage, useMessageExpression } from "./StickerImage";
-import { Fragment, memo, useEffect, useRef, useState, type ComponentProps } from "react";
+import { Fragment, memo, useRef, useState, type ComponentProps } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
-import { fmtDur, messageBubbleParts } from "@/lib/chat-presentation";
+import { messageBubbleParts } from "@/lib/chat-presentation";
 import { splitTr, stripTr } from "@/lib/echo-actions";
 import { type Card, type Msg, type ReplyAction } from "@/lib/model";
 import { useStore, useCharName, CharName } from "@/lib/store";
-import { loadVoiceClip, peekVoiceClip, voiceClipKeys } from "@/lib/chat-voice";
-import { playBlob, seekVoice, stopPlaying, unlockAudio, voicePlaybackState } from "@/lib/wav";
-import { primeVoiceMix } from "@/lib/voice-mix";
+import { voiceClipKeys } from "@/lib/chat-voice";
 import { ProactiveThinking } from "@/components/ProactiveThinking";
 import { fileKey } from "@/lib/chat-files";
 import { FileChip } from "./FilePreview";
@@ -65,84 +63,11 @@ export function Avatar({ mine = false, hidden = false, override, onPat }: {
     }}>{avatar}</button>;
 }
 
-/** 语音条：一条可反复播放的语音 */
-const voicePeaks = new Map<string, number[]>();
-const fallbackPeaks = (id: string) => Array.from({ length: 28 }, (_, i) => 5 + ((id.charCodeAt(i % id.length) * 17 + i * 29) % 15));
-
-function VoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, control, staticView, picked }: { m: Msg; text: string; part?: number; clipKey: string; onRegen: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; textOpen: boolean; control: BubbleControl; staticView?: boolean; picked?: boolean }) {
+function ChatVoiceBar({ m, text, part = 0, clipKey, onRegen, toast, textOpen, control, staticView, picked }: { m: Msg; text: string; part?: number; clipKey: string; onRegen: (m: Msg, part: number) => Promise<Blob | undefined>; toast: (message: string) => void; textOpen: boolean; control: BubbleControl; staticView?: boolean; picked?: boolean }) {
   const interaction = useBubbleInteraction(control);
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [peaks, setPeaks] = useState(() => voicePeaks.get(clipKey) || fallbackPeaks(`${m.id}:${part}`));
-  const [restored, setRestored] = useState(() => peekVoiceClip(clipKey));
-  const clip = peekVoiceClip(clipKey) ?? restored;
-  const blob = clip?.blob;
-  useEffect(() => {
-    let active = true;
-    if (!staticView && !peekVoiceClip(clipKey)) void loadVoiceClip(clipKey).then(found => { if (active) setRestored(found); });
-    return () => { active = false; };
-  }, [clipKey, staticView]);
-  useEffect(() => {
-    if (staticView || !blob || voicePeaks.has(clipKey)) return;
-    let live = true;
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    void blob.arrayBuffer().then((data) => ctx.decodeAudioData(data)).then((buffer) => {
-      const channel = buffer.getChannelData(0); const out = Array.from({ length: 28 }, (_, i) => {
-        const from = Math.floor(i * channel.length / 28), to = Math.max(from + 1, Math.floor((i + 1) * channel.length / 28));
-        let peak = 0; for (let j = from; j < to; j++) peak = Math.max(peak, Math.abs(channel[j]));
-        return peak;
-      });
-      const max = Math.max(...out, 0.01); const normalized = out.map((v) => Math.max(5, Math.round(5 + v / max * 17)));
-      voicePeaks.set(clipKey, normalized); if (live) setPeaks(normalized);
-      void ctx.close().catch(() => {});
-    }).catch(() => { void ctx.close().catch(() => {}); });
-    return () => { live = false; };
-  }, [blob, clipKey, staticView]);
-  useEffect(() => {
-    if (!playing) return;
-    let frame = 0;
-    const tick = () => { const s = voicePlaybackState(); setProgress(s.duration ? s.currentTime / s.duration : 0); frame = requestAnimationFrame(tick); };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing]);
-  if (m.voices?.[part]?.pending) {
-    return <div {...interaction} data-cssg data-who="ai" className="g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md"><div className="voice-bar voice-pending"><Spinner className="size-4" aria-label="正在生成语音" /></div><BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} /></div>;
-  }
-  const dur = clip?.dur || m.voices?.[part]?.dur || 0;
-  const toggle = async () => {
-    if (staticView) return;
-    unlockAudio();
-    if (playing) { stopPlaying(); setPlaying(false); return; }
-    primeVoiceMix();
-    setProgress(0); setPlaying(true);
-    try {
-      const audio = blob ?? (await loadVoiceClip(clipKey))?.blob ?? await onRegen(m, part);
-      if (audio) await playBlob(audio, undefined, 0, true);
-    } catch (e) { toast((e as Error).message || "播放失败"); }
-    finally { setPlaying(false); }
-  };
-  // 宽度 = 播放键 + 波纹 + 时长；波纹条数按剩下的空间算，不再压到「0:01」上
-  const width = Math.max(150, Math.min(260, 140 + Math.round(dur) * 8));
-  const bars = Math.max(6, Math.floor((width - 108) / 5));
-  const shown = Array.from({ length: bars }, (_, i) => peaks[Math.floor(i * peaks.length / bars)] || 6);
-  return (
-    <div {...interaction} data-cssg data-who="ai" className={`g bub ec-bubble ai voice-bubble rounded-[22px] rounded-bl-md${picked ? " part-picked" : ""}`} style={{ width }}>
-      <div className="voice-bar">
-        <button type="button" aria-label={playing ? "暂停" : "播放"} onClick={toggle} className="voice-play press">
-          <span className="voice-dot">{playing ? <IconStop size={12} /> : <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z" /></svg>}</span>
-        </button>
-        <button type="button" aria-label="跳转播放位置" className="voice-peaks" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const f = (e.clientX - r.left) / r.width; if (!playing) toggle(); seekVoice(f * (dur || 0)); setProgress(f); }}>
-          {shown.map((h, i) => (
-            <i key={i} className={`${i / bars < progress ? "played" : ""} ${playing && Math.abs(i / bars - progress) < 0.08 ? "voice-jump" : ""}`} style={{ height: `${h}px`, animationDelay: `${i * 0.04}s` }} />
-          ))}
-        </button>
-        <span className="voice-dur">{dur ? fmtDur(dur * 1000) : "语音"}</span>
-      </div>
-      {textOpen && text && <div className="voice-text">{stripTr(text)}</div>}
-      <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
-    </div>
-  );
+  return <VoiceBar key={clipKey} {...{ text, clipKey, textOpen, staticView, picked, toast, interaction }} voice={m.voices?.[part]} onRegen={() => onRegen(m, part)}>
+    <BubbleOverlays reaction={control.reaction} swipeable={!!control.onSwipe} />
+  </VoiceBar>;
 }
 
 export function ThinkLine({ think, defaultOpen = false, live = false, translate = true }: { think: NonNullable<Msg["think"]>; defaultOpen?: boolean; live?: boolean; translate?: boolean }) {
@@ -417,7 +342,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; const control = bubbleControl(i, !mine && m.voices?.[i] ? (stripTr(p).trim() || "语音") : p, parts.length > 1, i === firstBubble ? m.reaction : undefined); return (
             <Fragment key={i}>
-            {!mine && m.voices?.[i] ? <VoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
+            {!mine && m.voices?.[i] ? <ChatVoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
               control={control}
               mine={mine}
               bubbleClass={bubbleClass}
