@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.38.1";
+export const APP_VERSION = "0.39.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-10", title: "拍一拍不再自动回复，加了刷新应用",
+    version: APP_VERSION, date: "2026-12-10", title: "桌面新增「额度」小应用",
+    items: [
+      { t: "AI Studio", d: "从桌面打开「额度 → AI Studio」，按账号和模型查看今天的用量和实测上限，点模型看最近 7 个额度日。需要新版 Echo 后端接通 AIStudio2API。" },
+      { t: "Codex", d: "在「额度 → Codex」查看各账号 5 小时和本周的已用百分比与重置倒计时。需要新版 Echo 后端接通已登录的 Codex 账号。两页都可以点右上角刷新。" },
+    ],
+  },
+  {
+    version: "0.38.1", date: "2026-12-10", title: "拍一拍不再自动回复，加了刷新应用",
     items: [
       { t: "拍一拍", d: "拍完祂不会马上回复了，可以接着打字，等你发出消息时祂会一起看到。" },
       { t: "刷新应用", d: "在「设置 → 关于」点「刷新应用」，会清掉旧缓存并重新载入最新版，聊天记录和设置都不受影响。" },

@@ -35,6 +35,7 @@ import lehuiRoute from "./src/routes/lehui.js";
 import mailRoute from "./src/routes/mail.js";
 import { startMail } from "./src/mail/index.js";
 import serverRoute from "./src/routes/server.js";
+import quotaRoute from "./src/routes/quota.js";
 import { codexBridge } from "./src/codex.js";
 import { startProactive } from "./src/proactive.js";
 
@@ -85,6 +86,7 @@ await app.register(promptPresetRoute);
 await app.register(pushRoute, { secured });
 await app.register(keychainRoute, { secured });
 await app.register(serverRoute, { secured });
+await app.register(quotaRoute, { secured });
 await app.register(mailRoute, { secured });
 await app.register(lehuiRoute, { secured });
 

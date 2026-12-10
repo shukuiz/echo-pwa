@@ -6,6 +6,7 @@ import { invalidateReads, refreshRead, resetSessionReads } from "./read-cache";
 import { readHistory } from "./history-delta";
 import type { KeychainBalance, KeychainDraft, KeychainEntry, KeychainRecord, KeychainVersion } from "./keychain-types";
 import type { ServerCodex, ServerLogs, ServerOverview, ServerServices } from "./server-data";
+import type { AiStudioModel, AiStudioQuota, CodexQuota } from "./quota-types";
 import type { ExpressionContext, Recognition, StickerRef } from "./sticker-contract";
 import type {
   Card, MemoryExtra, MemoryItem, MemoryKind, ModelPreset, Msg, Reminder, ReplyAction, ReplyErrorKind,
@@ -675,6 +676,13 @@ export const api = {
   serverLogs: (id: string, errors: boolean, signal: AbortSignal) => jsonFetch<ServerLogs>(
     `/api/server/services/${encodeURIComponent(id)}/logs${errors ? "?errors=1" : ""}`, { signal, cache: "no-store" }),
   serverCodex: (signal: AbortSignal) => jsonFetch<ServerCodex>("/api/server/codex", { signal, cache: "no-store" }),
+
+  quotaAiStudio: (signal: AbortSignal) =>
+    jsonFetch<AiStudioQuota>("/api/quota/aistudio", { signal, cache: "no-store" }),
+  quotaAiStudioModel: (model: string, signal: AbortSignal) =>
+    jsonFetch<AiStudioModel>(`/api/quota/aistudio/model?name=${encodeURIComponent(model)}`, { signal, cache: "no-store" }),
+  quotaCodex: (signal: AbortSignal, fresh: boolean) =>
+    jsonFetch<CodexQuota>(`/api/quota/codex${fresh ? "?fresh=1" : ""}`, { signal, cache: "no-store" }),
 
   // tokens 日志 / Codex 额度
   getUsage: (days = 7) => readJson<{ rows: UsageRow[] }>(`/api/usage?days=${days}`),

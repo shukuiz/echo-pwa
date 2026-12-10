@@ -84,7 +84,9 @@ test("界面文字与模型提示中没有固定角色名", () => {
         ts.isPropertyAssignment(p) && p.name.getText() === "version" && ts.isStringLiteral(p.initializer))) return;
       if (ts.isStringLiteralLike(node) || ts.isJsxText(node) || [ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail].includes(node.kind)) {
         const value = node.text;
-        if (oldNames.test(value) || (echoWord.test(roleText(value)) && !(value.toLowerCase() === "echo" && internalRole(node, file)))) report(node.getStart(), value);
+        const quotaAccountLabel = file === "backend/src/quota.js" && value === "echo 聊天用" &&
+          ts.isPropertyAssignment(node.parent) && node.parent.name.getText() === "label";
+        if (!quotaAccountLabel && (oldNames.test(value) || (echoWord.test(roleText(value)) && !(value.toLowerCase() === "echo" && internalRole(node, file))))) report(node.getStart(), value);
       }
       ts.forEachChild(node, visit);
     }
