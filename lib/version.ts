@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.40.2";
+export const APP_VERSION = "0.40.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-11", title: "多选可以一句一句来了",
+    version: APP_VERSION, date: "2026-12-11", title: "每句前面都有小圈圈啦",
+    items: [
+      { t: "看得出选了哪句", d: "多选时，一条回复里每句前面都有自己的小圈，点圈或点那句都能勾上；勾上的句子会变灰，一眼就知道选了哪句。" },
+    ],
+  },
+  {
+    version: "0.40.2", date: "2026-12-11", title: "多选可以一句一句来了",
     items: [
       { t: "一句一句选", d: "聊天里进入多选，点哪句就勾哪句，点左边圆圈可以勾选整条。删除只删勾上的句子，需要连上 Echo 后端。" },
       { t: "只截想留下的句子", d: "多选后点「截成图」，或长按某句选「截成图片」，只截选中的句子。预览里点气泡可以隐藏或恢复这一句，存到我的相册或祂的相册需要连上 Echo 后端。" },

@@ -1288,7 +1288,7 @@ function Chat() {
             className={`msgrow ec-msg ${canSelect ? "selecting" : ""} ${canSelect && pickedParts(m).length === partCount(m) ? "picked" : canSelect && pickedParts(m).length ? "picked-some" : ""}`}
             onClick={canSelect ? (e) => { const el = (e.target as HTMLElement).closest<HTMLElement>("[data-part]"); toggle(m, el && partCount(m) > 1 && !(e.target as HTMLElement).closest(".selbox") ? Number(el.dataset.part || 0) : undefined); } : undefined}>
             {m.proactive && <ProactiveReadMarker source="chat" at={m.at} />}
-            {canSelect && (
+            {canSelect && partCount(m) <= 1 && (
               <span className="selbox" role="checkbox" aria-checked={pickedParts(m).length === partCount(m) ? true : pickedParts(m).length ? "mixed" : false} aria-label={pickedParts(m).length === partCount(m) ? "取消勾选这条" : "勾选整条"}>
                 <GIcon n="check" s={14} w={3} />
               </span>
