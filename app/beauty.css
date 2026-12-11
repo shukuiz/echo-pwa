@@ -320,7 +320,15 @@ html.dark .gmenu { background: rgba(40,42,50,.8); color: #eef1f6; }
 .msgrow.picked .selbox { background: var(--hl); border-color: var(--hl); color: var(--hl-ink); }
 .msgrow.picked-some .selbox { border-color: var(--hl); color: transparent; background: linear-gradient(var(--hl), var(--hl)) center / 12px 2.5px no-repeat; }
 .msgrow.selecting .ec-bubble { transition: box-shadow .15s ease, transform .15s ease; }
-.msgrow.selecting .ec-bubble.part-picked { box-shadow: 0 0 0 2.5px var(--hl), 0 2px 10px rgba(0,0,0,.08); }
+.msgrow.selecting .ec-bubble.part-picked { box-shadow: 0 0 0 2.5px var(--hl), 0 2px 10px rgba(0,0,0,.08) !important; filter: brightness(.86) !important; }
+.msgrow.picked .ec-bubble { filter: brightness(.86) !important; }
+.ec-partpick { display: flex; align-items: center; gap: 10px; max-width: 100%; }
+.ec-partpick.mine { flex-direction: row-reverse; align-self: flex-end; }
+.ec-partpick > :not(.partbox) { min-width: 0; }
+.ec-partpick .partbox { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(140,140,146,.7); background: rgba(255,255,255,.6); position: relative; cursor: pointer; }
+.ec-partpick.on .partbox { background: #007aff; border-color: #007aff; }
+.ec-partpick.on .partbox::after { content: ""; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.msgrow.selecting:has(.ec-partpick) { padding-left: 8px; }
 .msgrow.flash .bub { animation: flash 1.4s ease; }
 @keyframes flash { 0%, 60% { box-shadow: 0 0 0 3px var(--hl-glow); } 100% { box-shadow: none; } }
 .selbar { padding: 10px 10px 8px; }

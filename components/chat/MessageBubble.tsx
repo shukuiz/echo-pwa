@@ -9,7 +9,7 @@ import { messageSide } from "@/lib/chat-send";
 import { SongCard } from "@/components/music/CloudControls";
 import type { VisionModel } from "@/lib/vision";
 import { StickerImage, useMessageExpression } from "./StickerImage";
-import { Fragment, memo, useRef, useState, type ComponentProps } from "react";
+import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   IconChevron, IconClock, IconHand, IconImage, IconMusic, IconRetry, IconSpark, IconStop, IconTool,
 } from "@/components/Icons";
@@ -118,6 +118,15 @@ function BubbleOverlays({ reaction, swipeable }: { reaction?: Msg["reaction"]; s
     {reaction && <span className="ec-reaction" aria-label={`表情回应 ${reaction.emoji}`}>{reaction.emoji}</span>}
     {swipeable && <span className="ec-swipe-reply" aria-hidden>↩</span>}
   </>;
+}
+
+/** 多选时每句前面一个小圈；不在多选就原样输出 */
+function PartPick({ on, picked, part, mine, children }: { on: boolean; picked: boolean; part: number; mine: boolean; children: ReactNode }) {
+  if (!on || !children) return <>{children}</>;
+  return <div className={`ec-partpick${mine ? " mine" : ""}${picked ? " on" : ""}`}>
+    <span className="partbox" data-part={part} role="checkbox" aria-checked={picked} aria-label={picked ? "取消勾选这句" : "勾选这句"} />
+    {children}
+  </div>;
 }
 
 function TextBubble({ control, mine, bubbleClass, picked, text, streaming }: {
@@ -345,6 +354,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; const control = bubbleControl(i, !mine && m.voices?.[i] ? (stripTr(p).trim() || "语音") : p, parts.length > 1, i === firstBubble ? m.reaction : undefined); return (
             <Fragment key={i}>
+            <PartPick on={!!pickedParts} picked={!!pickedParts?.includes(i)} part={i} mine={mine}>
             {!mine && m.voices?.[i] ? <ChatVoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture || selecting} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
               control={control}
               mine={mine}
@@ -353,6 +363,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
               text={splitTr(p).text}
               streaming={!capture && m.status === "streaming" && i === parts.length - 1}
             />}
+            </PartPick>
             {trs.length > 0 && translateShow !== "off" && (
               translateShow === "tap" && !openParts.includes(i)
                 ? <button type="button" data-part={i} data-shot-hidden={control.hidden || undefined} onClick={() => { if (interactions) toggleTranslation(i); }} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
