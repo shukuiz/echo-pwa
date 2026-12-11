@@ -31,7 +31,7 @@ test("聊天记录 since：增量、没变、删除、编辑、重新生成、�
   // 旧版本写下的聊天记录：没有 sync
   await storage.writeJSON(storage.paths.chat(dir), { messages: [
     { id: "old1", role: "user", text: "旧的第一条", at: 1 },
-    { id: "old2", role: "echo", text: "旧的回复", at: 2, status: "done" },
+    { id: "old2", role: "echo", text: "第一句。第二句。第三句。", at: 2, status: "done" },
   ] });
   await storage.writeJSON(storage.paths.config(dir), {
     apiMode: "official", model: "test", provider: "openai", officialKeys: {},
@@ -143,10 +143,14 @@ test("聊天记录 since：增量、没变、删除、编辑、重新生成、�
   assert.equal(mirror.messages.find(m => m.id === "e3").steps.length, 1);
 
   // 编辑（删掉一个气泡）：原地替换，顺序不变
-  assert.equal((await app.inject({ method: "PATCH", url: "/api/chat/messages/old2", payload: { text: "改过的回复" } })).statusCode, 200);
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/chat/messages/old2", payload: { text: "第一句。第三句。" } })).statusCode, 200);
   d = await sync();
   assert.deepEqual(d.messages.map(m => m.id), ["old2"]);
-  assert.equal(mirror.messages[1].text, "改过的回复");
+  assert.equal(mirror.messages[1].text, "第一句。第三句。");
+  const persisted = await storage.readJSON(storage.paths.chat(dir));
+  assert.equal(persisted.messages.find(m => m.id === "old2").text, "第一句。第三句。");
+  assert.equal((await app.inject({ method: "PATCH", url: "/api/chat/messages/old2", payload: { text: "第一句。第三句。" } })).statusCode, 200);
+  assert.equal((await get()).messages.filter(m => m.id === "old2").length, 1);
 
   // 删除
   assert.equal((await app.inject({ method: "DELETE", url: "/api/chat/messages", payload: { ids: ["u1", "old1"] } })).statusCode, 200);

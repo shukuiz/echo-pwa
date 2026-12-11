@@ -23,7 +23,7 @@ function internalRole(node, file) {
   }
   if (ts.isConditionalExpression(p)) return ['"user"', '"mine"'].includes(p.whenTrue.getText())
     || (file === "app/settings/ChatConnectionSettings.tsx" && p.whenFalse.getText() === "undefined");
-  if (ts.isArrayLiteralExpression(p)) return ['["mine", "echo"]', '["user", "echo", "assistant"]'].includes(p.getText());
+  if (ts.isArrayLiteralExpression(p)) return ['["mine", "echo"]', '["user", "echo"]', '["user", "echo", "assistant"]'].includes(p.getText());
   return ts.isCallExpression(p) && [
     'save("echo")', 'photos.list("echo")', 'message("echo", text)',
   ].includes(p.getText());

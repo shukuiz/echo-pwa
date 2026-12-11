@@ -37,6 +37,7 @@ html.dark .album-sheet-body textarea { background: #232325; }
 .shot-scene { position: relative; isolation: isolate; width: 100%; max-width: 430px; margin-inline: auto; overflow: hidden; background: #f3f3f4; }
 .shot-scene *, .shot-scene *::before, .shot-scene *::after { animation: none !important; transition: none !important; }
 .shot-offscreen { position: fixed; top: 0; left: -10000px; width: min(100vw, 430px); pointer-events: none; }
+.shot-export { height: 0; overflow: hidden; pointer-events: none; }
 html .ec-page .shot-scene .shot-list { position: relative; padding-block: 4px 12px; scroll-padding-top: 0; }
 .shot-scene .shot-list > :first-child .chat-group-time { margin-top: 0; }
 .shot-list .msgrow { position: relative; }
@@ -48,6 +49,8 @@ html .ec-page .shot-scene .shot-list { position: relative; padding-block: 4px 12
 html.dark .shot-hide { color: #fff; }
 html.dark .shot-hide::before { background: #393939; }
 .shot-item[data-who="me"] .shot-hide { right: auto; left: 0; }
+.shot-item [data-shot-hidden="true"], .shot-item[data-shot-hidden="true"] > :not([data-shot-control]) { opacity: .3; }
+.shot-item[data-shot-hidden="true"] [data-shot-hidden="true"] { opacity: 1; }
 .shot-undo { min-height: 44px; color: var(--ios-text); text-align: left; padding-inline: 4px; }
 .shot-download { padding: 6px 14px; }
 .shot-result img { display: block; width: 100%; max-width: 430px; height: auto; margin-inline: auto; }

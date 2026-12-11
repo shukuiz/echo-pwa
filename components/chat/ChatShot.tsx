@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import { NativeSegments, NativeSheet, NativeSwitch } from "@/components/NativePage";
 import { useStore, charNameOf } from "@/lib/store";
 import { availableWindowModel, showsThinkingSummary, useWindowModel, windowThinking } from "@/lib/window-model";
-import { chatGroup } from "@/lib/chat-presentation";
+import { chatGroup, messageBubbleParts, pickMessageBubbleParts } from "@/lib/chat-presentation";
 import { prepareShotMedia, shotImage, type ShotMedia } from "@/lib/shot-media";
 import { renderChatShot, saveChatShot, type ChatShot } from "@/lib/shot";
 import { downloadPhonePhoto, loadPhonePhoto, savePhonePhotos } from "@/lib/album";
@@ -35,16 +35,15 @@ export function shotTheme(): ShotTheme {
 
 function useShotAssets(rows: readonly Msg[], theme: ShotTheme, source?: ShotWall) {
   const { settings } = useStore();
-  const [media, setMedia] = useState<Map<string, ShotMedia>>();
+  const [prepared, setPrepared] = useState<{ rows: readonly Msg[]; media: Map<string, ShotMedia> }>();
   const [avatars, setAvatars] = useState<[string, string]>();
   const [wall, setWall] = useState({ image: "", color: "", filter: "" });
   const [wallReady, setWallReady] = useState(theme !== "room");
 
   useEffect(() => {
     let live = true;
-    setMedia(undefined);
-    prepareShotMedia(rows).then(data => { if (live) setMedia(data); }).catch(() => {
-      if (live) setMedia(new Map(rows.map(m => [m.id, { ...blankMedia, expression: { text: m.text } }])));
+    prepareShotMedia(rows).then(media => { if (live) setPrepared({ rows, media }); }).catch(() => {
+      if (live) setPrepared({ rows, media: new Map(rows.map(m => [m.id, { ...blankMedia, expression: { text: m.text } }])) });
     });
     return () => { live = false; };
   }, [rows]);
@@ -66,12 +65,13 @@ function useShotAssets(rows: readonly Msg[], theme: ShotTheme, source?: ShotWall
     });
     return () => { live = false; };
   }, [theme, source]);
+  const media = prepared?.rows === rows ? prepared.media : undefined;
   return { media, avatars, wall, ready: !!media && !!avatars && (theme !== "room" || wallReady) };
 }
 
-function ShotScene({ rows, options, assets, scene, onHide }: {
-  rows: readonly Msg[]; options: Options; assets: ReturnType<typeof useShotAssets>; scene: Ref<HTMLDivElement>;
-  onHide?: (id: string) => void;
+function ShotScene({ rows, options, assets, scene, hidden = {}, onToggle }: {
+  rows: readonly Msg[]; options: Options; assets: ReturnType<typeof useShotAssets>; scene?: Ref<HTMLDivElement>;
+  hidden?: Record<string, number[]>; onToggle?: (id: string, part?: number) => void;
 }) {
   const { settings, chatWindowId } = useStore();
   const model = availableWindowModel(useWindowModel(chatWindowId), settings);
@@ -90,18 +90,29 @@ function ShotScene({ rows, options, assets, scene, onHide }: {
     <div className="ec-list shot-list px-4">
       {rows.map((m, index) => {
         const { first, time } = chatGroup(rows[index - 1], m);
-        return <div key={m.id} className="msgrow ec-msg shot-item" data-who={m.role === "user" ? "me" : "ai"} data-group={first ? "first" : "cont"} data-status={m.status ?? "done"} data-shot-row={m.id}>
+        const hiddenParts = hidden[m.id] ?? [];
+        const allHidden = hiddenParts.length === messageBubbleParts(m, !!settings.splitBubbles).length;
+        return <div key={m.id} className="msgrow ec-msg shot-item" data-who={m.role === "user" ? "me" : "ai"} data-group={first ? "first" : "cont"} data-status={m.status ?? "done"} data-shot-row={m.id}
+          data-shot-hidden={allHidden || undefined}
+          onClickCapture={onToggle ? event => {
+            const target = event.target as HTMLElement;
+            if (target.closest("[data-shot-control]")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const bubble = target.closest<HTMLElement>("[data-part]");
+            onToggle(m.id, bubble ? Number(bubble.dataset.part) : undefined);
+          } : undefined}>
           {options.time && time && <div className="chat-group-time">{time}</div>}
           <div>
             {m.call ? <CallCard m={m} name={name} /> : <MessageBubble
               capture={{ media: media?.get(m.id) ?? { ...blankMedia, expression: { text: m.text } },
-                avatar: avatars?.[m.role === "user" ? 0 : 1] ?? "", showAvatar: options.avatar, paper: options.paper }}
+                avatar: avatars?.[m.role === "user" ? 0 : 1] ?? "", showAvatar: options.avatar, paper: options.paper, hiddenParts }}
               m={m} split={!!settings.splitBubbles} voiceTextOpen={false} quiet showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={false} selecting={false}
               translateThink={false} translateShow={options.translation ? "below" : "off"} onMenu={noop} onAction={noop}
               busy={false} onSpeak={noop} speaking={null} onVoice={async () => undefined} toast={noop} groupFirst={first} />}
           </div>
-          {onHide && <button type="button" className="shot-hide" data-shot-control aria-label={`隐藏第 ${index + 1} 条消息`}
-            onClick={() => onHide(m.id)}>隐藏</button>}
+          {onToggle && <button type="button" className="shot-hide" data-shot-control aria-label={`${allHidden ? "恢复" : "隐藏"}第 ${index + 1} 条消息`}
+            onClick={() => onToggle(m.id)}>{allHidden ? "恢复" : "隐藏"}</button>}
         </div>;
       })}
     </div>
@@ -120,19 +131,26 @@ export default function ChatShotPanel({ selection, messages, windowId, close }: 
   const [rows, setRows] = useState(selection.rows ?? rowsEndingAt(messages, selection.id, 10));
   const [range, setRange] = useState("10");
   const [options, setOptions] = useState<Options>(() => ({ ...defaults, theme: shotTheme() }));
-  const [hidden, setHidden] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<Record<string, number[]>>({});
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ parts: ChatShot[]; files: File[] }>();
   const scene = useRef<HTMLDivElement>(null);
+  const { settings, toast } = useStore();
+  const split = !!settings.splitBubbles;
+  const visibleRows = useMemo(() => rows.flatMap(row => {
+    const kept = messageBubbleParts(row, split).map((_, i) => i).filter(i => !hidden[row.id]?.includes(i));
+    const visible = pickMessageBubbleParts(row, kept, split);
+    return visible ? [visible] : [];
+  }), [rows, hidden, split]);
   const assets = useShotAssets(rows, options.theme);
-  const { toast } = useStore();
-  const visibleRows = rows.filter(row => !hidden.includes(row.id));
+  const exportAssets = useShotAssets(visibleRows, options.theme);
+  const hiddenCount = Object.values(hidden).reduce((sum, parts) => sum + parts.length, 0);
   const canShare = !!result && !!navigator.canShare?.({ files: result.files });
   const downloadIndividually = !!result && result.files.length > 1 && !canShare;
 
   async function generate() {
-    if (!scene.current || busy || !assets.ready || !visibleRows.length) return;
+    if (!scene.current || busy || !exportAssets.ready || !visibleRows.length) return;
     setBusy(true);
     setFeedback("");
     try {
@@ -157,6 +175,18 @@ export default function ChatShotPanel({ selection, messages, windowId, close }: 
     } finally { setBusy(false); }
   }
 
+  function toggleHidden(id: string, part?: number) {
+    if (busy) return;
+    const row = rows.find(m => m.id === id);
+    if (!row) return;
+    const parts = part === undefined ? messageBubbleParts(row, split).map((_, i) => i) : [part];
+    setHidden(current => {
+      const before = current[id] ?? [];
+      const restore = parts.every(i => before.includes(i));
+      return { ...current, [id]: restore ? before.filter(i => !parts.includes(i)) : [...new Set([...before, ...parts])] };
+    });
+  }
+
   async function share() {
     if (!result || busy) return;
     setFeedback("");
@@ -174,7 +204,7 @@ export default function ChatShotPanel({ selection, messages, windowId, close }: 
       {!result && <>
         {!selection.rows && <NativeSegments label="截图范围" value={range} options={[
           { value: "1", label: "这一条" }, { value: "10", label: "最近 10 条" }, { value: "30", label: "最近 30 条" },
-        ]} onChange={value => { if (!busy) { setRange(value); setRows(rowsEndingAt(messages, selection.id, Number(value))); } }} />}
+        ]} onChange={value => { if (!busy) { setRange(value); setRows(rowsEndingAt(messages, selection.id, Number(value))); setHidden({}); } }} />}
         <NativeSegments<ShotTheme> label="截图样式" value={options.theme} options={[
           { value: "oval", label: "黑白椭圆" }, { value: "white", label: "干净白底" }, { value: "room", label: "跟聊天室一样" },
         ]} onChange={theme => {
@@ -186,15 +216,18 @@ export default function ChatShotPanel({ selection, messages, windowId, close }: 
           <span>{label}</span><NativeSwitch label={label} checked={options[key]} disabled={busy}
             onChange={value => setOptions(prev => ({ ...prev, [key]: value }))} />
         </div>)}</div>
-        {!!hidden.length && <button type="button" className="shot-undo" disabled={busy}
-          onClick={() => setHidden([])}>已隐藏 {hidden.length} 条 · 恢复全部</button>}
-        {visibleRows.length ? <div className="shot-preview" aria-label="编辑截图">
-          <ShotScene rows={visibleRows} options={options} assets={assets} scene={scene}
-            onHide={id => { if (!busy) setHidden(ids => [...ids, id]); }} />
-        </div> : <p className="album-status">至少留一条消息才能截图。</p>}
+        {!!hiddenCount && <button type="button" className="shot-undo" disabled={busy}
+          onClick={() => setHidden({})}>已隐藏 {hiddenCount} 句 · 恢复全部</button>}
+        <div className="shot-preview" aria-label="编辑截图">
+          <div className="shot-export" aria-hidden="true">
+            <ShotScene rows={visibleRows} options={options} assets={exportAssets} scene={scene} />
+          </div>
+          <ShotScene rows={rows} options={options} assets={assets} hidden={hidden} onToggle={toggleHidden} />
+        </div>
+        {!visibleRows.length && <p className="album-status">至少留一句才能截图，点淡下去的气泡可以恢复。</p>}
         <div className="album-actions">
-          <button type="button" disabled={!assets.ready || busy || !visibleRows.length} onClick={generate}>
-            {busy ? "正在生成…" : !assets.ready ? "正在准备图片…" : "查看成品"}
+          <button type="button" disabled={!exportAssets.ready || busy || !visibleRows.length} onClick={generate}>
+            {busy ? "正在生成…" : !exportAssets.ready ? "正在准备图片…" : "查看成品"}
           </button>
         </div>
       </>}
