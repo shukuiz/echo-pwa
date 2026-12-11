@@ -49,7 +49,7 @@ export async function prepareShotMedia(messages: readonly Msg[]) {
   for (const message of messages) {
     const parsed = message.role === "echo" ? parseStickerMarkers(message.text) : { text: message.text, name: "" };
     const marker = message.expression || parsed.name;
-    const localId = library.messages[message.id] || message.stickerLabel?.id;
+    const localId = message.sticker === false ? undefined : library.messages[message.id] || message.stickerLabel?.id;
     const item = localId ? library.stickers.find(s => s.id === localId)
       : marker ? library.stickers.find(s => s.id === marker || stickerKey(s.name) === stickerKey(marker)) : undefined;
     let sticker: string | undefined;

@@ -128,6 +128,32 @@ export function messageBubbleParts(m: Pick<Msg, "role" | "text" | "voiceParts"> 
   return m.voiceParts ?? (m.role === "echo" && split ? splitTextIntoBubbles(m.text, m.status === "streaming") : [m.text]);
 }
 
+/** 截图沿用所选气泡的句界、译文和语音标记。媒体跟随第一个气泡。 */
+export function pickMessageBubbleParts(m: Msg, selected: readonly number[], split: boolean): Msg | undefined {
+  const all = messageBubbleParts(m, split);
+  const parts = all.map((text, index) => ({ text, index })).filter(p => selected.includes(p.index));
+  if (!parts.length) return;
+  if (parts.length === all.length) return m;
+  const first = selected.includes(0);
+  return {
+    ...m,
+    text: parts.map(p => p.text).join("\n"),
+    voiceParts: parts.map(p => p.text),
+    voices: m.voices && Object.fromEntries(parts.flatMap((p, i) => m.voices?.[p.index] ? [[i, m.voices[p.index]]] : [])),
+    images: first ? m.images : undefined,
+    imageCount: first ? m.imageCount : undefined,
+    files: first ? m.files : undefined,
+    sticker: first ? m.sticker : false,
+    stickerLabel: first ? m.stickerLabel : undefined,
+    expression: first ? m.expression : undefined,
+    album: first ? m.album : undefined,
+    letterIds: first ? m.letterIds : undefined,
+    card: first ? m.card : undefined,
+    quote: first ? m.quote : undefined,
+    reaction: first ? m.reaction : undefined,
+  };
+}
+
 export function voiceLayout(text: string, actions: readonly EchoAction[]) {
   if (!actions.some(a => a.kind === "voice")) return {};
   const { parts, targets } = planVoiceReply(text, actions);

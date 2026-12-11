@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.40.1";
+export const APP_VERSION = "0.40.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-11", title: "共看的剧情记得更稳了",
+    version: APP_VERSION, date: "2026-12-11", title: "多选可以一句一句来了",
+    items: [
+      { t: "一句一句选", d: "聊天里进入多选，点哪句就勾哪句，点左边圆圈可以勾选整条。删除只删勾上的句子，需要连上 Echo 后端。" },
+      { t: "只截想留下的句子", d: "多选后点「截成图」，或长按某句选「截成图片」，只截选中的句子。预览里点气泡可以隐藏或恢复这一句，存到我的相册或祂的相册需要连上 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.40.1", date: "2026-12-11", title: "共看的剧情记得更稳了",
     items: [
       { t: "一场一部剧只记一张", d: "从桌面打开「共看」，在场次详情的「这场记下了」看剧名、集数和小插曲，也可以逐条删除。普通视频只留一句小记。需要新版 Echo 后端和硅基流动，剧情卡同步和删除还需要接通 Serein。" },
       { t: "通知朗读下载更快", d: "换上新版 iPhone 共看小壳后，日语朗读有更充足的下载时间。新版后端把语音文件压小了一半，生成朗读仍需在「设置 → 语音」接通 MiniMax。" },

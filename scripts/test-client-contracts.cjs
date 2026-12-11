@@ -3862,6 +3862,7 @@ test("历史消息保留引用快照、表情回应和拍一拍的空后缀", ()
 test("聊天气泡、语音条与媒体不套外壳，.ec-bubble 是 .ec-bubbles 的直接子元素", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
+  const gestureOptions = [];
   const from = (file, resolver) => loadTypeScript(path.join(__dirname, "..", "components", file), {}, resolver);
   const icon = () => React.createElement("svg");
   const resolve = name => {
@@ -3878,7 +3879,10 @@ test("聊天气泡、语音条与媒体不套外壳，.ec-bubble 是 .ec-bubbles
     if (name === "@/components/ProactiveThinking" || name === "./ChatTrace" || name === "./ThoughtText" || name === "./InnerVoiceNote" || name === "@/components/music/CloudControls" || name === "@/components/album/PhotoViewer" || name === "./AlbumMessage" || name === "./LetterCard") return { ProactiveThinking: () => null, ChatTrace: () => null, ThoughtText: () => null, SongCard: () => null, AlbumRequest: () => null, default: () => null };
     if (name === "./FilePreview") return { FileChip: ({ interaction, overlay, name: fileName, mine }) => React.createElement("div", { ...interaction, className: `ec-file file-card ${mine ? "mine" : ""}` }, fileName, overlay) };
     if (name === "./VoiceBar") return from("chat/VoiceBar.tsx", resolve);
-    if (name === "./useMessagePress") return from("chat/useMessagePress.ts", resolve);
+    if (name === "./useMessagePress") {
+      const { useMessagePress } = from("chat/useMessagePress.ts", resolve);
+      return { useMessagePress: options => { gestureOptions.push(options); return useMessagePress(options); } };
+    }
     if (name === "./StickerImage") return {
       useMessageExpression: message => ({ text: message.text, sticker: message.sticker ? "data:image/png;base64,ST" : undefined }),
       StickerImage: () => null,
@@ -3912,6 +3916,22 @@ test("聊天气泡、语音条与媒体不套外壳，.ec-bubble 是 .ec-bubbles
   assert.match(mediaHtml, /<button type="button" aria-label="查看图片" data-part="0" data-swipeable="" class="press rounded-xl"><img src="data:image\/png;base64,IMG"[^>]*class="ec-image[^"]*rounded-xl[^"]*"\/><span class="ec-swipe-reply"/);
   assert.match(mediaHtml, /<div data-part="0" data-swipeable="" class="ec-file file-card mine">notes\.txt<span class="ec-swipe-reply"/);
   assert.match(mediaHtml, /<div data-part="0" data-swipeable="" class="ep-message-sticker" data-who="me">.*<span class="ec-reaction"[^>]*>👍<\/span><span class="ec-swipe-reply"/);
+
+  assert.ok(gestureOptions.some(options => options.hold && options.swipe));
+  gestureOptions.length = 0;
+  const selectingHtml = renderToStaticMarkup(React.createElement(MessageBubble, {
+    m: { id: "selected", role: "echo", text: "第一句。Second.[[tr:第二句。]]第三句。", status: "done", at: 1,
+      images: ["data:image/png;base64,IMG"], sticker: true,
+      voiceParts: ["第一句。", "Second.[[tr:第二句。]]", "第三句。"], voices: { 2: { dur: 3 } } },
+    split: true, selecting: true, pickedParts: [1], groupFirst: true, quiet: true, showThinkingSummary: false, translateShow: "below",
+    onMenu: noop, onAction: noop, onQuote: noop, onSpeak: noop, onVoice: async () => undefined, toast: noop,
+  }));
+  assert.ok(gestureOptions.length >= 5);
+  assert.ok(gestureOptions.every(options => !options.hold && !options.swipe));
+  assert.doesNotMatch(selectingHtml, /data-swipeable|ec-swipe-reply/);
+  assert.match(selectingHtml, /data-part="1"[^>]*class="[^"]*part-picked/);
+  assert.match(selectingHtml, /class="ec-tr[^"]*" data-part="1"/);
+  assert.match(selectingHtml, /data-part="2"[^>]*class="[^"]*voice-bubble/);
 
   const css = fs.readFileSync(path.join(__dirname, "../app/chat-components.css"), "utf8");
   assert.doesNotMatch(css, /\.ec-bubble-interaction/);
@@ -4090,4 +4110,282 @@ test("触屏左右滑气泡会阻止竖滚并触发引用，竖向滚动不误�
   assert.doesNotMatch(css, /touch-action:\s*pan-y\s+pinch-zoom/);
   assert.match(css, /\.ec-msg \[data-swipeable\] \{[^}]*touch-action:\s*pan-y;/);
   assert.match(css, /\.ec-msg \[data-swipeable\] :is\(button,[^)]*\) \{ touch-action:\s*pan-y; \}/);
+});
+
+// 执行页面原有处理函数，避免测试另写一份选择、删除或截图逻辑。
+function loadPartSelectionHandlers(globals) {
+  const file = path.join(__dirname, "../app/chat/page.tsx");
+  const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const chat = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "Chat");
+  const names = ["bubbleParts", "partCount", "keyOf", "keysOf", "parseKey", "groupKeys", "byIds", "toggle", "removeMessages", "shotFromKeys"];
+  const declarations = chat.body.statements.filter(node => {
+    if (ts.isFunctionDeclaration(node)) return names.includes(node.name?.text);
+    return ts.isVariableStatement(node) && node.declarationList.declarations.some(d => names.includes(d.name.getText(source)));
+  });
+  assert.equal(declarations.length, names.length);
+  let click;
+  function visit(node) {
+    if (ts.isJsxOpeningElement(node) && node.tagName.getText(source) === "MessageScrollerItem") {
+      const attr = node.attributes.properties.find(p => p.name?.getText(source) === "onClick");
+      click = attr.initializer.expression.whenTrue.getText(source);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(chat);
+  assert.ok(click);
+  const code = declarations.map(node => node.getText(source)).join("\n")
+    + `\nreturn { ${names.join(", ")}, rowClick: (m) => (${click}) };`;
+  const compiled = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+  return new Function(...Object.keys(globals), compiled)(...Object.values(globals));
+}
+
+test("多选点击第二个气泡只选第二句，圆圈整选，删除和两个截图入口沿用句子编号", async () => {
+  const presentation = loadModule("chat-presentation");
+  const message = { id: "reply#1", role: "echo", at: 1, status: "done", text: "第一句。第二句。第三句。",
+    voiceParts: ["第一句。", "第二句。", "第三句。"], voices: { 1: { dur: 2 }, 2: { dur: 3 } } };
+  const messagesRef = { current: [message] };
+  let selected = [];
+  let shot;
+  const requests = [];
+  const removedVoices = [];
+  const handlers = loadPartSelectionHandlers({
+    ...presentation, messagesRef, settings: { splitBubbles: true }, ECHO_AUTH_ENABLED: true, ApiError: Error,
+    setSel: value => { selected = typeof value === "function" ? value(selected) : value; },
+    setAnchor: () => {}, setAskDel: () => {}, setMenu: () => {}, setShot: value => { shot = value; },
+    set: (key, update) => { assert.equal(key, "messages"); messagesRef.current = update(messagesRef.current); },
+    toast: () => {}, delBlobs: async () => {},
+    removeVoiceParts: async (...args) => { removedVoices.push(args); },
+    api: {
+      editMessageText: async (id, text) => { requests.push(["PATCH", id, text]); },
+      deleteMessages: async ids => { requests.push(["DELETE", ids]); },
+    },
+  });
+  const target = (part, circle = false) => ({ closest: selector => selector === "[data-part]"
+    ? part === undefined ? null : { dataset: { part: String(part) } }
+    : selector === ".selbox" && circle ? {} : null });
+  handlers.rowClick(message)({ target: target(1) });
+  assert.deepEqual(selected, ["reply#1#1"]);
+  handlers.shotFromKeys(selected);
+  assert.deepEqual(shot.rows.map(m => m.text), ["第二句。"]);
+  assert.deepEqual(shot.rows[0].voiceParts, ["第二句。"]);
+  assert.deepEqual(shot.rows[0].voices, { 0: { dur: 2 } });
+  assert.equal(selected, null);
+  handlers.rowClick(message)({ target: target(undefined, true) });
+  assert.deepEqual(selected, ["reply#1#0", "reply#1#1", "reply#1#2"]);
+  handlers.rowClick(message)({ target: target(undefined, true) });
+  assert.deepEqual(selected, []);
+  handlers.rowClick(message)({ target: target(1) });
+  handlers.rowClick(message)({ target: target(1) });
+  assert.deepEqual(selected, []);
+
+  await handlers.removeMessages(["reply#1#1"]);
+  assert.deepEqual(requests, [["PATCH", "reply#1", "第一句。第三句。"]]);
+  assert.equal(messagesRef.current[0].text, "第一句。第三句。");
+  assert.deepEqual(messagesRef.current[0].voiceParts, ["第一句。", "第三句。"]);
+  assert.deepEqual(messagesRef.current[0].voices, { 1: { dur: 3 } });
+  assert.deepEqual(removedVoices[0][2], [1]);
+  await handlers.removeMessages(handlers.keysOf(messagesRef.current[0]));
+  assert.deepEqual(requests.at(-1), ["DELETE", [message.id]]);
+  assert.deepEqual(messagesRef.current, []);
+
+  const page = fs.readFileSync(path.join(__dirname, "../app/chat/page.tsx"), "utf8");
+  assert.match(page, /shotFromKeys\(picked\)/);
+  assert.match(page, /shotFromKeys\(\[keyOf\(menu.id, menu.part\)\]\)/);
+  const postcss = require("postcss");
+  const css = postcss.parse(fs.readFileSync(path.join(__dirname, "../app/beauty.css"), "utf8"));
+  let bubbleHit;
+  css.walkRules(rule => {
+    if (rule.selector === ".msgrow.selecting [data-part]") rule.walkDecls("pointer-events", decl => { bubbleHit = decl.value; });
+    assert.ok(!(rule.selector === ".msgrow.selecting .bub" && rule.nodes.some(d => d.prop === "pointer-events" && d.value === "none")));
+  });
+  assert.equal(bubbleHit, "auto");
+});
+
+test("截图选句保持原顺序、译文和语音，未选第一句时不夹带图片、贴纸或卡片", () => {
+  const { pickMessageBubbleParts, messageBubbleParts } = loadModule("chat-presentation");
+  const row = { id: "r", role: "echo", text: "一。\nTwo.[[tr:二。]]\n三。", at: 1,
+    images: ["photo"], imageCount: 1, sticker: true, stickerLabel: { id: "st", name: "贴纸" }, expression: "贴纸",
+    card: { type: "song", title: "歌" }, album: { picture: { id: "photo" } }, letterIds: ["letter"],
+    quote: { id: "q", text: "引用" }, reaction: { emoji: "❤️" }, voices: { 1: { dur: 2 } } };
+  assert.equal(pickMessageBubbleParts(row, [], true), undefined);
+  assert.equal(pickMessageBubbleParts(row, [0, 1, 2], true), row);
+  const selected = pickMessageBubbleParts(row, [2, 1, 1, 99], true);
+  assert.equal(selected.text, "Two.[[tr:二。]]\n三。");
+  assert.deepEqual(messageBubbleParts(selected, true), ["Two.[[tr:二。]]", "三。"]);
+  assert.deepEqual(selected.voices, { 0: { dur: 2 } });
+  for (const key of ["images", "imageCount", "stickerLabel", "expression", "card", "album", "letterIds", "quote", "reaction"]) assert.equal(selected[key], undefined, key);
+  assert.equal(selected.sticker, false);
+  assert.deepEqual(pickMessageBubbleParts(row, [0], true).images, row.images);
+  assert.equal(pickMessageBubbleParts({ ...row, role: "user" }, [0], true).text, row.text);
+  assert.equal(pickMessageBubbleParts(row, [0], false), row);
+});
+
+// 仅替代 React 的状态调度。组件与手势仍执行真实实现，重渲染保留 hook 状态和清理函数。
+function contractHooks() {
+  const slots = [];
+  let cursor = 0;
+  let effects = [];
+  const same = (a, b) => a && b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+  return {
+    begin: () => { cursor = 0; },
+    flush: () => { const pending = effects; effects = []; pending.forEach(fn => fn()); },
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        slots[index] ??= { value: typeof initial === "function" ? initial() : initial };
+        return [slots[index].value, value => { slots[index].value = typeof value === "function" ? value(slots[index].value) : value; }];
+      },
+      useRef(initial) { const index = cursor++; slots[index] ??= { current: initial }; return slots[index]; },
+      useMemo(create, deps) {
+        const index = cursor++;
+        if (!same(slots[index]?.deps, deps)) slots[index] = { deps, value: create() };
+        return slots[index].value;
+      },
+      useCallback(fn, deps) {
+        const index = cursor++;
+        if (!same(slots[index]?.deps, deps)) slots[index] = { deps, value: fn };
+        return slots[index].value;
+      },
+      useEffect(create, deps) {
+        const index = cursor++;
+        if (same(slots[index]?.deps, deps)) return;
+        const previous = slots[index];
+        slots[index] = { deps };
+        effects.push(() => { previous?.cleanup?.(); slots[index].cleanup = create(); });
+      },
+    },
+  };
+}
+
+function contractElements(element) {
+  if (!element || typeof element !== "object") return [];
+  if (Array.isArray(element)) return element.flatMap(contractElements);
+  return [element, ...contractElements(element.props?.children)];
+}
+
+test("截图预览点击单句可隐藏恢复，零句隐藏整条，成品和相册记录只带可见句子", async () => {
+  const hooks = contractHooks();
+  const row = { id: "r", role: "echo", text: "第一句。第二句。第三句。", at: 1, status: "done" };
+  const saved = [];
+  const sceneNode = {};
+  const { default: Panel } = loadTypeScript(path.join(__dirname, "../components/chat/ChatShot.tsx"), {
+    navigator: {}, localStorage: { getItem: () => null },
+  }, name => {
+    if (name === "react") return hooks.react;
+    if (name === "@/lib/store") return { useStore: () => ({ settings: { splitBubbles: true }, toast: () => {} }), charNameOf: () => "祂" };
+    if (name === "@/lib/chat-presentation") return loadModule("chat-presentation");
+    if (name === "@/lib/window-model") return { availableWindowModel: () => null, useWindowModel: () => null, windowThinking: () => false, showsThinkingSummary: () => false };
+    if (name === "@/lib/shot-media") return { prepareShotMedia: async rows => new Map(rows.map(m => [m.id, { images: [], letters: {}, expression: { text: m.text } }])), shotImage: async () => "" };
+    if (name === "@/lib/shot") return { renderChatShot: async node => { assert.equal(node, sceneNode); return [{ dataUrl: "image", ids: ["r"] }]; }, saveChatShot: async (...args) => saved.push(args) };
+    if (name === "@/lib/album") return { loadPhonePhoto: async () => ({ name: "shot.png" }) };
+    if (name === "@/lib/shot-jobs") return {};
+    if (name === "@/components/NativePage") return { NativeSheet: "sheet", NativeSegments: "segments", NativeSwitch: "switch" };
+    if (name === "./CallCard" || name === "./MessageBubble") return { __esModule: true, default: "bubble", Avatar: "avatar" };
+    return require(name);
+  });
+  let tree;
+  const render = () => {
+    hooks.begin();
+    tree = Panel({ selection: { id: "r", rows: [row] }, messages: [row], windowId: "w", close: () => {} });
+    hooks.flush();
+  };
+  const settle = async () => { await new Promise(resolve => setImmediate(resolve)); render(); };
+  const scenes = () => contractElements(tree).filter(el => typeof el.type === "function" && el.type.name === "ShotScene");
+  const exported = () => scenes().find(el => el.props.scene);
+  const editor = () => scenes().find(el => el.props.onToggle);
+  const click = part => {
+    const scene = editor();
+    const item = contractElements(scene.type(scene.props)).find(el => el.props?.["data-shot-row"] === "r");
+    let prevented = false;
+    let stopped = false;
+    item.props.onClickCapture({ target: { closest: selector => selector === "[data-part]" && part !== undefined ? { dataset: { part: String(part) } } : null },
+      preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+    assert.equal(prevented, true);
+    assert.equal(stopped, true);
+    render();
+  };
+  const button = label => contractElements(tree).find(el => el.type === "button" && el.props.children === label);
+  render();
+  await settle();
+  click(1);
+  assert.equal(exported().props.rows[0].text, "第一句。\n第三句。");
+  assert.deepEqual(editor().props.hidden, { r: [1] });
+  assert.match(JSON.stringify(tree), /已隐藏/);
+  click(1);
+  assert.equal(exported().props.rows[0].text, row.text);
+  click(0); click(1); click(2);
+  assert.deepEqual(exported().props.rows, []);
+  const restore = contractElements(tree).find(el => el.props?.className === "shot-undo");
+  assert.deepEqual(restore.props.children, ["已隐藏 ", 3, " 句 · 恢复全部"]);
+  restore.props.onClick(); render();
+  assert.equal(exported().props.rows[0].text, row.text);
+  click(1);
+  assert.equal(button("正在准备图片…").props.disabled, true);
+  await settle();
+  exported().props.scene.current = sceneNode;
+  assert.equal(button("查看成品").props.disabled, false);
+  await button("查看成品").props.onClick(); render();
+  await button("存到祂的相册").props.onClick();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][1][0].text, "第一句。\n第三句。");
+  assert.deepEqual(saved[0][1][0].voiceParts, ["第一句。", "第三句。"]);
+  assert.deepEqual(saved[0][2], { who: "echo", windowId: "w" });
+});
+
+test("进入多选时气泡不挂手势，移除 ref 会清理原生触摸监听和待触发长按", () => {
+  const hooks = contractHooks();
+  const listeners = new Map();
+  let timer;
+  const { useMessagePress } = loadTypeScript(path.join(__dirname, "../components/chat/useMessagePress.ts"), {
+    setTimeout: fn => { timer = fn; return 1; }, clearTimeout: () => { timer = undefined; }, window: { innerWidth: 390 },
+  }, name => name === "react" ? hooks.react : name === "@/lib/haptic" ? {} : require(name));
+  const el = { addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type) };
+  hooks.begin();
+  const active = useMessagePress({ hold: () => assert.fail("多选时不应长按"), swipe: () => assert.fail("多选时不应滑动") });
+  hooks.flush();
+  active.ref(el);
+  const touch = { identifier: 1, clientX: 120, clientY: 200 };
+  listeners.get("touchstart")({ target: el, touches: [touch], changedTouches: [touch] });
+  assert.equal(typeof timer, "function");
+  hooks.begin();
+  const selecting = useMessagePress({});
+  hooks.flush();
+  assert.deepEqual(selecting, {});
+  // React 在新的 props 不含 ref 时会调用旧 ref(null)。
+  active.ref(null);
+  assert.equal(listeners.size, 0);
+  assert.equal(timer, undefined);
+});
+
+test("只删部分句子的客户端请求走 PATCH 并发送剩余原文，整条删除走 DELETE", async () => {
+  const requests = [];
+  const { api } = loadModule("api", { fetch: async (url, options) => {
+    requests.push({ path: new URL(url, "https://example.test").pathname, method: options.method, body: JSON.parse(options.body) });
+    return Response.json({ ok: true });
+  } });
+  await api.editMessageText("reply#1", "第一句。第三句。");
+  await api.deleteMessages(["reply#1"]);
+  assert.deepEqual(requests, [
+    { path: "/api/chat/messages/reply%231", method: "PATCH", body: { text: "第一句。第三句。" } },
+    { path: "/api/chat/messages", method: "DELETE", body: { ids: ["reply#1"] } },
+  ]);
+});
+
+test("截图未选第一句时，本地消息贴纸关联不会把贴纸带回成品", async () => {
+  const { pickMessageBubbleParts } = loadModule("chat-presentation");
+  let reads = 0;
+  const { prepareShotMedia } = loadTypeScript(path.join(__dirname, "../lib/shot-media.ts"), {}, name => {
+    if (name === "./stickers") return { readyStickerLibrary: async () => ({ messages: { r: "st" }, stickers: [{ id: "st", name: "贴纸" }] }) };
+    if (name === "./sticker-storage") return { readStickerBlob: async () => { reads++; return undefined; } };
+    if (name === "./sticker-contract") return loadModule("sticker-contract");
+    if (["./api", "./album", "./chat-photos", "./mail"].includes(name)) return {};
+    return require(name);
+  });
+  const row = pickMessageBubbleParts({ id: "r", role: "echo", text: "第一句。第二句。", at: 1, sticker: true }, [1], true);
+  const media = (await prepareShotMedia([row])).get("r");
+  assert.equal(reads, 0);
+  assert.deepEqual(media.images, []);
+  assert.equal(media.expression.sticker, undefined);
+  assert.equal(media.expression.name, undefined);
+  assert.equal(media.expression.text, "第二句。");
 });

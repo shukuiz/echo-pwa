@@ -97,16 +97,18 @@ export function ThinkLine({ think, defaultOpen = false, live = false, translate 
 
 type BubbleControl = {
   part: number;
+  hidden?: boolean;
   reaction?: Msg["reaction"];
   onHold?: (el: HTMLElement) => void;
   onSwipe?: () => void;
 };
 
-function useBubbleInteraction({ part, onHold, onSwipe }: Pick<BubbleControl, "part" | "onHold" | "onSwipe">) {
+function useBubbleInteraction({ part, hidden, onHold, onSwipe }: BubbleControl) {
   const gesture = useMessagePress({ hold: onHold, swipe: onSwipe });
   return {
     "data-part": part,
     "data-swipeable": onSwipe ? "" : undefined,
+    "data-shot-hidden": hidden || undefined,
     ...gesture,
   };
 }
@@ -222,7 +224,7 @@ function ErrorCard({ m, onAction, busy }: { m: Msg; onAction: (a: ReplyAction) =
   );
 }
 
-type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean };
+type Capture = { media: ShotMedia; showAvatar: boolean; avatar: string; paper: boolean; hiddenParts?: number[] };
 type BubbleProps = {
   capture?: Capture; stickerChatModel?: VisionModel; voiceTextOpen: string[] | false; m: Msg;
   quiet: boolean; showThinkingSummary: boolean; latest: boolean; selecting: boolean; pickedParts?: number[];
@@ -255,6 +257,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
     const snapshot = stripTr(text).trim();
     return {
       part,
+      hidden: capture?.hiddenParts?.includes(part),
       reaction,
       onHold: interactions ? (el: HTMLElement) => onMenu(el, m, part) : undefined,
       onSwipe: interactions && onQuote && snapshot ? () => onQuote(m, snapshot, segmented ? part : undefined) : undefined,
@@ -320,7 +323,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {hasImages && (
           <div className={`mb-1.5 flex flex-wrap gap-1.5 ${mine ? "justify-end" : ""}`}>
             {images.map((src, i) => (
-              <ImageBubble key={i} src={src} onZoom={() => setZoom(src)}
+              <ImageBubble key={i} src={src} onZoom={() => { if (interactions) setZoom(src); }}
                 control={bubbleControl(0, picture?.caption || "图片", false, i === 0 && !parts.length && !expression.sticker ? m.reaction : undefined)} />
             ))}
           </div>
@@ -342,7 +345,7 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
         {<div className={`ec-bubbles flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
           {parts.map((p, i) => { const trs = mine ? [] : splitTr(p).trs; const control = bubbleControl(i, !mine && m.voices?.[i] ? (stripTr(p).trim() || "语音") : p, parts.length > 1, i === firstBubble ? m.reaction : undefined); return (
             <Fragment key={i}>
-            {!mine && m.voices?.[i] ? <ChatVoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
+            {!mine && m.voices?.[i] ? <ChatVoiceBar key={clipKeys[i]} clipKey={clipKeys[i]} staticView={!!capture || selecting} m={m} text={p} part={i} onRegen={onVoice} toast={toast} textOpen={!!voiceTextOpen && voiceTextOpen.includes(`${m.id}:${i}`)} control={control} picked={!!pickedParts?.includes(i)} /> : !splitTr(p).text && trs.length ? null : <TextBubble
               control={control}
               mine={mine}
               bubbleClass={bubbleClass}
@@ -352,8 +355,8 @@ function MessageBubble({ capture, stickerChatModel, voiceTextOpen, m, quiet, sho
             />}
             {trs.length > 0 && translateShow !== "off" && (
               translateShow === "tap" && !openParts.includes(i)
-                ? <button type="button" onClick={() => toggleTranslation(i)} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
-                : <div className="ec-tr px-2 pt-0.5 text-[13px] leading-5" data-onwp onClick={translateShow === "tap" ? () => toggleTranslation(i) : undefined}>{trs.join(" ")}</div>
+                ? <button type="button" data-part={i} data-shot-hidden={control.hidden || undefined} onClick={() => { if (interactions) toggleTranslation(i); }} className="ec-tr block min-h-11 px-2 text-left text-[13px] text-mute" data-onwp>看翻译</button>
+                : <div className="ec-tr px-2 pt-0.5 text-[13px] leading-5" data-part={i} data-shot-hidden={control.hidden || undefined} data-onwp onClick={interactions && translateShow === "tap" ? () => toggleTranslation(i) : undefined}>{trs.join(" ")}</div>
             )}
             </Fragment>
           ); })}

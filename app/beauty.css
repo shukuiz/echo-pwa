@@ -312,7 +312,8 @@ textarea.fld { resize: none; height: 84px; line-height: 1.5; }
 html.dark .gmenu { background: rgba(40,42,50,.8); color: #eef1f6; }
 .msgrow { position: relative; transition: padding .2s; border-radius: 18px; }
 .msgrow.selecting { padding-left: 38px; cursor: pointer; }
-.msgrow.selecting .bub { pointer-events: none; }
+.msgrow.selecting [data-part] { pointer-events: auto; }
+.msgrow.selecting [data-part] * { pointer-events: none; }
 .msgrow.picked { background: rgba(255,255,255,.12); }
 .selbox { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
   border: 2px solid var(--g-wpink); color: transparent; box-shadow: 0 1px 4px rgba(15,30,55,.35); }

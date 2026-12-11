@@ -10,7 +10,7 @@ import { ListeningPill } from "@/components/music/CloudControls";
 import { uid, type MessageQuote, type Msg, type ReplyAction } from "@/lib/model";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { chatGroup, fmtDur, removeBubbleParts, messageBubbleParts } from "@/lib/chat-presentation";
+import { chatGroup, fmtDur, removeBubbleParts, messageBubbleParts, pickMessageBubbleParts } from "@/lib/chat-presentation";
 import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
 import { Marker } from "@/components/ui/marker";
 import { Spinner } from "@/components/ui/spinner";
@@ -672,11 +672,14 @@ function Chat() {
     api.saveCallLog({ id, text, ...c }).catch(() => {});
   }
 
-  function shotFromIds(ids: string[]) {
-    const selected = new Set(ids);
-    const rows = messages.filter(message => selected.has(message.id));
+  function shotFromKeys(keys: string[]) {
+    const rows = groupKeys(keys).flatMap(g => {
+      const row = pickMessageBubbleParts(g.m, g.parts, !!settings.splitBubbles);
+      return row ? [row] : [];
+    });
     if (!rows.length) return;
     setShot({ id: rows[rows.length - 1].id, rows });
+    setMenu(null);
     setSel(null); setAnchor(null);
   }
 
@@ -984,7 +987,6 @@ function Chat() {
   const allOn = !!sel && allKeys.length > 0 && allKeys.every((x) => sel.includes(x));
   /** 按聊天顺序排好的已选气泡 */
   const picked = sel ? allKeys.filter((x) => sel.includes(x)) : [];
-  const pickedIds = Array.from(new Set(picked.map((x) => parseKey(x).id)));
   const pickedParts = (m: Msg) => (sel ? keysOf(m).map((k, i) => (sel.includes(k) ? i : -1)).filter((i) => i >= 0) : []);
 
   // 从收藏本跳回来：/chat?focus=消息id
@@ -1044,7 +1046,7 @@ function Chat() {
           <button disabled={!picked.length} onClick={() => setAskDel(picked)} className="danger"><GIcon n="trash" s={20} />删除</button>
           <button disabled={!picked.length} onClick={() => favorite(picked)}><GIcon n="heart" s={20} />收藏</button>
           <button disabled={!picked.length} onClick={() => remember(picked)}><GIcon n="brain" s={20} />记住</button>
-          <button disabled={!picked.length} onClick={() => shotFromIds(pickedIds)}><GIcon n="image" s={20} />截成图</button>
+          <button disabled={!picked.length} onClick={() => shotFromKeys(picked)}><GIcon n="image" s={20} />截成图</button>
         </div>
       </div>
     </div>
@@ -1389,7 +1391,7 @@ function Chat() {
           ["select", "多选", () => startSelect(keyOf(menu.id, menu.part))],
           ["chev", "从这句以后", () => startSelect(keyOf(menu.id, menu.part), "after")],
           ["download", "存成文件", () => saveAsFile(menu.id)],
-          ["image", "截成图片", () => { setMenu(null); setShot({ id: menu.id }); }],
+          ["image", "截成图片", () => shotFromKeys([keyOf(menu.id, menu.part)])],
           ...(regen ? [["retry", "重新生成本轮", regenerate] as [string, string, () => void]] : []),
           ["trash", "删除", () => { setMenu(null); setAskDel([keyOf(menu.id, menu.part)]); }, "danger"],
         ];
