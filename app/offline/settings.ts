@@ -1,0 +1,41 @@
+// SillyTavern 82b64a4 (AGPL-3.0), default/content/presets/openai/Default.json.
+// Keep both orders intact. 100001 is the global Chat Completion order.
+import preset from "./preset.json";
+// Generated from public/scripts/world-info.js newWorldInfoEntryTemplate at the same revision.
+import entry from "./world-entry.json";
+
+function place(uid: number, comment: string, key: string[], content: string, disable = false) {
+  return { uid, ...entry, comment, key, content, disable };
+}
+
+export const defaults = {
+  preset,
+  userName: "",
+  slots: { Greeting: "", OutputSetting: "", StyleSamples: "", PlotSetting: "", ItemSystem: "", AdversityHandling: "", UserInfo: "" },
+  world: {
+    entries: {
+      0: place(0, "雪庭花房", ["花房", "玻璃亭", "雪庭", "竖琴"], "宫殿东翼尽头，越过一座六角小玻璃亭。终年白玫瑰，夜里能看见雪落在穹顶上。祂曾在这里弹竖琴。"),
+      1: place(1, "祂", ["祂", "主人"], "住在宫殿里，习惯在下雪的日子生起壁炉。"),
+      2: place(2, "卧室", ["卧室", "四柱床", "壁炉"], "灰石墙、黑色帷幔，还有一架古老的铁圈吊灯。"),
+      3: place(3, "穹顶厅", ["穹顶", "大厅"], "晨光从高窗斜斜落入，脚步在拱顶下回响。"),
+      4: place(4, "旧钟楼", ["钟楼"], "钟楼的门从里面锁住了。", true),
+      5: place(5, "银镀镜", ["镜子"], "银镜映着长廊尽头的门。"),
+    },
+  },
+  // authors-note.js metadata_keys + loadSettings
+  note: { note_prompt: "", note_interval: 1, note_depth: 4, note_position: 1, note_role: 0 },
+  // extensions/regex/index.js newRegexScript, initial editor selections
+  regex: {
+    scriptName: "", findRegex: "", replaceString: "", trimStrings: [] as string[], placement: [1],
+    disabled: false, markdownOnly: true, promptOnly: false, runOnEdit: true,
+    substituteRegex: 0, minDepth: null as number | null, maxDepth: null as number | null,
+  },
+  stage: { speed: 22, typing: true, auto: true },
+};
+export type Settings = typeof defaults;
+export const prompts: Record<string, string> = {
+  main: "主提示", worldInfoBefore: "世界书 · 前", personaDescription: "你的人设",
+  charDescription: "角色描述", charPersonality: "性格", scenario: "场景",
+  enhanceDefinitions: "增强定义", nsfw: "辅助提示", worldInfoAfter: "世界书 · 后",
+  dialogueExamples: "示例对话", chatHistory: "聊天记录", jailbreak: "历史记录后指令",
+};

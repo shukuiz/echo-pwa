@@ -1,3 +1,4 @@
+import offlineRoute from "./src/routes/offline.js";
 // echo 轻量后端入口：Fastify，零重型依赖，适合 4 GiB 内存常开
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -62,6 +63,7 @@ app.get("/api/health", async () => ({ ok: true, ts: Date.now() }));
 
 await app.register(musicRoute, { secured });
 await app.register(chatRoute, { secured });
+await app.register(offlineRoute, { secured });
 await app.register(memoryRoute);
 await app.register(filesRoute);
 await app.register(attachRoute);

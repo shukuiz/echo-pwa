@@ -180,11 +180,27 @@ async function sceneTool(name, args, env) {
   return data?.result;
 }
 
+export async function recallFragments(query, env) {
+  const recall = method => call("POST", "/v1/recall", {
+    query: query.slice(-12000), mode: "surface", method, limit: 5,
+  }, { env, timeout: 8000 });
+  const result = await recall("semantic").catch(error => {
+    if (![400, 422].includes(error.status)) throw error;
+    return recall("lexical");
+  });
+  if (!Array.isArray(result?.cards)) throw new SereinError("Serein 没有返回召回结果");
+  return result.cards.map(card => [card.title, card.text].filter(Boolean).join("：")).filter(Boolean);
+}
+
 export async function writeCowatchScene(scene, env) {
+  return writeScene(scene, env, "cowatch");
+}
+
+export async function writeScene(scene, env, domain) {
   const domainError = detail => /domain|主域|领域/i.test(JSON.stringify(detail ?? ""));
   let result, retry = false;
   try {
-    result = await sceneTool("write_scene", { ...scene, domain: "cowatch" }, env);
+    result = await sceneTool("write_scene", { ...scene, domain }, env);
     retry = result?.status && result.status !== "ok" && domainError(result);
   } catch (error) {
     if (![400, 422].includes(error.status) || !domainError(error.detail)) throw error;
@@ -196,7 +212,8 @@ export async function writeCowatchScene(scene, env) {
   return id;
 }
 
-export async function findCowatchScene(cue, env) {
+export const findCowatchScene = findScene;
+export async function findScene(cue, env) {
   // write_scene 会生成新编号。回应丢失时，先从现有场景找回这个场次的编号。
   for (let offset = 0; ; ) {
     const page = await call("GET", "/api/buckets/light?include_archive=true&limit=500&offset=" + offset, null, { env });

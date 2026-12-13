@@ -396,6 +396,12 @@ async function chatStreamInner(
     if ((e as Error)?.name === "AbortError") throw e;
     throw Object.assign(new ApiError("连不上 echo 后端", 0, "offline"), { kind: "network" as const, actions: ["retry"] as ReplyAction[] });
   }
+  return readChatStream(res, opts);
+}
+
+export async function readChatStream(res: Response, opts: Parameters<typeof chatStream>[1] & {
+  onOfflineSession?: (data: unknown) => void;
+}) {
   if (!res.ok) throw await requestError(res);
   if (res.headers.get("X-Echo-Chat-Steps") === "1") opts.onStepSupport?.();
   const reader = res.body?.getReader();
@@ -412,6 +418,7 @@ async function chatStreamInner(
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "interactions") opts.onInteractions?.(event.interactionOnly === true);
+    if (event.type === "offline_session" && event.data) opts.onOfflineSession?.(event.data);
     if (event.type === "lehui_scene" && event.data) opts.onLehuiScene?.(event.data);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);
     if (event.type === "inner_voice_mode") opts.onInnerVoiceRequested?.();
