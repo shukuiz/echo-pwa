@@ -17,6 +17,7 @@ export type MessageQuote = { id: string; part?: number; who: "me" | "ai"; text: 
 export type MessageReaction = { emoji: string; at: number };
 
 export type Msg = {
+  offline?: {kind:"invite"|"seal"|"memory";id?:string;room:string};
   id: string;
   room?: "music";
   proactive?: boolean;

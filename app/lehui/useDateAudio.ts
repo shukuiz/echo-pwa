@@ -200,9 +200,8 @@ export function useDateAudio() {
     syncStatus();
   }, [playMusic, syncStatus]);
 
-  const stop = useCallback(() => {
+  const stopMusic = useCallback(() => {
     musicRequest.current?.abort();
-    stopVoice();
     const url = musicUrl.current;
     musicUrl.current = undefined;
     const output = outputs.current.music;
@@ -218,7 +217,21 @@ export function useDateAudio() {
     wanted.current = false;
     setBlocked(false);
     setStatus("idle");
-  }, [releaseSession, stopVoice]);
+  }, [releaseSession]);
+  const stop=useCallback(()=>{stopMusic();stopVoice()},[stopMusic,stopVoice]);
+  function mix(channel:Channel,amount:number,duration:number){
+    const value=Math.max(0,Math.min(1,amount/100));
+    const output=outputs.current[channel],graph=context.current;
+    if(!output)return;
+    output.native.volume=value;
+    volumes.current={...volumes.current,[channel]:value*100};
+    if(output.graph&&graph){
+      const level=output.graph.gain.gain;
+      level.cancelScheduledValues(graph.currentTime);
+      level.setValueAtTime(level.value,graph.currentTime);
+      level.linearRampToValueAtTime(value,graph.currentTime+duration);
+    }
+  }
 
   useEffect(() => {
     let live = true;
@@ -344,8 +357,8 @@ export function useDateAudio() {
     playMusic(music.current, adjusted ? output.native : undefined);
   }
 
-  async function start(world: WorldDraft, train: boolean) {
-    stop();
+  async function start(world: WorldDraft, train: boolean, builtin?:(signal:AbortSignal)=>Promise<Blob>) {
+    if(builtin)stopMusic();else stop();
     releaseCloudAudio();
     if (localMusic.position.playing) localMusic.toggle();
     setSong(world.song);
@@ -372,8 +385,7 @@ export function useDateAudio() {
     setFallback(!!track || train);
     currentMode.current = "ambience";
     try {
-      ambience.current ||= makeAmbience();
-      const blob = await ambience.current;
+      const blob = builtin?await builtin(request.signal).catch(makeAmbience):await (ambience.current ||= makeAmbience());
       if (!request.signal.aborted) assign(blob, { title: world.name, artist: "乐会 · 内置氛围音乐" });
     } catch {
       if (!request.signal.aborted) setStatus("paused");
@@ -440,7 +452,7 @@ export function useDateAudio() {
   return {
     musicVolume: levels.music, setMusicVolume: (value: number) => setVolume("music", value),
     voiceVolume: levels.voice, setVoiceVolume: (value: number) => setVolume("voice", value),
-    voiceReady, status, fallback, song, blocked, start, stop, toggle, unlock, say, speech,
+    voiceReady, status, fallback, song, blocked, start, stop, stopMusic, mix, toggle, unlock, say, speech,
   };
 }
 

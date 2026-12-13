@@ -5,22 +5,23 @@ import { useRouter } from "next/navigation";
 import { MotionConfig } from "framer-motion";
 import { PiDotsThreeLight, PiKeyholeLight } from "react-icons/pi";
 import { TbCandle } from "react-icons/tb";
+import { Sound, useSound } from "./Sound";
+import { jsonFetch } from "@/lib/api";
+import { ref, upload } from "./api";
+import type { ActionEvent as Event } from "./scene";
+import Interaction, { translate } from "./Interaction";
+import { haptic } from "@/lib/haptic";
+import { Chess } from "chess.js";
 import Stage from "./Stage";
+import { storyPhoto } from "./photo";
 import Book, { type Page } from "./Book";
 import { Reader, Caption, type Line, type Mode } from "./Reader";
-import { defaults } from "./settings";
-import { rooms } from "./scene";
+import Lobby, { Options } from "./Lobby";
+import { hydrate } from "./settings";
+import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
-import { endSession, loadSession, saveSession, storyLines, turn, type Session, type Action } from "./api";
+import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
 import "./offline.css";
-
-const settingsKey = "echo-offline-settings-v1";
-function localSettings() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(settingsKey) || "{}");
-    return { ...defaults, ...stored, slots: { ...defaults.slots, ...stored.slots } } as typeof defaults;
-  } catch { return defaults; }
-}
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "没有接上，请稍后再试";
@@ -28,27 +29,33 @@ function messageOf(error: unknown) {
 
 export default function Offline() {
   const [session, set] = useState<Session>();
-  const [error, failed] = useState("");
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    loadSession().then(state => { if (active) set(state); }, e => { if (active) failed(messageOf(e)); });
-    return () => { active = false; };
-  }, [attempt]);
-  return <MotionConfig reducedMotion="user"><main className="offline">
-    {session ? <PlayRoom initial={session} /> : error ?
-      <div className="of-shade"><div className="of-menu">
-        <button onClick={() => { failed(""); retry(n => n + 1); }}>{error} · 重试</button>
-        <button onClick={() => history.back()}>返回</button>
-      </div></div> : <div className="of-intro">正在进门…</div>}
-  </main></MotionConfig>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <main className="offline">{session ? <PlayRoom initial={session} /> : <Lobby play={set} />}</main>
+    </MotionConfig>
+  );
 }
 
 function PlayRoom({ initial }: { initial: Session }) {
   const router = useRouter();
+  const [game] = useState(() => new Chess());
+  useEffect(() => {
+    let live = true;
+    type Battery = { charging: boolean; level: number };
+    const nav = navigator as Navigator & { getBattery?: () => Promise<Battery> };
+    nav
+      .getBattery?.()
+      .then((b) => {
+        if (live && !b.charging && b.level <= 0.2) warn("电量较低，3D 舞台会加快耗电");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const choice = useWindowModel(initial.windowId);
   const [session, setSession] = useState(initial);
-  const [settings, change] = useState(localSettings);
+  const [settings, change] = useState(() => hydrate(initial.profile));
   const [book, showBook] = useState<Page | null>(null);
   const [menu, showMenu] = useState(false);
   const [end, showEnd] = useState(false);
@@ -61,15 +68,36 @@ function PlayRoom({ initial }: { initial: Session }) {
   const [intro, setIntro] = useState(true);
   const [keyboard, setKeyboard] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const { scene, turns } = session;
+  const [cue, move] = useState<Scene>(),
+    [panel, stage] = useState(false),
+    [carry, keep] = useState(true),
+    [facts, confirmFact] = useState<string[]>([]);
+  const abort = useRef<AbortController>(),
+    started = useRef(false);
+  const { turns } = session,
+    scene = cue || session.scene;
   const last = turns[turns.length - 1];
   const version = last?.version ?? 0;
+  const [interact, interacting] = useState<string>(),
+    [walk, stroll] = useState(false),
+    [photo, hide] = useState(false),
+    [capture, snap] = useState(0),
+    [image, picture] = useState(""),
+    [replay, watch] = useState(false);
+  const [idle, rest] = useState<Scene>();
+  const [soundOpen, music] = useState(false),
+    [tools, quick] = useState(false),
+    [line, selectLine] = useState<Line>(),
+    [marks, showMarks] = useState(false);
+  const [failed, retry] = useState<{ action: Action; text: string; reply: string; event?: Event }>();
+  const mood = last?.versions[version].mood || "neutral",
+    sound = useSound(settings.audio, scene, mood, warn);
   const saved = storyLines(session, settings.slots.Greeting);
   const lines = pending ?? saved;
   const [mode, modeChange] = useState<Mode>(lines.length ? "caption" : "half");
   const [position, setIndex] = useState(lines.length - 1);
   const index = Math.max(0, Math.min(position, lines.length - 1));
-  const stream = busy ? lines[lines.length - 1]?.text.length ?? 0 : null;
+  const stream = busy ? (lines[lines.length - 1]?.text.length ?? 0) : null;
   const heading = "第 " + scene.act + " 幕 · " + rooms[scene.room];
 
   useEffect(() => {
@@ -77,9 +105,11 @@ function PlayRoom({ initial }: { initial: Session }) {
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
-    catch { warn("本机存储不可用，设定册无法保存"); }
-  }, [settings]);
+    if (!started.current && !initial.turns.length && !initial.greeting) {
+      started.current = true;
+      void respond("continue");
+    }
+  }, []);
   useEffect(() => {
     if (!error) return;
     const timer = window.setTimeout(() => warn(""), 4500);
@@ -103,10 +133,15 @@ function PlayRoom({ initial }: { initial: Session }) {
     };
   }, []);
 
-  async function respond(action: Action, text = "") {
+  async function respond(action: Action, text = "", backup = false, event?: Event) {
     if (busy) return;
+    rest(undefined);
+    retry(undefined);
+    modeChange("half");
+    if (event?.scene)
+      move({ ...scene, ...event.scene, props: event.scene.room ? {} : { ...scene.props, ...event.scene.props } });
     const history = saved.slice();
-    if (action === "edit") history.splice(history.map(line => line.speaker).lastIndexOf("你"));
+    if (action === "edit") history.splice(history.map((line) => line.speaker).lastIndexOf("你"));
     if (action === "reroll") history.pop();
     if (text) history.push({ speaker: "你", text });
     let reply = "";
@@ -115,15 +150,103 @@ function PlayRoom({ initial }: { initial: Session }) {
     warn("");
     paint();
     try {
-      const next = await turn(session, choice, settings, action, text, delta => { reply += delta; paint(); }, warn);
-      setSession(next);
+      abort.current = new AbortController();
+      const next = await turn(
+        session,
+        choice,
+        settings,
+        action,
+        text,
+        (delta) => {
+          reply += delta;
+          paint();
+        },
+        warn,
+        move,
+        abort.current.signal,
+        backup,
+        event,
+      );
+      setSession({ ...next, previous: session.previous });
       setIndex(history.length);
+      if (settings.audio.auto) sound.speak(storyLines(next, "").at(-1)?.text || "");
       if (text) setDraft("");
       edit(false);
-    } catch (error) { warn(messageOf(error)); }
-    finally { working(false); preview(null); }
+    } catch (error) {
+      retry({ action, text, reply, event });
+      warn(abort.current?.signal.aborted ? "已停止" : messageOf(error));
+    } finally {
+      working(false);
+      move(undefined);
+      preview(null);
+    }
   }
 
+  function act(event: Event) {
+    if (busy) {
+      warn("等祂说完这一段");
+      return;
+    }
+    if (settings.stage.vibrate) haptic();
+    if (!event.text.startsWith("我们下国际象棋")) interacting(undefined);
+    if (walk) {
+      if (event.scene) void save({ scene: event.scene });
+      return;
+    }
+    void respond("new", event.text, false, event);
+  }
+  useEffect(() => {
+    if (busy || book || interact !== undefined || photo || replay || panel || menu) return;
+    let timer: number;
+    const reset = () => {
+      rest(undefined);
+      clearTimeout(timer);
+      timer = window.setTimeout(
+        () => {
+          rest({
+            ...session.scene,
+            gaze: "window",
+            pose: session.scene.room === "snow" ? "play" : "read",
+            pos: "window",
+          });
+          if (walk) warn("祂停在窗前，轻声说：“过来看看。”");
+        },
+        walk ? 35000 : 75000,
+      );
+    };
+    reset();
+    window.addEventListener("pointerdown", reset);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointerdown", reset);
+    };
+  }, [session, busy, walk, book, interact, photo, replay, panel, menu]);
+  useEffect(() => {
+    if (!replay) return;
+    const steps = session.route || [session.scene];
+    let i = 0;
+    move(steps[i]);
+    const id = window.setInterval(() => {
+      i++;
+      if (i >= steps.length) {
+        watch(false);
+        move(undefined);
+        snap((n) => n + 1);
+      } else move(steps[i]);
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, [session, replay]);
+  useEffect(() => {
+    if (!settings.stage.clock || busy) return;
+    const update = () => {
+      const h = new Date().getHours();
+      const light = h < 6 || h >= 19 ? "night" : h >= 17 ? "dusk" : "day";
+      if (light !== session.scene.light) void save({ scene: { light } });
+    };
+    const timer = setInterval(update, 60000);
+    update();
+    return () => clearInterval(timer);
+  }, [settings.stage.clock, busy, session]);
   function send(text?: string) {
     void respond(editing ? "edit" : text ? "new" : "continue", text);
   }
@@ -134,69 +257,540 @@ function PlayRoom({ initial }: { initial: Session }) {
     }
     modeChange(next);
   }
-  async function save(patch: { version?: number; draft?: string }, leave = false) {
+  async function save(patch: Record<string, unknown>, leave = false) {
     if (busy) return;
     working(true);
     try {
       const next = await saveSession(session, patch);
-      setSession(next);
+      if (next.sessionId !== session.sessionId) {
+        location.assign("/offline?id=" + next.sessionId);
+        return;
+      }
+      setSession({ ...next, previous: session.previous });
       if (leave) router.replace("/chat");
-    } catch (e) { warn(messageOf(e)); }
-    finally { working(false); }
+    } catch (e) {
+      warn(messageOf(e));
+    } finally {
+      working(false);
+    }
+  }
+  async function assist(kind: string) {
+    quick(false);
+    working(true);
+    try {
+      const result = await jsonFetch<{ text: string }>("/api/offline/assist", {
+        method: "POST",
+        body: JSON.stringify({ ...ref(session), kind, choice }),
+      });
+      setDraft(result.text);
+    } catch (e) {
+      warn(messageOf(e));
+    } finally {
+      working(false);
+    }
   }
   async function finish(seal: boolean) {
     if (busy) return;
     working(true);
     showMenu(false);
-    if (!seal) { setSummary(""); showEnd(true); }
+    if (!seal) {
+      setSummary("");
+      showEnd(true);
+    }
     try {
-      const result = await endSession(session, !seal, choice);
+      const result = await endSession(session, !seal, choice, { carry, summary, facts });
       if (seal) router.replace("/chat");
       else setSummary(result.summary);
     } catch (error) {
-      if (!seal) showEnd(false);
+      if (!seal) setSummary(saved.at(-1)?.text || "");
       warn(messageOf(error));
-    } finally { working(false); }
+    } finally {
+      working(false);
+    }
   }
   const full = mode === "full" || (keyboard && mode === "half");
-  return <div className="of-room" ref={root} data-keyboard={keyboard} onKeyDown={e => {
-    if (!busy && e.key === "Escape") { showBook(null); showMenu(false); showEnd(false); }
-  }}>
-    <Stage scene={scene} />
-    {intro && <div className="of-intro">{heading}</div>}
-    <div className="of-play" aria-hidden={!!book || end || menu} style={{ visibility: (book || end || menu) ? "hidden" : undefined }}>
-      {!full && <header>
-        <div><small>第 {scene.act} 幕</small>{rooms[scene.room]}</div>
-        <button aria-label="舞台设置" onClick={() => showBook("舞台")}><TbCandle strokeWidth={1.35} /></button>
-        <button aria-label="打开设定册" onClick={() => showBook("设定册")}><PiKeyholeLight /></button>
-        <button aria-label="菜单" onClick={() => showMenu(true)}><PiDotsThreeLight /></button>
-      </header>}
-      {mode === "caption" && lines.length ?
-        <Caption key={index + lines[index]?.text} line={lines[index]} index={index} total={lines.length} stage={settings.stage}
-          open={() => setMode("half")} next={() => index === lines.length - 1 ? setMode("half") : setIndex(index + 1)} /> :
-        <Reader {...{ full, lines, version, stream, setMode, draft, editing, edit, send, scene }}
-          setDraft={setDraft} count={last?.versions.length ?? 0}
-          switchVersion={v => void save({ version: v })} reroll={() => void respond("reroll")}
-          openBook={() => showBook("设定册")} menu={() => showMenu(true)} />}
-    </div>
-    {menu && <div className="of-shade" onClick={() => showMenu(false)}>
-      <div className="of-menu" role="dialog" aria-label="离场">
-        <button disabled={busy} onClick={() => void save({ draft }, true)}>暂时离开</button>
-        <button disabled={busy || !last} onClick={() => void finish(false)}>结束并回到聊天</button>
-        <button onClick={() => showMenu(false)}>取消</button>
+  const covered = !!(
+    book ||
+    end ||
+    menu ||
+    panel ||
+    photo ||
+    replay ||
+    walk ||
+    soundOpen ||
+    image ||
+    marks ||
+    interact !== undefined ||
+    tools ||
+    line
+  );
+  const style = {
+    "--size": settings.stage.font + "px",
+    "--leading": settings.stage.leading,
+    "--gap": settings.stage.gap + "px",
+    "--caption": settings.stage.height + "dvh",
+  } as React.CSSProperties;
+  return (
+    <div
+      style={style}
+      className="of-room"
+      ref={root}
+      data-keyboard={keyboard}
+      onKeyDown={(e) => {
+        if (!busy && e.key === "Escape") {
+          showBook(null);
+          showMenu(false);
+          showEnd(false);
+        }
+      }}
+    >
+      <Stage
+        gifts={session.inventory || []}
+        scene={cue || idle || scene}
+        portrait={settings.portrait}
+        talk={!!pending || sound.playing}
+        mood={mood}
+        capture={capture}
+        onPhoto={(url) => {
+          hide(false);
+          void storyPhoto(url, saved.at(-1)?.text || "", rooms[scene.room]).then(picture, () => picture(url));
+        }}
+        pick={(e) => {
+          if (photo || replay) return;
+          if (e.distance) sound.effect("step");
+          if (/壁炉/.test(e.name) || e.distance) sound.approach(!e.distance || e.distance === "靠得很近");
+          if (e.name === "走近" && walk) {
+            rest({ ...scene, pos: "near", pose: "walk" });
+            return;
+          }
+          if (/烛台|玫瑰|花枝/.test(e.name)) return interacting(e.name);
+          if (/琴/.test(e.name)) sound.key(7);
+          if (/窗/.test(e.name) && !/帘/.test(e.name)) return interacting("窗上写字");
+          if (e.name.startsWith("纪念物")) return interacting("随身袋");
+          if (e.long && e.name !== "拥抱") {
+            setDraft(translate(e, scene).text);
+            setMode("half");
+            return;
+          }
+          act(translate(e, scene));
+        }}
+      />
+      {intro && <div className="of-intro">{heading}</div>}
+      <div className="of-play" aria-hidden={covered} style={{ visibility: covered ? "hidden" : undefined }}>
+        {!full && (
+          <header>
+            <button disabled={busy} onClick={() => save({ draft }, true)}>
+              ‹ 聊天
+            </button>
+            <div onClick={() => stage(true)}>
+              <small>
+                {lightNames[scene.light]} · {weatherNames[scene.weather || "clear"]} · 第 {scene.act} 幕
+              </small>
+              {rooms[scene.room]}
+            </div>
+            <button aria-label="声音" onClick={() => music(true)}>
+              ♪
+            </button>
+            <button aria-label="阅读设置" onClick={() => showBook("舞台")}>
+              <TbCandle strokeWidth={1.35} />
+            </button>
+            <button aria-label="打开设定册" onClick={() => showBook("设定册")}>
+              <PiKeyholeLight />
+            </button>
+            <button aria-label="菜单" onClick={() => showMenu(true)}>
+              <PiDotsThreeLight />
+            </button>
+          </header>
+        )}
+        {mode === "caption" && lines.length ? (
+          <>
+            <Caption
+              key={index + lines[index]?.text}
+              line={lines[index]}
+              index={index}
+              total={lines.length}
+              stage={settings.stage}
+              open={() => setMode("half")}
+              next={() => (index === lines.length - 1 ? setMode("half") : setIndex(index + 1))}
+            />
+            <form
+              className="of-mini"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (draft.trim()) send(draft.trim());
+              }}
+            >
+              <input
+                placeholder="写下你的回应…"
+                value={draft}
+                onFocus={() => setMode("half")}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <button disabled={!draft.trim()}>发送</button>
+            </form>
+          </>
+        ) : (
+          <Reader
+            tools={() => quick(true)}
+            stop={() => abort.current?.abort()}
+            selectLine={selectLine}
+            speak={sound.speak}
+            {...{ full, lines, version, stream, setMode, draft, editing, edit, send, scene }}
+            setDraft={setDraft}
+            count={last?.versions.length ?? 0}
+            switchVersion={(v) => void save({ version: v })}
+            reroll={() => void respond("reroll")}
+            openBook={() => showBook("设定册")}
+            menu={() => showMenu(true)}
+          />
+        )}
       </div>
-    </div>}
-    {end && <div className="of-shade of-end">
-      <section role="dialog" aria-label="散场小结">
-        <div className="of-seal" aria-hidden />
-        <h1>这一夜</h1>
-        <small>{rooms[scene.room]} · 第 {scene.act} 幕</small>
-        <p>{summary || "正在写下这一场…"}</p>
-        <div><button disabled={busy} onClick={() => showEnd(false)}>再待一会儿</button>
-          <button disabled={busy || !summary} onClick={() => void finish(true)}>{busy && summary ? "封存中…" : "封存，回到聊天"}</button></div>
-      </section>
-    </div>}
-    {book && <Book start={book} close={() => showBook(null)} data={settings} change={change} choice={choice} />}
-    {error && <button role="alert" onClick={() => warn("")}>{error}</button>}
-  </div>;
+      {menu && (
+        <div className="of-shade" onClick={() => showMenu(false)}>
+          <div className="of-menu" role="dialog" aria-label="离场">
+            <button onClick={() => interacting("")}>互动 · 宫殿地图</button>
+            <button
+              onClick={() => {
+                showMenu(false);
+                stage(true);
+              }}
+            >
+              舞台
+            </button>
+            <button onClick={() => hide(true)}>拍照</button>
+            <button onClick={() => stroll(true)}>散步</button>
+            <button onClick={() => watch(true)}>镜头回放</button>
+            <button onClick={() => location.assign("/offline")}>场次大厅</button>
+            <button onClick={() => showMarks(true)}>书签与摘抄</button>
+            <button disabled={busy} onClick={() => void save({ draft }, true)}>
+              暂时离开
+            </button>
+            <button disabled={busy || !last} onClick={() => void finish(false)}>
+              散场
+            </button>
+            <button onClick={() => showMenu(false)}>取消</button>
+          </div>
+        </div>
+      )}
+      {interact !== undefined && (
+        <Interaction
+          game={game}
+          session={session}
+          first={interact}
+          act={act}
+          close={() => interacting(undefined)}
+          note={sound.key}
+          play={() => {
+            sound.unlock();
+            change({ ...settings, audio: { ...settings.audio, music: true } });
+          }}
+          draft={(text) => {
+            interacting(undefined);
+            setDraft(text);
+            setMode("half");
+          }}
+        />
+      )}
+      {walk && (
+        <div className="of-photo">
+          <button onClick={() => interacting("")}>地图</button>
+          <button onClick={() => stroll(false)}>结束散步</button>
+        </div>
+      )}
+      {photo && (
+        <div className="of-photo">
+          <button onClick={() => hide(false)}>返回</button>
+          <button onClick={() => snap((n) => n + 1)}>快门</button>
+        </div>
+      )}
+      {replay && (
+        <div className="of-photo">
+          <button
+            onClick={() => {
+              watch(false);
+              move(undefined);
+            }}
+          >
+            结束回放
+          </button>
+        </div>
+      )}
+      {image && (
+        <aside className="of-book">
+          <nav>
+            <button onClick={() => picture("")}>返回</button>
+          </nav>
+          <img alt="这一刻" style={{ maxHeight: "65dvh", margin: "auto" }} src={image} />
+          <p>{saved.at(-1)?.text.slice(0, 120)}</p>
+          <button
+            onClick={async () => {
+              try {
+                const file = new File([await (await fetch(image)).blob()], "场景.jpg", { type: "image/jpeg" });
+                const cover = await upload(file);
+                await save({ cover });
+                picture("");
+              } catch (e) {
+                warn(messageOf(e));
+              }
+            }}
+          >
+            存进回忆册
+          </button>
+          <a href={image} download="线下.jpg">
+            保存照片
+          </a>
+          <button
+            onClick={async () => {
+              try {
+                const file = new File([await (await fetch(image)).blob()], "场景.jpg", { type: "image/jpeg" });
+                await navigator.share({ text: saved.at(-1)?.text.slice(0, 120), files: [file] });
+              } catch {
+                warn("未分享，可直接保存照片");
+              }
+            }}
+          >
+            分享这一段
+          </button>
+        </aside>
+      )}
+      {failed && (
+        <div className="of-retry">
+          <details>
+            <summary>未保存的片段</summary>
+            {failed.reply || "未收到正文"}
+          </details>
+          <button disabled={busy} onClick={() => respond(failed.action, failed.text, false, failed.event)}>
+            重试
+          </button>
+          <button disabled={busy} onClick={() => respond(failed.action, failed.text, true, failed.event)}>
+            改用副接口
+          </button>
+          <button onClick={() => retry(undefined)}>×</button>
+        </div>
+      )}
+      {tools && (
+        <div className="of-shade" onClick={() => quick(false)}>
+          <div className="of-menu">
+            <button onClick={() => assist("line")}>帮我说</button>
+            {[
+              "$ 调整剧情：",
+              "（我向祂伸出手）",
+              scene.room === "snow" ? "我拨了一下竖琴" : "我走到窗边",
+              "我想去" + rooms[scene.room === "dome" ? "bed" : "dome"],
+            ].map((t) => (
+              <button key={t} onClick={() => setDraft(t)}>
+                {t.startsWith("$") ? "OOC · 剧情控制" : t}
+              </button>
+            ))}
+            <button>取消</button>
+          </div>
+        </div>
+      )}
+      {line && (
+        <div className="of-shade" onClick={() => selectLine(undefined)}>
+          <div className="of-menu">
+            <button onClick={() => navigator.clipboard.writeText(line.text).catch(() => warn("复制失败"))}>
+              复制
+            </button>
+            <button onClick={() => sound.speak(line.text)}>朗读</button>
+            <button onClick={() => save({ mark: line.text })}>
+              {session.marks?.includes(line.text) ? "取消书签" : "收藏书签"}
+            </button>
+            {line.index !== undefined && (
+              <>
+                <button
+                  onClick={() => {
+                    const text = prompt("编辑段落", line.original || line.text);
+                    if (text)
+                      void save({ operation: "edit", index: line.index, user: line.speaker === "你", text });
+                  }}
+                >
+                  编辑
+                </button>
+                <button onClick={() => save({ operation: "branch", index: line.index })}>从这里分支</button>
+                <button
+                  onClick={() => {
+                    if (confirm("删除这一轮？")) void save({ operation: "delete", index: line.index });
+                  }}
+                >
+                  删除这一轮
+                </button>
+              </>
+            )}
+            <button>取消</button>
+          </div>
+        </div>
+      )}
+      {marks && (
+        <aside className="of-book">
+          <nav>
+            <button onClick={() => showMarks(false)}>完成</button>
+          </nav>
+          <h1>书签与摘抄</h1>
+          {!session.marks?.length && <small>长按正文可收藏。</small>}
+          {session.marks?.map((m, i) => (
+            <button className="of-row" key={i} onClick={() => selectLine({ text: m, speaker: "旁白" })}>
+              {m}
+            </button>
+          ))}
+        </aside>
+      )}
+      {soundOpen && (
+        <Sound
+          sound={sound}
+          mix={settings.audio}
+          change={(audio) => change({ ...settings, audio })}
+          close={() => {
+            music(false);
+            void persist(settings).catch((e) => warn(e.message));
+          }}
+        />
+      )}
+      {panel && (
+        <aside className="of-book">
+          <nav>
+            <button onClick={() => stage(false)}>完成</button>
+          </nav>
+          <h1>舞台</h1>
+          <button
+            onClick={() => {
+              stage(false);
+              interacting("");
+            }}
+          >
+            宫殿地图与互动
+          </button>
+          <label className="of-row">
+            <input
+              type="checkbox"
+              checked={settings.stage.clock}
+              onChange={(e) => {
+                const next = { ...settings, stage: { ...settings.stage, clock: e.target.checked } };
+                change(next);
+                void persist(next).catch((e) => warn(messageOf(e)));
+              }}
+            />
+            同步现实时间
+          </label>
+          <h2>房间</h2>
+          <Options values={rooms} value={scene.room} onSelect={(room) => save({ scene: { room } })} />
+          <h2>时间与灯光</h2>
+          <Options values={lightNames} value={scene.light} onSelect={(light) => save({ scene: { light } })} />
+          <h2>镜头</h2>
+          <Options
+            values={{ wide: "全景", near: "近景", window: "窗边" }}
+            value={scene.cam}
+            onSelect={(cam) => save({ scene: { cam } })}
+          />
+          <h2>天气</h2>
+          <Options
+            values={weatherNames}
+            value={scene.weather || "clear"}
+            onSelect={(weather) => save({ scene: { weather } })}
+          />
+          <h2>道具</h2>
+          {Object.entries({
+            candlesOn: "烛火",
+            ...(["bed", "wt"].includes(scene.room) ? { fireOn: "壁炉", curtainOpen: "窗帘" } : {}),
+            ...(scene.room === "dome" ? { fountainOn: "喷泉" } : {}),
+          }).map(([key, name]) => (
+            <label className="of-row" key={key}>
+              <input
+                type="checkbox"
+                checked={!!(scene.props?.[key] ?? ["candlesOn", "fireOn"].includes(key))}
+                onChange={(e) => save({ scene: { props: { [key]: e.target.checked } } })}
+              />
+              {name}
+            </label>
+          ))}
+          <label className="of-row">
+            <input
+              type="checkbox"
+              checked={settings.stage.auto}
+              onChange={(e) => {
+                const next = { ...settings, stage: { ...settings.stage, auto: e.target.checked } };
+                change(next);
+                void persist(next).catch((e) => warn(messageOf(e)));
+              }}
+            />
+            自动跟剧情
+          </label>
+        </aside>
+      )}
+      {end && (
+        <div className="of-shade of-end">
+          <section role="dialog" aria-label="散场小结">
+            <div className="of-seal" aria-hidden />
+            <h1>这一夜</h1>
+            <small>
+              {rooms[scene.room]} · 第 {scene.act} 幕
+            </small>
+            <textarea
+              aria-label="火漆小结"
+              disabled={busy}
+              placeholder="正在写下这一场…"
+              value={summary}
+              onChange={(e) => {
+                setSummary(e.target.value);
+                confirmFact([]);
+              }}
+            />
+            <label>
+              <input type="checkbox" checked={carry} onChange={(e) => keep(e.target.checked)} />
+              写进前情
+            </label>
+            {session.memory && (
+              <>
+                <small>逐条选入 Serein</small>
+                {summary
+                  .split(/(?<=[。！？])|\n/)
+                  .filter(Boolean)
+                  .map((f, i) => (
+                    <label key={i}>
+                      <input
+                        type="checkbox"
+                        checked={facts.includes(f)}
+                        onChange={(e) =>
+                          confirmFact(e.target.checked ? [...facts, f] : facts.filter((x) => x !== f))
+                        }
+                      />
+                      {f}
+                    </label>
+                  ))}
+              </>
+            )}
+            <div>
+              <button disabled={busy} onClick={() => showEnd(false)}>
+                再待一会儿
+              </button>
+              <button disabled={busy || !summary} onClick={() => void finish(true)}>
+                {busy && summary ? "封存中…" : "封存，回到聊天"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {book && (
+        <Book
+          session={{ ...session, previous: session.previous || initial.previous }}
+          save={save}
+          start={book}
+          close={() =>
+            void persist(settings).then(
+              () => showBook(null),
+              (e) => warn(messageOf(e)),
+            )
+          }
+          data={settings}
+          change={change}
+          choice={choice}
+        />
+      )}
+      {error && (
+        <button role="alert" onClick={() => warn("")}>
+          {error}
+        </button>
+      )}
+    </div>
+  );
 }

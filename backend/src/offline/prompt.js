@@ -9,14 +9,21 @@ import { rooms } from "./scene.js";
 
 // 内置预设原文不进 Git（仓库公开），放在 data/offline/preset-moumao.txt
 const presetFile = process.env.ECHO_OFFLINE_PRESET || path.join(DATA_DIR, "offline", "preset-moumao.txt");
-export const presetText = (() => { try { return readFileSync(presetFile, "utf8"); } catch { console.warn("[offline] 缺少预设文件 " + presetFile); return ""; } })();
+export const presetText = (() => {
+  try {
+    return readFileSync(presetFile, "utf8");
+  } catch {
+    console.warn("[offline] 缺少预设文件 " + presetFile);
+    return "";
+  }
+})();
 const summaryText = readFileSync(new URL("./summary-prompt-v2.md", import.meta.url), "utf8");
 const oocMarker = "以下是**玩家的剧情控制/OOC诉求**（如有）：";
 export const opening = { room: "bed", light: "night", act: 1, cam: "wide" };
 
 export function linesFor(turns) {
   let scene = opening;
-  return turns.flatMap(turn => {
+  return turns.flatMap((turn) => {
     const lines = turn.input ? [{ role: "user", text: turn.input, at: turn.at, scene }] : [];
     const reply = turn.versions[turn.version];
     scene = reply.scene;
@@ -25,22 +32,36 @@ export function linesFor(turns) {
 }
 
 function onlineLines(chat) {
-  return chat.filter(m => !m.room && !m.interactionOnly && (!m.status || m.status === "done") &&
-    ["user", "echo"].includes(m.role) && m.text?.trim()).slice(-RECAP_HISTORY)
-    .map(m => ({ role: m.role === "user" ? "user" : "char", text: stripThink(m.text) }));
+  return chat
+    .filter(
+      (m) =>
+        !m.room &&
+        !m.interactionOnly &&
+        (!m.status || m.status === "done") &&
+        ["user", "echo"].includes(m.role) &&
+        m.text?.trim(),
+    )
+    .slice(-RECAP_HISTORY)
+    .map((m) => ({ role: m.role === "user" ? "user" : "char", text: stripThink(m.text) }));
 }
 
 export function stageRule(scene) {
   return [
     "【舞台规则】始终留在角色里，不跳出角色，不催睡，不管作息，不展示思考过程。",
-    "房间 dome 穹顶厅、bed 烛夜卧室、snow 雪庭、wt 旧钟楼。当前 " +
-      scene.room + "，灯光 " + scene.light + "，第 " + scene.act + " 幕。",
-    '仅在确实换房或换灯时，回复最后单独一行输出隐藏标签 <scene room="dome|bed|snow|wt" light="day|dusk|night" cam="" act=""/>。',
-    'room 和 light 各选一个值，未变的一项沿用当前值。cam 填 wide 或 near，act 填正整数幕号。没有变化时不要写标签。',
+    "房间 dome 穹顶厅、bed 烛夜卧室、snow 雪崖花房、wt 酒红烛室。当前 " +
+      scene.room +
+      "，灯光 " +
+      scene.light +
+      "，第 " +
+      scene.act +
+      " 幕。",
+    '场景或动作实际发生时在正文相应位置写隐藏标签，可多次，属性清单示例 <scene room="dome|bed|snow|wt" light="day|dusk|night" cam="" act=""/>。',
+    'room 和 light 各选一个值，未变的一项沿用当前值。cam=wide/near/window，act=正整数幕号或open_curtain/close_curtain/fire_on/fire_off/candles_on/candles_off/fountain_on/fountain_off。可只写变化字段，如 <scene pos="near" pose="hold" gaze="camera"/>，pos=center/left/right/window/seat/near，pose=idle/walk/sit/hug/hold/bow/wave/read/play，gaze=camera/window/down，weather=clear/rain/snow/wind，props="curtainOpen:true,candlesOn:false"。没有变化时不要写标签。',
+    "当前快照 " + JSON.stringify(scene),
   ].join("\n");
 }
 
-const join = parts => parts.filter(Boolean).join("\n");
+const join = (parts) => parts.filter(Boolean).join("\n");
 const roleLabel = ["系统", "用户", "角色"];
 
 // Depth zero is after the current input. Other depths count back from that input,
@@ -56,17 +77,35 @@ function insertAtDepth(rows, injections, hasInput) {
   return tail;
 }
 
-export function buildOfflinePrompt({ names, character, persona, online = [], history = [], fragments = [],
-  settings = {}, userText = "", scene = opening }) {
+export function buildOfflinePrompt({
+  names,
+  character,
+  persona,
+  online = [],
+  history = [],
+  fragments = [],
+  settings = {},
+  userText = "",
+  scene = opening,
+}) {
   const { slots = {}, regex, preset } = settings;
+  names = {
+    ...names,
+    description: character,
+    persona: slots.UserInfo || persona,
+    scenario: slots.PlotSetting,
+    ...localTime(Date.now()),
+  };
   const { collection, enabled } = promptCollection(preset, names);
-  const format = (line, depth) => names[line.role] + "：" + regexText(line.text, regex,
-    line.role === "user" ? 1 : 2, names, { isPrompt: true, depth });
+  const format = (line, depth) =>
+    names[line.role] +
+    "：" +
+    regexText(line.text, regex, line.role === "user" ? 1 : 2, names, { isPrompt: true, depth });
   const input = regexText(userText, regex, 1, names, { isPrompt: true, depth: 0 });
   const chat = onlineLines(online);
-  const messages = [...chat, ...history, ...(input ? [{ text: input, role: "user" }] : [])];
+  const messages = [...chat, ...history, ...(input ? [{ text: userText, role: "user" }] : [])];
   const rows = messages.map((line, i) => format(line, messages.length - i - 1));
-  const ext = extensions(settings, names, rows, history.filter(m => m.role === "user").length + Number(!!input));
+  const ext = extensions(settings, names, rows, history.filter((m) => m.role === "user").length + Number(!!input));
   if (input) rows.pop();
   const local = rows.splice(chat.length);
   const tail = insertAtDepth(local, ext.injections, !!input);
@@ -74,36 +113,86 @@ export function buildOfflinePrompt({ names, character, persona, online = [], his
   const fields = {
     CharaPrompt: enabled("charDescription") ? expand(character) : "",
     UserInfo: enabled("personaDescription") ? expand(slots.UserInfo || persona) : "",
-    Greeting: expand(slots.Greeting), OutputSetting: expand(slots.OutputSetting),
-    StyleSamples: enabled("dialogueExamples") ? join([positions[5], expand(slots.StyleSamples), positions[6]]) : "",
+    Greeting: expand(slots.Greeting),
+    OutputSetting: expand(slots.OutputSetting),
+    StyleSamples: enabled("dialogueExamples")
+      ? join([positions[5], expand(slots.StyleSamples), positions[6]])
+      : "",
     PlotSetting: enabled("scenario") ? expand(slots.PlotSetting) : "",
-    ItemSystem: expand(slots.ItemSystem), AdversityHandling: expand(slots.AdversityHandling),
+    ItemSystem: expand(slots.ItemSystem),
+    AdversityHandling: expand(slots.AdversityHandling),
     RecalledFragments: fragments.join("\n\n"),
     RecentHistory: enabled("chatHistory") ? join(["【线上聊天】", ...rows, "【本场线下】", ...local]) : "",
   };
   // Expand only blank slots, once. Quoted tag names and player text aren't templates.
   const controls = input.match(/（[^（）]*）|\([^()]*\)|[$＄][^\r\n]*/gu) || [];
-  const body = presetText.replace(oocMarker, () => join([oocMarker, ...controls]))
+  const body = presetText
+    .replace(oocMarker, () => join([oocMarker, ...controls]))
     .replace(/^<(\w+)>\n\n<\/\1>$/gm, (all, id) =>
-      Object.hasOwn(fields, id) ? "<" + id + ">\n" + fields[id] + "\n</" + id + ">" : all);
+      Object.hasOwn(fields, id) ? "<" + id + ">\n" + fields[id] + "\n</" + id + ">" : all,
+    );
   // Fixed templates keep their slots. ST's ordered extensions use the character as anchor.
   const extras = { worldInfoBefore: positions[0], worldInfoAfter: positions[1] };
-  const before = [ext.before], after = [ext.after];
+  const before = [ext.before],
+    after = [ext.after];
   let side = before;
   for (const [id, content] of collection) {
     if (id === "charDescription") side = after;
-    if (id === "main") continue; // supplied verbatim by the built-in preset
+    if (id === "main" || preset?.prompts?.find((p) => p.identifier === id)?.injection_position === 1) continue; // supplied verbatim by the built-in preset
     side.push(extras[id] ?? content);
   }
-  if (!collection.size) { before.push(positions[0]); after.push(positions[1]); }
-  const system = join([...before, body, ...after, stageRule(scene)]);
+  if (!collection.size) {
+    before.push(positions[0]);
+    after.push(positions[1]);
+  }
+  const markers = {
+    ...extras,
+    charDescription: fields.CharaPrompt,
+    personaDescription: fields.UserInfo,
+    scenario: fields.PlotSetting,
+    charPersonality: settings.personality,
+    dialogueExamples: fields.StyleSamples,
+    chatHistory: fields.RecentHistory,
+  };
+  const ordered = [...collection].map(([id, content]) => {
+    const block = preset?.prompts?.find((p) => p.identifier === id);
+    if (
+      block?.injection_position === 1 ||
+      (block?.injection_trigger?.length && !block.injection_trigger.includes(settings.scan?.kind))
+    )
+      return "";
+    return Object.hasOwn(markers, id) ? markers[id] : block?.marker ? "" : content;
+  });
+  const builtIn = enabled("main") && presetText && !settings.customPreset;
+  const system = join([
+    ...(builtIn
+      ? [...before, body, ...after]
+      : [
+          ext.before,
+          ...ordered,
+          ...(!collection.size ? Object.values(markers) : []),
+          fields.Greeting,
+          fields.OutputSetting,
+          fields.RecalledFragments,
+          ext.after,
+        ]),
+    settings.continuity,
+    stageRule(scene),
+  ]);
   const text = input || preset?.continue_nudge_prompt || "继续当前剧情，不重复上一段。";
-  return [{ role: "system", content: system }, { role: "user", content: join([text, ...tail]) }];
+  return [
+    { role: "system", content: system },
+    { role: "user", content: join([text, ...tail]) },
+  ];
 }
 
 export function summaryPrompt(names, history, recent) {
-  const transcript = history.map(line => localTime(line.at).time + " " + rooms[line.scene.room] +
-    " " + names[line.role] + "：" + line.text).join("\n");
-  return macros(summaryText, names).replace(/{{最近10条总结}}|{{待总结对话}}/g,
-    key => key === "{{最近10条总结}}" ? recent.slice(-10).join("\n") : transcript);
+  const transcript = history
+    .map(
+      (line) => localTime(line.at).time + " " + rooms[line.scene.room] + " " + names[line.role] + "：" + line.text,
+    )
+    .join("\n");
+  return macros(summaryText, names).replace(/{{最近10条总结}}|{{待总结对话}}/g, (key) =>
+    key === "{{最近10条总结}}" ? recent.slice(-10).join("\n") : transcript,
+  );
 }

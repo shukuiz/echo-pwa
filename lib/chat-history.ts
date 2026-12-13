@@ -16,6 +16,7 @@ export function hydrateHistoryMessage(m: HistoryMessage): Msg {
     ...layout,
     id,
     role: m.role,
+    ...(m.offline ? { offline: m.offline } : {}),
     ...(m.quote ? { quote: m.quote } : {}),
     ...(m.reaction ? { reaction: m.reaction } : {}),
     ...(m.kind === "pat" ? { kind: "pat", patSelf: m.patSelf === true, patQuiet: m.patQuiet === true, patSuffix: m.patSuffix } : {}),

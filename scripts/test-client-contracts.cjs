@@ -4389,3 +4389,11 @@ test("截图未选第一句时，本地消息贴纸关联不会把贴纸带回�
   assert.equal(media.expression.name, undefined);
   assert.equal(media.expression.text, "第二句。");
 });
+
+test("聊天历史保留线下邀约、火漆和回忆卡的场次链接", () => {
+  const { hydrateHistoryMessage } = loadModule("chat-history");
+  for (const kind of ["invite", "seal", "memory"]) {
+    const offline = { kind, room: "bed", id: "stage" };
+    assert.deepEqual(hydrateHistoryMessage({ role: "echo", text: "烛夜卧室", offline }).offline, offline);
+  }
+});

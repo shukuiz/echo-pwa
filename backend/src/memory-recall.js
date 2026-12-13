@@ -181,3 +181,20 @@ export function createMemoryRecall(load, env = process.env) {
     }).sort((a, b) => b.score - a.score).slice(0, limit);
   };
 }
+
+// Offline lore uses the configured embedding gateway; no reranker or implicit fallback.
+export async function semanticLore(query,world){
+  const rows=Object.values(world?.entries||{}).filter(e=>e.vectorized&&!e.disable);
+  if(!rows.length)return [];
+  const {embedding}=await readMemoryModels();
+  if(!embedding)return [];
+  const signal=AbortSignal.timeout(8000);
+  const [q]=await embed(embedding,[query],signal);
+  const hits=[];
+  for(let i=0;i<rows.length;i+=EMBEDDING_BATCH_SIZE){
+    const batch=rows.slice(i,i+EMBEDDING_BATCH_SIZE);
+    const vectors=await embed(embedding,batch.map(e=>e.content.slice(0,MAX_DOCUMENT_CHARS)),signal);
+    batch.forEach((e,j)=>{if(cosine(q,vectors[j])>=.65)hits.push(e.uid)});
+  }
+  return hits;
+}

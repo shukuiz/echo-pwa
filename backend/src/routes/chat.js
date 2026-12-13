@@ -1,3 +1,4 @@
+import { invitation, continuity } from "../offline/library.js";
 import { chatDeltas } from "../chat-deltas.js";
 import { legacyCowatch, recentCowatchLine } from "../cowatch-sessions.js";
 import { music } from "../music.js";
@@ -443,7 +444,9 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const cot = plan.systemAppend && !(scene && plan.mode === "innerVoice") ? plan.systemAppend : "";
     const system = baseSystem + (wbConst ? `\n\n${wbConst}` : "") + skillText + (cot ? `\n\n${cot}` : "");
     const expressions = expressionPrompt(body);
-    const letter = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg), letterQuery(history.slice(-4).map((m) => m.content))) : "";
+    const offlineRecall = !scene && !body.call ? await continuity(worldbooks.roleId,cfg.charName || "祂") : "";
+    const letterText = !scene && secured && body.call !== true ? await letterChatContext(mailIds(lastUserMsg), letterQuery(history.slice(-4).map((m) => m.content))) : "";
+    const letter = [letterText,offlineRecall].filter(Boolean).join("\n");
     const tailIntro = "【这一轮的参考资料 · 不是她说的话】\n";
     const tailEnd = "\n\n【她说】\n";
     const tail = [wbHit, pickedSkills, albumNote, musicHint, storyHint, expressions, letter].filter(Boolean).join("\n\n");
@@ -1052,6 +1055,7 @@ async function saveEchoMessage(gen, { status, error, actions, modelConnection })
       }
       return true;
     });
+    if(saved && status==="done" && !gen.room) await invitation(gen.text).catch(()=>{});
     if (saved && interactionOnly) gen.interactionOnly = true;
     return saved && actions?.seen;
   } catch {}
@@ -1123,7 +1127,9 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const wb = worldbooks.text;
     const mailHint = await mailActionHint(!scene && secured && structured && !call);
     const albumNote = albumEnabled ? await albumChat.context({ preview, allowLook: !room && !regenerate }) : "";
-    const quotedLetter = !scene && secured && !call ? await letterChatContext(mailIds(lastUser), letterQuery([...incoming.slice(-4, -1).map((m) => String(m?.text ?? m?.content ?? "")), text])) : "";
+    const offlineRecall = !scene && !call && !room ? await continuity(worldbooks.roleId, cfg.charName || "祂") : "";
+    const quotedMail = !scene && secured && !call ? await letterChatContext(mailIds(lastUser), letterQuery([...incoming.slice(-4, -1).map((m) => String(m?.text ?? m?.content ?? "")), text])) : "";
+    const quotedLetter = [quotedMail, offlineRecall].filter(Boolean).join("\n");
     const callHint = call ? `【${CALL_HINT}这一轮不要写任何 [[echo:…]] 暗号。】` : "";
     const prefix = (callHint ? callHint + "\n" : "") + skillText + (albumNote ? albumNote + "\n\n" : "") + (wb ? wb + "\n\n" : "") + (mailHint ? mailHint + "\n\n" : "") + (quotedLetter ? quotedLetter + "\n\n【她说】\n" : "");
     const cowatch = !scene && !room && !call ? await recentCowatchLine() : "";

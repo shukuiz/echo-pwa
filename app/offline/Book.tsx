@@ -1,180 +1,735 @@
+import Transfer from "./Transfer";
+import { jsonFetch } from "@/lib/api";
+import type { Session } from "./api";
+import { upload } from "./api";
 import type { WindowModel } from "@/lib/window-model";
 import Connections from "./Connections";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { PiCaretLeftLight, PiCaretRightLight, PiDotsSixVertical, PiXLight } from "react-icons/pi";
-import { prompts, type Settings } from "./settings";
+import { defaults, prompts, type Settings } from "./settings";
 
 const sections = [
   ["故事", ["角色", "我", "预设"]],
   ["规则", ["世界书", "作者注", "正则美化"]],
-  ["后台", ["接口", "舞台"]],
+  ["后台", ["接口", "舞台", "记忆", "导入导出"]],
 ] as const;
-export type Page = "设定册" | typeof sections[number][1][number];
-type Props = { data: Settings; change: (settings: Settings) => void };
+export type Page = "设定册" | (typeof sections)[number][1][number];
+type Props = {
+  session?: Session;
+  save?: (p: Record<string, unknown>) => Promise<void>;
+  data: Settings;
+  change: (settings: Settings) => void;
+};
 
 function Toggle({ label, on, set }: { label: string; on: boolean; set: (on: boolean) => void }) {
-  return <button className="of-toggle" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)}><i /></button>;
+  return (
+    <button className="of-toggle" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)}>
+      <i />
+    </button>
+  );
 }
 
-function Range({ label, value, min, max, step, unit, set }: {
-  label: string; value: number; min: number; max: number; step: number; unit?: string; set: (n: number) => void;
+function Range({
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  set,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  set: (n: number) => void;
 }) {
-  return <label className="of-range">
-    <span>{label}</span><output>{value.toFixed(step === 1 ? 0 : step === .01 ? 2 : 3)}{unit}</output>
-    <input type="range" min={min} max={max} step={step} aria-label={label} value={value}
-      style={{ backgroundSize: ((value - min) / (max - min) * 100) + "% 2px, 100% 2px" }}
-      onChange={e => set(e.target.valueAsNumber)} />
-  </label>;
+  return (
+    <label className="of-range">
+      <span>{label}</span>
+      <output>
+        {value.toFixed(step === 1 ? 0 : step === 0.01 ? 2 : 3)}
+        {unit}
+      </output>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        aria-label={label}
+        value={value}
+        style={{ backgroundSize: ((value - min) / (max - min)) * 100 + "% 2px, 100% 2px" }}
+        onChange={(e) => set(e.target.valueAsNumber)}
+      />
+    </label>
+  );
 }
 
 type Prompt = Settings["preset"]["prompt_order"][number]["order"][number];
-function PromptRow({ item, toggle }: { item: Prompt; toggle: () => void }) {
+function PromptRow({ item, toggle, label }: { label?: string; item: Prompt; toggle: () => void }) {
   const drag = useDragControls();
-  const name = prompts[item.identifier];
-  return <Reorder.Item value={item} dragListener={false} dragControls={drag} className="of-row">
-    <span className="of-grip" onPointerDown={e => drag.start(e)}><PiDotsSixVertical size={20} /></span>
-    <span className={item.enabled ? "" : "of-muted"}>{name}</span>
-    <Toggle label={name} on={item.enabled} set={toggle} />
-  </Reorder.Item>;
+  const name = label || prompts[item.identifier] || item.identifier;
+  return (
+    <Reorder.Item value={item} dragListener={false} dragControls={drag} className="of-row">
+      <span className="of-grip" onPointerDown={(e) => drag.start(e)}>
+        <PiDotsSixVertical size={20} />
+      </span>
+      <span className={item.enabled ? "" : "of-muted"}>{name}</span>
+      <Toggle label={name} on={item.enabled} set={toggle} />
+    </Reorder.Item>
+  );
 }
 
 // Ranges from SillyTavern public/index.html (Chat Completion).
 const samplers = [
-  ["temperature", "温度", 0, 2, .01],
-  ["top_p", "Top P", 0, 1, .01],
-  ["openai_max_tokens", "回复上限", 1, 128000, 1, " tokens"],
-  ["openai_max_context", "上下文", 512, 4095, 1, " tokens"],
-  ["repetition_penalty", "重复惩罚", 1, 2, .01],
-  ["frequency_penalty", "频率惩罚", -2, 2, .01],
-  ["presence_penalty", "存在惩罚", -2, 2, .01],
+  ["temperature", "温度", 0, 2, 0.01],
+  ["top_p", "Top P", 0, 1, 0.01],
+  ["openai_max_tokens", "回复上限", 1, 8192, 1, " tokens"],
+  ["openai_max_context", "上下文", 512, 131072, 1, " tokens"],
+  ["repetition_penalty", "重复惩罚", 1, 2, 0.01],
+  ["frequency_penalty", "频率惩罚", -2, 2, 0.01],
+  ["presence_penalty", "存在惩罚", -2, 2, 0.01],
   ["top_k", "Top K", 0, 500, 1],
-  ["top_a", "Top A", 0, 1, .001],
-  ["min_p", "Min P", 0, 1, .001],
+  ["top_a", "Top A", 0, 1, 0.001],
+  ["min_p", "Min P", 0, 1, 0.001],
 ] as const;
 
-function Preset({ data, change }: Props) {
+function Preset({ data, change, session }: Props) {
+  const [preview, show] = useState("");
+  const last = session?.turns.at(-1);
   const { preset } = data;
-  const current = preset.prompt_order.find(group => group.character_id === 100001)!;
+  const current = preset.prompt_order.find((group) => group.character_id === 100001)!;
   function reorder(order: Prompt[]) {
-    change({ ...data, preset: { ...preset, prompt_order: preset.prompt_order.map(group =>
-      group === current ? { ...group, order } : group) } });
+    change({
+      ...data,
+      preset: {
+        ...preset,
+        prompt_order: preset.prompt_order.map((group) => (group === current ? { ...group, order } : group)),
+      },
+    });
   }
-  const ranges = samplers.map(([key, label, min, max, step, unit]) =>
-    <Range key={key} {...{ label, min, max, step, unit }} value={preset[key]}
-      set={value => change({ ...data, preset: { ...preset, [key]: value } })} />);
-  return <>
-    <h2>采样</h2>
-    <div className="of-group">{ranges.slice(0, 5)}
-      <details><summary>更多采样参数</summary>{ranges.slice(5)}</details>
-    </div>
-    <h2>提示词顺序 <small>按住左侧拖动</small></h2>
-    <Reorder.Group axis="y" className="of-group" values={current.order} onReorder={reorder}>
-      {current.order.map(item => <PromptRow key={item.identifier} item={item}
-        toggle={() => reorder(current.order.map(p => p === item ? { ...p, enabled: !p.enabled } : p))} />)}
-    </Reorder.Group>
-  </>;
+  const ranges = samplers.map(([key, label, min, max, step, unit]) => (
+    <Range
+      key={key}
+      {...{ label, min, max, step, unit }}
+      value={preset[key]}
+      set={(value) => change({ ...data, preset: { ...preset, [key]: value } })}
+    />
+  ));
+  return (
+    <>
+      <label className="of-row">
+        <input
+          type="checkbox"
+          checked={!data.customPreset}
+          onChange={(e) => change({ ...data, customPreset: !e.target.checked })}
+        />
+        使用某猫固定模板
+      </label>
+      <small>关闭固定模板后，动态槽按下方顺序插入。</small>
+      {session && (
+        <button
+          onClick={async () => {
+            try {
+              const result = await jsonFetch<{ messages: { content: string }[] }>(
+                "/api/offline/prompt/" + session.sessionId,
+              );
+              show(result.messages.map((m) => m.content).join("\n") || "还没有本轮预览");
+            } catch (e) {
+              show((e as Error).message);
+            }
+          }}
+        >
+          本轮最终提示词 · 约 {last?.versions[last.version].tokens || 0} tokens
+        </button>
+      )}
+      {preview && <pre>{preview}</pre>}
+      <h2>采样</h2>
+      <div className="of-group">
+        {ranges.slice(0, 5)}
+        <details>
+          <summary>更多采样参数</summary>
+          {ranges.slice(5)}
+        </details>
+      </div>
+      <h2>
+        提示词顺序 <small>按住左侧拖动</small>
+      </h2>
+      <Reorder.Group axis="y" className="of-group" values={current.order} onReorder={reorder}>
+        {current.order.map((item) => (
+          <PromptRow
+            key={item.identifier}
+            item={item}
+            label={prompts[item.identifier] || preset.prompts.find((p) => p.identifier === item.identifier)?.name}
+            toggle={() => reorder(current.order.map((p) => (p === item ? { ...p, enabled: !p.enabled } : p)))}
+          />
+        ))}
+      </Reorder.Group>
+    </>
+  );
 }
 
 type Entry = Settings["world"]["entries"][0];
-function World({ data, change }: Props) {
+function World({ data, change, session }: Props) {
   const [selected, select] = useState(0);
   const entries = Object.values(data.world.entries);
-  const active = entries.find(e => e.uid === selected)!;
+  const active = entries.find((e) => e.uid === selected) || entries[0];
+  const last = session?.turns.at(-1);
   function patch(item: Entry, fields: Partial<Entry>) {
-    change({ ...data, world: { entries: { ...data.world.entries, [item.uid]: { ...item, ...fields } } } });
+    change({
+      ...data,
+      world: { ...data.world, entries: { ...data.world.entries, [item.uid]: { ...item, ...fields } } },
+    });
   }
-  const toggle = (item: Entry) => <Toggle label={item.comment} on={!item.disable} set={on => patch(item, { disable: !on })} />;
-  return <>
-    <div className="of-group of-entry">
-      <div className="of-row">{active.comment}{toggle(active)}</div>
-      <small>关键词</small><div className="of-tags">{active.key.map(k => <span key={k}>{k}</span>)}</div>
-      {active.position === 7 && <label><small>输出口名称</small><input value={active.outletName}
-        onChange={e => patch(active, { outletName: e.target.value })} /></label>}
-      <label><small>内容</small>
-        <textarea value={active.content} placeholder="还没有条目内容" onChange={e => patch(active, { content: e.target.value })} />
-      </label>
-      <div className="of-grid">
-        <label><small>位置</small><select value={active.position} onChange={e => patch(active, { position: Number(e.target.value) })}>
-          {["角色描述前", "角色描述后", "作者注前", "作者注后", "指定深度", "示例消息前", "示例消息后", "输出口"].map((s, i) => <option key={s} value={i}>{s}</option>)}
-        </select></label>
-        <label><small>深度</small><input type="number" min="0" value={active.depth} onChange={e => patch(active, { depth: Math.max(0, Number(e.target.value)) })} /></label>
-        <label><small>顺序</small><input type="number" value={active.order} onChange={e => patch(active, { order: Number(e.target.value) })} /></label>
-        <div><small>始终生效</small><Toggle label="始终生效" on={active.constant} set={constant => patch(active, { constant })} /></div>
+  const toggle = (item: Entry) => (
+    <Toggle label={item.comment} on={!item.disable} set={(on) => patch(item, { disable: !on })} />
+  );
+  return (
+    <>
+      <div className="of-options">
+        <button
+          onClick={() => {
+            const uid = Math.max(-1, ...entries.map((e) => e.uid)) + 1;
+            patch(
+              { ...defaults.world.entries[0], uid, comment: "新条目", content: "", key: [], keysecondary: [] },
+              {},
+            );
+            select(uid);
+          }}
+        >
+          新增条目
+        </button>
+        <button
+          disabled={entries.length < 2}
+          onClick={() => {
+            const next = { ...data.world.entries };
+            delete next[active.uid];
+            change({ ...data, world: { ...data.world, entries: next } });
+            select(Object.values(next)[0].uid);
+          }}
+        >
+          删除条目
+        </button>
       </div>
-    </div>
-    <h2>其他条目</h2>
-    <div className="of-group">{entries.filter(item => item !== active).map(item =>
-      <div key={item.uid} className="of-row">
-        <button className={item.disable ? "of-muted" : ""} onClick={e => {
-          select(item.uid);
-          e.currentTarget.closest(".of-book")?.scrollTo({ top: 0 });
-        }}>{item.comment}<span className="of-tags">{item.key.map(k => <span key={k}>{k}</span>)}</span></button>
-        {toggle(item)}
-      </div>)}</div>
-  </>;
+      <div className="of-group of-entry">
+        <div className="of-row">
+          {active.comment}
+          {toggle(active)}
+        </div>
+        <label>
+          名称
+          <input value={active.comment} onChange={(e) => patch(active, { comment: e.target.value })} />
+        </label>
+        {(["key", "keysecondary"] as const).map((k) => (
+          <label key={k}>
+            {k === "key" ? "关键词" : "次关键词"}
+            <input
+              value={active[k].join(",")}
+              onChange={(e) => patch(active, { [k]: e.target.value.split(/[,，]/) })}
+            />
+          </label>
+        ))}
+        <label>
+          次关键词
+          <select
+            value={active.selectiveLogic}
+            onChange={(e) => patch(active, { selectiveLogic: +e.target.value, selective: true })}
+          >
+            {["任一", "不全有", "全无", "全部"].map((s, i) => (
+              <option key={i} value={i}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          互斥组
+          <input value={active.group} onChange={(e) => patch(active, { group: e.target.value })} />
+        </label>
+        <div className="of-grid">
+          {(
+            [
+              ["概率 %", "probability"],
+              ["持续", "sticky"],
+              ["冷却", "cooldown"],
+              ["延迟", "delay"],
+              ["扫描消息", "scanDepth"],
+              ["组权重", "groupWeight"],
+            ] as const
+          ).map(([label, k]) => (
+            <label key={k}>
+              {label}
+              <input
+                type="number"
+                min="0"
+                value={active[k] ?? ""}
+                onChange={(e) => patch(active, { [k]: Math.max(0, +e.target.value), useProbability: true })}
+              />
+            </label>
+          ))}
+        </div>
+        <label className="of-row">
+          按意思触发
+          <Toggle label="按意思触发" on={active.vectorized} set={(vectorized) => patch(active, { vectorized })} />
+        </label>
+        <small>需在设置 → 记忆模型接通向量模型。持续、冷却和延迟按消息计数。</small>
+        <label className="of-row">
+          允许递归
+          <Toggle
+            label="允许递归"
+            on={data.world.recursive_scanning !== false}
+            set={(recursive_scanning) => change({ ...data, world: { ...data.world, recursive_scanning } })}
+          />
+        </label>
+        <label className="of-row">
+          阻止本条触发其他条目
+          <Toggle
+            label="阻止递归"
+            on={active.preventRecursion}
+            set={(preventRecursion) => patch(active, { preventRecursion })}
+          />
+        </label>
+        {active.position === 7 && (
+          <label>
+            <small>输出口名称</small>
+            <input value={active.outletName} onChange={(e) => patch(active, { outletName: e.target.value })} />
+          </label>
+        )}
+        <label>
+          <small>内容</small>
+          <textarea
+            value={active.content}
+            placeholder="还没有条目内容"
+            onChange={(e) => patch(active, { content: e.target.value })}
+          />
+        </label>
+        <div className="of-grid">
+          <label>
+            <small>位置</small>
+            <select value={active.position} onChange={(e) => patch(active, { position: Number(e.target.value) })}>
+              {[
+                "角色描述前",
+                "角色描述后",
+                "作者注前",
+                "作者注后",
+                "指定深度",
+                "示例消息前",
+                "示例消息后",
+                "输出口",
+              ].map((s, i) => (
+                <option key={s} value={i}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <small>深度</small>
+            <input
+              type="number"
+              min="0"
+              value={active.depth}
+              onChange={(e) => patch(active, { depth: Math.max(0, Number(e.target.value)) })}
+            />
+          </label>
+          <label>
+            <small>顺序</small>
+            <input
+              type="number"
+              value={active.order}
+              onChange={(e) => patch(active, { order: Number(e.target.value) })}
+            />
+          </label>
+          <div>
+            <small>始终生效</small>
+            <Toggle label="始终生效" on={active.constant} set={(constant) => patch(active, { constant })} />
+          </div>
+        </div>
+      </div>
+      <button
+        onClick={() => {
+          const uid = Math.max(...entries.map((e) => e.uid)) + 1;
+          patch(
+            {
+              ...active,
+              uid,
+              comment: "新条目",
+              content: "",
+              key: [],
+              keysecondary: [],
+              constant: false,
+              disable: false,
+            },
+            {},
+          );
+          select(uid);
+        }}
+      >
+        ＋ 新条目
+      </button>
+      <h2>本轮命中</h2>
+      {last?.versions[last.version].trace?.map((t, i) => (
+        <small key={i}>
+          {t.title} · {t.reason} · {t.tokens} tokens
+        </small>
+      ))}
+      <h2>其他条目</h2>
+      <div className="of-group">
+        {entries
+          .filter((item) => item !== active)
+          .map((item) => (
+            <div key={item.uid} className="of-row">
+              <button
+                className={item.disable ? "of-muted" : ""}
+                onClick={(e) => {
+                  select(item.uid);
+                  e.currentTarget.closest(".of-book")?.scrollTo({ top: 0 });
+                }}
+              >
+                {item.comment}
+                <span className="of-tags">
+                  {item.key.map((k) => (
+                    <span key={k}>{k}</span>
+                  ))}
+                </span>
+              </button>
+              {toggle(item)}
+            </div>
+          ))}
+      </div>
+    </>
+  );
 }
 
 function StageOptions({ data, change }: Props) {
   const { stage } = data;
   const update = (patch: Partial<Settings["stage"]>) => change({ ...data, stage: { ...stage, ...patch } });
-  return <div className="of-group">
-    <Range label="字幕速度" min={5} max={50} step={1} unit=" 字 / 秒" value={stage.speed} set={speed => update({ speed })} />
-    <div className="of-row">打字机<Toggle label="打字机" on={stage.typing} set={typing => update({ typing })} /></div>
-    <div className="of-row">自动换房<Toggle label="自动换房" on={stage.auto} set={auto => update({ auto })} /></div>
-  </div>;
+  return (
+    <div className="of-group">
+      {(
+        [
+          ["字号", "font", 13, 28, 1],
+          ["行距", "leading", 1.2, 2.6, 0.1],
+          ["段距", "gap", 2, 36, 1],
+          ["字幕高度", "height", 18, 55, 1],
+        ] as const
+      ).map(([label, key, min, max, step]) => (
+        <Range key={key} {...{ label, min, max, step }} value={stage[key]} set={(v) => update({ [key]: v })} />
+      ))}
+      <div className="of-row">
+        震动反馈
+        <Toggle label="震动反馈" on={stage.vibrate} set={(vibrate) => update({ vibrate })} />
+      </div>
+      <div className="of-row">
+        显示模型思考
+        <Toggle
+          label="显示模型思考"
+          on={data.showThought}
+          set={(showThought) => change({ ...data, showThought })}
+        />
+      </div>
+      <Range
+        label="字幕速度"
+        min={5}
+        max={50}
+        step={1}
+        unit=" 字 / 秒"
+        value={stage.speed}
+        set={(speed) => update({ speed })}
+      />
+      <div className="of-row">
+        打字机
+        <Toggle label="打字机" on={stage.typing} set={(typing) => update({ typing })} />
+      </div>
+      <div className="of-row">
+        自动换房
+        <Toggle label="自动换房" on={stage.auto} set={(auto) => update({ auto })} />
+      </div>
+    </div>
+  );
 }
 
 const labels = {
-  Greeting: "开场白", OutputSetting: "输出格式", StyleSamples: "风格样例",
-  PlotSetting: "剧情设定", ItemSystem: "物品系统", AdversityHandling: "逆境处理", UserInfo: "人设描述",
+  Greeting: "开场白",
+  OutputSetting: "输出格式",
+  StyleSamples: "风格样例",
+  PlotSetting: "剧情设定",
+  ItemSystem: "物品系统",
+  AdversityHandling: "逆境处理",
+  UserInfo: "人设描述",
 };
 function Fields({ data, change, page }: Props & { page: Page }) {
   const { slots, note, regex } = data;
+  const [uploading, status] = useState("");
   const setNote = (patch: Partial<Settings["note"]>) => change({ ...data, note: { ...note, ...patch } });
   const setRegex = (patch: Partial<Settings["regex"]>) => change({ ...data, regex: { ...regex, ...patch } });
-  return <div className="of-group of-entry">
-    {page === "角色" && <div className="of-row">沿用当前聊天窗口的角色卡</div>}
-    {page === "我" && <label><small>名称</small><input value={data.userName} maxLength={40}
-      placeholder="你" onChange={e => change({ ...data, userName: e.target.value })} /></label>}
-    {(page === "角色" || page === "我") && (Object.keys(labels) as (keyof typeof labels)[]).map(key =>
-      (page === "我") === (key === "UserInfo") && <label key={key}><small>{labels[key]}</small>
-        <textarea value={slots[key]} placeholder={key === "UserInfo" ? "留空沿用聊天人设" : "可留空"}
-          onChange={e => change({ ...data, slots: { ...slots, [key]: e.target.value } })} /></label>)}
-    {page === "作者注" && <>
-      <label><small>作者注</small><textarea value={note.note_prompt} onChange={e => setNote({ note_prompt: e.target.value })} /></label>
-      <div className="of-grid">
-        <label><small>每几次回应插入 · 0 关闭</small><input type="number" min="0" value={note.note_interval}
-          onChange={e => setNote({ note_interval: Math.max(0, Number(e.target.value)) })} /></label>
-        <label><small>位置</small><select value={note.note_position} onChange={e => setNote({ note_position: Number(e.target.value) })}>
-          {["主提示后", "聊天中", "主提示前"].map((s, i) => <option key={s} value={i}>{s}</option>)}</select></label>
-        <label><small>深度</small><input type="number" min="0" value={note.note_depth}
-          onChange={e => setNote({ note_depth: Math.max(0, Number(e.target.value)) })} /></label>
-        <label><small>角色</small><select value={note.note_role} onChange={e => setNote({ note_role: Number(e.target.value) })}>
-          {["系统", "用户", "角色"].map((s, i) => <option key={s} value={i}>{s}</option>)}</select></label>
-      </div>
-    </>}
-    {page === "正则美化" && <>
-      <div className="of-row">启用<Toggle label="启用" on={!regex.disabled} set={on => setRegex({ disabled: !on })} /></div>
-      <label><small>脚本名称</small><input value={regex.scriptName} onChange={e => setRegex({ scriptName: e.target.value })} /></label>
-      <label><small>查找正则表达式</small><input value={regex.findRegex} onChange={e => setRegex({ findRegex: e.target.value })} /></label>
-      <label><small>替换为</small><input value={regex.replaceString} onChange={e => setRegex({ replaceString: e.target.value })} /></label>
-      <label><small>去除字符串 · 每行一项</small><textarea value={regex.trimStrings.join("\n")}
-        onChange={e => setRegex({ trimStrings: e.target.value.split("\n") })} /></label>
-      {([["用户输入", 1], ["角色输出", 2], ["世界书", 5]] as const).map(([label, id]) =>
-        <div key={id} className="of-row">{label}<Toggle label={label} on={regex.placement.includes(id)}
-          set={on => setRegex({ placement: on ? [...regex.placement, id] : regex.placement.filter(p => p !== id) })} /></div>)}
-      {([["仅格式化显示", "markdownOnly"], ["仅格式化提示词", "promptOnly"], ["编辑时运行", "runOnEdit"]] as const).map(([label, key]) =>
-        <div key={key} className="of-row">{label}<Toggle label={label} on={regex[key]} set={on => setRegex({ [key]: on })} /></div>)}
-      <div className="of-grid">{(["minDepth", "maxDepth"] as const).map(key =>
-        <label key={key}><small>{key === "minDepth" ? "最小深度" : "最大深度"}</small>
-          <input type="number" min="-1" value={regex[key] ?? ""} placeholder="不限"
-            onChange={e => setRegex({ [key]: e.target.value === "" ? null : Number(e.target.value) })} /></label>)}</div>
-    </>}
-  </div>;
+  return (
+    <div className="of-group of-entry">
+      {page === "角色" && (
+        <>
+          <label>
+            角色名
+            <input
+              value={data.charName}
+              placeholder="祂"
+              onChange={(e) => change({ ...data, charName: e.target.value })}
+            />
+          </label>
+          <label>
+            角色描述
+            <textarea
+              placeholder="留空沿用当前聊天窗口"
+              value={data.character}
+              onChange={(e) => change({ ...data, character: e.target.value })}
+            />
+          </label>
+          <label>
+            其他开场白 · 每行一句
+            <textarea
+              value={data.greetings.join("\n")}
+              onChange={(e) => change({ ...data, greetings: e.target.value.split("\n") })}
+            />
+          </label>
+          <label className="of-row">
+            <input
+              type="checkbox"
+              checked={data.invite}
+              onChange={(e) => change({ ...data, invite: e.target.checked })}
+            />
+            允许祂在聊天邀约
+          </label>
+          {(
+            [
+              ["id", "立绘 · 图片、VRM 或 Live2D ZIP", "image/png,image/jpeg,image/webp,.vrm,.zip"],
+              ["happy", "开心立绘", "image/png,image/jpeg"],
+              ["sad", "低落立绘", "image/png,image/jpeg"],
+              ["motion", "待机动作", ".vrma"],
+            ] as const
+          ).map(([key, title, accept]) => (
+            <label key={key}>
+              {title}
+              {data.portrait[key] ? " · 已上传" : ""}
+              <input
+                type="file"
+                accept={accept}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  status("上传中…");
+                  try {
+                    const id = await upload(file);
+                    const kind = /\.vrm$/i.test(file.name) ? "vrm" : /\.zip$/i.test(file.name) ? "live" : "image";
+                    change({
+                      ...data,
+                      portrait: { ...data.portrait, [key]: id, ...(key === "id" ? { kind } : {}) },
+                    });
+                    status("已上传");
+                  } catch (e) {
+                    status((e as Error).message);
+                  }
+                }}
+              />
+            </label>
+          ))}
+          <small>{uploading}</small>
+          <button
+            onClick={() => change({ ...data, portrait: { kind: "", id: "", happy: "", sad: "", motion: "" } })}
+          >
+            隐藏立绘
+          </button>
+        </>
+      )}
+      {page === "我" && (
+        <label>
+          备选人设 · 每行一个
+          <textarea
+            value={data.personas.join("\n")}
+            onChange={(e) => change({ ...data, personas: e.target.value.split("\n") })}
+          />
+        </label>
+      )}
+      {page === "我" && (
+        <label>
+          <small>名称</small>
+          <input
+            value={data.userName}
+            maxLength={40}
+            placeholder="你"
+            onChange={(e) => change({ ...data, userName: e.target.value })}
+          />
+        </label>
+      )}
+      {(page === "角色" || page === "我") &&
+        (Object.keys(labels) as (keyof typeof labels)[]).map(
+          (key) =>
+            (page === "我") === (key === "UserInfo") && (
+              <label key={key}>
+                <small>{labels[key]}</small>
+                <textarea
+                  value={slots[key]}
+                  placeholder={key === "UserInfo" ? "留空沿用聊天人设" : "可留空"}
+                  onChange={(e) => change({ ...data, slots: { ...slots, [key]: e.target.value } })}
+                />
+              </label>
+            ),
+        )}
+      {page === "作者注" && (
+        <>
+          <label>
+            <small>作者注</small>
+            <textarea value={note.note_prompt} onChange={(e) => setNote({ note_prompt: e.target.value })} />
+          </label>
+          <div className="of-grid">
+            <label>
+              <small>每几次回应插入 · 0 关闭</small>
+              <input
+                type="number"
+                min="0"
+                value={note.note_interval}
+                onChange={(e) => setNote({ note_interval: Math.max(0, Number(e.target.value)) })}
+              />
+            </label>
+            <label>
+              <small>位置</small>
+              <select
+                value={note.note_position}
+                onChange={(e) => setNote({ note_position: Number(e.target.value) })}
+              >
+                {["主提示后", "聊天中", "主提示前"].map((s, i) => (
+                  <option key={s} value={i}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <small>深度</small>
+              <input
+                type="number"
+                min="0"
+                value={note.note_depth}
+                onChange={(e) => setNote({ note_depth: Math.max(0, Number(e.target.value)) })}
+              />
+            </label>
+            <label>
+              <small>角色</small>
+              <select value={note.note_role} onChange={(e) => setNote({ note_role: Number(e.target.value) })}>
+                {["系统", "用户", "角色"].map((s, i) => (
+                  <option key={s} value={i}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </>
+      )}
+      {page === "正则美化" && (
+        <>
+          <button
+            onClick={() =>
+              change({
+                ...data,
+                regex: { ...defaults.regex },
+                rules: regex.findRegex ? [...data.rules, regex] : data.rules,
+              })
+            }
+          >
+            新增正则
+          </button>
+          {data.rules.map((rule, i) => (
+            <button
+              key={i}
+              onClick={() =>
+                change({ ...data, regex: rule, rules: data.rules.map((r, j) => (j === i ? regex : r)) })
+              }
+            >
+              切换编辑 · {rule.scriptName || rule.findRegex}
+            </button>
+          ))}
+          <small>显示与发送可分别开启。状态栏用 [状态] 开头的文字，不运行脚本。</small>
+          <div className="of-row">
+            启用
+            <Toggle label="启用" on={!regex.disabled} set={(on) => setRegex({ disabled: !on })} />
+          </div>
+          <label>
+            <small>脚本名称</small>
+            <input value={regex.scriptName} onChange={(e) => setRegex({ scriptName: e.target.value })} />
+          </label>
+          <label>
+            <small>查找正则表达式</small>
+            <input value={regex.findRegex} onChange={(e) => setRegex({ findRegex: e.target.value })} />
+          </label>
+          <label>
+            <small>替换为</small>
+            <input value={regex.replaceString} onChange={(e) => setRegex({ replaceString: e.target.value })} />
+          </label>
+          <label>
+            <small>去除字符串 · 每行一项</small>
+            <textarea
+              value={regex.trimStrings.join("\n")}
+              onChange={(e) => setRegex({ trimStrings: e.target.value.split("\n") })}
+            />
+          </label>
+          {(
+            [
+              ["用户输入", 1],
+              ["角色输出", 2],
+              ["世界书", 5],
+            ] as const
+          ).map(([label, id]) => (
+            <div key={id} className="of-row">
+              {label}
+              <Toggle
+                label={label}
+                on={regex.placement.includes(id)}
+                set={(on) =>
+                  setRegex({ placement: on ? [...regex.placement, id] : regex.placement.filter((p) => p !== id) })
+                }
+              />
+            </div>
+          ))}
+          {(
+            [
+              ["仅格式化显示", "markdownOnly"],
+              ["仅格式化提示词", "promptOnly"],
+              ["编辑时运行", "runOnEdit"],
+            ] as const
+          ).map(([label, key]) => (
+            <div key={key} className="of-row">
+              {label}
+              <Toggle label={label} on={regex[key]} set={(on) => setRegex({ [key]: on })} />
+            </div>
+          ))}
+          <div className="of-grid">
+            {(["minDepth", "maxDepth"] as const).map((key) => (
+              <label key={key}>
+                <small>{key === "minDepth" ? "最小深度" : "最大深度"}</small>
+                <input
+                  type="number"
+                  min="-1"
+                  value={regex[key] ?? ""}
+                  placeholder="不限"
+                  onChange={(e) => setRegex({ [key]: e.target.value === "" ? null : Number(e.target.value) })}
+                />
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
-export default function Book({ start, close, choice, ...props }: Props & { choice?: WindowModel; start: Page; close: () => void }) {
+export default function Book({
+  start,
+  close,
+  choice,
+  ...props
+}: Props & { choice?: WindowModel; start: Page; close: () => void }) {
   const [page, go] = useState<Page>(start);
   const [notice, show] = useState(false);
   const book = useRef<HTMLElement>(null);
@@ -185,9 +740,15 @@ export default function Book({ start, close, choice, ...props }: Props & { choic
   const { world, stage, note, preset } = props.data;
   const entries = Object.values(world.entries);
   const details = {
-    角色: "沿用聊天角色卡 · 开场白", 我: "你的人设与称呼", 预设: "某猫预设 · 温度 " + preset.temperature.toFixed(2),
-    世界书: "宫殿 · 已启用 " + entries.filter(e => !e.disable).length + " / " + entries.length + " 条",
-    作者注: "每 " + note.note_interval + " 条消息一次", 正则美化: "查找与替换", 接口: "主接口 · 副接口 · 语音",
+    记忆: "召回 · 前情 · 本场摘要",
+    导入导出: "酒馆文件与整场",
+    角色: "沿用聊天角色卡 · 开场白",
+    我: "你的人设与称呼",
+    预设: "某猫预设 · 温度 " + preset.temperature.toFixed(2),
+    世界书: "宫殿 · 已启用 " + entries.filter((e) => !e.disable).length + " / " + entries.length + " 条",
+    作者注: "每 " + note.note_interval + " 条消息一次",
+    正则美化: "查找与替换",
+    接口: "主接口 · 副接口 · 语音",
     舞台: "字幕速度 · 打字机 · 自动换房",
   };
   useEffect(() => {
@@ -196,27 +757,123 @@ export default function Book({ start, close, choice, ...props }: Props & { choic
     return () => clearTimeout(timer);
   }, [notice]);
   const heading = page === "世界书" ? "宫殿" : page === "预设" ? "某猫预设" : page;
-  const sub = page === "设定册" ? "设定保存在本机 · 接口保存在后端" : page === "预设" ? "预设 · 酒馆默认参数" :
-    page === "世界书" ? "世界书 · " + entries.length + " 条 · 关键词触发" : page === "舞台" ? stage.speed + " 字 / 秒" : page === "接口" ? "OpenAI 兼容 · Key 只保存在后端" : "本机设定 · 下次接戏生效";
-  return <motion.aside ref={book} className="of-book" role="dialog" aria-modal="true" aria-label={page}
-    initial={{ x: "100%" }} animate={{ x: 0 }} transition={{ duration: .28, ease: "easeOut" }}>
-    <nav>{page !== "设定册" && <button onClick={() => go("设定册")}><PiCaretLeftLight />设定册</button>}
-      <button autoFocus aria-label="关闭设定册" onClick={close}><PiXLight size={22} /></button>
-    </nav>
-    <h1>{heading}</h1><small>{sub}</small>
-    {page === "设定册" ? <>
-      {sections.map(([section, pages]) => <div key={section}>
-        <h2>{section}</h2><div className="of-group">{pages.map(name =>
-          <button className="of-row" key={name} onClick={() => go(name)}>
-            <span className="of-monogram">{({ 角色: "角", 我: "我", 预设: "预", 世界书: "书", 作者注: "注", 正则美化: "正", 接口: "接", 舞台: "台" })[name]}</span>
-            <span>{name}<small>{details[name]}</small></span><PiCaretRightLight />
-          </button>)}</div>
-      </div>)}
-      <button className="of-import" onClick={() => show(true)}>导入酒馆文件</button>
-      <small>角色卡 PNG / JSON · 预设 · 世界书 · 正则</small>
-      {notice && <div role="status">即将支持</div>}
-    </> : page === "预设" ? <Preset {...props} /> : page === "世界书" ? <World {...props} /> :
-      page === "舞台" ? <StageOptions {...props} /> :
-      page === "接口" ? <Connections choice={choice} /> : <Fields {...props} page={page} />}
-  </motion.aside>;
+  const sub =
+    page === "设定册"
+      ? "设定与接口保存在后端"
+      : page === "预设"
+        ? "预设 · 酒馆默认参数"
+        : page === "世界书"
+          ? "世界书 · " + entries.length + " 条 · 关键词触发"
+          : page === "舞台"
+            ? stage.speed + " 字 / 秒"
+            : page === "接口"
+              ? "OpenAI 兼容 · Key 只保存在后端"
+              : "关闭设定册保存 · 下次接戏生效";
+  return (
+    <motion.aside
+      ref={book}
+      className="of-book"
+      role="dialog"
+      aria-modal="true"
+      aria-label={page}
+      initial={{ x: "100%" }}
+      animate={{ x: 0 }}
+      transition={{ duration: 0.28, ease: "easeOut" }}
+    >
+      <nav>
+        {page !== "设定册" && (
+          <button onClick={() => go("设定册")}>
+            <PiCaretLeftLight />
+            设定册
+          </button>
+        )}
+        <button autoFocus aria-label="关闭设定册" onClick={close}>
+          <PiXLight size={22} />
+        </button>
+      </nav>
+      <h1>{heading}</h1>
+      <small>{sub}</small>
+      {page === "设定册" ? (
+        <>
+          {sections.map(([section, pages]) => (
+            <div key={section}>
+              <h2>{section}</h2>
+              <div className="of-group">
+                {pages.map((name) => (
+                  <button className="of-row" key={name} onClick={() => go(name)}>
+                    <span className="of-monogram">
+                      {
+                        {
+                          记忆: "忆",
+                          导入导出: "卷",
+                          角色: "角",
+                          我: "我",
+                          预设: "预",
+                          世界书: "书",
+                          作者注: "注",
+                          正则美化: "正",
+                          接口: "接",
+                          舞台: "台",
+                        }[name]
+                      }
+                    </span>
+                    <span>
+                      {name}
+                      <small>{details[name]}</small>
+                    </span>
+                    <PiCaretRightLight />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <button className="of-import" onClick={() => go("导入导出")}>
+            导入酒馆文件
+          </button>
+          <small>角色卡 PNG / JSON · 预设 · 世界书 · 正则</small>
+        </>
+      ) : page === "预设" ? (
+        <Preset {...props} />
+      ) : page === "世界书" ? (
+        <World {...props} />
+      ) : page === "舞台" ? (
+        <StageOptions {...props} />
+      ) : page === "导入导出" ? (
+        <Transfer {...props} />
+      ) : page === "记忆" ? (
+        <Memories {...props} />
+      ) : page === "接口" ? (
+        <>
+          <small>本场累计约 {props.session?.usage || 0} tokens · 主接口估算</small>
+          <Connections choice={choice} />
+        </>
+      ) : (
+        <Fields {...props} page={page} />
+      )}
+    </motion.aside>
+  );
+}
+
+function Memories({ session, save }: Props) {
+  const [summary, set] = useState(session?.rolling || "");
+  const last = session?.turns.at(-1);
+  if (!session) return <small>进门后可查看本场记忆。</small>;
+  return (
+    <div className="of-group of-entry">
+      <h2>本场摘要</h2>
+      <textarea value={summary} onChange={(e) => set(e.target.value)} />
+      <button onClick={() => save?.({ rolling: summary })}>保存摘要</button>
+      <h2>Serein · 点击屏蔽或恢复</h2>
+      {[...new Set(session.turns.flatMap((t) => t.versions[t.version].fragments || []))].map((f) => (
+        <button key={f} onClick={() => save?.({ block: f })}>
+          {session.blocked?.includes(f) ? "已屏蔽 · " : ""}
+          {f}
+        </button>
+      ))}
+      <h2>过往前情</h2>
+      {session.previous?.map((s, i) => (
+        <p key={i}>{s}</p>
+      ))}
+    </div>
+  );
 }

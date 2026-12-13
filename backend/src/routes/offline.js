@@ -1,17 +1,23 @@
+import { imports, transcript } from "../offline/imports.js";
+import { compose, editPath, restore, rememberGift } from "../offline/turns.js";
+import { estTokens } from "../usage.js";
+import { secondaryText } from "../offline/models.js";
+import { linesFor, opening } from "../offline/prompt.js";
+import { assets } from "../offline/assets.js";
+import { identity, library, listings, locate, create, remove, seal, card, backup } from "../offline/library.js";
+import { applyScene, cuesFor } from "../offline/scene.js";
+import { probeConfig } from "../offline/models.js";
+import { authHeaders } from "../config.js";
+import { requestModelText } from "../model-text.js";
 import { activeWindow } from "../windows-store.js";
 import { randomUUID } from "node:crypto";
 import { createChatReply } from "../chat-reply.js";
 import { isolatedGeneration } from "../generations.js";
-import { recallFragments } from "../serein-client.js";
-import { buildOfflinePrompt } from "../offline/prompt.js";
+import { recallFragments, sereinCore } from "../serein-client.js";
+
 import { macros, regexText } from "../offline/tavern.js";
 import { chatConfig, connection, modelSettings, nextScene, problem, streamStory } from "../offline/models.js";
 import { check, context, endSession, prepareTurn, readState, save, selectVersion } from "../offline/session.js";
-
-// Keep a possible trailing direction out of content frames, including a split "<sc".
-function visible(raw) {
-  return raw.replace(/(?:^|\n)[ \t]*(?:<s?c?e?n?e?|<scene\b[^\n]*)?\s*$/, "");
-}
 
 export default async function offlineRoute(app) {
   // One active room per Echo. Never hold the online chat lock while waiting on a model.
@@ -21,13 +27,148 @@ export default async function offlineRoute(app) {
       reply.header("Cache-Control", "no-store");
       if (busy) throw problem("正在接戏或封存，请稍后重试", 409);
       busy = true;
-      try { return await handler(req.body || {}, reply, req); }
-      finally { busy = false; }
+      try {
+        return await handler(req.body || {}, reply, req);
+      } finally {
+        busy = false;
+      }
     };
   }
-  app.get("/api/offline/models", exclusive(async (_, reply, req) => modelSettings(await chatConfig(req.query))));
-  app.put("/api/offline/models", { bodyLimit: 16384 }, exclusive(async body =>
-    modelSettings(await chatConfig(body.choice), body)));
+  assets(app);
+  imports(app);
+  const prompts = new Map(),
+    running = new Map();
+  app.get("/api/offline/prompt/:id", async (req, res) => {
+    res.header("Cache-Control", "no-store");
+    return { messages: prompts.get(req.params.id) || [] };
+  });
+  app.post("/api/offline/stop", async (req) => {
+    running.get(req.body?.requestId)?.abort();
+    return { ok: true };
+  });
+  app.post(
+    "/api/offline/assist",
+    exclusive(async (b) => {
+      const s = locate(await readState(), b.sessionId);
+      check(s, b);
+      const instruction =
+        b.kind === "book" ? "以角色的口吻，在书页上给我留一段话。" : "代写我的一句回应，只给台词，不控制祂。";
+      const lines = linesFor(s.turns)
+        .slice(-6)
+        .map((m) => m.role + "：" + m.text)
+        .join("\n");
+      return {
+        text: await secondaryText(
+          await chatConfig(b.choice),
+          instruction + "不催睡，不跳戏。" + JSON.stringify(s.scene) + "\n" + lines,
+          s.sessionId,
+        ),
+      };
+    }),
+  );
+  app.post(
+    "/api/offline/import",
+    exclusive(async (b) => {
+      const { state, who } = await library(),
+        turns = transcript(b);
+      const s = await create(state, who, { title: b.title, greeting: b.greeting, scene: opening });
+      s.turns = turns;
+      s.names = { char: who.name, user: "你" };
+      restore(s);
+      await save(state);
+      return s;
+    }),
+  );
+  const timer = setInterval(() => {
+    if (!busy) backup().catch(() => app.log.warn("线下备份失败"));
+  }, 3600000);
+  timer.unref();
+  app.addHook("onClose", async () => clearInterval(timer));
+  let currentLibrary;
+  const getLibrary = exclusive(library);
+  app.get("/api/offline/library", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    currentLibrary ??= getLibrary(req, reply).finally(() => {
+      currentLibrary = undefined;
+    });
+    const { state, who } = await currentLibrary;
+    return listings(state, who, req.query.q);
+  });
+  app.put(
+    "/api/offline/profile",
+    exclusive(async (body) => {
+      const { state, who } = await library();
+      state.profiles[who.role] = body.profile;
+      await save(state);
+      return { ok: true };
+    }),
+  );
+  app.post(
+    "/api/offline/sessions",
+    exclusive(async (body) => {
+      const { state, who } = await library();
+      const s = await create(state, who, body);
+      return {
+        ...s,
+        previous: state.sessions.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary),
+      };
+    }),
+  );
+  app.get("/api/offline/sessions/:id", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const state = await readState(),
+      s = locate(state, req.params.id);
+    return {
+      ...s,
+      profile: state.profiles?.[s.role],
+      previous: state.sessions?.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary),
+    };
+  });
+  app.delete(
+    "/api/offline/sessions/:id",
+    exclusive(async (_, reply, req) => {
+      const state = await readState();
+      prompts.delete(req.params.id);
+      return remove(state, locate(state, req.params.id));
+    }),
+  );
+  app.post(
+    "/api/offline/probe",
+    exclusive(async (body) => {
+      const chat = await chatConfig(body.choice),
+        key = body.key === "main" ? "main" : "secondary";
+      const cfg = await probeConfig(key, chat, body);
+      if (body.test) {
+        const output = await requestModelText(cfg, [{ role: "user", content: "只答 OK" }], {
+          signal: AbortSignal.timeout(15000),
+          disableRecall: true,
+        });
+        if (!output) throw problem("连接没有返回文字", 502);
+        return { ok: true };
+      }
+      const res = await fetch(cfg.proxyUrl + "/models", {
+        headers: authHeaders(cfg),
+        redirect: "error",
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) throw problem("无法拉取模型 · " + res.status, 502);
+      const data = await res.json();
+      return {
+        models: (data.data || data.models || data)
+          .map((m) => m.id || m.name || m)
+          .filter((m) => typeof m === "string"),
+      };
+    }),
+  );
+  app.get(
+    "/api/offline/models",
+    exclusive(async (_, reply, req) => modelSettings(await chatConfig(req.query))),
+  );
+  app.put(
+    "/api/offline/models",
+    { bodyLimit: 16384 },
+    exclusive(async (body) => modelSettings(await chatConfig(body.choice), body)),
+  );
   // Parallel mounts (including React Strict Mode) share the initial read.
   let loading;
   const loadSession = exclusive(async () => {
@@ -36,78 +177,243 @@ export default async function offlineRoute(app) {
   });
   app.get("/api/offline/session", (req, reply) => {
     reply.header("Cache-Control", "no-store");
-    loading ??= loadSession(req, reply).finally(() => { loading = undefined; });
+    loading ??= loadSession(req, reply).finally(() => {
+      loading = undefined;
+    });
     return loading;
   });
-  app.put("/api/offline/session", exclusive(async body => {
-    const state = await readState();
-    const { session } = state;
-    check(session, body);
-    if (body.version !== undefined) {
-      if (state.pending) throw problem("请先重试封存", 409);
-      selectVersion(session, body.version);
-      delete state.preview;
-    }
-    if (typeof body.draft === "string") session.draft = body.draft.slice(0, 12000);
-    session.revision++;
-    await save(state);
-    return session;
-  }));
-  app.post("/api/offline/end", exclusive(async body => endSession(await readState(), body, await chatConfig(body.choice))));
-
-  app.post("/api/offline/turn", exclusive(async (body, reply) => {
-    const state = await readState();
-    if (state.pending) throw problem("请先重试封存", 409);
-    const { session } = state;
-    check(session, body);
-    const { turn, history, scene } = prepareTurn(session, body);
-    const { settings = {}, mode } = body;
-    const chat = await chatConfig(body.choice);
-    const cfg = await connection("main", chat);
-    const abort = new AbortController();
-    const gen = isolatedGeneration({ genId: randomUUID(), timeouts: chat.timeouts, abort: () => abort.abort(), projectReply: visible });
-    const stream = createChatReply(reply, gen, { structured: true, onLegacyClose: () => abort.abort() });
-    try {
-      const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
-      const [ctx, fragments] = await Promise.all([context(chat, query, settings),
-        recallFragments(query).catch(() => {
-          stream.delta("note", "本轮没能读取 Serein 记忆");
-          return [];
-        })]);
-      const { names } = ctx;
-      if (!session.turns.length && mode !== "reroll") session.greeting = macros(settings.slots?.Greeting, names);
-      session.names = names;
-      if (mode !== "reroll") {
-        turn.input = regexText(turn.input, settings.regex, 1, names, { isEdit: mode === "edit" });
-        turn.display = regexText(turn.input, settings.regex, 1, names, { isMarkdown: true, depth: 1 });
+  app.put(
+    "/api/offline/session",
+    exclusive(async (body) => {
+      const state = await readState();
+      const session = locate(state, body.sessionId);
+      check(session, body);
+      if (session.sealed && !(body.resume || body.title || body.remember)) throw problem("此场已封存");
+      if (body.title?.trim()) session.title = body.title.trim().slice(0, 80);
+      if (body.remember || body.resume) {
+        const who = await identity();
+        if (who.role !== session.role) throw problem("请先切换到这场的聊天角色");
+        session.windowId = who.windowId;
       }
-      const messages = buildOfflinePrompt({ ...ctx, history, fragments, scene, userText: turn.input,
-        settings: { ...settings, slots: { ...settings.slots, Greeting: session.greeting } } });
-      await streamStory(cfg, messages, session.sessionId, settings.preset, abort.signal, text => {
-        gen.touch(true);
-        if (text) stream.delta("content", text);
-      });
-      const result = await nextScene(gen.text, scene, chat, session.sessionId, settings.stage?.auto !== false);
-      const text = regexText(result.text.trim(), settings.regex, 2, names);
-      if (!text) throw problem("祂没有写下正文，请再试一次", 502);
-      const display = regexText(text, settings.regex, 2, names, { isMarkdown: true, depth: 0 });
-      turn.version = turn.versions.length;
-      turn.versions.push({ text, display, scene: result.scene, at: Date.now() });
-      session.turns.push(turn);
-      session.scene = result.scene;
-      if (mode === "new" || mode === "edit") session.draft = "";
+      if (body.remember) await card(session, "memory");
+      if (body.resume && session.sealed) {
+        const branch = {
+          ...session,
+          sessionId: randomUUID(),
+          created: Date.now(),
+          sealed: undefined,
+          summary: "",
+          receipts: [],
+          carry: false,
+          revision: 0,
+          title: session.title + " · 续",
+        };
+        state.sessions.unshift(branch);
+        await save(state);
+        return branch;
+      }
+      if (body.operation || body.mark || body.block || body.rolling != null) {
+        const updated = editPath(state, session, body);
+        updated.revision++;
+        await save(state);
+        return updated;
+      }
+      if (body.cover && /^[a-f0-9-]{36}$/.test(body.cover)) session.cover = body.cover;
+      if (body.scene) {
+        const next = applyScene(session.scene, body.scene, session.roomState);
+        if (!next) throw problem("舞台设置无效");
+        session.scene = next;
+        (session.roomState ??= {})[next.room] = next.props || {};
+        (session.route ??= []).push(next);
+      }
+      if (body.version !== undefined) {
+        if (state.pending) throw problem("请先重试封存", 409);
+        selectVersion(session, body.version);
+        restore(session);
+        delete state.preview;
+      }
+      if (typeof body.draft === "string") session.draft = body.draft.slice(0, 12000);
       session.revision++;
-      delete state.preview;
-      abort.signal.throwIfAborted();
       await save(state);
-      stream.finalText(display);
-      stream.offlineSession(session);
-      gen.finish("done");
-      stream.finish();
-    } catch (error) {
-      const message = gen.timeout ? "等待祂的回复超时了" : error.statusCode ? error.message : "这一段没有保存，请重试";
-      gen.finish("error");
-      stream.finish({ message });
-    }
-  }));
+      return session;
+    }),
+  );
+  app.post(
+    "/api/offline/end",
+    exclusive(async (body) => {
+      const state = await readState();
+      if (state.sessions?.some((s) => s.sessionId === body.sessionId)) {
+        const session = locate(state, body.sessionId),
+          who = await identity();
+        if (who.role !== session.role) throw problem("请先切换到这场的聊天角色");
+        session.windowId = who.windowId;
+        return seal(state, session, body);
+      }
+      return endSession(state, body, await chatConfig(body.choice));
+    }),
+  );
+
+  app.post(
+    "/api/offline/turn",
+    exclusive(async (body, reply) => {
+      const state = await readState();
+      if (state.pending) throw problem("请先重试封存", 409);
+      const session = locate(state, body.sessionId);
+      check(session, body);
+      if (session.sealed) throw problem("请先续上这一场");
+      const { turn, history } = prepareTurn(session, body);
+      if (["reroll", "edit"].includes(body.mode)) restore(session);
+      if (body.mode === "new" && body.action)
+        turn.action = {
+          gift: body.action.gift,
+          source: body.action.source,
+          place: !!body.action.place,
+          scene: body.action.scene,
+        };
+      const scene = turn.action?.scene
+        ? applyScene(turn.before, turn.action.scene, session.roomState)
+        : turn.before;
+      if (!scene) throw problem("无效动作");
+      const { settings = {}, mode } = body;
+      const chat = await chatConfig(body.choice);
+      const cfg = await connection(body.backup ? "secondary" : "main", chat);
+      const abort = new AbortController();
+      const requestId = String(body.requestId || randomUUID());
+      if (body.requestId && session.requestId === body.requestId) throw problem("这一轮已保存，请刷新进度", 409);
+      running.set(requestId, abort);
+      const visible = (raw) => cuesFor(raw, scene, session.roomState, true).text;
+      let cueCount = 0;
+      const gen = isolatedGeneration({
+        genId: randomUUID(),
+        timeouts: chat.timeouts,
+        abort: () => abort.abort(),
+        projectReply: visible,
+      });
+      const stream = createChatReply(reply, gen, {
+        structured: true,
+        detached: !!body.requestId,
+        onLegacyClose: () => abort.abort(),
+      });
+      try {
+        let thought = "";
+        const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
+        const [ctx, fragments] = await Promise.all([
+          context(chat, query, settings),
+          !sereinCore().configured
+            ? []
+            : recallFragments(query).catch(() => {
+                stream.delta("note", "本轮没能读取 Serein 记忆");
+                return [];
+              }),
+        ]);
+        if (session.role && session.role !== (ctx.roleId || "default:" + ctx.names.char))
+          throw problem("请先在聊天切换到这场的角色");
+        const { names } = ctx;
+        if (settings.charName?.trim()) names.char = settings.charName.trim();
+        if (settings.character?.trim()) ctx.character = settings.character;
+        if (!session.turns.length && mode !== "reroll")
+          session.greeting = macros(session.role ? session.greeting : settings.slots?.Greeting, names);
+        session.names = names;
+        const { messages, report, rules, notes, preset } = await compose({
+          session,
+          turn,
+          history,
+          ctx,
+          settings,
+          scene,
+          fragments,
+          mode,
+          chat,
+          state,
+        });
+        for (const note of notes) stream.delta("note", note);
+        turn.display = regexText(turn.input, rules, 1, names, {
+          isMarkdown: true,
+          depth: 1,
+          isEdit: mode === "edit",
+        });
+        await streamStory(
+          cfg,
+          messages,
+          session.sessionId,
+          preset,
+          abort.signal,
+          (text) => {
+            gen.touch(true);
+            if (!text) return;
+            stream.delta("content", text);
+            if (settings.stage?.auto !== false && text.includes(">")) {
+              const { cues } = cuesFor(gen.text, scene, session.roomState, true);
+              while (cueCount < cues.length) stream.offlineCue(cues[cueCount++]);
+            }
+          },
+          (part) => {
+            if (settings.showThought) thought = (thought + part).slice(0, 16000);
+          },
+        );
+        const result = await nextScene(
+          gen.text,
+          scene,
+          chat,
+          session.sessionId,
+          settings.stage?.auto !== false,
+          session.roomState,
+        );
+        const text = result.text.trim();
+        if (!text) throw problem("祂没有写下正文，请再试一次", 502);
+        const display = regexText(text, rules, 2, names, { isMarkdown: true, depth: 0 });
+        turn.version = turn.versions.length;
+        let mood = "neutral";
+        if (settings.audio?.music || settings.portrait?.kind) {
+          const response = await secondaryText(
+            chat,
+            "只答一个情绪单词 happy sad angry relaxed neutral。" + text.slice(-1500),
+            session.sessionId,
+            6500,
+          ).catch(() => "");
+          mood = response.match(/happy|sad|angry|relaxed/)?.[0] || mood;
+        }
+        session.usage = (session.usage || 0) + report.tokens + estTokens(text);
+        session.requestId = requestId;
+        turn.versions.push({
+          ...report,
+          thought,
+          mood,
+          text,
+          display,
+          cues: result.cues,
+          scene: result.scene,
+          at: Date.now(),
+        });
+        rememberGift(session, turn, turn.versions[turn.version]);
+        session.turns.push(turn);
+        session.scene = result.scene;
+        for (const point of [...(result.cues || []).map((c) => c.scene), result.scene]) {
+          (session.roomState ??= {})[point.room] = point.props || {};
+          (session.route ??= []).push(point);
+        }
+        if (mode === "new" || mode === "edit") session.draft = "";
+        session.revision++;
+        delete state.preview;
+        abort.signal.throwIfAborted();
+        await save(state);
+        prompts.set(session.sessionId, messages);
+        if (prompts.size > 8) prompts.delete(prompts.keys().next().value);
+        stream.finalText(display);
+        stream.offlineSession(session);
+        gen.finish("done");
+        stream.finish();
+      } catch (error) {
+        const message = gen.timeout
+          ? "等待祂的回复超时了"
+          : error.statusCode
+            ? error.message
+            : "这一段没有保存，请重试";
+        gen.finish("error");
+        stream.finish({ message });
+      } finally {
+        running.delete(requestId);
+      }
+    }),
+  );
 }
