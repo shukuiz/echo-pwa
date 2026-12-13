@@ -7,7 +7,7 @@ import type { DateAudio } from "./useDateAudio";
 
 type Props = { world: WorldDraft; train: boolean; audio: DateAudio };
 
-function Volume({ label, value, change, unlock }: { label: string; value: number; change: (value: number) => void; unlock: () => void }) {
+export function Volume({ label, value, change, unlock }: { label: string; value: number; change: (value: number) => void; unlock: () => void }) {
   return <label className="date-volume">
     <span>{label}</span><output aria-hidden="true">{value}%</output>
     <input type="range" min={0} max={100} value={value} aria-label={label}

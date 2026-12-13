@@ -5,7 +5,7 @@ import { DATA_DIR, readJSON, writeJSONAtomic } from "../storage.js";
 import { requestModelText } from "../model-text.js";
 import { ThinkSplitter, stripThink } from "../thinking.js";
 import { chatDeltas } from "../chat-deltas.js";
-import { parseSceneTail, rooms } from "./scene.js";
+import { cuesFor, rooms } from "./scene.js";
 
 const file = path.join(DATA_DIR, "offline", "models.json");
 export const problem = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
@@ -23,8 +23,17 @@ export async function modelSettings(chat, patch) {
     else if (input !== undefined) {
       const base = normalizeBaseUrl(String(input.baseUrl || "").trim());
       let url;
-      try { url = new URL(base); } catch {}
-      if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+      try {
+        url = new URL(base);
+      } catch {}
+      if (
+        !url ||
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      )
         throw problem("请填写完整的 Base URL，不要在地址里放 Key");
       const model = String(input.model || "").trim();
       if (!model || model.length > 200) throw problem("请填写模型名");
@@ -43,7 +52,9 @@ export async function modelSettings(chat, patch) {
 
 export async function connection(key, chat) {
   const saved = (await readJSON(file, {}))[key];
-  const cfg = saved ? { ...saved, provider: saved.proxyUrl === OFFICIAL_BASES.openai ? "openai" : "custom", apiMode: "custom" } : chat;
+  const cfg = saved
+    ? { ...saved, provider: saved.proxyUrl === OFFICIAL_BASES.openai ? "openai" : "custom", apiMode: "custom" }
+    : chat;
   if (!cfg.apiKey || !cfg.proxyUrl || !cfg.model)
     throw problem("请在设定册里接通" + (key === "main" ? "主" : "副") + "接口");
   return cfg;
@@ -53,7 +64,9 @@ export async function secondaryText(chat, prompt, id, timeout = 120000) {
   const cfg = await connection("secondary", chat);
   try {
     const text = await requestModelText(cfg, [{ role: "user", content: prompt }], {
-      signal: AbortSignal.timeout(timeout), sereinWindowId: "offline-aux-" + id, disableRecall: true,
+      signal: AbortSignal.timeout(timeout),
+      sereinWindowId: "offline-aux-" + id,
+      disableRecall: true,
     });
     const result = stripThink(text || "").trim();
     if (result) return result;
@@ -61,24 +74,29 @@ export async function secondaryText(chat, prompt, id, timeout = 120000) {
   throw problem("副接口没有返回正文，请检查接口后重试", 502);
 }
 
-export async function nextScene(raw, previous, chat, id, auto) {
-  const parsed = parseSceneTail(raw);
-  const changed = scene => scene && (scene.room !== previous.room || scene.light !== previous.light);
+export async function nextScene(raw, previous, chat, id, auto, memory) {
+  const parsed = cuesFor(raw, previous, memory);
   if (!auto) return { text: parsed.text, scene: previous };
-  if (parsed.scene) return { text: parsed.text, scene: changed(parsed.scene) ? parsed.scene : previous };
-  // No tag is normal. Only ask the secondary model on a possible transition.
+  if (parsed.cues.length || parsed.invalid) return parsed;
   let scene = previous;
-  if (parsed.text !== raw || /卧室|穹顶|雪庭|钟楼|天亮|天黑|晨光|黄昏|暮色|入夜|点灯|熄灯/.test(raw)) {
+  if (/烛室|花房|卧室|穹顶|雪庭|钟楼|天亮|天黑|晨光|黄昏|暮色|入夜|点灯|熄灯/.test(raw)) {
     try {
-      const tag = await secondaryText(chat, [
-        "只判断已发生的换房或换灯。提及、约定和打算均不算。无变化只答 NONE。",
-        "房间 " + JSON.stringify(rooms) + "，灯光 day/dusk/night。此前 " + JSON.stringify(previous),
-        '变化时仅输出一行，格式示例 <scene room="snow" light="day" cam="wide" act="2"/>。',
-        "正文：" + parsed.text,
-      ].join("\n"), id, 12000);
-      const candidate = parseSceneTail(tag).scene;
-      if (changed(candidate)) scene = candidate;
-    } catch { /* A failed stage check must not lose a completed reply. */ }
+      const tag = await secondaryText(
+        chat,
+        [
+          "只判断已发生的换房或换灯。提及、约定和打算均不算。无变化只答 NONE。",
+          "房间 " + JSON.stringify(rooms) + "，灯光 day/dusk/night。此前 " + JSON.stringify(previous),
+          '变化时仅输出一行，格式示例 <scene room="snow" light="day" cam="wide" act="2"/>。',
+          "正文：" + parsed.text,
+        ].join("\n"),
+        id,
+        12000,
+      );
+      const candidate = cuesFor(tag, previous, memory).scene;
+      if (candidate) scene = candidate;
+    } catch {
+      /* A failed stage check must not lose a completed reply. */
+    }
   }
   return { text: parsed.text, scene };
 }
@@ -88,24 +106,35 @@ function sampling(preset, responses) {
   if (responses) return { max_output_tokens: preset.openai_max_tokens };
   const params = { temperature: preset.temperature, top_p: preset.top_p, max_tokens: preset.openai_max_tokens };
   for (const key of ["frequency_penalty", "presence_penalty", "top_k", "top_a", "min_p", "repetition_penalty"]) {
-    if (Number.isFinite(preset[key]) && preset[key] !== (key === "repetition_penalty" ? 1 : 0)) params[key] = preset[key];
+    if (Number.isFinite(preset[key]) && preset[key] !== (key === "repetition_penalty" ? 1 : 0))
+      params[key] = preset[key];
   }
   return params;
 }
 
-export async function streamStory(cfg, messages, id, preset, signal, emit) {
+export async function streamStory(cfg, messages, id, preset, signal, emit, reasoning = () => {}) {
   const responses = usesChatResponses(cfg.provider, cfg.model);
   const gateway = isSereinGateway(cfg);
-  const body = { model: cfg.model, stream: true, ...(responses ? { input: messages, store: false } : { messages }),
-    ...(gateway ? { serein: { memory: false, window_id: "offline-" + id } } : {}) };
-  const send = params => fetch(normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
-    method: "POST", redirect: "error", signal, headers: { ...authHeaders(cfg), "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, ...params }),
-  });
+  const body = {
+    model: cfg.model,
+    stream: true,
+    ...(responses ? { input: messages, store: false } : { messages }),
+    ...(gateway ? { serein: { memory: false, window_id: "offline-" + id } } : {}),
+  };
+  const send = (params) =>
+    fetch(normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { ...authHeaders(cfg), "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, ...params }),
+    });
   let res = await send(sampling(preset, responses));
   if (preset && [400, 422].includes(res.status)) {
     await res.body?.cancel();
-    res = await send({});
+    res = await send(
+      responses ? { max_output_tokens: preset.openai_max_tokens } : { max_tokens: preset.openai_max_tokens },
+    );
   }
   if (!res.ok || !res.body) {
     await res.body?.cancel();
@@ -113,10 +142,14 @@ export async function streamStory(cfg, messages, id, preset, signal, emit) {
   }
   const splitter = new ThinkSplitter();
   const json = res.headers.get("content-type")?.includes("application/json");
-  let completed = false, buffer = "";
+  let completed = false,
+    buffer = "";
   function push(data) {
     if (!data) return;
-    if (data === "[DONE]") { completed = true; return; }
+    if (data === "[DONE]") {
+      completed = true;
+      return;
+    }
     const event = JSON.parse(data);
     const reason = event.choices?.[0]?.finish_reason;
     if (reason === "length" || event.type === "response.incomplete" || event.status === "incomplete")
@@ -125,9 +158,21 @@ export async function streamStory(cfg, messages, id, preset, signal, emit) {
       throw problem("主接口中断了回复，请重试", 502);
     if (reason || event.type === "response.completed" || json) completed = true;
     const { content, thought } = chatDeltas(event);
-    const text = content || (json && responses && (event.output_text || event.output?.flatMap(item =>
-      item.content?.filter(part => part.type === "output_text").map(part => part.text) || []).join("")));
-    if (text || thought) emit(splitter.push(text || "").content);
+    const text =
+      content ||
+      (json &&
+        responses &&
+        (event.output_text ||
+          event.output
+            ?.flatMap(
+              (item) => item.content?.filter((part) => part.type === "output_text").map((part) => part.text) || [],
+            )
+            .join("")));
+    if (text || thought) {
+      const parts = splitter.push(text || "");
+      if (thought || parts.thought) reasoning(thought || parts.thought);
+      emit(parts.content);
+    }
   }
   for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
     buffer += chunk;
@@ -140,4 +185,13 @@ export async function streamStory(cfg, messages, id, preset, signal, emit) {
   else if (buffer.startsWith("data:")) push(buffer.slice(5).trim());
   if (!completed) throw problem("回复中途断开，请重试", 502);
   emit(splitter.flush().content);
+}
+
+export async function probeConfig(key, chat, body) {
+  const saved = (await readJSON(file, {}))[key] || chat;
+  const base = normalizeBaseUrl(String(body.baseUrl || "").trim());
+  if (!/^https?:\/\//.test(base) || /[?#@]/.test(base)) throw problem("请填写正确的模型地址");
+  const apiKey = String(body.apiKey || "").trim() || (base === saved.proxyUrl && saved.apiKey);
+  if (!apiKey) throw problem("请填写当前地址的 Key");
+  return { provider: "custom", proxyUrl: base, apiKey, model: body.model || saved.model };
 }

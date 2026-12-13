@@ -1218,6 +1218,7 @@ function Chat() {
       }
       right={
         <>
+        <Link href="/offline?go=current" className="ec-nav-icon press" style={{fontSize:13,minWidth:36}}>线下</Link>
         {letterHint && <Link href={`/mail/${letterHint}`} className="ec-mail-hint ec-nav-icon" aria-label="读新信"><GIcon n="mail" s={20} /></Link>}
         <div className="ec-nav-btn ec-navcap">
         <button type="button" className={`ec-capbtn press ${busy ? "opacity-50" : ""}`} aria-label={`和 ${cn} 打电话`}
@@ -1294,7 +1295,10 @@ function Chat() {
               </span>
             )}
             {!m.kind && group.time && <div className="chat-group-time" aria-label="消息时间">{group.time}</div>}
-            {m.call ? (
+            {m.offline ? <Link href={m.offline.kind==="invite"?"/offline?go=new&room="+m.offline.room:"/offline?id="+m.offline.id}
+              style={{display:"block",background:"#15151a",color:"#f6f1e6",padding:"16px 22px",borderRadius:12,fontFamily:"serif"}}>
+              <small style={{color:"#c1c1c6"}}>{({invite:"邀约",seal:"火漆信笺",memory:"回忆"})[m.offline.kind]} · 线下</small>
+              <div>{m.text}　›</div></Link> : m.call ? (
               <CallCard m={m} name={cn} onOpen={() => {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);

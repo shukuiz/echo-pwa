@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.42.0";
+export const APP_VERSION = "0.43.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-13", title: "线下 · 这一场可以接着写了",
+    version: APP_VERSION, date: "2026-12-13", title: "线下 · 和祂一起走进房间",
+    items: [
+      { t: "从聊天进门", d: "点聊天顶栏的「线下」继续当前角色的故事。桌面「线下」可以挑选场次、另开分支，在回忆册里搜索和导出。散场前能选哪些事带回聊天。" },
+      { t: "在房间里相遇", d: "进入剧场后可换房、触碰物件、一起下棋或弹琴。房间、立绘和环境音需要新版后端和房间资源，资源加载时先显示静景。" },
+      { t: "带上自己的故事", d: "在设定册预览并导入角色卡、世界书、预设和正则。写作和情绪判断需要接通模型，朗读需配置语音，长期记忆需接通 Serein。" },
+    ],
+  },
+  {
+    version: "0.42.0", date: "2026-12-13", title: "线下 · 这一场可以接着写了",
     items: [
       { t: "走进线下", d: "在桌面打开「线下」，写下回应或点「继续」。可以让祂重说、切换版本，也可以改写自己的回应。暂时离开后再进来，故事接着上次的进度。" },
       { t: "设定册", d: "点钥匙孔编辑开场白、世界书、作者注和正则。在「接口」里可以分别设置写剧情和做小结的模型。对话和进度需要新版 Echo 后端，写作和小结需要接通模型。" },

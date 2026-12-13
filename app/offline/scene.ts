@@ -1,9 +1,14 @@
-export const rooms = { bed: "烛夜卧室", snow: "雪庭", wt: "旧钟楼", dome: "穹顶厅" };
+export const rooms = { bed: "烛夜卧室", snow: "雪崖花房", wt: "酒红烛室", dome: "穹顶厅" };
 export type Scene = {
   room: keyof typeof rooms;
   light: "day" | "dusk" | "night";
   cam: string;
   act: number;
+  weather?: string;
+  pos?: string;
+  pose?: string;
+  gaze?: string;
+  props?: Record<string, boolean>;
 };
 
 // Only a standalone, self-closing final line is stage direction.
@@ -24,8 +29,25 @@ export function parseSceneTail(raw: string): { text: string; scene: Scene | null
   const light = fields.get("light");
   const cam = fields.get("cam");
   const act = Number(fields.get("act"));
-  if ((room !== "bed" && room !== "snow" && room !== "dome" && room !== "wt") ||
-      (light !== "day" && light !== "dusk" && light !== "night") ||
-      !cam || !Number.isSafeInteger(act) || act < 1) return invalid;
+  if (
+    (room !== "bed" && room !== "snow" && room !== "dome" && room !== "wt") ||
+    (light !== "day" && light !== "dusk" && light !== "night") ||
+    !cam ||
+    !Number.isSafeInteger(act) ||
+    act < 1
+  )
+    return invalid;
   return { text, scene: { room, light, cam, act } };
 }
+
+export const lightNames = { day: "白天", dusk: "黄昏", night: "夜" };
+export const weatherNames: Record<string, string> = { clear: "晴", rain: "雨", snow: "雪", wind: "风" };
+export const poster = (id: Scene["room"]) => (id === "wt" ? "/offline/wt.jpg" : "/offline/" + id + ".jpg");
+
+export type ActionEvent = {
+  text: string;
+  scene?: Partial<Scene>;
+  gift?: string;
+  source?: string;
+  place?: boolean;
+};

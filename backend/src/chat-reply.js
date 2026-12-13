@@ -149,6 +149,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
     offlineSession(data) {
       if (structured && live()) writeFrame({ type: "offline_session", data });
     },
+    offlineCue(data) { if(structured && live()) writeFrame({type:"offline_cue",data}); },
     sceneState(data) {
       if (structured && live()) writeFrame({ type: "lehui_scene", data });
     },

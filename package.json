@@ -15,8 +15,12 @@
     "test:beauty": "python3 scripts/beauty-save-test.py"
   },
   "dependencies": {
+    "chess.js": "^1.4.0",
+    "fflate": "^0.8.4",
     "framer-motion": "^11.18.2",
     "next": "14.2.15",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10",
     "postcss": "8.4.39",
     "postcss-selector-parser": "6.1.6",
     "react": "18.3.1",

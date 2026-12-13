@@ -139,7 +139,7 @@ export type GenSnapshot = {
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "offline" | "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     quote?: Msg["quote"];
@@ -400,6 +400,7 @@ async function chatStreamInner(
 }
 
 export async function readChatStream(res: Response, opts: Parameters<typeof chatStream>[1] & {
+  onOfflineCue?: (data: unknown) => void;
   onOfflineSession?: (data: unknown) => void;
 }) {
   if (!res.ok) throw await requestError(res);
@@ -418,6 +419,7 @@ export async function readChatStream(res: Response, opts: Parameters<typeof chat
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
     if (event.type === "interactions") opts.onInteractions?.(event.interactionOnly === true);
+    if(event.type==="offline_cue")opts.onOfflineCue?.(event.data);
     if (event.type === "offline_session" && event.data) opts.onOfflineSession?.(event.data);
     if (event.type === "lehui_scene" && event.data) opts.onLehuiScene?.(event.data);
     if (event.type === "inner_voice") opts.onInnerVoice?.(event.text, event.content);

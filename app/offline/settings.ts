@@ -9,16 +9,43 @@ function place(uid: number, comment: string, key: string[], content: string, dis
 }
 
 export const defaults = {
-  preset,
+  preset: { ...preset, openai_max_context: 65536, openai_max_tokens: 2048 },
+  customPreset: false,
+  personality: "",
+  card: {} as Record<string, unknown>,
+  showThought: false,
+  rules: [] as Rule[],
+
+  invite: true,
+  greetings: [] as string[],
+  personas: [] as string[],
+  character: "",
+  charName: "",
+  portrait: { kind: "", id: "", happy: "", sad: "", motion: "" },
+
   userName: "",
-  slots: { Greeting: "", OutputSetting: "", StyleSamples: "", PlotSetting: "", ItemSystem: "", AdversityHandling: "", UserInfo: "" },
+  slots: {
+    Greeting: "",
+    OutputSetting: "",
+    StyleSamples: "",
+    PlotSetting: "",
+    ItemSystem: "",
+    AdversityHandling: "",
+    UserInfo: "",
+  },
   world: {
+    recursive_scanning: true,
     entries: {
-      0: place(0, "雪庭花房", ["花房", "玻璃亭", "雪庭", "竖琴"], "宫殿东翼尽头，越过一座六角小玻璃亭。终年白玫瑰，夜里能看见雪落在穹顶上。祂曾在这里弹竖琴。"),
+      0: place(
+        0,
+        "雪庭花房",
+        ["花房", "玻璃亭", "雪庭", "竖琴"],
+        "宫殿东翼尽头，越过一座六角小玻璃亭。终年白玫瑰，夜里能看见雪落在穹顶上。祂曾在这里弹竖琴。",
+      ),
       1: place(1, "祂", ["祂", "主人"], "住在宫殿里，习惯在下雪的日子生起壁炉。"),
       2: place(2, "卧室", ["卧室", "四柱床", "壁炉"], "灰石墙、黑色帷幔，还有一架古老的铁圈吊灯。"),
       3: place(3, "穹顶厅", ["穹顶", "大厅"], "晨光从高窗斜斜落入，脚步在拱顶下回响。"),
-      4: place(4, "旧钟楼", ["钟楼"], "钟楼的门从里面锁住了。", true),
+      4: place(4, "酒红烛室", ["烛室"], "窗外雨雪，烛光映在酒红帷幔上。"),
       5: place(5, "银镀镜", ["镜子"], "银镜映着长廊尽头的门。"),
     },
   },
@@ -26,16 +53,88 @@ export const defaults = {
   note: { note_prompt: "", note_interval: 1, note_depth: 4, note_position: 1, note_role: 0 },
   // extensions/regex/index.js newRegexScript, initial editor selections
   regex: {
-    scriptName: "", findRegex: "", replaceString: "", trimStrings: [] as string[], placement: [1],
-    disabled: false, markdownOnly: true, promptOnly: false, runOnEdit: true,
-    substituteRegex: 0, minDepth: null as number | null, maxDepth: null as number | null,
+    scriptName: "",
+    findRegex: "",
+    replaceString: "",
+    trimStrings: [] as string[],
+    placement: [1],
+    disabled: false,
+    markdownOnly: true,
+    promptOnly: false,
+    runOnEdit: true,
+    substituteRegex: 0,
+    minDepth: null as number | null,
+    maxDepth: null as number | null,
   },
-  stage: { speed: 22, typing: true, auto: true },
+  audio: {
+    music: false,
+    ambient: false,
+    auto: false,
+    dialogue: true,
+    muted: false,
+    master: 80,
+    environment: 35,
+    voice: 80,
+    bgm: 35,
+    lists: {} as Record<string, string>,
+  },
+  stage: {
+    font: 17,
+    leading: 1.9,
+    gap: 14,
+    height: 32,
+    vibrate: true,
+    clock: false,
+    speed: 22,
+    typing: true,
+    auto: true,
+  },
 };
-export type Settings = typeof defaults;
+type Rule = {
+  scriptName: string;
+  findRegex: string;
+  replaceString: string;
+  trimStrings: string[];
+  placement: number[];
+  disabled: boolean;
+  markdownOnly: boolean;
+  promptOnly: boolean;
+  runOnEdit: boolean;
+  substituteRegex: number;
+  minDepth: number | null;
+  maxDepth: number | null;
+};
+export type Settings = Omit<typeof defaults, "world"> & {
+  world: { entries: Record<number, ReturnType<typeof place>>; recursive_scanning?: boolean };
+};
 export const prompts: Record<string, string> = {
-  main: "主提示", worldInfoBefore: "世界书 · 前", personaDescription: "你的人设",
-  charDescription: "角色描述", charPersonality: "性格", scenario: "场景",
-  enhanceDefinitions: "增强定义", nsfw: "辅助提示", worldInfoAfter: "世界书 · 后",
-  dialogueExamples: "示例对话", chatHistory: "聊天记录", jailbreak: "历史记录后指令",
+  main: "主提示",
+  worldInfoBefore: "世界书 · 前",
+  personaDescription: "你的人设",
+  charDescription: "角色描述",
+  charPersonality: "性格",
+  scenario: "场景",
+  enhanceDefinitions: "增强定义",
+  nsfw: "辅助提示",
+  worldInfoAfter: "世界书 · 后",
+  dialogueExamples: "示例对话",
+  chatHistory: "聊天记录",
+  jailbreak: "历史记录后指令",
 };
+
+export function hydrate(profile?: Partial<Settings>): Settings {
+  if (!profile)
+    try {
+      profile = JSON.parse(localStorage.getItem("echo-offline-settings-v1") || "{}");
+    } catch {}
+  if (profile?.preset && !profile.customPreset && profile.preset.openai_max_context === 4095)
+    profile.preset.openai_max_context = 65536;
+  return {
+    ...defaults,
+    ...profile,
+    audio: { ...defaults.audio, ...profile?.audio },
+    portrait: { ...defaults.portrait, ...profile?.portrait },
+    stage: { ...defaults.stage, ...profile?.stage },
+    slots: { ...defaults.slots, ...profile?.slots },
+  };
+}

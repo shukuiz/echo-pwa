@@ -17,3 +17,4 @@ backend/data/mail/
 backend/data/lehui/
 
 .codex-runs/
+backend/data/offline/
