@@ -3,6 +3,7 @@
 import preset from "./preset.json";
 // Generated from public/scripts/world-info.js newWorldInfoEntryTemplate at the same revision.
 import entry from "./world-entry.json";
+import type { DisplayRule } from "./presentation";
 
 function place(uid: number, comment: string, key: string[], content: string, disable = false) {
   return { uid, ...entry, comment, key, content, disable };
@@ -15,6 +16,11 @@ export const defaults = {
   card: {} as Record<string, unknown>,
   showThought: false,
   rules: [] as Rule[],
+  displayRules: [
+    { name: "隐藏舞台控制标签", enabled: true, find: "<scene\\b[^>]*\\/?>(?:<\\/scene>)?", replace: "", flags: "gi" },
+    { name: "隐藏未完成译文标记", enabled: true, find: "\\[\\[tr:\\s*$", replace: "", flags: "g" },
+    { name: "显示粗体文字", enabled: true, find: "\\*\\*([^*]+)\\*\\*", replace: "$1", flags: "g" },
+  ] as DisplayRule[],
 
   invite: true,
   greetings: [] as string[],
@@ -106,6 +112,7 @@ type Rule = {
 };
 export type Settings = Omit<typeof defaults, "world"> & {
   world: { entries: Record<number, ReturnType<typeof place>>; recursive_scanning?: boolean };
+  displayRules: DisplayRule[];
 };
 export const prompts: Record<string, string> = {
   main: "主提示",
@@ -133,6 +140,7 @@ export function hydrate(profile?: Partial<Settings>): Settings {
     ...defaults,
     ...profile,
     audio: { ...defaults.audio, ...profile?.audio },
+    displayRules: profile?.displayRules || defaults.displayRules,
     portrait: { ...defaults.portrait, ...profile?.portrait },
     stage: { ...defaults.stage, ...profile?.stage },
     slots: { ...defaults.slots, ...profile?.slots },
