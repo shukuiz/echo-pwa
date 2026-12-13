@@ -2,18 +2,18 @@ import { authHeaders } from "./config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
 export { readModelJSON } from "./model-json.js";
 
-export async function requestModelText(cfg, messages, { signal, sereinWindowId, failureMessage = "模型没有返回正文" }) {
+export async function requestModelText(cfg, messages, { signal, sereinWindowId, disableRecall = false, failureMessage = "模型没有返回正文" }) {
   const base = normalizeBaseUrl(cfg.proxyUrl);
   if (!cfg.apiKey || !/^https?:\/\//i.test(base)) throw new Error("聊天模型未接通");
   const { model } = cfg;
   const responses = usesChatResponses(cfg.provider, model);
+  const body = responses ? { model, input: messages, store: false } : { model, messages, stream: false };
+  if (disableRecall && isSereinGateway(cfg)) body.serein = { memory: false };
   const response = await fetch(`${base}${responses ? "/responses" : "/chat/completions"}`, {
     method: "POST", redirect: "error",
     headers: { "Content-Type": "application/json", ...authHeaders(cfg),
       ...(sereinWindowId && isSereinGateway(cfg) ? { "X-Serein-Window-ID": sereinWindowId } : {}) },
-    body: JSON.stringify(responses
-      ? { model, input: messages, store: false }
-      : { model, messages, stream: false }),
+    body: JSON.stringify(body),
     signal,
   });
   if (!response.ok) {

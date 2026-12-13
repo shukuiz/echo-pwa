@@ -84,6 +84,7 @@ export const APPS: Record<AppId, { n: string; i: string; href: string }> = {
   lehui: { n: "乐会", i: "lehui", href: "/lehui" },
   quota: { n: "额度", i: "quota", href: "/quota" },
   cowatch: { n: "共看", i: "cowatch", href: "/cowatch" },
+  offline: { n: "线下", i: "win", href: "/offline" },
 };
 export const WT: Record<WidgetType, { n: string; i: string; d: string; c: [string, string] }> = {
   server: { n: "服务器", i: "server", d: "查看在线状态、CPU 和内存", c: ["#a7a7ab", "#555558"] },
@@ -149,6 +150,7 @@ const seedItems = (): HomeItem[] => [
   { id: "a-lehui", kind: "app", app: "lehui" },
   { id: "a-quota", kind: "app", app: "quota" },
   { id: "a-cowatch", kind: "app", app: "cowatch" },
+  { id: "a-offline", kind: "app", app: "offline" },
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;

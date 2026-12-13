@@ -146,6 +146,9 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (structured && live()) writeFrame({ type: "final_text", text });
       else if (visibleBefore !== undefined && live() && text.startsWith(visibleBefore)) raw.write(text.slice(visibleBefore.length));
     },
+    offlineSession(data) {
+      if (structured && live()) writeFrame({ type: "offline_session", data });
+    },
     sceneState(data) {
       if (structured && live()) writeFrame({ type: "lehui_scene", data });
     },

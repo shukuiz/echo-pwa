@@ -33,3 +33,5 @@ data/music-anomalies.json*
 data/eventide/
 eventide-svc/.venv/
 eventide-svc/__pycache__/
+
+data/offline/

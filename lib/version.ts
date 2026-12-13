@@ -1,13 +1,25 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.40.3";
+export const APP_VERSION = "0.42.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-11", title: "每句前面都有小圈圈啦",
+    version: APP_VERSION, date: "2026-12-13", title: "线下 · 这一场可以接着写了",
+    items: [
+      { t: "走进线下", d: "在桌面打开「线下」，写下回应或点「继续」。可以让祂重说、切换版本，也可以改写自己的回应。暂时离开后再进来，故事接着上次的进度。" },
+      { t: "设定册", d: "点钥匙孔编辑开场白、世界书、作者注和正则。在「接口」里可以分别设置写剧情和做小结的模型。对话和进度需要新版 Echo 后端，写作和小结需要接通模型。" },
+      { t: "散场", d: "菜单里选「结束并回到聊天」，先读信笺，再决定是否封存。回忆往事和封存小结需要后端接通 Serein。" },
+    ],
+  },
+  {
+    version: "0.41.0", date: "2026-12-13", title: "线下（预览）",
+    items: [{ t: "走进宫殿", d: "从桌面打开「线下」，轻点看字幕、上滑读全文，点钥匙孔打开设定册。本次用本地剧本预览，真实对话和记忆尚未接通。" }],
+  },
+  {
+    version: "0.40.3", date: "2026-12-11", title: "每句前面都有小圈圈啦",
     items: [
       { t: "看得出选了哪句", d: "多选时，一条回复里每句前面都有自己的小圈，点圈或点那句都能勾上；勾上的句子会变灰，一眼就知道选了哪句。" },
     ],
