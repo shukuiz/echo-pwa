@@ -16,6 +16,7 @@ import {
 } from "react-icons/pi";
 import { rooms, type Scene } from "./scene";
 import type { Settings } from "./settings";
+import { proseBlocks } from "./presentation";
 
 export type Line = {
   index?: number;
@@ -24,6 +25,10 @@ export type Line = {
   speaker: string;
   text: string;
   action?: string;
+  translation?: string;
+  kind?: "narrative" | "dialogue" | "action";
+  captionPage?: number;
+  captionTotal?: number;
 };
 export type Mode = "caption" | "half" | "full";
 
@@ -47,6 +52,8 @@ export function Caption({
   stage,
   open,
   next,
+  rules = [],
+  canContinue = index + 1 === total,
 }: {
   line: Line;
   index: number;
@@ -54,10 +61,13 @@ export function Caption({
   stage: Settings["stage"];
   open: () => void;
   next: () => void;
+  rules?: Settings["displayRules"];
+  canContinue?: boolean;
 }) {
   const text = line.text;
   const note = line.action;
-  const length = text.length + (note ? note.length + 2 : 0);
+  const translation = line.translation;
+  const length = text.length + (note ? note.length + 2 : 0) + (translation?.length || 0);
   const [shown, show] = useState(stage.typing ? 0 : length);
   const typing = stage.typing && shown < length;
   useEffect(() => {
@@ -88,9 +98,10 @@ export function Caption({
         if (direction(info) < 0) open();
       }}
     >
-      <button className="of-dialogue" onClick={advance}>
+      <button className={`of-dialogue of-caption-${line.kind || "narrative"}`} onClick={advance}>
         <Speaker name={line.speaker} />
         {reveal(text, 0)}
+        {translation && <small className="of-translation">{reveal(translation, text.length)}</small>}
         {note && <span className="of-note">{reveal("（" + note + "）", text.length)}</span>}
       </button>
       <footer>
@@ -102,7 +113,7 @@ export function Caption({
           {index + 1} / {total}
         </span>
         <button onClick={advance}>
-          {index + 1 === total && !typing ? "接戏" : "点一下继续"}
+          {canContinue && !typing ? "接戏" : "点一下继续"}
           <PiCaretDownLight />
         </button>
       </footer>
@@ -131,6 +142,7 @@ type ReaderProps = {
   send: (text?: string) => void;
   openBook: () => void;
   menu: () => void;
+  displayRules?: Settings["displayRules"];
 };
 
 export function Reader({
@@ -154,6 +166,7 @@ export function Reader({
   send,
   openBook,
   menu,
+  displayRules = [],
 }: ReaderProps) {
   const hold = useRef<number>();
   const drag = useDragControls();
@@ -214,7 +227,7 @@ export function Reader({
           {full ? (
             <>
               <div>
-                <span>{["", "Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ"][scene.act] || scene.act}</span>
+                <span>第 {scene.act} 幕</span>
                 {rooms[scene.room]}
               </div>
               <button aria-label="打开设定册" onClick={openBook}>
@@ -243,6 +256,7 @@ export function Reader({
         >
           {lines.map(({ speaker, text, action }, i) => {
             const paragraphs = (i === lines.length - 1 && busy ? text.slice(0, stream) : text).split("\n");
+            const blocks = speaker === "祂" ? proseBlocks(paragraphs.join("\n"), displayRules) : [];
             return (
               <div
                 onPointerDown={() => {
@@ -280,16 +294,9 @@ export function Reader({
                     {lines[i].thought}
                   </details>
                 )}
-                <>
-                  {paragraphs.map(
-                    (text, j) =>
-                      text && (
-                        <p key={j} className={/^\[状态\]|^【状态】/.test(text) ? "of-state" : ""}>
-                          {text}
-                        </p>
-                      ),
-                  )}
-                </>
+                {speaker === "祂" ? blocks.map((block, j) => <div className={`of-prose-block of-${block.kind}`} key={j}>
+                  <p>{block.text}</p>{block.translation && <small className="of-translation">{block.translation}</small>}
+                </div>) : paragraphs.map((paragraph, j) => paragraph && <p key={j} className={/^\[状态\]|^【状态】/.test(paragraph) ? "of-state" : ""}>{paragraph}</p>)}
                 {action && <p className="of-note">{action}</p>}
               </div>
             );

@@ -6,6 +6,7 @@ import type { Song, SongList } from "@/lib/cloud-music";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import type { Settings } from "./settings";
 import type { Scene } from "./scene";
+import { speakableProse } from "./presentation";
 
 type Mix = Settings["audio"];
 const moods = { neutral: "静谧", happy: "欢欣", sad: "低落" };
@@ -17,7 +18,7 @@ async function track(key: string, signal: AbortSignal) {
   if (!r.ok) throw Error("音源暂时不可用");
   return r;
 }
-export function useSound(mix: Mix, scene: Scene, mood: string, warn: (text: string) => void) {
+export function useSound(mix: Mix, scene: Scene, mood: string, warn: (text: string) => void, displayRules: Settings["displayRules"] = []) {
   const audio = useDateAudio(),
     [active, set] = useState(false),
     ctx = useRef<AudioContext>();
@@ -151,14 +152,18 @@ export function useSound(mix: Mix, scene: Scene, mood: string, warn: (text: stri
     effect("door");
     effect("step");
   });
-  function speak(text: string) {
+  async function speak(text: string) {
     unlock();
-    const line = mix.dialogue
-      ? [...text.matchAll(/[“「『"]([^”」』"]+)[”」』"]/g)].map((m) => m[1]).join("。")
-      : text;
-    if (!line) return warn("这一段没有引号内的对白");
-    if (!audio.voiceReady) return warn("请先在设定册 → 接口启用语音");
-    void audio.say(text.slice(0, 80), line);
+    const line = speakableProse(text, mix.dialogue, displayRules);
+    if (!line) return warn("这一段没有可朗读的日语台词");
+    if (!audio.voiceConfigLoaded) return warn("正在读取语音设置，请稍后再点一次 ♪");
+    if (audio.voiceConfigError) return warn("读取语音设置失败，请检查网络后再点一次 ♪");
+    if (!audio.voiceConfig.enabled) return warn("请先在设定册 → 接口 → 语音开启语音");
+    if (!audio.voiceConfig.hasKey) return warn("语音已开启，但还没有填写语音 Key");
+    const result = await audio.say(text.slice(0, 80), line);
+    if (result === "blocked") warn("浏览器拦截了播放，请再点一次 ♪ 重试");
+    else if (result === "failed") warn("语音接口请求失败，请检查网络和语音设置后重试");
+    else if (result === "unavailable") warn("语音播放器尚未就绪，请再点一次 ♪ 重试");
   }
   function key(note: number) {
     unlock();

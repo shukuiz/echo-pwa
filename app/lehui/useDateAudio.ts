@@ -81,6 +81,9 @@ export function useDateAudio() {
   const [fallback, setFallback] = useState(false);
   const [song, setSong] = useState<WorldSong | null>(null);
   const [voiceReady, setVoiceReady] = useState(false);
+  const [voiceConfig, setVoiceConfig] = useState({ enabled: false, hasKey: false });
+  const [voiceConfigError, setVoiceConfigError] = useState(false);
+  const [voiceConfigLoaded, setVoiceConfigLoaded] = useState(false);
   const [speech, setSpeech] = useState<{ id: string; playing: boolean }>();
   const context = useRef<AudioContext>();
   const outputs = useRef<Partial<Record<Channel, Output>>>({});
@@ -235,7 +238,7 @@ export function useDateAudio() {
 
   useEffect(() => {
     let live = true;
-    api.getVoice().then(voice => { if (live) setVoiceReady(!!(voice.enabled && voice.hasKey)); }).catch(() => {});
+    api.getVoice().then(voice => { if (live) { setVoiceConfigLoaded(true); setVoiceConfigError(false); setVoiceConfig({ enabled: voice.enabled, hasKey: voice.hasKey }); setVoiceReady(!!(voice.enabled && voice.hasKey)); } }).catch(() => { if (live) { setVoiceConfigLoaded(true); setVoiceConfigError(true); } });
     try {
       const saved = JSON.parse(localStorage.getItem(volumeKey) ?? "null");
       const levels = {
@@ -370,7 +373,7 @@ export function useDateAudio() {
     let track = world.song;
     try {
       if (!track && train) track = await lehuiApi.trainSong(request.signal);
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return "stopped";
       setSong(track);
       if (track) {
         const blob = await lehuiApi.track(track.id, request.signal);
@@ -380,7 +383,7 @@ export function useDateAudio() {
         return;
       }
     } catch {
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return "stopped";
     }
     setFallback(!!track || train);
     currentMode.current = "ambience";
@@ -407,15 +410,15 @@ export function useDateAudio() {
     }
   }
 
-  async function say(id: string, text: string) {
+  async function say(id: string, text: string): Promise<"played" | "stopped" | "unavailable" | "failed" | "blocked"> {
     const line = text.trim();
-    if (!voiceReady || !line) return;
+    if (!voiceReady || !line) return "unavailable";
     const alreadyActive = speechRequest.current?.id === id;
     stopVoice();
-    if (alreadyActive) return;
+    if (alreadyActive) return "stopped";
     unlock();
     const output = outputs.current.voice;
-    if (!output) return;
+    if (!output) return "unavailable";
     const request = new AbortController();
     speechRequest.current = { id, request };
     setSpeech({ id, playing: false });
@@ -423,7 +426,7 @@ export function useDateAudio() {
       const cache = speechCache.current;
       const cached = cache.get(line);
       const blob = cached ?? await api.speak(line, request.signal);
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return "stopped";
       cache.delete(line);
       cache.set(line, blob);
       if (cache.size > 30) cache.delete(cache.keys().next().value!);
@@ -441,18 +444,20 @@ export function useDateAudio() {
         adjusted.load();
         voice.current = output.native;
         output.native.src = url;
-        await output.native.play();
+        try { await output.native.play(); } catch { return "blocked"; }
       }
       if (!request.signal.aborted) setSpeech({ id, playing: true });
-    } catch {
+      return "played";
+    } catch (error) {
       if (!request.signal.aborted) stopVoice();
+      return (error as { name?: string })?.name === "NotAllowedError" ? "blocked" : "failed";
     }
   }
 
   return {
     musicVolume: levels.music, setMusicVolume: (value: number) => setVolume("music", value),
     voiceVolume: levels.voice, setVoiceVolume: (value: number) => setVolume("voice", value),
-    voiceReady, status, fallback, song, blocked, start, stop, stopMusic, mix, toggle, unlock, say, speech,
+    voiceReady, voiceConfig, voiceConfigError, voiceConfigLoaded, status, fallback, song, blocked, start, stop, stopMusic, mix, toggle, unlock, say, speech,
   };
 }
 

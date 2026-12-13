@@ -1,11 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.0";
+export const APP_VERSION = "0.43.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
+  {
+    version: APP_VERSION, date: "2026-12-13", title: "线下 · 正文、字幕和朗读修整",
+    items: [
+      { t: "接口与模型", d: "设定册 → 接口的地址和 Key 现在整行显示，点模型可搜索、排序并选择。首次打开会读取模型，之后本页记住列表。" },
+      { t: "正文与字幕", d: "设定册 → 正则美化新增只影响显示的正文规则，可编辑或导入酒馆 JSON。台词、译文、旁白和动作会分开排版，字幕按块翻页。" },
+      { t: "朗读", d: "正文的 ♪ 与自动朗读沿用聊天语音。需要在设定册 → 接口 → 语音开启 MiniMax 并填写 Key，iPhone 播放受阻时可再点一次重试。新格式提示词需要新版 Echo 后端。" },
+    ],
+  },
   {
     version: APP_VERSION, date: "2026-12-13", title: "线下 · 和祂一起走进房间",
     items: [

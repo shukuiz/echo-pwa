@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MotionConfig } from "framer-motion";
 import { PiDotsThreeLight, PiKeyholeLight } from "react-icons/pi";
@@ -18,6 +18,7 @@ import Book, { type Page } from "./Book";
 import { Reader, Caption, type Line, type Mode } from "./Reader";
 import Lobby, { Options } from "./Lobby";
 import { hydrate } from "./settings";
+import { captionPages, firstPageOfLastReply, speakableProse } from "./presentation";
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
 import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
@@ -91,12 +92,19 @@ function PlayRoom({ initial }: { initial: Session }) {
     [marks, showMarks] = useState(false);
   const [failed, retry] = useState<{ action: Action; text: string; reply: string; event?: Event }>();
   const mood = last?.versions[version].mood || "neutral",
-    sound = useSound(settings.audio, scene, mood, warn);
+    sound = useSound(settings.audio, scene, mood, warn, settings.displayRules);
   const saved = storyLines(session, settings.slots.Greeting);
   const lines = pending ?? saved;
   const [mode, modeChange] = useState<Mode>(lines.length ? "caption" : "half");
-  const [position, setIndex] = useState(lines.length - 1);
-  const index = Math.max(0, Math.min(position, lines.length - 1));
+  const captionLimit = typeof window === "undefined" ? 100 : Math.max(24, Math.min(100, Math.floor(((window.innerWidth - 54) / settings.stage.font) * ((window.innerHeight * settings.stage.height / 100 - 42) / (settings.stage.font * 1.76)))));
+  const captionEntries = useMemo(() => lines.flatMap((line, sourceIndex) => {
+    if (line.speaker !== "祂") return [{ ...line, captionPage: 1, captionTotal: 1 }];
+    const pages = captionPages(line.text, settings.displayRules, captionLimit);
+    return pages.map((block, pageIndex) => ({ ...line, text: block.text, translation: block.translation, kind: block.kind, captionPage: pageIndex + 1, captionTotal: pages.length, sourceIndex }));
+  }), [last?.display, session.revision, pending, settings.displayRules, captionLimit]);
+  const [position, setIndex] = useState(() => firstPageOfLastReply(captionEntries));
+  const index = Math.max(0, Math.min(position, captionEntries.length - 1));
+  useEffect(() => setIndex(firstPageOfLastReply(captionEntries)), [captionEntries]);
   const stream = busy ? (lines[lines.length - 1]?.text.length ?? 0) : null;
   const heading = "第 " + scene.act + " 幕 · " + rooms[scene.room];
 
@@ -135,6 +143,7 @@ function PlayRoom({ initial }: { initial: Session }) {
 
   async function respond(action: Action, text = "", backup = false, event?: Event) {
     if (busy) return;
+    if (settings.audio.auto) sound.unlock();
     rest(undefined);
     retry(undefined);
     modeChange("half");
@@ -168,8 +177,7 @@ function PlayRoom({ initial }: { initial: Session }) {
         event,
       );
       setSession({ ...next, previous: session.previous });
-      setIndex(history.length);
-      if (settings.audio.auto) sound.speak(storyLines(next, "").at(-1)?.text || "");
+      if (settings.audio.auto) sound.speak(speakableProse(storyLines(next, "").at(-1)?.text || "", settings.audio.dialogue, settings.displayRules));
       if (text) setDraft("");
       edit(false);
     } catch (error) {
@@ -253,6 +261,7 @@ function PlayRoom({ initial }: { initial: Session }) {
   function setMode(next: Mode) {
     if (next === "caption") {
       if (busy || !lines.length) return;
+      setIndex(firstPageOfLastReply(captionEntries));
       edit(false);
     }
     modeChange(next);
@@ -405,13 +414,15 @@ function PlayRoom({ initial }: { initial: Session }) {
         {mode === "caption" && lines.length ? (
           <>
             <Caption
-              key={index + lines[index]?.text}
-              line={lines[index]}
-              index={index}
-              total={lines.length}
+              key={index + captionEntries[index]?.text}
+              line={captionEntries[index]}
+              index={(captionEntries[index].captionPage || 1) - 1}
+              total={captionEntries[index].captionTotal || 1}
               stage={settings.stage}
+              rules={settings.displayRules}
+              canContinue={index === captionEntries.length - 1}
               open={() => setMode("half")}
-              next={() => (index === lines.length - 1 ? setMode("half") : setIndex(index + 1))}
+              next={() => (index === captionEntries.length - 1 ? setMode("half") : setIndex(index + 1))}
             />
             <form
               className="of-mini"
@@ -442,6 +453,7 @@ function PlayRoom({ initial }: { initial: Session }) {
             reroll={() => void respond("reroll")}
             openBook={() => showBook("设定册")}
             menu={() => showMenu(true)}
+            displayRules={settings.displayRules}
           />
         )}
       </div>

@@ -11,7 +11,7 @@ import { defaults, prompts, type Settings } from "./settings";
 
 const sections = [
   ["故事", ["角色", "我", "预设"]],
-  ["规则", ["世界书", "作者注", "正则美化"]],
+  ["规则", ["世界书", "作者注", "正则"]],
   ["后台", ["接口", "舞台", "记忆", "导入导出"]],
 ] as const;
 export type Page = "设定册" | (typeof sections)[number][1][number];
@@ -627,97 +627,45 @@ function Fields({ data, change, page }: Props & { page: Page }) {
           </div>
         </>
       )}
-      {page === "正则美化" && (
+  {page === "正则" && (
         <>
-          <button
-            onClick={() =>
-              change({
-                ...data,
-                regex: { ...defaults.regex },
-                rules: regex.findRegex ? [...data.rules, regex] : data.rules,
-              })
-            }
-          >
-            新增正则
-          </button>
-          {data.rules.map((rule, i) => (
-            <button
-              key={i}
-              onClick={() =>
-                change({ ...data, regex: rule, rules: data.rules.map((r, j) => (j === i ? regex : r)) })
-              }
-            >
-              切换编辑 · {rule.scriptName || rule.findRegex}
-            </button>
-          ))}
-          <small>显示与发送可分别开启。状态栏用 [状态] 开头的文字，不运行脚本。</small>
-          <div className="of-row">
-            启用
-            <Toggle label="启用" on={!regex.disabled} set={(on) => setRegex({ disabled: !on })} />
-          </div>
-          <label>
-            <small>脚本名称</small>
-            <input value={regex.scriptName} onChange={(e) => setRegex({ scriptName: e.target.value })} />
-          </label>
-          <label>
-            <small>查找正则表达式</small>
-            <input value={regex.findRegex} onChange={(e) => setRegex({ findRegex: e.target.value })} />
-          </label>
-          <label>
-            <small>替换为</small>
-            <input value={regex.replaceString} onChange={(e) => setRegex({ replaceString: e.target.value })} />
-          </label>
-          <label>
-            <small>去除字符串 · 每行一项</small>
-            <textarea
-              value={regex.trimStrings.join("\n")}
-              onChange={(e) => setRegex({ trimStrings: e.target.value.split("\n") })}
-            />
-          </label>
-          {(
-            [
-              ["用户输入", 1],
-              ["角色输出", 2],
-              ["世界书", 5],
-            ] as const
-          ).map(([label, id]) => (
-            <div key={id} className="of-row">
-              {label}
-              <Toggle
-                label={label}
-                on={regex.placement.includes(id)}
-                set={(on) =>
-                  setRegex({ placement: on ? [...regex.placement, id] : regex.placement.filter((p) => p !== id) })
-                }
-              />
-            </div>
-          ))}
-          {(
-            [
-              ["仅格式化显示", "markdownOnly"],
-              ["仅格式化提示词", "promptOnly"],
-              ["编辑时运行", "runOnEdit"],
-            ] as const
-          ).map(([label, key]) => (
-            <div key={key} className="of-row">
-              {label}
-              <Toggle label={label} on={regex[key]} set={(on) => setRegex({ [key]: on })} />
-            </div>
-          ))}
-          <div className="of-grid">
-            {(["minDepth", "maxDepth"] as const).map((key) => (
-              <label key={key}>
-                <small>{key === "minDepth" ? "最小深度" : "最大深度"}</small>
-                <input
-                  type="number"
-                  min="-1"
-                  value={regex[key] ?? ""}
-                  placeholder="不限"
-                  onChange={(e) => setRegex({ [key]: e.target.value === "" ? null : Number(e.target.value) })}
-                />
-              </label>
-            ))}
-          </div>
+          <h2>正文显示正则</h2>
+          <small>只改变屏幕上的样子。原文、朗读和记忆仍使用收到的内容。</small>
+          <button className="of-display-rule-add" type="button" onClick={() => change({ ...data, displayRules: [...data.displayRules, { name: "新规则", enabled: true, find: "", replace: "", flags: "g" }] })}>新增显示规则</button>
+          <label className="of-display-rule-import"><span>导入酒馆 regex JSON</span><input type="file" accept="application/json,.json" onChange={async (event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0]; if (!file) return;
+            try {
+              const parsed = JSON.parse(await file.text());
+              const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.regex) ? parsed.regex : Array.isArray(parsed.data) ? parsed.data : [parsed];
+              const imported = list.map((rule: Record<string, unknown>) => ({ name: String(rule.scriptName || rule.name || "导入规则"), enabled: !rule.disabled, find: String(rule.findRegex || rule.find || ""), replace: String(rule.replaceString || rule.replace || ""), flags: "g" }));
+              if (!imported.length) throw new Error("文件里没有可用的正则规则");
+              change({ ...data, displayRules: [...data.displayRules, ...imported] });
+            } catch (error) { window.alert((error as Error).message || "无法读取正则 JSON"); }
+            input.value = "";
+          }} /></label>
+          <div className="of-display-rules">{data.displayRules.map((rule, i) => <details className="of-display-rule" key={i}>
+            <summary><strong>{rule.name || `规则 ${i + 1}`}</strong><span className="of-display-rule-toggle" onClick={(event) => event.stopPropagation()}><Toggle label={`启用${rule.name}`} on={rule.enabled} set={(enabled) => change({ ...data, displayRules: data.displayRules.map((item, n) => n === i ? { ...item, enabled } : item) })} /></span><span className="of-display-rule-arrow" aria-hidden="true">⌄</span></summary>
+            <label><small>名称</small><input value={rule.name} onChange={(e) => change({ ...data, displayRules: data.displayRules.map((item, n) => n === i ? { ...item, name: e.target.value } : item) })} /></label>
+            <label><small>查找（正则）</small><input value={rule.find} onChange={(e) => change({ ...data, displayRules: data.displayRules.map((item, n) => n === i ? { ...item, find: e.target.value } : item) })} /></label>
+            <label><small>替换</small><input value={rule.replace} onChange={(e) => change({ ...data, displayRules: data.displayRules.map((item, n) => n === i ? { ...item, replace: e.target.value } : item) })} /></label>
+            <small>作用于：显示</small>
+            <button className="of-display-rule-delete" type="button" aria-label="删除规则" onClick={() => change({ ...data, displayRules: data.displayRules.filter((_, n) => n !== i) })}>删除</button>
+          </details>)}</div>
+          <details className="of-prompt-regex">
+            <summary>提示词正则 · 酒馆兼容</summary>
+            <button type="button" onClick={() => change({ ...data, regex: { ...defaults.regex }, rules: regex.findRegex ? [...data.rules, regex] : data.rules })}>新增提示词正则</button>
+            {data.rules.map((rule, i) => <button type="button" key={i} onClick={() => change({ ...data, regex: rule, rules: data.rules.map((r, j) => j === i ? regex : r) })}>切换编辑 · {rule.scriptName || rule.findRegex}</button>)}
+            <div className="of-row">启用<Toggle label="提示词正则启用" on={!regex.disabled} set={(on) => setRegex({ disabled: !on })} /></div>
+            <label><small>脚本名称</small><input value={regex.scriptName} onChange={(e) => setRegex({ scriptName: e.target.value })} /></label>
+            <label><small>查找正则表达式</small><input value={regex.findRegex} onChange={(e) => setRegex({ findRegex: e.target.value })} /></label>
+            <label><small>替换为</small><input value={regex.replaceString} onChange={(e) => setRegex({ replaceString: e.target.value })} /></label>
+            <label><small>去除字符串 · 每行一项</small><textarea value={regex.trimStrings.join("\n")} onChange={(e) => setRegex({ trimStrings: e.target.value.split("\n") })} /></label>
+            {([["用户输入", 1], ["角色输出", 2], ["世界书", 5]] as const).map(([label, id]) => <div key={id} className="of-row">{label}<Toggle label={label} on={regex.placement.includes(id)} set={(on) => setRegex({ placement: on ? [...regex.placement, id] : regex.placement.filter((p) => p !== id) })} /></div>)}
+            {([["仅格式化显示", "markdownOnly"], ["仅格式化提示词", "promptOnly"], ["编辑时运行", "runOnEdit"]] as const).map(([label, key]) => <div key={key} className="of-row">{label}<Toggle label={label} on={regex[key]} set={(on) => setRegex({ [key]: on })} /></div>)}
+            <div className="of-grid">{(["minDepth", "maxDepth"] as const).map((key) => <label key={key}><small>{key === "minDepth" ? "最小深度" : "最大深度"}</small><input type="number" min="-1" value={regex[key] ?? ""} placeholder="不限" onChange={(e) => setRegex({ [key]: e.target.value === "" ? null : Number(e.target.value) })} /></label>)}</div>
+            <small>正文显示规则只改呈现。这里的酒馆正则按原来的作用范围生效。</small>
+          </details>
         </>
       )}
     </div>
@@ -747,7 +695,7 @@ export default function Book({
     预设: "某猫预设 · 温度 " + preset.temperature.toFixed(2),
     世界书: "宫殿 · 已启用 " + entries.filter((e) => !e.disable).length + " / " + entries.length + " 条",
     作者注: "每 " + note.note_interval + " 条消息一次",
-    正则美化: "查找与替换",
+    正则: "正文显示 · 查找与替换",
     接口: "主接口 · 副接口 · 语音",
     舞台: "字幕速度 · 打字机 · 自动换房",
   };
@@ -811,7 +759,7 @@ export default function Book({
                           预设: "预",
                           世界书: "书",
                           作者注: "注",
-                          正则美化: "正",
+                          正则: "正",
                           接口: "接",
                           舞台: "台",
                         }[name]
