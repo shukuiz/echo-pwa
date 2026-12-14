@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import { useWindowModel } from "@/lib/window-model";
 import { rooms, poster, lightNames, weatherNames, type Scene } from "./scene";
-import { loadSession, persist, saveSession, storyLines, type Session, type Models } from "./api";
+import { loadSession, patient, persist, saveSession, storyLines, type Session, type Models } from "./api";
 import { hydrate, type Settings } from "./settings";
 import Book, { type Page } from "./Book";
 
@@ -35,6 +35,7 @@ export function Options({
 export default function Lobby({ play }: { play: (s: Session) => void }) {
   const [lib, set] = useState<Library>(),
     [error, warn] = useState(""),
+    [waiting, wait] = useState(false),
     [query, search] = useState(""),
     [settings, change] = useState<Settings>(),
     [book, open] = useState<Page | null>(null);
@@ -49,6 +50,7 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
   const fail = (e: unknown) => warn((e as Error).message);
   useEffect(() => {
     let active = true;
+    const live = { get active() { return active; } };
     async function start() {
       const params = new URLSearchParams(location.search),
         id = params.get("id"),
@@ -57,9 +59,9 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
       if (!active) return;
       const inviteId = params.get("invite");
       if (inviteId) {
-        const session = await jsonFetch<Session>("/api/offline/sessions", {
+        const session = await patient(() => jsonFetch<Session>("/api/offline/sessions", {
           method: "POST", body: JSON.stringify({ inviteId }),
-        });
+        }), () => wait(true), live);
         if (!active) return;
         history.replaceState(null, "", "/offline?id=" + session.sessionId);
         play({ ...session, profile: hydrate(data.profile) });
@@ -95,6 +97,15 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
       live = false;
     };
   }, [go, choice]);
+  if (waiting && !error && !lib)
+    return (
+      <div className="of-shade">
+        <div className="of-menu" aria-live="polite">
+          <p>祂还在写上一段…</p>
+          <a href="/offline">场次大厅</a>
+        </div>
+      </div>
+    );
   if (error)
     return (
       <div className="of-shade">

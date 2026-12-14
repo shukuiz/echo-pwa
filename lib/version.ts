@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.1";
+export const APP_VERSION = "0.44.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-15", title: "线下 · 分页与日语修好",
+    version: APP_VERSION, date: "2026-12-15", title: "线下 · 祂写的时候也能进来",
+    items: [
+      { t: "等祂写完", d: "祂在写回复时，打开线下、看场次大厅、再点邀请「进去」都不会被挡住。进到正在写的那一场，会显示「祂还在写…」，写完自动出现。" },
+    ],
+  },
+  {
+    version: "0.44.1", date: "2026-12-15", title: "线下 · 分页与日语修好",
     items: [
       { t: "分页", d: "线下字幕只在段落或整句结束处翻页，不再切在半句中间。" },
       { t: "日语台词", d: "用导入预设时，祂的台词照常说日语并带中文翻译，字幕页有日语时可以点 ♪ 朗读。" },
