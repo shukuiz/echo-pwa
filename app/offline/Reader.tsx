@@ -126,7 +126,7 @@ export function Caption({
             className="of-caption-play"
             aria-label="朗读这一页"
             aria-pressed={speech?.id === id && speech.playing}
-            onClick={() => speak({ kind: "dialogue", text }, id)}
+            onClick={() => speak({ kind: "dialogue", text: line.speech || text }, id)}
           >
             {speech?.id === id || failedId === id ? <Reading playing={speech?.playing} failed={failedId === id} /> : "♪"}
           </button>

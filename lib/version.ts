@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.0";
+export const APP_VERSION = "0.44.1";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-15", title: "聊天邀约与线下阅读",
+    version: APP_VERSION, date: "2026-12-15", title: "线下 · 分页与日语修好",
+    items: [
+      { t: "分页", d: "线下字幕只在段落或整句结束处翻页，不再切在半句中间。" },
+      { t: "日语台词", d: "用导入预设时，祂的台词照常说日语并带中文翻译，字幕页有日语时可以点 ♪ 朗读。" },
+      { t: "聊天格式", d: "线下正文不再出现「语音条」这类手机聊天格式。" },
+    ],
+  },
+  {
+    version: "0.44.0", date: "2026-12-15", title: "聊天邀约与线下阅读",
     items: [
       { t: "聊天与邀约", d: "日常聊天由一次模型回复同时给出晚潮结算与朗读语气。祂也可以在聊天里发线下邀请，点「进去」就能到对应房间。需要新版 Echo 后端，朗读需接通语音接口。" },
       { t: "线下字幕", d: "导入酒馆预设后，长回复也能点文字翻页。生成完从这段的开头读，展开全文也会定位到段首。" },

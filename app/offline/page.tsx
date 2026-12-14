@@ -18,7 +18,7 @@ import Book, { type Page } from "./Book";
 import { Reader, Caption, type Mode } from "./Reader";
 import Lobby, { Options } from "./Lobby";
 import { hydrate } from "./settings";
-import { captionPages, completeProse, firstPageOfLastReply, type Line } from "./presentation";
+import { captionPages, completeProse, firstPageOfLastReply, speakableProse, type Line } from "./presentation";
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
 import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
@@ -109,9 +109,18 @@ function PlayRoom({ initial }: { initial: Session }) {
     if (line.rich) {
       if (typeof document === "undefined") return [{ ...line, sourceIndex }];
       const pages = tavernPages(line.text, line.character, captionLimit);
-      return pages.length ? pages.map((html, pageIndex) => ({
-        ...line, pageHTML: html, sourceIndex, captionPage: pageIndex + 1, captionTotal: pages.length,
-      })) : [{ ...line, text: "", sourceIndex }];
+      let dialogue = 0;
+      return pages.length ? pages.map((html, pageIndex) => {
+        const box = document.createElement("div");
+        box.innerHTML = html;
+        box.querySelectorAll("style, details:not([open]) > :not(summary)").forEach(node => node.remove());
+        box.querySelectorAll("br, p, li, div").forEach(node => node.after(document.createTextNode("\n")));
+        const speech = speakableProse(box.textContent || "", true, settings.displayRules);
+        return {
+          ...line, pageHTML: html, sourceIndex, captionPage: pageIndex + 1, captionTotal: pages.length,
+          ...(speech ? { kind: "dialogue" as const, speech, voiceId: dialogueId(String(sourceIndex), dialogue++, speech) } : { kind: undefined }),
+        };
+      }) : [{ ...line, text: "", sourceIndex }];
     }
     const pages = captionPages(line.text, settings.displayRules, captionLimit);
     if (!pages.length) return [{ ...line, text: "", sourceIndex }];

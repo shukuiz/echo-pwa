@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { preview } from "../src/offline/imports.js";
-import { buildOfflinePrompt, opening, stageRule } from "../src/offline/prompt.js";
+import { buildOfflinePrompt, lateStageRule, opening, stageRule } from "../src/offline/prompt.js";
 import { runTavern } from "../src/offline/prompt-worker.js";
 
 const names = { user: "Player", char: "Role" };
@@ -61,6 +61,7 @@ test("酒馆相对顺序、历史角色、世界书预算和同深度优先级",
     { role: "user", name: "Player", content: "go" },
     { role: "user", content: "go!" },
     { role: "system", content: "value" },
+    { role: "system", content: lateStageRule("Role") },
     { role: "system", content: "After" },
   ]);
 });
