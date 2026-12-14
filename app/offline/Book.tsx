@@ -232,7 +232,7 @@ function EntryEditor({
 const samplers = [
   ["temperature", "温度", 0, 2, 0.01],
   ["top_p", "Top P", 0, 1, 0.01],
-  ["openai_max_tokens", "回复上限", 1, 8192, 1, " tokens"],
+  ["openai_max_tokens", "回复上限", 1, 65536, 1, " tokens"],
   ["openai_max_context", "上下文", 512, 131072, 1, " tokens"],
   ["repetition_penalty", "重复惩罚", 1, 2, 0.01],
   ["frequency_penalty", "频率惩罚", -2, 2, 0.01],

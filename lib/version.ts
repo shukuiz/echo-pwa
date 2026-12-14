@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.4";
+export const APP_VERSION = "0.43.5";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-14", title: "线下 v2.3.1 · 酒馆导入",
+    version: APP_VERSION, date: "2026-12-15", title: "线下 · 回复上限调大",
+    items: [
+      { t: "回复上限", d: "线下 → 设定册里的回复上限最大从 8192 调到 65536 tokens，导入的预设也不再被压到 8192。" },
+    ],
+  },
+  {
+    version: "0.43.4", date: "2026-12-14", title: "线下 v2.3.1 · 酒馆导入",
     items: [
       { t: "导入酒馆预设", d: "线下 → 设定册 → 导入导出可看到预设原名或文件名。新版 Echo 后端按酒馆顺序发送提示词、对话和世界书，并区分发给 AI 和只给你看的正则。" },
       { t: "阅读酒馆格式", d: "在线下半屏、全文和字幕里，导入正则生成的格式会按 Markdown 和 HTML 显示，折叠内容可以点开。重新导入原文件可恢复旧版没保存的名称和规则。" },

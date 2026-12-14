@@ -147,7 +147,7 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
   const { messages } = prepared;
   Object.assign(report, prepared.report);
   const tokens = estTokens(messages.map((m) => m.content).join("\n"));
-  const max = Math.max(1, Math.min(8192, Number(settings.preset?.openai_max_tokens) || 2048));
+  const max = Math.max(1, Math.min(65536, Number(settings.preset?.openai_max_tokens) || 2048));
   if (tokens + max > Math.min(131072, Number(settings.preset?.openai_max_context) || 65536))
     throw problem("预计 " + tokens + " 输入 token，请缩短内容或调整预设中的上下文上限");
   if (tokens > 24000) notes.push("本轮较长，约 " + tokens + " 输入 token");
