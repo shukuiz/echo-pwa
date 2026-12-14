@@ -18,7 +18,7 @@ import Book, { type Page } from "./Book";
 import { Reader, Caption, type Line, type Mode } from "./Reader";
 import Lobby, { Options } from "./Lobby";
 import { hydrate } from "./settings";
-import { captionPages, firstPageOfLastReply, speakableProse } from "./presentation";
+import { captionPages, completeProse, firstPageOfLastReply } from "./presentation";
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
 import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
@@ -67,8 +67,8 @@ function PlayRoom({ initial }: { initial: Session }) {
   const [editing, edit] = useState(false);
   const [error, warn] = useState("");
   const [intro, setIntro] = useState(true);
-  const [keyboard, setKeyboard] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<{ height: number; top: number }>();
+  const keyboard = !!viewport;
   const [cue, move] = useState<Scene>(),
     [panel, stage] = useState(false),
     [carry, keep] = useState(true),
@@ -93,19 +93,29 @@ function PlayRoom({ initial }: { initial: Session }) {
   const [failed, retry] = useState<{ action: Action; text: string; reply: string; event?: Event }>();
   const mood = last?.versions[version].mood || "neutral",
     sound = useSound(settings.audio, scene, mood, warn, settings.displayRules);
-  const saved = storyLines(session, settings.slots.Greeting);
+  const saved = useMemo(() => storyLines(session, settings.slots.Greeting), [session, settings.slots.Greeting]);
   const lines = pending ?? saved;
   const [mode, modeChange] = useState<Mode>(lines.length ? "caption" : "half");
   const captionLimit = typeof window === "undefined" ? 100 : Math.max(24, Math.min(100, Math.floor(((window.innerWidth - 54) / settings.stage.font) * ((window.innerHeight * settings.stage.height / 100 - 42) / (settings.stage.font * 1.76)))));
-  const captionEntries = useMemo(() => lines.flatMap((line, sourceIndex) => {
+  const captionEntries = useMemo(() => lines.flatMap<Line & { sourceIndex?: number }>((line, sourceIndex) => {
     if (line.speaker !== "祂") return [{ ...line, captionPage: 1, captionTotal: 1 }];
     const pages = captionPages(line.text, settings.displayRules, captionLimit);
+    if (!pages.length) return [{ ...line, text: "", sourceIndex }];
     return pages.map((block, pageIndex) => ({ ...line, text: block.text, translation: block.translation, kind: block.kind, captionPage: pageIndex + 1, captionTotal: pages.length, sourceIndex }));
-  }), [last?.display, session.revision, pending, settings.displayRules, captionLimit]);
+  }), [lines, settings.displayRules, captionLimit]);
   const [position, setIndex] = useState(() => firstPageOfLastReply(captionEntries));
-  const index = Math.max(0, Math.min(position, captionEntries.length - 1));
-  useEffect(() => setIndex(firstPageOfLastReply(captionEntries)), [captionEntries]);
-  const stream = busy ? (lines[lines.length - 1]?.text.length ?? 0) : null;
+  const streaming = pending !== null;
+  const index = streaming ? captionEntries.length - 1 : Math.max(0, Math.min(position, captionEntries.length - 1));
+  const current = captionEntries[index];
+  const wasStreaming = useRef(false);
+  useLayoutEffect(() => {
+    if (!streaming) {
+      setIndex(wasStreaming.current && mode === "caption" && !failed
+        ? captionEntries.length - 1 : firstPageOfLastReply(captionEntries));
+    }
+    wasStreaming.current = streaming;
+  }, [captionEntries, streaming, mode, failed]);
+  const stop = () => abort.current?.abort();
   const heading = "第 " + scene.act + " 幕 · " + rooms[scene.room];
 
   useEffect(() => {
@@ -127,15 +137,20 @@ function PlayRoom({ initial }: { initial: Session }) {
     const view = window.visualViewport;
     if (!view) return;
     const resize = () => {
-      if (!root.current || view.scale !== 1) return;
-      root.current.style.height = view.height + "px";
-      root.current.style.top = view.offsetTop + "px";
-      setKeyboard(window.innerHeight - view.height > 100);
+      if (view.scale !== 1) return;
+      // Standalone Safari can report a visual viewport shorter than the
+      // layout viewport even after dismissal. Only constrain an open keyboard.
+      const open = window.innerHeight - view.height > 100;
+      setViewport(open ? { height: view.height, top: view.offsetTop } : undefined);
     };
     resize();
+    window.addEventListener("resize", resize);
+    window.addEventListener("pageshow", resize);
     view.addEventListener("resize", resize);
     view.addEventListener("scroll", resize);
     return () => {
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("pageshow", resize);
       view.removeEventListener("resize", resize);
       view.removeEventListener("scroll", resize);
     };
@@ -146,7 +161,7 @@ function PlayRoom({ initial }: { initial: Session }) {
     if (settings.audio.auto) sound.unlock();
     rest(undefined);
     retry(undefined);
-    modeChange("half");
+    modeChange((prev) => prev === "caption" ? "half" : prev);
     if (event?.scene)
       move({ ...scene, ...event.scene, props: event.scene.room ? {} : { ...scene.props, ...event.scene.props } });
     const history = saved.slice();
@@ -154,7 +169,13 @@ function PlayRoom({ initial }: { initial: Session }) {
     if (action === "reroll") history.pop();
     if (text) history.push({ speaker: "你", text });
     let reply = "";
-    const paint = () => preview([...history, { speaker: "祂", text: reply || "…" }]);
+    let visible: string | undefined;
+    const paint = () => {
+      const complete = completeProse(reply);
+      if (complete === visible) return;
+      visible = complete;
+      preview([...history, { speaker: "祂", text: complete }]);
+    };
     working(true);
     warn("");
     paint();
@@ -177,9 +198,7 @@ function PlayRoom({ initial }: { initial: Session }) {
         event,
       );
       setSession({ ...next, previous: session.previous });
-      if (settings.audio.auto) sound.speak(speakableProse(storyLines(next, "").at(-1)?.text || "", settings.audio.dialogue, settings.displayRules));
-      if (text) setDraft("");
-      edit(false);
+      if (settings.audio.auto) void sound.speak(storyLines(next, "").at(-1)?.text || "", next.requestId);
     } catch (error) {
       retry({ action, text, reply, event });
       warn(abort.current?.signal.aborted ? "已停止" : messageOf(error));
@@ -256,11 +275,14 @@ function PlayRoom({ initial }: { initial: Session }) {
     return () => clearInterval(timer);
   }, [settings.stage.clock, busy, session]);
   function send(text?: string) {
+    if (busy) return;
+    if (editing) edit(false);
+    if (text) setDraft("");
     void respond(editing ? "edit" : text ? "new" : "continue", text);
   }
   function setMode(next: Mode) {
     if (next === "caption") {
-      if (busy || !lines.length) return;
+      if (!lines.length) return;
       setIndex(firstPageOfLastReply(captionEntries));
       edit(false);
     }
@@ -317,7 +339,7 @@ function PlayRoom({ initial }: { initial: Session }) {
       working(false);
     }
   }
-  const full = mode === "full" || (keyboard && mode === "half");
+  const full = mode === "full";
   const covered = !!(
     book ||
     end ||
@@ -334,6 +356,7 @@ function PlayRoom({ initial }: { initial: Session }) {
     line
   );
   const style = {
+    ...viewport,
     "--size": settings.stage.font + "px",
     "--leading": settings.stage.leading,
     "--gap": settings.stage.gap + "px",
@@ -343,7 +366,6 @@ function PlayRoom({ initial }: { initial: Session }) {
     <div
       style={style}
       className="of-room"
-      ref={root}
       data-keyboard={keyboard}
       onKeyDown={(e) => {
         if (!busy && e.key === "Escape") {
@@ -386,7 +408,7 @@ function PlayRoom({ initial }: { initial: Session }) {
       />
       {intro && <div className="of-intro">{heading}</div>}
       <div className="of-play" aria-hidden={covered} style={{ visibility: covered ? "hidden" : undefined }}>
-        {!full && (
+        {!full && !keyboard && (
           <header>
             <button disabled={busy} onClick={() => save({ draft }, true)}>
               ‹ 聊天
@@ -411,42 +433,31 @@ function PlayRoom({ initial }: { initial: Session }) {
             </button>
           </header>
         )}
-        {mode === "caption" && lines.length ? (
-          <>
-            <Caption
-              key={index + captionEntries[index]?.text}
-              line={captionEntries[index]}
-              index={(captionEntries[index].captionPage || 1) - 1}
-              total={captionEntries[index].captionTotal || 1}
-              stage={settings.stage}
-              rules={settings.displayRules}
-              canContinue={index === captionEntries.length - 1}
-              open={() => setMode("half")}
-              next={() => (index === captionEntries.length - 1 ? setMode("half") : setIndex(index + 1))}
-            />
-            <form
-              className="of-mini"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (draft.trim()) send(draft.trim());
-              }}
-            >
-              <input
-                placeholder="写下你的回应…"
-                value={draft}
-                onFocus={() => setMode("half")}
-                onChange={(e) => setDraft(e.target.value)}
+        {keyboard && <div className="of-room-name">{rooms[scene.room]}</div>}
+        <Reader
+            caption={mode === "caption" && current ? (
+              <Caption
+                key={index + current.text}
+                line={current}
+                index={(current.captionPage || 1) - 1}
+                total={current.captionTotal || 1}
+                stage={settings.stage}
+                streaming={streaming}
+                stop={stop}
+                speak={sound.speak}
+                playingId={sound.playingId}
+                canContinue={index === captionEntries.length - 1}
+                open={() => setMode("half")}
+                next={() => (index === captionEntries.length - 1 ? setMode("half") : setIndex(index + 1))}
               />
-              <button disabled={!draft.trim()}>发送</button>
-            </form>
-          </>
-        ) : (
-          <Reader
+            ) : undefined}
             tools={() => quick(true)}
-            stop={() => abort.current?.abort()}
+            stop={stop}
+            playingId={sound.playingId}
+            keyboardHeight={viewport?.height}
             selectLine={selectLine}
             speak={sound.speak}
-            {...{ full, lines, version, stream, setMode, draft, editing, edit, send, scene }}
+            {...{ full, lines, version, busy, streaming, setMode, draft, editing, edit, send, scene }}
             setDraft={setDraft}
             count={last?.versions.length ?? 0}
             switchVersion={(v) => void save({ version: v })}
@@ -455,7 +466,6 @@ function PlayRoom({ initial }: { initial: Session }) {
             menu={() => showMenu(true)}
             displayRules={settings.displayRules}
           />
-        )}
       </div>
       {menu && (
         <div className="of-shade" onClick={() => showMenu(false)}>
@@ -569,7 +579,8 @@ function PlayRoom({ initial }: { initial: Session }) {
         <div className="of-retry">
           <details>
             <summary>未保存的片段</summary>
-            {failed.reply || "未收到正文"}
+            {failed.text && <p>你写的「{failed.text}」</p>}
+            {completeProse(failed.reply) || "未收到完整正文"}
           </details>
           <button disabled={busy} onClick={() => respond(failed.action, failed.text, false, failed.event)}>
             重试

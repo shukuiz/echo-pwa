@@ -22,41 +22,54 @@ export function applyDisplayRules(text: string, rules: DisplayRule[] = []) {
   }, String(text ?? ""));
 }
 
+// Keep unfinished tokens out of display rules and both readers. A translation
+// belongs to the previous line, even when a chunk ends in the middle of "]]".
+export function completeProse(source: string) {
+  const pairs: Record<string, string> = {
+    "[[": "]]", "「": "」", "『": "』", "“": "”", '"': '"', "*": "*", "**": "**",
+    "(": ")", "（": "）", "〔": "〕", "[": "]", "<": ">",
+  };
+  let end = 0;
+  for (let i = 0; i < source.length; i++) {
+    const pair = source.slice(i, i + 2);
+    const open = pair === "[[" || pair === "**" ? pair : source[i];
+    const close = pairs[open];
+    if (close) {
+      const pos = source.indexOf(close, i + open.length);
+      if (pos < 0) break;
+      i = pos + close.length - 1;
+      // Wait for the translation (or the line break) before mounting dialogue.
+      if (!'「『“"'.includes(open)) end = i + 1;
+    } else if (open === "\n") end = i + 1;
+  }
+  return source.slice(0, end).trimEnd();
+}
+
 export function proseBlocks(source: string, rules: DisplayRule[] = []): ProseBlock[] {
   const value = applyDisplayRules(source, rules);
   const result: ProseBlock[] = [];
-  const rows = value.split(/\n+/).map((row) => row.trim()).filter(Boolean);
+  const rows = value.replace(/(\[\[tr:.*?\]\])/g, "$1\n").split(/\n+/).map((row) => row.trim()).filter(Boolean);
   for (let i = 0; i < rows.length; i++) {
-    let row = rows[i];
-    const translation = /\[\[tr:([\s\S]*?)(?:\]\]|\]?$)/.exec(row);
-    if (translation) {
-      const spoken = row.slice(0, translation.index).trim();
-      const quotedChunks = spoken.split(/(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")/g).filter(Boolean);
-      const hasQuotes = quotedChunks.some((chunk) => /^(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/.test(chunk));
-      if (!hasQuotes) {
-        if (spoken) result.push({ kind: "dialogue", text: cleanQuotes(spoken), translation: translation[1].trim() });
-        else if (result.length) result[result.length - 1].translation = translation[1].trim();
-        continue;
-      }
-      let translated: ProseBlock | undefined;
-      for (const chunk of quotedChunks) {
-        const quoted = /^(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/.test(chunk);
-        const text = cleanQuotes(chunk);
-        if (!text) continue;
-        const block: ProseBlock = { kind: quoted || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "dialogue" : "narrative", text };
-        result.push(block);
-        if (quoted) translated = block;
-      }
-      if (translated) translated.translation = translation[1].trim();
-      continue;
-    }
+    const translation = /\[\[tr:([\s\S]*?)(?:\]\]|\]?$)/.exec(rows[i]);
+    const row = translation ? rows[i].slice(0, translation.index).trim() : rows[i];
+    const start = result.length;
+    let quotedBlock: ProseBlock | undefined;
     const chunks = row.split(/(\*[^*]+\*|\([^()]+\)|（[^（）]+）|〔[^〕]+〕|\[[^\]]+\]|「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")/g).filter(Boolean);
     for (const chunk of chunks) {
       const action = /^(\*[^*]+\*|\([^()]+\)|（[^（）]+）|〔[^〕]+〕|\[[^\]]+\])$/.test(chunk);
       const quoted = /^(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/.test(chunk);
       const text = action ? chunk.replace(/^\*/, "").replace(/\*$/, "").replace(/^[（(〔\[]/, "").replace(/[）)〕\]]$/, "").trim() : cleanQuotes(chunk);
       if (!text) continue;
-      result.push({ kind: action ? "action" : quoted || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "dialogue" : "narrative", text });
+      const dialogue = quoted || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
+      const block: ProseBlock = { kind: action ? "action" : dialogue ? "dialogue" : "narrative", text };
+      result.push(block);
+      if (quoted) quotedBlock = block;
+    }
+    if (translation) {
+      const block = quotedBlock ?? result.at(-1);
+      if (!block) continue;
+      if (result.length > start && block.kind === "narrative") block.kind = "dialogue";
+      block.translation = translation[1].trim();
     }
   }
   return result;
@@ -92,8 +105,16 @@ export function captionPages(text: string, rules: DisplayRule[] = [], maxCharact
   return pages;
 }
 
+export function speakableBlock(block: ProseBlock) {
+  if (block.kind !== "dialogue") return "";
+  const line = cleanQuotes(block.text);
+  return /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line) ? line : "";
+}
+
 export function speakableProse(text: string, dialogueOnly: boolean, rules: DisplayRule[] = []) {
   return proseBlocks(text, rules)
-    .filter((block) => block.kind === "dialogue" && /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(block.text))
-    .map((block) => block.text.replace(/\[\[tr:[^\]]*\]\]?$/g, "").trim()).join("。").trim();
+    .filter((block) => !dialogueOnly || block.kind === "dialogue")
+    .map(speakableBlock)
+    .filter(Boolean)
+    .reduce((spoken, line) => spoken && !/[。！？!?]$/.test(spoken) ? spoken + "。" + line : spoken + line, "");
 }

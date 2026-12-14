@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.1";
+export const APP_VERSION = "0.43.2";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-13", title: "线下 · 正文、字幕和朗读修整",
+    version: APP_VERSION, date: "2026-12-14", title: "线下 · 等回应时接着写，点一句听一句",
+    items: [
+      { t: "写回应", d: "发出后输入框立即清空。等祂说话时可以先写下一句，也能下滑收回字幕，随时停止生成。" },
+      { t: "点播台词", d: "半屏和全文里点一句日语台词就能听，再点停止。名字旁的「♪ 整段」读整条里的台词，字幕右上的 ♪ 只读这一页。需要在设定册 → 接口 → 语音接通 MiniMax。" },
+      { t: "导入预设", d: "设定册 → 导入导出会列出提示词和正则数量。预设附带的正则在「正则」里标有「来自预设」，重新导入会保留手写规则。正则导入和导入前自动备份需要新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.43.1", date: "2026-12-13", title: "线下 · 正文、字幕和朗读修整",
     items: [
       { t: "接口与模型", d: "设定册 → 接口的地址和 Key 现在整行显示，点模型可搜索、排序并选择。首次打开会读取模型，之后本页记住列表。" },
       { t: "正文与字幕", d: "设定册 → 正则美化新增只影响显示的正文规则，可编辑或导入酒馆 JSON。台词、译文、旁白和动作会分开排版，字幕按块翻页。" },
@@ -15,7 +23,7 @@ export const CHANGELOG: ChangeNote[] = [
     ],
   },
   {
-    version: APP_VERSION, date: "2026-12-13", title: "线下 · 和祂一起走进房间",
+    version: "0.43.0", date: "2026-12-13", title: "线下 · 和祂一起走进房间",
     items: [
       { t: "从聊天进门", d: "点聊天顶栏的「线下」继续当前角色的故事。桌面「线下」可以挑选场次、另开分支，在回忆册里搜索和导出。散场前能选哪些事带回聊天。" },
       { t: "在房间里相遇", d: "进入剧场后可换房、触碰物件、一起下棋或弹琴。房间、立绘和环境音需要新版后端和房间资源，资源加载时先显示静景。" },

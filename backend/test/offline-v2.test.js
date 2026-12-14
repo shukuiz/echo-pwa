@@ -140,3 +140,34 @@ test("分支保留所选版本并还原道具、源场次不变，旧版本号�
   assert.equal(branch.scene.pose, "sit");
   assert.throws(() => check(s, { sessionId: "a", revision: 4 }), { statusCode: 409 });
 });
+
+test("预设收进酒馆与 SPreset 正则，重复的只留一份，不带入脚本和连接", () => {
+  const prompts = [{ identifier: "main", content: "世界" }];
+  const one = { id: "one", scriptName: "改显示", findRegex: "/花/g", replaceString: "雪", markdownOnly: true, placement: [2] };
+  const two = { ...one, id: "two", scriptName: "改发送", markdownOnly: false, promptOnly: true };
+  const { patch, issues } = file({
+    prompts, extensions: { regex_scripts: [one], SPreset: { RegexBinding: { regexes: [one, two] } }, scripts: ["ignored"] },
+    custom_url: "https://example.invalid",
+  });
+  assert.deepEqual(issues, []);
+  assert.equal(patch.preset.extensions, undefined);
+  assert.equal(patch.preset.custom_url, undefined);
+  assert.deepEqual(patch.rules.map((r) => [r.scriptName, r.fromPreset]), [["改显示", true], ["改发送", true]]);
+  assert.equal(regexText("花", patch.rules, 2, names, { isMarkdown: true }), "雪");
+  assert.equal(regexText("花", patch.rules, 2, names, { isPrompt: true }), "雪");
+  assert.equal(file({ ...one, fromPreset: true }).patch.rules[0].fromPreset, false);
+  assert.deepEqual(file({ prompts }).patch.rules, []);
+});
+
+test("损坏的预设正则不影响提示词和其他规则，只有真问题才提示", () => {
+  const prompts = [{ identifier: "main" }];
+  const { patch, issues } = file({ prompts, extensions: { regex_scripts: [
+    null, { findRegex: "/(?<=x)y/", markdownOnly: true }, { findRegex: "/花/", promptOnly: true },
+  ] } });
+  assert.deepEqual(patch.preset.prompts, prompts);
+  assert.deepEqual(patch.rules.map((r) => r.disabled), [true, false]);
+  assert.equal(issues.length, 2);
+  assert.match(issues[0], /跳过/);
+  assert.match(issues[1], /停用/);
+  assert.deepEqual(file({ prompts }).issues, []);
+});

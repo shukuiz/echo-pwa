@@ -6,7 +6,7 @@ import type { Song, SongList } from "@/lib/cloud-music";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import type { Settings } from "./settings";
 import type { Scene } from "./scene";
-import { speakableProse } from "./presentation";
+import { speakableBlock, speakableProse, type ProseBlock } from "./presentation";
 
 type Mix = Settings["audio"];
 const moods = { neutral: "静谧", happy: "欢欣", sad: "低落" };
@@ -152,15 +152,15 @@ export function useSound(mix: Mix, scene: Scene, mood: string, warn: (text: stri
     effect("door");
     effect("step");
   });
-  async function speak(text: string) {
+  async function speak(text: string | ProseBlock, id?: string) {
     unlock();
-    const line = speakableProse(text, mix.dialogue, displayRules);
+    const line = typeof text === "string" ? speakableProse(text, mix.dialogue, displayRules) : speakableBlock(text);
     if (!line) return warn("这一段没有可朗读的日语台词");
     if (!audio.voiceConfigLoaded) return warn("正在读取语音设置，请稍后再点一次 ♪");
     if (audio.voiceConfigError) return warn("读取语音设置失败，请检查网络后再点一次 ♪");
     if (!audio.voiceConfig.enabled) return warn("请先在设定册 → 接口 → 语音开启语音");
     if (!audio.voiceConfig.hasKey) return warn("语音已开启，但还没有填写语音 Key");
-    const result = await audio.say(text.slice(0, 80), line);
+    const result = await audio.say(id ?? line, line);
     if (result === "blocked") warn("浏览器拦截了播放，请再点一次 ♪ 重试");
     else if (result === "failed") warn("语音接口请求失败，请检查网络和语音设置后重试");
     else if (result === "unavailable") warn("语音播放器尚未就绪，请再点一次 ♪ 重试");
@@ -186,6 +186,7 @@ export function useSound(mix: Mix, scene: Scene, mood: string, warn: (text: stri
     effect,
     key,
     playing: !!audio.speech?.playing,
+    playingId: audio.speech?.playing ? audio.speech.id : undefined,
     blocked: audio.blocked,
     track: audio.song?.name || moods[group],
   };

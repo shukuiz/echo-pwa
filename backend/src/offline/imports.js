@@ -58,7 +58,7 @@ function world(book, issues) {
       const invalid =
         [...key, ...keysecondary].some((k) => k.startsWith("/") && !regexFromString(k)) ||
         !!e.characterFilter?.names?.length;
-      if (invalid) issues.push("不支持 · 第 " + (uid + 1) + " 条的条件，已停用");
+      if (invalid) issues.push("第 " + (uid + 1) + " 条的条件暂时用不了，已停用");
       return {
         ...e,
         uid,
@@ -74,14 +74,18 @@ function world(book, issues) {
     }),
   };
 }
-function rules(items, issues) {
+function rules(items, issues, fromPreset = false) {
   if (items.length > 64) throw problem("正则最多 64 条");
   return items.map((r, i) => {
-    if (typeof r.findRegex !== "string") throw problem("缺少查找式");
+    if (typeof r?.findRegex !== "string") throw problem("第 " + (i + 1) + " 条正则缺少查找式");
     const bad = !regexFromString(r.findRegex) || r.substituteRegex === 1 || !(r.promptOnly || r.markdownOnly);
-    if (bad) issues.push("不支持 · 规则 " + (i + 1) + " 含不兼容的表达式或会修改原文，已停用");
+    if (bad) issues.push("第 " + (i + 1) + " 条正则暂时用不了，已停用");
     return {
       ...r,
+      fromPreset,
+      scriptName: String(r.scriptName || ""),
+      markdownOnly: !!r.markdownOnly,
+      promptOnly: !!r.promptOnly,
       replaceString: String(r.replaceString || ""),
       trimStrings: strings(r.trimStrings),
       placement: Array.isArray(r.placement) ? r.placement.filter((p) => [1, 2, 5].includes(p)) : [],
@@ -89,6 +93,30 @@ function rules(items, issues) {
     };
   });
 }
+// SillyTavern preset-manager stores regex_scripts under extensions.
+// Some SPreset exports keep a second copy in RegexBinding.
+function presetRules(data, issues) {
+  const ext = data.extensions || {};
+  const items = [];
+  const seen = new Set();
+  for (const group of [ext.regex_scripts, ext.SPreset?.RegexBinding?.regexes,
+    ext.RegexBinding?.regexes, ext.SPreset?.regex_scripts, data.regex_scripts]) {
+    if (group == null) continue;
+    const list = Array.isArray(group) ? group : typeof group === "object" ? Object.values(group) : [];
+    if (!list.length && typeof group !== "object") issues.push("有一组正则读不出来，已跳过");
+    for (const rule of list) {
+      if (typeof rule?.findRegex !== "string" || !rule.findRegex) {
+        issues.push("有一条正则缺少查找式，已跳过");
+        continue;
+      }
+      const key = rule.id || JSON.stringify(rule, Object.keys(rule).sort());
+      if (!seen.has(key)) items.push(rule);
+      seen.add(key);
+    }
+  }
+  return rules(items, issues, true);
+}
+
 export function transcript(value) {
   const turns = value.turns || [];
   if (!Array.isArray(turns) || !turns.length) throw problem("场次中没有对话");
@@ -107,7 +135,7 @@ export function transcript(value) {
   });
 }
 export function preview(buf) {
-  const issues = ["仅保存 · 来源标记与额外说明", "不支持 · 连接信息、脚本和外部资源均不执行"];
+  const issues = [];
   let data;
   if (buf[0] === 137) {
     const texts = chunks(buf)
@@ -115,7 +143,7 @@ export function preview(buf) {
       .map((c) => pngText.decode(c.data));
     for (const name of ["ccv3", "chara"]) {
       const blocks = texts.filter((t) => t.keyword.toLowerCase() === name);
-      if (blocks.length > 1) issues.push("仅保存 · 同名块只用首个有效值");
+      if (blocks.length > 1) issues.push("有同名内容，已选用第一份能读的");
       for (const b of blocks)
         try {
           const obj = parse(Buffer.from(b.text, "base64").toString());
@@ -124,7 +152,7 @@ export function preview(buf) {
             break;
           }
         } catch {
-          issues.push("不支持 · " + name + " 块损坏");
+          issues.push(name + " 块损坏，已跳过");
         }
       if (data) break;
     }
@@ -182,7 +210,7 @@ export function preview(buf) {
     const seen = new Set();
     const valid = order.filter((e) => {
       if (!ids.has(e.identifier) || seen.has(e.identifier)) {
-        issues.push("不支持 · 缺失或重复的引用 " + e.identifier);
+        issues.push("已跳过缺失或重复的提示词 " + e.identifier);
         return false;
       }
       seen.add(e.identifier);
@@ -205,6 +233,7 @@ export function preview(buf) {
     }
     patch = {
       customPreset: true,
+      rules: presetRules(data, issues),
       preset: { ...limited, prompts, prompt_order: [{ character_id: 100001, order: valid }] },
     };
   } else if (data.entries) {
@@ -230,7 +259,6 @@ export function preview(buf) {
     };
     if (d.character_book?.entries?.length) patch.world = world(d.character_book, issues);
     if (d.extensions?.regex_scripts?.length) patch.rules = rules(d.extensions.regex_scripts, issues);
-    issues.push("仅保存 · 作者注释、系统偏好、群聊开场白与资源地址");
   } else throw problem("不支持这个文件");
   return { kind, patch, issues };
 }

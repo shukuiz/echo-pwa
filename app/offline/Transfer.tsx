@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import { upload, type Session } from "./api";
-import { defaults, type Settings } from "./settings";
+import { defaults, imported, mergePresetRules, type Settings } from "./settings";
 import { download, exportStory } from "./exportStory";
 import { poster } from "./scene";
 type Preview = { kind: string; patch: Partial<Settings> & Partial<Session>; issues: string[] };
@@ -16,6 +16,9 @@ export default function Transfer({
 }) {
   const [preview, set] = useState<Preview>(),
     [status, notice] = useState("");
+  const [filename, setFilename] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [loading, setLoading] = useState(false);
   const card = {
     ...data.card,
     name: data.charName || session?.name || "祂",
@@ -72,13 +75,19 @@ export default function Transfer({
         uid: i,
       }));
     const rules = p.rules?.map((r) => ({ ...defaults.regex, ...r }));
+    const rulePatch = p.preset
+      ? mergePresetRules(data, rules || [])
+      : rules?.length
+        ? { regex: rules[0], rules: rules.slice(1) }
+        : {};
     change({
       ...data,
       ...p,
       slots: { ...data.slots, ...p.slots },
       preset: { ...data.preset, ...p.preset },
       world: entries ? { ...p.world, entries: Object.fromEntries(entries.map((e) => [e.uid, e])) } : data.world,
-      ...(rules ? { regex: rules[0], rules: rules.slice(1) } : {}),
+      ...rulePatch,
+      [imported]: true,
     });
     set(undefined);
     notice("已应用 · 关闭设定册保存");
@@ -87,7 +96,15 @@ export default function Transfer({
     <>
       <h2>从酒馆导入</h2>
       <div className="of-entry of-group">
+        <div className="of-file">
+          <button type="button" disabled={loading} onClick={() => fileInput.current?.click()}>
+            选择文件
+          </button>
+          <small>{filename || "JSON、JSONL 或 PNG"}</small>
+        </div>
         <input
+          ref={fileInput}
+          hidden
           type="file"
           aria-label="导入文件"
           accept=".json,.jsonl,.png"
@@ -95,6 +112,8 @@ export default function Transfer({
             const input = e.target,
               file = input.files?.[0];
             if (!file) return;
+            setFilename(file.name);
+            setLoading(true);
             set(undefined);
             notice("正在检查…");
             try {
@@ -108,30 +127,52 @@ export default function Transfer({
             } catch (e) {
               notice((e as Error).message);
             } finally {
+              setLoading(false);
               input.value = "";
             }
           }}
         />
         {preview && (
           <>
-            <h2>生效 · {preview.kind}</h2>
             <p>
-              {preview.patch.charName || preview.patch.title}
-              {preview.patch.world && Object.keys(preview.patch.world.entries).length + " 条世界书"}
-              {preview.patch.preset && preview.patch.preset.prompts.length + " 个提示块"}
-              {preview.patch.rules && preview.patch.rules.length + " 条正则"}
-              {preview.patch.turns && preview.patch.turns.length + " 轮"}
+              {preview.kind === "整场" ? "将另存为新场次" : "将替换当前" + preview.kind}
+              {preview.patch.charName && " · " + preview.patch.charName}
+              {preview.patch.title && " · " + preview.patch.title}
+              {preview.patch.world && " · " + Object.keys(preview.patch.world.entries).length + " 条世界书"}
+              {preview.patch.preset && " · 共 " + preview.patch.preset.prompts.length + " 块提示词"}
+              {preview.patch.turns && " · " + preview.patch.turns.length + " 轮"}
             </p>
-            {preview.issues.map((issue, i) => (
-              <small key={i}>{issue}</small>
-            ))}
-            <small>确认后会替换同类设定，整场会另存。请先检查发送规则。</small>
+            {!!preview.patch.rules?.length && (
+              <p>
+                {preview.kind !== "正则" && "另有 "}
+                {preview.patch.rules.length} 条正则
+              </p>
+            )}
+            {preview.patch.preset && <small>接口地址、脚本这些不会导入，提示词本身都能用</small>}
+            <small>旧的这场会先自动存一份</small>
+            {preview.issues
+              .filter((issue) => !issue.startsWith("仅保存 ·") && !issue.startsWith("不支持 · 连接信息"))
+              .map((issue, i) => (
+                <p className="of-import-issue" key={i}>
+                  {issue}
+                </p>
+              ))}
             <details>
               <summary>查看字段</summary>
               <pre>{JSON.stringify(preview.patch, null, 2)}</pre>
             </details>
-            <button onClick={() => apply().catch((e) => notice(e.message))}>确认导入</button>
-            <button onClick={() => set(undefined)}>取消</button>
+            <div className="of-import-actions">
+              <button onClick={() => apply().catch((e) => notice(e.message))}>确认导入</button>
+              <button
+                onClick={() => {
+                  set(undefined);
+                  setFilename("");
+                  notice("");
+                }}
+              >
+                取消
+              </button>
+            </div>
           </>
         )}
         <small>{status}</small>

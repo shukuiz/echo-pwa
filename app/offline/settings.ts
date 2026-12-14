@@ -59,6 +59,7 @@ export const defaults = {
   note: { note_prompt: "", note_interval: 1, note_depth: 4, note_position: 1, note_role: 0 },
   // extensions/regex/index.js newRegexScript, initial editor selections
   regex: {
+    fromPreset: false,
     scriptName: "",
     findRegex: "",
     replaceString: "",
@@ -97,6 +98,7 @@ export const defaults = {
   },
 };
 type Rule = {
+  fromPreset: boolean;
   scriptName: string;
   findRegex: string;
   replaceString: string;
@@ -110,7 +112,10 @@ type Rule = {
   minDepth: number | null;
   maxDepth: number | null;
 };
+// Survives edits in the book but stays out of JSON (including turn requests).
+export const imported = Symbol("imported");
 export type Settings = Omit<typeof defaults, "world"> & {
+  [imported]?: boolean;
   world: { entries: Record<number, ReturnType<typeof place>>; recursive_scanning?: boolean };
   displayRules: DisplayRule[];
 };
@@ -145,4 +150,13 @@ export function hydrate(profile?: Partial<Settings>): Settings {
     stage: { ...defaults.stage, ...profile?.stage },
     slots: { ...defaults.slots, ...profile?.slots },
   };
+}
+
+// The rule currently open in the editor is stored separately from the rest.
+export function mergePresetRules(data: Settings, incoming: Rule[]) {
+  const manual = [data.regex, ...data.rules].filter((rule) => !rule.fromPreset &&
+    (rule.findRegex || rule.scriptName || rule.replaceString || rule.trimStrings.length));
+  const combined = [...manual, ...incoming.map((rule) => ({ ...defaults.regex, ...rule, fromPreset: true }))];
+  if (combined.length > 64) throw Error("加上手写的正则会超过 64 条，请先精简再导入");
+  return { regex: combined[0] || { ...defaults.regex }, rules: combined.slice(1) };
 }

@@ -653,9 +653,13 @@ function Fields({ data, change, page }: Props & { page: Page }) {
             <button className="of-display-rule-delete" type="button" aria-label="删除规则" onClick={() => change({ ...data, displayRules: data.displayRules.filter((_, n) => n !== i) })}>删除</button>
           </details>)}</div>
           <details className="of-prompt-regex">
-            <summary>提示词正则 · 酒馆兼容</summary>
+            <summary>提示词正则 · 酒馆兼容
+              {[regex, ...data.rules].some((rule) => rule.fromPreset) &&
+                <small>来自预设 · {[regex, ...data.rules].filter((rule) => rule.fromPreset).length} 条</small>}
+            </summary>
             <button type="button" onClick={() => change({ ...data, regex: { ...defaults.regex }, rules: regex.findRegex ? [...data.rules, regex] : data.rules })}>新增提示词正则</button>
-            {data.rules.map((rule, i) => <button type="button" key={i} onClick={() => change({ ...data, regex: rule, rules: data.rules.map((r, j) => j === i ? regex : r) })}>切换编辑 · {rule.scriptName || rule.findRegex}</button>)}
+            {data.rules.map((rule, i) => <button type="button" key={i} onClick={() => change({ ...data, regex: rule, rules: data.rules.map((r, j) => j === i ? regex : r) })}>{rule.fromPreset ? "来自预设" : "切换编辑"} · {rule.scriptName || rule.findRegex}</button>)}
+            {regex.fromPreset && <small>正在编辑 · 来自预设</small>}
             <div className="of-row">启用<Toggle label="提示词正则启用" on={!regex.disabled} set={(on) => setRegex({ disabled: !on })} /></div>
             <label><small>脚本名称</small><input value={regex.scriptName} onChange={(e) => setRegex({ scriptName: e.target.value })} /></label>
             <label><small>查找正则表达式</small><input value={regex.findRegex} onChange={(e) => setRegex({ findRegex: e.target.value })} /></label>
