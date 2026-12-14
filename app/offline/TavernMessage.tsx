@@ -49,8 +49,14 @@ function scopedStyles(source: string): string {
   }
 }
 
+// Chat-only markers (voice notes, photos) never belong in story prose.
+export function stripChatMarkers(text: string) {
+  return text.replace(/^[ \t]*\[(?:语音条|语音|图片|照片|表情|表情包|视频)[：:][^\]\n]*\][ \t]*\n?/gm, "")
+    .replace(/\[(?:语音条|语音|图片|照片|表情|表情包|视频)[：:][^\]\n]*\]/g, "");
+}
+
 export function tavernHTML(text: string, character = "") {
-  const fixed = fixMarkdown(text)
+  const fixed = fixMarkdown(stripChatMarkers(text))
     .replace(/<([^>]+)>/g, (_, contents) => "<" + contents.replaceAll('"', "\ufffe") + ">")
     .replace(quotations, (match, quote) => quote ? "<q>" + quote + "</q>" : match)
     .replaceAll("\ufffe", '"')
@@ -109,6 +115,8 @@ export function tavernPages(text: string, character: string | undefined, limit: 
   }
 
   const atomic = "details, pre, table, hr, [hidden]";
+  const sentenceEnd = /[。！？!?]/u;
+  const closers = /[」』”"’）)\]】…~～]/u;
   const consume = (node: Node, parents: HTMLElement[]) => {
     const mount = (child: Node) => {
       let branch: HTMLElement = page;
@@ -134,11 +142,18 @@ export function tavernPages(text: string, character: string | undefined, limit: 
         if (!remaining) flush();
         let count = Math.min(remaining, chars.length);
         if (count < chars.length) {
-          const punctuation = chars.slice(Math.floor(count * 0.65), count).findLastIndex(char => /[。！？!?；，、\s]/u.test(char));
-          if (punctuation >= 0) count = Math.floor(count * 0.65) + punctuation + 1;
+          // Only break after a whole sentence, never in the middle of one.
+          const end = chars.slice(0, count).findLastIndex(char => sentenceEnd.test(char));
+          if (end >= 0) count = end + 1;
+          else if (page.hasChildNodes()) { flush(); continue; }
+          else {
+            const next = chars.findIndex((char, i) => i >= count && sentenceEnd.test(char));
+            count = next >= 0 ? next + 1 : chars.length;
+          }
+          while (count < chars.length && closers.test(chars[count])) count++;
         }
         mount(document.createTextNode(chars.splice(0, count).join("")));
-        remaining -= count;
+        remaining = Math.max(0, remaining - count);
         if (chars.length) flush();
       }
     } else if (node instanceof HTMLElement) {
@@ -152,6 +167,9 @@ export function tavernPages(text: string, character: string | undefined, limit: 
   const copies = new WeakMap<HTMLElement, HTMLElement>();
   for (const node of Array.from(fragment.childNodes)) {
     if (!node.textContent?.trim() && node.nodeType === Node.TEXT_NODE) continue;
+    // A paragraph that fits on a page starts on a fresh page instead of being split.
+    const size = Array.from(node.textContent || "").length;
+    if (size > remaining && size <= limit) flush();
     consume(node, []);
     // Account for margins and the line break between top-level blocks.
     remaining = Math.max(0, remaining - 4);

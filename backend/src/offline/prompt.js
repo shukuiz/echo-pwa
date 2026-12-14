@@ -46,7 +46,23 @@ function onlineLines(chat) {
         m.text?.trim(),
     )
     .slice(-RECAP_HISTORY)
-    .map((m) => ({ role: m.role === "user" ? "user" : "char", text: stripThink(m.text) }));
+    .map((m) => ({ role: m.role === "user" ? "user" : "char", text: stripChatMarkers(stripThink(m.text)) }))
+    .filter((m) => m.text.trim());
+}
+
+const CHAT_MARKER = /\[(?:语音条|语音|图片|照片|表情|表情包|视频)[：:][^\]\n]*\]|\[\[echo:[^\]]*\]\]/g;
+export function stripChatMarkers(text) {
+  return String(text || "").replace(CHAT_MARKER, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// Sent right after the story history so it outranks a preset's own language rules.
+export function lateStageRule(char = "祂") {
+  return [
+    "【线下正文 · 最后确认，优先于前面任何语言要求】",
+    char + "说出口的每句台词都用日语，每句日语台词后紧跟 [[tr:中文翻译]]；台词里不夹中文。旁白、动作、心理和环境描写照常用中文。",
+    "这是小说正文，不是手机聊天：不写 [语音条]、[图片]、[表情] 之类的聊天格式；需要语音时直接写出日语台词即可。",
+    "场景或动作发生时照常写隐藏的 <scene/> 标签。",
+  ].join("\n");
 }
 
 export function stageRule(scene) {
@@ -106,7 +122,7 @@ export function buildOfflinePrompt({
   };
   const chat = onlineLines(online);
   if (usesTavernPrompt(settings)) return buildTavernPrompt({
-    settings, names, character, persona, history, userText, online: chat, fragments, stage: stageRule(scene),
+    settings, names, character, persona, history, userText, online: chat, fragments, stage: stageRule(scene), late: lateStageRule(names.char),
     controls: playerControls(userText),
   });
   const { collection, enabled } = promptCollection(preset, names);

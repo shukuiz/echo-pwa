@@ -133,6 +133,7 @@ export type Line = {
   translation?: string;
   kind?: "narrative" | "dialogue" | "action";
   voiceId?: string;
+  speech?: string;
   captionPage?: number;
   captionTotal?: number;
 };

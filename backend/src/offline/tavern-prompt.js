@@ -44,7 +44,7 @@ function dialogueExamples(sources, names, expand, heading) {
   });
 }
 
-export function buildTavernPrompt({ settings, names, character, persona, history, userText, online = [], fragments = [], stage = "", controls = [] }) {
+export function buildTavernPrompt({ settings, names, character, persona, history, userText, online = [], fragments = [], stage = "", late = "", controls = [] }) {
   const { preset, slots = {}, regex, card = {} } = settings;
   const kind = settings.scan?.kind || "normal";
   const context = (preset.openai_max_context ?? 65536) - (preset.openai_max_tokens ?? 2048);
@@ -203,10 +203,11 @@ export function buildTavernPrompt({ settings, names, character, persona, history
     remaining -= tokens;
     chosen.push(...example);
   }
+  const lateRule = { role: "system", content: late, keepSeparate: true };
   const ordered = regular.flatMap(p =>
-    p.id === "chatHistory" ? [onlineHistory, ...contextMessages, start, ...included]
+    p.id === "chatHistory" ? [onlineHistory, ...contextMessages, start, ...included, lateRule]
       : p.id === "dialogueExamples" ? chosen : [p]);
-  if (!hasHistory) ordered.push(onlineHistory, ...contextMessages);
+  if (!hasHistory) ordered.push(onlineHistory, ...contextMessages, lateRule);
   ordered.push(...continuation);
   const result = [];
   let mergeable = false;
