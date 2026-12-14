@@ -97,6 +97,8 @@ class Generation {
       innerVoiceRequested: this.innerVoiceRequested,
       ...(this.steps.length ? { steps: this.steps } : {}),
       ...(this.room ? { room: this.room } : {}),
+      ...(this.status === "done" && this.offline ? { offline: this.offline } : {}),
+      ...(this.voiceTone ? { voiceTone: this.voiceTone } : {}),
       ...(this.album ? { album: this.album } : {}),
       ...(this.card ? { card: this.card } : {}),
       ...(this.innerVoice ? { innerVoice: this.innerVoice } : {}),

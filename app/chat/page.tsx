@@ -36,6 +36,7 @@ import { saveChatShot } from "@/lib/shot";
 import { chatPhotoKey, keepChatPhotos } from "@/lib/chat-photos";
 import ChatShotPanel, { type ShotSelection } from "@/components/chat/ChatShot";
 import { enqueueChatShot, snapshotShotWall, type ShotWall } from "@/lib/shot-jobs";
+import OfflineInvite from "@/components/chat/OfflineInvite";
 import CallCard from "@/components/chat/CallCard";
 import CallScreen, { IncomingCall } from "@/components/chat/CallScreen";
 import { fileBlobKey, fileKey } from "@/lib/chat-files";
@@ -387,7 +388,7 @@ function Chat() {
       pillIds,
       interactions: { charName: cn, allowPat: settings.patEchoEnabled !== false, patSuffix: settings.patEchoSuffix ?? "的小脸" },
       stickerFallback: fallback,
-      onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { fallback, toast }),
+      onSticker: (messageId, stickerId) => receiveStickerMessage(messageId, stickerId, { recognize: false, toast }),
       onAction: (action, ctx) => runEchoAction(action, ctx, wall),
     });
   }
@@ -653,7 +654,7 @@ function Chat() {
     if (speaking === m.id) { stopPlaying(); setSpeaking(null); return; }
     setSpeaking(m.id);
     try {
-      await playBlob(await api.speak(stripTr(m.text)));
+      await playBlob(await speakWithWorldbook(stripTr(m.text), m.voiceTone));
     } catch (e) {
       toast((e as Error).message || "朗读失败");
     } finally {
@@ -683,7 +684,7 @@ function Chat() {
     setSel(null); setAnchor(null);
   }
 
-  async function voiceToBar(message: Pick<Msg, "id" | "genId" | "text" | "voices">, parts: string[], part: number) {
+  async function voiceToBar(message: Pick<Msg, "id" | "genId" | "text" | "voices" | "voiceTone">, parts: string[], part: number) {
     const text = stripTr(parts[part]);
     if (settings.mute) return false;
     if (!text) return "这条回复里没有可以念的文字";
@@ -698,7 +699,7 @@ function Chat() {
       }));
     update({ pending: true });
     try {
-      const clip = await makeVoiceClip(key, () => speakWithWorldbook(text, "chatTone", model));
+      const clip = await makeVoiceClip(key, () => speakWithWorldbook(text, message.voiceTone));
       update({ dur: clip.dur });
       return clip.blob;
     } catch (e) {
@@ -710,12 +711,12 @@ function Chat() {
   }
 
   /** echo 的小动作由浏览器执行，任务流程记录最终结果。 */
-  async function runEchoAction(a: EchoAction, { text, echoId, genId, parts, voicePart, expression, card, album }: EchoActionContext, wall: ShotWall) {
+  async function runEchoAction(a: EchoAction, { text, echoId, genId, parts, voicePart, voiceTone, expression, card, album }: EchoActionContext, wall: ShotWall) {
     if (a.kind === "voice") {
       if (settings.mute) throw new Error("聊天当前处于静音状态，无法发语音");
       if (settings.proactiveVoice === false) throw new Error("「主动语音」已关闭，可以在设置 → 语音里打开");
       if (!parts || voicePart === undefined) throw new Error("这条回复里没有可以念的文字");
-      const result = await voiceToBar({ id: echoId, genId, text }, parts, voicePart);
+      const result = await voiceToBar({ id: echoId, genId, text, voiceTone }, parts, voicePart);
       if (typeof result === "string") throw new Error(result);
       return !!result;
     }
@@ -1295,7 +1296,7 @@ function Chat() {
               </span>
             )}
             {!m.kind && group.time && <div className="chat-group-time" aria-label="消息时间">{group.time}</div>}
-            {m.offline ? <Link href={m.offline.kind==="invite"?"/offline?go=new&room="+m.offline.room:"/offline?id="+m.offline.id}
+            {m.offline && m.offline.kind !== "invite" ? <Link href={"/offline?id=" + m.offline.id}
               style={{display:"block",background:"#15151a",color:"#f6f1e6",padding:"16px 22px",borderRadius:12,fontFamily:"serif"}}>
               <small style={{color:"#c1c1c6"}}>{({invite:"邀约",seal:"火漆信笺",memory:"回忆"})[m.offline.kind]} · 线下</small>
               <div>{m.text}　›</div></Link> : m.call ? (
@@ -1303,8 +1304,9 @@ function Chat() {
                 if (m.call!.missed) { unlockAudio(); setCalling("out"); }
                 else setCallLog(m.call!);
               }} />
-            ) : <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText} m={m} quiet={quiet} showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={first}
-              onQuote={onBubbleQuote} onJump={onQuoteJump} onPat={onAvatarPat} onPatDelete={onPatDelete} />}
+            ) : (m.text || m.offline?.kind !== "invite" || m.reasoning || m.innerVoice) ? <MessageBubble stickerChatModel={model} voiceTextOpen={voiceText} m={m} quiet={quiet} showThinkingSummary={showsThinkingSummary(settings.showThinkingSummary !== false, thinking, m)} latest={m.id === messages.at(-1)?.id} selecting={!!sel} pickedParts={sel && partCount(m) > 1 ? pickedParts(m) : undefined} split={!!settings.splitBubbles} translateThink={settings.thinkTranslate !== false} translateShow={settings.translateShow ?? "below"} onMenu={onBubbleMenu} onAction={bubbleActionFor(m.id)} busy={busy} onSpeak={onBubbleSpeak} speaking={speaking} onVoice={onBubbleVoice} toast={toast} groupFirst={first}
+              onQuote={onBubbleQuote} onJump={onQuoteJump} onPat={onAvatarPat} onPatDelete={onPatDelete} /> : null}
+            {m.offline?.kind === "invite" && <OfflineInvite id={m.id} room={m.offline.room} />}
           </MessageScrollerItem>
           );
         })}

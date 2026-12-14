@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { preview } from "../src/offline/imports.js";
-import { buildOfflinePrompt } from "../src/offline/prompt.js";
+import { buildOfflinePrompt, opening, stageRule } from "../src/offline/prompt.js";
 import { runTavern } from "../src/offline/prompt-worker.js";
 
 const names = { user: "Player", char: "Role" };
@@ -14,8 +14,9 @@ function fixture(prompts) {
 const file = (data, filename) => preview(Buffer.from(JSON.stringify(data)), filename);
 
 test("导入名称、原有条目标识和正则阶段在场景备份中保留", async () => {
-  const preset = { ...fixture([{ identifier: "main", name: "Main Prompt", content: "hello" }]), new_chat_prompt: "", names_behavior: 2 };
+  const preset = { ...fixture([{ identifier: "main", name: "Main Prompt", content: "hello" }]), new_chat_prompt: "", names_behavior: 2, stream_openai: false };
   assert.equal(file(preset, "My preset.json").patch.preset.name, "My preset");
+  assert.equal(file(preset, "My preset.json").patch.preset.stream_openai, false);
   assert.equal(file({ ...preset, name: "Original" }, "other.json").patch.preset.name, "Original");
   const rule = { fromPreset: true, findRegex: "(?<=A)B", replaceString: "C", placement: [1, 6] };
   const { patch, issues } = file({ preset, regex: rule, world: { entries: { 42: { uid: 42, content: "lore" } } } }, "Backup.json");
@@ -54,6 +55,7 @@ test("酒馆相对顺序、历史角色、世界书预算和同深度优先级",
   assert.deepEqual(messages, [
     { role: "system", content: "Before Player" },
     { role: "system", content: "<lore>b\na</lore>" },
+    { role: "system", content: stageRule(opening) },
     { role: "system", content: "[Start]" },
     { role: "assistant", name: "Role", content: "response" },
     { role: "user", name: "Player", content: "go" },

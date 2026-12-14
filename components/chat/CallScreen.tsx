@@ -1,7 +1,7 @@
 "use client";
 // 打电话：全屏通话页。不用按住——一直在听，她停下约 1 秒就发；echo 说话时她一开口就打断
 import { useEffect, useRef, useState } from "react";
-import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
+import { chatVoiceBook, speakWithWorldbook } from "@/lib/erbian/chat-tone";
 import { api } from "@/lib/api";
 import { parseStickerMarkers } from "@/lib/sticker-contract";
 import type { WindowModel } from "@/lib/window-model";
@@ -116,9 +116,10 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
     const ac = new AbortController();
     abortRef.current = ac;
     let reply = "";
+    let voiceTone: string[] | undefined;
     try {
       const input = [...history.slice(-16), ...turnsRef.current].map((t) => ({ role: t.role, text: t.text }));
-      await api.chatStream(input, { call: true, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
+      await api.chatStream(input, { call: true, voiceBook: await chatVoiceBook("callTone"), onReplyData: data => { voiceTone = data.voiceTone; }, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
     } catch (e) {
       if ((e as Error)?.name !== "AbortError") toast((e as Error).message || `${name} 没接上`);
     }
@@ -128,7 +129,7 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
     addTurn({ role: "echo", text: reply });
     if (ph() !== "thinking") return; // 她已经插话了
     try {
-      const blob = await speakWithWorldbook(reply.slice(0, 600), "callTone", model, ac.signal);
+      const blob = await speakWithWorldbook(reply.slice(0, 600), voiceTone, ac.signal);
       if (!alive.current || ac.signal.aborted || ph() !== "thinking") return;
       vad.current.loudSince = 0;
       go("speaking");
@@ -149,9 +150,10 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
     const ac = new AbortController();
     abortRef.current = ac;
     let reply = "";
+    let voiceTone: string[] | undefined;
     try {
       const input = [...history.slice(-16), { role: "user" as const, text: prompt }];
-      await api.chatStream(input, { call: true, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
+      await api.chatStream(input, { call: true, voiceBook: await chatVoiceBook("callTone"), onReplyData: data => { voiceTone = data.voiceTone; }, model: model?.model, modelConnection: model?.connection, signal: ac.signal, onDelta: (d) => { reply += d; }, onFinalText: (text) => { reply = text; } });
     } catch { /* 打招呼失败就直接听 */ }
     reply = parseStickerMarkers(stripTr(reply.replace(/\[\[echo:[^\]]*\]\]/g, ""))).text;
     if (!alive.current || ac.signal.aborted) return;
@@ -159,7 +161,7 @@ export default function CallScreen({ avatar, name = "祂", history, onEnd, toast
       addTurn({ role: "echo", text: reply });
       try {
         go("speaking");
-        const audio = await speakWithWorldbook(reply.slice(0, 600), "callTone", model, ac.signal);
+        const audio = await speakWithWorldbook(reply.slice(0, 600), voiceTone, ac.signal);
         if (!alive.current || ac.signal.aborted || ph() !== "speaking") return;
         await playBlob(audio);
       } catch { /* 念不出来也继续 */ }

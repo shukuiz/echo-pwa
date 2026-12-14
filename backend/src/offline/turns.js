@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { semanticLore } from "../memory-recall.js";
 import { estTokens } from "../usage.js";
 import { opening } from "./prompt.js";
-import { usesTavernPrompt } from "./tavern-prompt.js";
 import { runTavern } from "./prompt-worker.js";
 import { problem, secondaryText } from "./models.js";
 import { cuesFor } from "./scene.js";
@@ -77,13 +76,12 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
     notes = [];
   const prev = history.at(-1);
   const report = {};
-  const tavern = usesTavernPrompt(settings);
   const semantic = await semanticLore(turn.input || prev?.text || "开场", settings.world).catch(() => []);
-  if (mode === "edit" && s.covered > history.length) {
+  if (s.covered > history.length) {
     s.covered = 0;
     s.rolling = "";
   }
-  if (!tavern && history.length - (s.covered || 0) >= 20) {
+  if (history.length - (s.covered || 0) >= 20) {
     const end = history.length - 4;
     const chunk = history
       .slice(s.covered || 0, end)
@@ -108,7 +106,7 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
     state.sessions
       ?.filter((i) => i.role === s.role && i.carry && i.sealed)
       .slice(0, 5)
-      .map((i) => i.summary) || [];
+      .map((i) => i.summary).filter(Boolean) || [];
   const scan = {
     seed: randomUUID(),
     n,
@@ -138,7 +136,7 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
   };
   const prepared = await runTavern("prompt", {
     ...ctx,
-    history: tavern ? history : history.slice(s.covered || 0),
+    history: history.slice(s.covered || 0),
     fragments: fragments.filter((f) => !s.blocked?.includes(f)),
     scene,
     userText: turn.input,

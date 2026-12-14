@@ -91,7 +91,78 @@ export function tavernSpeech(text: string, character?: string) {
   return fragment.textContent || "";
 }
 
-export function TavernMessage({ text, character, className }: { text: string; character?: string; className?: string }) {
+// Paginate the sanitized tree. Inline formatting can span pages, while
+// disclosures and tables stay intact and can be opened or scrolled in place.
+export function tavernPages(text: string, character: string | undefined, limit: number) {
+  const fragment = tavernFragment(text, character);
+  const styles = Array.from(fragment.querySelectorAll("style"));
+  styles.forEach(node => node.remove());
+  const pages: string[] = [];
+  const page = document.createElement("div");
+  let remaining = limit;
+  function flush() {
+    if (!page.hasChildNodes()) return;
+    for (const style of styles) page.append(style.cloneNode(true));
+    pages.push(page.innerHTML);
+    page.replaceChildren();
+    remaining = limit;
+  }
+
+  const atomic = "details, pre, table, hr, [hidden]";
+  const consume = (node: Node, parents: HTMLElement[]) => {
+    const mount = (child: Node) => {
+      let branch: HTMLElement = page;
+      for (const parent of parents) {
+        const last = branch.lastElementChild as HTMLElement | null;
+        if (last && last === copies.get(parent)) branch = last;
+        else {
+          const copy = parent.cloneNode(false) as HTMLElement;
+          branch.append(copy);
+          copies.set(parent, copy);
+          branch = copy;
+        }
+      }
+      branch.append(child);
+    };
+    if (node instanceof HTMLElement && !node.matches(atomic) && node.hasChildNodes()) {
+      for (const child of Array.from(node.childNodes)) consume(child, [...parents, node]);
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      const chars = Array.from(node.textContent || "");
+      while (chars.length) {
+        if (!remaining) flush();
+        let count = Math.min(remaining, chars.length);
+        if (count < chars.length) {
+          const punctuation = chars.slice(Math.floor(count * 0.65), count).findLastIndex(char => /[。！？!?；，、\s]/u.test(char));
+          if (punctuation >= 0) count = Math.floor(count * 0.65) + punctuation + 1;
+        }
+        mount(document.createTextNode(chars.splice(0, count).join("")));
+        remaining -= count;
+        if (chars.length) flush();
+      }
+    } else if (node instanceof HTMLElement) {
+      const label = node.matches("details:not([open])") ? node.querySelector("summary")?.textContent : node.textContent;
+      const size = node.hidden ? 0 : Math.max(1, Math.min(limit, Array.from(label || "").length));
+      if (size > remaining) flush();
+      mount(node.cloneNode(true));
+      remaining -= size;
+    }
+  };
+  const copies = new WeakMap<HTMLElement, HTMLElement>();
+  for (const node of Array.from(fragment.childNodes)) {
+    if (!node.textContent?.trim() && node.nodeType === Node.TEXT_NODE) continue;
+    consume(node, []);
+    // Account for margins and the line break between top-level blocks.
+    remaining = Math.max(0, remaining - 4);
+  }
+  flush();
+  return pages;
+}
+
+export function TavernMessage({ text, character, className, pageHTML, onAdvance }: {
+  text: string; character?: string; className?: string; pageHTML?: string; onAdvance?: () => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = host.current;
@@ -101,10 +172,16 @@ export function TavernMessage({ text, character, className }: { text: string; ch
     base.textContent = "q::before,q::after{content:none}summary{cursor:pointer}pre{white-space:pre-wrap}table{max-width:100%}p:first-child{margin-top:0}p:last-child{margin-bottom:0}";
     const content = document.createElement("div");
     content.className = "mes_text";
-    content.append(tavernFragment(text, character));
+    if (pageHTML === undefined) content.append(tavernFragment(text, character));
+    else content.innerHTML = pageHTML; // Produced by tavernPages from the sanitized tree.
+
     root.replaceChildren(base, content);
-  }, [text, character]);
-  return <div className={className ? "of-tavern-message " + className : "of-tavern-message"} ref={host} />;
+  }, [text, character, pageHTML]);
+  return <div className={className ? "of-tavern-message " + className : "of-tavern-message"} ref={host}
+    onClick={onAdvance && (event => {
+      if (event.nativeEvent.composedPath().some(node => node instanceof HTMLElement && node.matches("details, a"))) return;
+      onAdvance();
+    })} />;
 }
 
 export function useTavernLines(lines: Line[], settings: Settings, names: Names, warn: (text: string) => void): Line[] {
@@ -121,37 +198,63 @@ export function useTavernLines(lines: Line[], settings: Settings, names: Names, 
   }), [lines]);
   const [result, setResult] = useState<{ inputs: DisplayInput[]; text: string[]; rules: Settings["rules"]; char: string; user: string }>();
 
+  const submit = useRef<(lines: DisplayInput[]) => void>();
   useEffect(() => {
-    if (!enabled || !rules.length || !inputs.length) return;
-    const worker = new Worker(new URL("./tavern-display.worker.ts", import.meta.url));
-    const timer = window.setTimeout(() => {
-      worker.terminate();
-      warn("这段的显示正则运行超时，已显示原文");
-    }, 1500);
-    worker.onmessage = ({ data }: MessageEvent<string[]>) => {
-      window.clearTimeout(timer);
-      setResult({ inputs, text: data, rules, char, user });
-      worker.terminate();
+    if (!enabled || !rules.length) return;
+    let worker: Worker | undefined;
+    let timer: number;
+    let queued: DisplayInput[] | undefined;
+    let working = false;
+    function sendNext() {
+      if (working || !queued) return;
+      const batch = queued;
+      queued = undefined;
+      worker ??= new Worker(new URL("./tavern-display.worker.ts", import.meta.url));
+      working = true;
+
+      function fail(message: string) {
+        window.clearTimeout(timer);
+        worker?.terminate();
+        worker = undefined;
+        working = false;
+        warn(message);
+        sendNext();
+      }
+      timer = window.setTimeout(() => fail("这段的显示正则运行超时"), 1500);
+      worker.onmessage = ({ data }: MessageEvent<string[]>) => {
+        window.clearTimeout(timer);
+        working = false;
+        setResult({ inputs: batch, text: data, rules, char, user });
+        sendNext();
+      };
+      worker.onerror = () => fail("这段的显示正则无法运行");
+      worker.postMessage({ lines: batch, rules, names: { char, user } });
+    }
+    submit.current = next => {
+      queued = next;
+      sendNext();
     };
-    worker.onerror = () => {
-      window.clearTimeout(timer);
-      worker.terminate();
-      warn("这段的显示正则无法运行，已显示原文");
-    };
-    worker.postMessage({ lines: inputs, rules, names: { char, user } });
     return () => {
       window.clearTimeout(timer);
-      worker.terminate();
+      worker?.terminate();
+      submit.current = undefined;
     };
+  }, [enabled, rules, char, user, warn]);
+  useEffect(() => {
+    submit.current?.(inputs);
   }, [inputs, enabled, rules, char, user, warn]);
 
   return useMemo(() => {
     if (!enabled) return lines;
     const value = (index: number) => {
       const input = inputs[index], previous = result?.inputs[index];
+      const line = lines[Math.floor(index / 2)];
       const matches = result?.rules === rules && result.char === char && result.user === user &&
-        previous?.text === input.text && previous.depth === input.depth && previous.placement === input.placement;
-      return matches ? result.text[index] : input.text;
+        previous && previous.depth === input.depth && previous.placement === input.placement &&
+        (previous.text === input.text || (line.transient && input.text.startsWith(previous.text)));
+      if (matches) return result.text[index];
+      if (!rules.length) return input.text;
+      return index % 2 ? line.thought || "" : line.transient ? "" : line.text;
     };
     return lines.map((line, i) => ({
       ...line,

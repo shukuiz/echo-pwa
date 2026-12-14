@@ -1,5 +1,5 @@
 import { beginUsage, codexTurn } from "../model-usage.js";
-import { invitation, continuity } from "../offline/library.js";
+import { invitation, invitationsEnabled, continuity } from "../offline/library.js";
 import { chatDeltas } from "../chat-deltas.js";
 import { legacyCowatch, recentCowatchLine } from "../cowatch-sessions.js";
 import { music } from "../music.js";
@@ -35,10 +35,34 @@ import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
 import { albumChat } from "../album-chat.js";
 import { listPills, pillPromptPrefix } from "../pills.js";
-import { eventideContext, eventideUserText, scheduleEventideSettlement } from "../eventide.js";
+import { eventideContext, eventideSettlementPrompt, eventideUserText, scheduleEventideSettlement } from "../eventide.js";
 import { cleanPatSuffix, cleanQuote, cleanReactionEmoji, interactionContext, interactionOptions, interactionTarget,
   parseInteractionActions, visibleInteractionText } from "../chat-interactions.js";
 import { roleName } from "../role-name.js";
+import { chatTurnInstructions, voiceCandidates } from "../chat-turn-data.js";
+
+async function replyInstructions(cfg, body, { roleId, invite, settle, user }) {
+  const [settlement, allowInvite] = await Promise.all([
+    settle ? eventideSettlementPrompt({ roleId, userText: eventideUserText(user), adult: cfg.eventide.adult }) : "",
+    invite ? invitationsEnabled(roleId, roleName(cfg)).catch(() => false) : false,
+  ]);
+  const voiceBook = body.streamFormat === "ndjson" ? plainText(body.voiceBook).slice(0, 8000).trim() : "";
+  return { settlement, invite: allowInvite, instructions: chatTurnInstructions({ settlement, invite: allowInvite, voiceBook, gateway: isSereinGateway(cfg) }), voiceBook };
+}
+
+function attachReplyData(gen, stream, options) {
+  const data = stream.turnData();
+  if (!data) return;
+  if (options.voiceBook) gen.voiceTone = voiceCandidates(data.voiceTone);
+  if (options.invite) gen.offline = invitation(data.invite);
+}
+
+function explicitSearch(message) {
+  if (message?.sticker) return "";
+  const text = eventideUserText(message).trim().slice(0, 200);
+  return /^(?:请|你能|可以|能不能|帮我|给我|帮忙|麻烦)*[，、 ]*(?:联网|上网|百度|谷歌|搜(?:索)?(?:一搜|一下|下)?|查(?:一查|一下|下)|(?:please +)?(?:search|look up)\b)/i.test(text) ? text : "";
+}
+
 
 const emptyAlbumShare = { images: [], note: "" };
 const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
@@ -337,7 +361,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
     if (body.room === "music" && !secured) return reply.code(401).send({ message: "请在后端启用 Echo 登录" });
     const room = body.room === "music" && body.call !== true ? "music" : undefined;
     const musicTurn = !scene && secured && body.call !== true ? await musicService.turnContext(room, body.musicNow) : { hint: "", allowControl: false };
-    const musicHint = musicTurn.hint;
+    const singleTurn = !scene && !room && (body.singleTurn === true || body.call === true);
+    const musicHint = singleTurn ? "" : musicTurn.hint;
     const storyHint = storyListeningHint(body, room, scene);
     const preset = await activePromptPreset(cfg);
     if (cfg.apiMode === "codex") return codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview);
@@ -351,7 +376,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       return { error: "bad_base", message: "还没选择接口，或接口地址不是 http(s):// 开头", kind: "param", actions: ["settings"] };
     }
 
-    const searchEnabled = !scene && body.call !== true && websearchEnabled();
+    const searchEnabled = !scene && !singleTurn && body.call !== true && websearchEnabled();
     const skills = scene ? [] : await getEnabledSkills();
     const pickedSkills = selectedSkillsHint(skills, body.skillIds);
     const albumEnabled = !scene && secured && body.call !== true && (await albumChat.settings()).enabled;
@@ -506,11 +531,17 @@ export default async function chatRoute(app, { secured = false, musicService = m
 
     const chatTurn = !scene && body.call !== true;
     const card = chatTurn ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
-    if (card) {
+    const turnOptions = scene ? {} : await replyInstructions(cfg, body, {
+      roleId: worldbooks.roleId, invite: singleTurn && chatTurn && structured,
+      settle: cfg.eventide.enabled && chatTurn && !room && !regenerate && lastUserMsg && incoming.at(-1) === lastUserMsg,
+      user: lastUserMsg,
+    });
+    const additions = [card, turnOptions.instructions].filter(Boolean).join("\n\n");
+    if (additions) {
       const systemMessage = messages.slice(0, openingCount).findLast(message => message.role === "system");
-      if (systemMessage) systemMessage.content += "\n\n" + card;
-      else messages.splice(openingCount++, 0, { role: "system", content: card });
-      usageParts.system += "\n\n" + card;
+      if (systemMessage) systemMessage.content += "\n\n" + additions;
+      else messages.splice(openingCount++, 0, { role: "system", content: additions });
+      usageParts.system += "\n\n" + additions;
     }
     const pills = chatTurn && !regenerate && incoming.at(-1) === lastUserMsg ? await pillPromptPrefix(body.pillIds) : "";
 
@@ -538,7 +569,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
     // 旧客户端断线即停止。
     const stream = createChatReply(reply, gen, {
-      structured, detached, innerVoice, finalContentOnly: initialOptions, onLegacyClose: () => upstreamAbort.abort(),
+      structured, detached, innerVoice, privateTurn: !scene, finalContentOnly: initialOptions, onLegacyClose: () => upstreamAbort.abort(),
     });
 
     // 保留未配置连接原有的摘要。原生推理强度只在明确开启时发送。
@@ -589,7 +620,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
             return { ...message, content: resume + pills + message.content.slice(resume.length) };
           }) : messages;
           upstream = await send(firstMessages, true, signal);
-          if (upstream.status === 400 && cacheKey) {
+          if (!singleTurn && upstream.status === 400 && cacheKey) {
             const peek = await upstream.clone().text().catch(() => "");
             if (/prompt_cache_key/i.test(peek)) {
               upstream.body?.cancel().catch(() => {});
@@ -597,7 +628,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
               upstream = await send(messages, true, signal);
             }
           }
-          if (!useResponses && upstream.status === 400) {
+          if (!singleTurn && !useResponses && upstream.status === 400) {
             const peek = await upstream.clone().text().catch(() => "");
             if (/stream_options|include_usage/i.test(peek)) {
               upstream.body?.cancel().catch(() => {});
@@ -605,7 +636,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
               upstream = await send(messages, true, signal);
             }
           }
-          if (temperature !== undefined && [400, 422].includes(upstream.status)) {
+          if (!singleTurn && temperature !== undefined && [400, 422].includes(upstream.status)) {
             const peek = await upstream.clone().text().catch(() => "");
             if (/temperature/i.test(peek)) {
               upstream.body?.cancel().catch(() => {});
@@ -615,13 +646,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
           }
           // Some text-only endpoints reject image content with a generic validation error
           // (sixoner 的 gemini-4-carbon 带图直接回 404 Resource not found)。
-          if (includeStickers && [400, 404, 413, 415, 422].includes(upstream.status)) {
+          if (!singleTurn && includeStickers && [400, 404, 413, 415, 422].includes(upstream.status)) {
             upstream.body?.cancel().catch(() => {});
             includeStickers = false;
             upstream = await send(messages, true, signal);
           }
           // 上游不认识思考参数（400）：去掉参数再试一次，并温柔地告诉前端
-          if ((useResponses && responsesReasoning && upstream.status === 400) || (!useResponses && shouldRetryWithoutThinking(upstream.status, plan))) {
+          if (!singleTurn && ((useResponses && responsesReasoning && upstream.status === 400) || (!useResponses && shouldRetryWithoutThinking(upstream.status, plan)))) {
             const detail = await upstream.text().catch(() => "");
             const retry = await send(messages, false, signal);
             if (retry.ok) {
@@ -812,8 +843,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         const tail = splitter.flush();
         if (gen.stopRequested) {
           gen.reasoning += tail.thought;
-          if (innerVoice) emit({ content: held + tail.content });
-          else gen.text += held + tail.content;
+          emit({ content: held + tail.content });
         } else {
           if (tail.thought) emit({ thought: tail.thought });
           if (signal.aborted || result.interrupted || result.streamError) {
@@ -850,6 +880,16 @@ export default async function chatRoute(app, { secured = false, musicService = m
           usageParts.memory += hook.prefix;
         }
       }
+      const searchBeforeReply = singleTurn && chatTurn && websearchEnabled() ? explicitSearch(lastUserMsg) : "";
+      if (searchBeforeReply) {
+        const step = gen.startStep("search", { query: searchBeforeReply });
+        const results = await webSearch(searchBeforeReply, { signal: upstreamAbort.signal });
+        gen.endStep(step, Array.isArray(results) && results.length ? { items: results } :
+          { error: results.error || "没有找到搜索结果" });
+        const searchText = formatResults(searchBeforeReply, results);
+        messages.splice(openingCount, 0, { role: "system", content: searchText });
+        usageParts.system += "\n\n" + searchText;
+      }
       let round = await runRound({ messages, intercept: searchEnabled || !!musicHint, pills });
       let lastMessages = messages;
       let searched = false;
@@ -879,7 +919,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         }
       }
       // 模型又去调中转挂的工具、一个字没写：明说不许再用工具，再给一次机会
-      if (round.strayTool && !gen.text.trim() && !gen.stopRequested && !gen.timeout && !round.error && !round.streamError) {
+      if (!singleTurn && round.strayTool && !gen.text.trim() && !gen.stopRequested && !gen.timeout && !round.error && !round.streamError) {
         const toolHint = "你现在没有任何工具可以调用，也不能调用函数。" +
           (searchEnabled && !searched ? "要联网就在回复最开头单独一行写 [[echo:search:搜索词]]；否则" : "") +
           "直接用文字回复她";
@@ -901,7 +941,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
             });
           }
         }
-        if (round.strayTool && !gen.text.trim() && structured) stream.delta("note", "模型一直想用中转站挂的工具，没写正文。换个模型或换个渠道试试 (；´д｀)");
+        if (!singleTurn && round.strayTool && !gen.text.trim() && structured) stream.delta("note", "模型一直想用中转站挂的工具，没写正文。换个模型或换个渠道试试 (；´д｀)");
       }
       stream.finishInnerVoice();
 
@@ -913,6 +953,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       else if (!stopped && round.error) error = round.error;
       else if (!stopped && round.streamError) error = classifyReplyError({ message: round.streamError });
       else if (!stopped && round.interrupted) error = classifyReplyError({ status: 0, message: "upstream interrupted" });
+      else if (!stopped && singleTurn && round.strayTool) error = classifyReplyError({ message: "模型只返回了工具调用，请换个模型或渠道再试" });
 
       stream.endThought(error?.message || (stopped ? "已停止生成" : undefined));
       if (musicHint && !stopped && !error) await finishMusicReply(musicService, gen, stream, musicTurn.allowControl);
@@ -922,6 +963,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         allowPat: !stopped && !error ? allowPat : undefined, interaction, target: interactionTarget(lastUserMsg, userId),
       });
       const status = stopped ? "stopped" : error ? "error" : "done";
+      if (status === "done") attachReplyData(gen, stream, turnOptions);
       // /resume 成功送达：记下锚点，这一窗以后每次都带着它；失败就留着下次再发
       if (resumeAnchor && status === "done" && gen.text) {
         await withChatLock(() => patchActiveWindow((w) => ({ resume: { ...w.resume, pending: false, anchorText: resumeAnchor.text, anchorId: userId || "", resumedAt: Date.now() } }))).catch(() => {});
@@ -936,12 +978,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
         stream.usage(gen.usage);
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-      if (!scene && body.call !== true && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {
-        stream.interactions(gen.interactionOnly === true);
+      if (!scene && body.call !== true) {
+        const saved = await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection });
+        if (!saved) gen.offline = undefined;
+        else if (actions?.seen) stream.interactions(gen.interactionOnly === true);
       }
       gen.finish(status, error);
-      if (!scene && body.call !== true && status === "done" && gen.text) {
-        notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
+      stream.replyData();
+      if (!scene && body.call !== true && status === "done" && (gen.text || gen.offline)) {
+        notifyReply({ text: stickerFreeText(gen.text) || (gen.offline ? "祂邀你去线下" : "发来一张表情包"), genId: gen.genId }).catch(() => {});
       }
 
       if (hook && status === "done" && round.completed && !round.incomplete && !round.aborted &&
@@ -949,10 +994,10 @@ export default async function chatRoute(app, { secured = false, musicService = m
         await hook.recordSuccess();
       }
       stream.finish(error);
-      if (cfg.eventide.enabled && chatTurn && !room && !regenerate && lastUserMsg && incoming.at(-1) === lastUserMsg && status === "done") {
+      if (turnOptions.settlement && status === "done") {
         scheduleEventideSettlement({ ...cfg, model }, {
           roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUserMsg),
-          replyText: stickerFreeText(gen.text), log: req.log,
+          replyText: stickerFreeText(gen.text), settlement: stream.turnData()?.eventide, log: req.log,
         });
       }
     } catch (cause) {
@@ -1040,7 +1085,7 @@ function storedUserMessage(body, id, room) {
 
 /** 存 echo 的回复：带上请求 ID 和当时用的模型；同一个 genId 只存一次 */
 async function saveEchoMessage(gen, { status, error, actions, modelConnection }) {
-  const visible = gen.card || gen.text || gen.reasoning || gen.innerVoice || gen.album;
+  const visible = gen.card || gen.text || gen.reasoning || gen.innerVoice || gen.album || gen.offline;
   const interactionOnly = status === "done" && actions?.seen && !visible;
   if (!visible && !gen.steps.length && !interactionOnly) return;
   try {
@@ -1057,6 +1102,8 @@ async function saveEchoMessage(gen, { status, error, actions, modelConnection })
       chat.messages.push({
         id, role: "echo", ...(gen.room ? { room: gen.room } : {}), text: gen.text, ...(gen.card ? { card: gen.card } : {}), ...(gen.album ? { album: gen.album } : {}), ...(gen.reasoning ? { reasoning: gen.reasoning } : {}),
         ...(interactionOnly ? { interactionOnly: true } : {}),
+        ...(gen.offline ? { offline: gen.offline } : {}),
+        ...(gen.voiceTone ? { voiceTone: gen.voiceTone } : {}),
         ...(gen.steps.length ? { steps: gen.steps } : {}),
         ...(gen.innerVoice ? { innerVoice: gen.innerVoice } : {}), innerVoiceRequested: gen.innerVoiceRequested === true,
         ...(gen.note ? { note: gen.note } : {}),
@@ -1073,9 +1120,8 @@ async function saveEchoMessage(gen, { status, error, actions, modelConnection })
       }
       return true;
     });
-    if(saved && status==="done" && !gen.room) await invitation(gen.text).catch(()=>{});
     if (saved && interactionOnly) gen.interactionOnly = true;
-    return saved && actions?.seen;
+    return saved;
   } catch {}
 }
 
@@ -1084,7 +1130,8 @@ async function saveEchoMessage(gen, { status, error, actions, modelConnection })
  * Codex 自己保管对话上下文；echo 的聊天记录仍然记一份，用来显示历史。
  */
 async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured, body, scene, preset, preview) {
-  const musicHint = musicTurn.hint;
+  const singleTurn = !scene && !room && (body.singleTurn === true || body.call === true);
+  const musicHint = singleTurn ? "" : musicTurn.hint;
   const storyHint = storyListeningHint(body, room, scene);
   const structured = body.streamFormat === "ndjson";
   const ids = body.ids && typeof body.ids === "object" ? body.ids : {};
@@ -1203,7 +1250,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     abort: () => { bridge.abortTurn().catch(() => {}); },
   }, workshop || initialOptions);
   const stream = createChatReply(reply, gen, {
-    structured, detached, innerVoice: !!paperPrompt, finalContentOnly: initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
+    structured, detached, innerVoice: !!paperPrompt, privateTurn: !scene, finalContentOnly: initialOptions, onLegacyClose: () => { bridge.interrupt().catch(() => {}); },
   });
 
   try {
@@ -1211,13 +1258,18 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening, cowatch } = await readContext(win);
     const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
+    const turnOptions = scene ? {} : await replyInstructions(cfg, body, {
+      roleId: worldbooks.roleId, invite: singleTurn && !call && structured,
+      settle: cfg.eventide.enabled && !call && !room && !regenerate && lastUser && incoming.at(-1) === lastUser,
+      user: lastUser,
+    });
     const pills = !scene && !call && !regenerate && incoming.at(-1) === lastUser ? await pillPromptPrefix(body.pillIds) : "";
     const isolated = albumShare.images.length > 0;
     const albumText = albumReference(albumShare.note, text);
     const turnStickers = isolated ? [] : stickerImages;
     // 单轮提示用临时线程，避免 Codex 把药方或身体状态带进之后的对话。
-    const ephemeral = scene || paperPrompt || preset || isolated || card || pills;
-    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card, preset ? "" : cowatch].filter(Boolean).join("\n\n");
+    const ephemeral = scene || paperPrompt || preset || isolated || card || pills || turnOptions.instructions;
+    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card, turnOptions.instructions, preset ? "" : cowatch].filter(Boolean).join("\n\n");
     let result;
     try {
       const run = (input, first, withStickers = true) => codexTurn(
@@ -1226,7 +1278,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
         text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
         ...(allowPat === undefined ? {} : { allowPat }),
         ...(ephemeral ? {
-          paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated ? { textOnly: true, usePersona: true } : {}), items: items() },
+          paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated || singleTurn ? { textOnly: true, usePersona: true } : {}), items: items() },
           shouldStop: () => gen.stopRequested || !!gen.timeout,
         } : cowatch ? { cowatch } : {}),
         cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
@@ -1244,10 +1296,10 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       try {
         result = await run(pills + input(isolated ? historyHint : picturesHint, albumText, !ephemeral), true, !isolated);
       } catch (error) {
-        if (isolated || !turnStickers.length || !unsupportedImages.test(error.message)) throw error;
+        if (singleTurn || isolated || !turnStickers.length || !unsupportedImages.test(error.message)) throw error;
         result = { status: "failed", error: error.message };
       }
-      if (!isolated && turnStickers.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
+      if (!singleTurn && !isolated && turnStickers.length && result.status === "failed" && !gen.text && !gen.stopRequested && !gen.timeout &&
           unsupportedImages.test(result.error || "")) {
         result = await run(input(historyHint, albumText, !ephemeral), true, false);
       }
@@ -1283,6 +1335,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       allowPat: !stopped && !error ? allowPat : undefined, interaction, target: interactionTarget(lastUser, userId),
     });
     const status = stopped ? "stopped" : error ? "error" : "done";
+    if (status === "done") attachReplyData(gen, stream, turnOptions);
     if (status !== "error" && (generated || gen.text || gen.reasoning || gen.innerVoice || gen.card || gen.album)) {
       const u = result.usage;
       gen.usage = buildUsage({
@@ -1295,19 +1348,22 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       stream.usage(gen.usage);
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
-    if (!scene && !call && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {
-      stream.interactions(gen.interactionOnly === true);
+    if (!scene && !call) {
+      const saved = await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection });
+      if (!saved) gen.offline = undefined;
+      else if (actions?.seen) stream.interactions(gen.interactionOnly === true);
     }
     gen.finish(status, error);
-    if (!scene && !call && status === "done" && gen.text) {
-      notifyReply({ text: stickerFreeText(gen.text) || "发来一张表情包", genId: gen.genId }).catch(() => {});
+    stream.replyData();
+    if (!scene && !call && status === "done" && (gen.text || gen.offline)) {
+      notifyReply({ text: stickerFreeText(gen.text) || (gen.offline ? "祂邀你去线下" : "发来一张表情包"), genId: gen.genId }).catch(() => {});
     }
 
     stream.finish(error);
-    if (cfg.eventide.enabled && !scene && !call && !room && !regenerate && lastUser && incoming.at(-1) === lastUser && status === "done") {
+    if (turnOptions.settlement && status === "done") {
       scheduleEventideSettlement(cfg, {
         roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUser),
-        replyText: stickerFreeText(gen.text), log: req.log,
+        replyText: stickerFreeText(gen.text), settlement: stream.turnData()?.eventide, log: req.log,
       });
     }
   } catch (cause) {

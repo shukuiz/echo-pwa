@@ -33,7 +33,7 @@ function place(uid: number, comment: string, key: string[], content: string, dis
 
 export const defaults = {
   presetHistory: undefined as History | undefined,
-  preset: { ...preset, name: undefined as string | undefined, tavern: false, prompts: preset.prompts as Entry[], openai_max_context: 65536, openai_max_tokens: 2048 },
+  preset: { ...preset, name: undefined as string | undefined, tavern: false, stream_openai: true, prompts: preset.prompts as Entry[], openai_max_context: 65536, openai_max_tokens: 2048 },
   customPreset: false,
   personality: "",
   card: {} as Record<string, unknown>,

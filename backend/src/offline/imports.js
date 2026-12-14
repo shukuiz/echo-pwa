@@ -246,7 +246,7 @@ export function preview(buf, filename = "") {
       "wi_format", "scenario_format", "personality_format", "continue_postfix"]) {
       if (typeof data[key] === "string") options[key] = data[key];
     }
-    for (const key of ["continue_prefill", "squash_system_messages"]) {
+    for (const key of ["continue_prefill", "squash_system_messages", "stream_openai"]) {
       if (typeof data[key] === "boolean") options[key] = data[key];
     }
     if ([-1, 0, 1, 2].includes(data.names_behavior)) options.names_behavior = data.names_behavior;

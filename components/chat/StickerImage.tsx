@@ -183,7 +183,7 @@ export function useMessageExpression(message: { id?: string | null; role: string
   const fallbackModel = chatModel?.model || settings.model;
   useEffect(() => {
     if (capture || !id || !receivedId) return;
-    void receiveStickerMessage(id, receivedId, { fallback: { connection: fallbackConnection, model: fallbackModel }, toast });
-  }, [id, receivedId, fallbackConnection, fallbackModel, toast, capture]);
+    void receiveStickerMessage(id, receivedId, { recognize: message.role === "user", fallback: { connection: fallbackConnection, model: fallbackModel }, toast });
+  }, [id, receivedId, fallbackConnection, fallbackModel, toast, capture, message.role]);
   return { text: parsed.text, sticker: found || candidate, unavailable: message.sticker && !found };
 }

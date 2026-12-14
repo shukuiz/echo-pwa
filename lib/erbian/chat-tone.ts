@@ -1,31 +1,19 @@
 import { api } from "../api";
-import { cleanVoiceText, toneOnly, tonePrompt } from "../voice-worldbook";
-import { askErbian } from "./api";
+import { toneForReply, voiceInstructions } from "../voice-worldbook";
 import { getErbianSettings, getWorldbook } from "./db";
 
-export async function speakWithWorldbook(
-  text: string, use: "chatTone" | "callTone",
-  model?: { connection: string; model: string }, signal?: AbortSignal,
-) {
-  let spoken = text;
+export async function chatVoiceBook(use: "chatTone" | "callTone") {
   try {
-    const prefs = await getErbianSettings();
-    if (prefs[use]) {
-      const book = await getWorldbook();
-      if (book?.text) {
-        signal?.throwIfAborted();
-        const clean = cleanVoiceText(text);
-        spoken = clean;
-        const connection = prefs.connection.mode === "chat"
-          ? { mode: "chat" as const, chatConnection: model?.connection, chatModel: model?.model }
-          : prefs.connection;
-        const result = await askErbian(connection, { system: tonePrompt(book.text), user: clean }, signal);
-        spoken = toneOnly(clean, result).spoken;
-      }
-    }
+    if (!(await getErbianSettings())[use]) return;
+    const text = (await getWorldbook())?.text;
+    if (text?.trim()) return voiceInstructions(text.slice(0, 7300));
   } catch {
-    // If the optional text connection or device storage is unavailable, keep speaking the original line.
+    // Chat and calls also work when local voice settings are unavailable.
   }
+}
+
+export function speakWithWorldbook(text: string, candidates?: string[], signal?: AbortSignal) {
+  const spoken = candidates?.length ? toneForReply(text, candidates) : text;
   signal?.throwIfAborted();
   return api.speak(spoken, signal);
 }

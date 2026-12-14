@@ -19,6 +19,7 @@ export const presetText = (() => {
   }
 })();
 const summaryText = readFileSync(new URL("./summary-prompt-v2.md", import.meta.url), "utf8");
+const playerControls = text => text.match(/（[^（）]*）|\([^()]*\)|[$＄][^\r\n]*/gu) || [];
 const oocMarker = "以下是**玩家的剧情控制/OOC诉求**（如有）：";
 export const opening = { room: "bed", light: "night", act: 1, cam: "wide" };
 
@@ -38,6 +39,8 @@ function onlineLines(chat) {
       (m) =>
         !m.room &&
         !m.interactionOnly &&
+        !m.call &&
+        (!m.offline || m.offline.kind === "invite") &&
         (!m.status || m.status === "done") &&
         ["user", "echo"].includes(m.role) &&
         m.text?.trim(),
@@ -101,14 +104,17 @@ export function buildOfflinePrompt({
     scenario: slots.PlotSetting,
     ...localTime(Date.now()),
   };
-  if (usesTavernPrompt(settings)) return buildTavernPrompt({ settings, names, character, persona, history, userText });
+  const chat = onlineLines(online);
+  if (usesTavernPrompt(settings)) return buildTavernPrompt({
+    settings, names, character, persona, history, userText, online: chat, fragments, stage: stageRule(scene),
+    controls: playerControls(userText),
+  });
   const { collection, enabled } = promptCollection(preset, names);
   const format = (line, depth) =>
     names[line.role] +
     "：" +
     regexText(line.text, regex, line.role === "user" ? 1 : 2, names, { isPrompt: true, depth });
   const input = regexText(userText, regex, 1, names, { isPrompt: true, depth: 0 });
-  const chat = onlineLines(online);
   const messages = [...chat, ...history, ...(input ? [{ text: userText, role: "user" }] : [])];
   const rows = messages.map((line, i) => format(line, messages.length - i - 1));
   const importedWorld = settings.world?.tavern;
@@ -151,7 +157,7 @@ export function buildOfflinePrompt({
     RecentHistory: transcript,
   };
   // Expand only blank slots, once. Quoted tag names and player text aren't templates.
-  const controls = input.match(/（[^（）]*）|\([^()]*\)|[$＄][^\r\n]*/gu) || [];
+  const controls = playerControls(input);
   // Keep preset depth injections as messages, even inside the fixed history slot.
   const body = presetText.split(/^<RecentHistory>\n\n<\/RecentHistory>$/m).map(part => part
     .replace(oocMarker, () => join([oocMarker, ...controls]))

@@ -22,7 +22,7 @@ import { captionPages, completeProse, firstPageOfLastReply, type Line } from "./
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
 import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
-import { tavernSpeech, useTavernLines } from "./TavernMessage";
+import { tavernPages, tavernSpeech, useTavernLines } from "./TavernMessage";
 import "./offline.css";
 
 function messageOf(error: unknown) {
@@ -100,9 +100,19 @@ function PlayRoom({ initial }: { initial: Session }) {
     user: settings.userName || session.names?.user || "你",
   }, warn);
   const [mode, modeChange] = useState<Mode>(lines.length ? "caption" : "half");
-  const captionLimit = typeof window === "undefined" ? 100 : Math.max(24, Math.min(100, Math.floor(((window.innerWidth - 54) / settings.stage.font) * ((window.innerHeight * settings.stage.height / 100 - 42) / (settings.stage.font * 1.76)))));
+  const captionLimit = typeof window === "undefined" ? 100 : Math.max(24, Math.min(100, Math.floor(
+    ((window.innerWidth - 54) / settings.stage.font) *
+    ((window.innerHeight * settings.stage.height / 100 - 64) / (settings.stage.font * settings.stage.leading)),
+  )));
   const captionEntries = useMemo(() => lines.flatMap<Line & { sourceIndex?: number }>((line, sourceIndex) => {
-    if (line.rich || line.speaker !== "祂") return [{ ...line, sourceIndex, captionPage: 1, captionTotal: 1 }];
+    if (line.speaker !== "祂") return [{ ...line, sourceIndex, captionPage: 1, captionTotal: 1 }];
+    if (line.rich) {
+      if (typeof document === "undefined") return [{ ...line, sourceIndex }];
+      const pages = tavernPages(line.text, line.character, captionLimit);
+      return pages.length ? pages.map((html, pageIndex) => ({
+        ...line, pageHTML: html, sourceIndex, captionPage: pageIndex + 1, captionTotal: pages.length,
+      })) : [{ ...line, text: "", sourceIndex }];
+    }
     const pages = captionPages(line.text, settings.displayRules, captionLimit);
     if (!pages.length) return [{ ...line, text: "", sourceIndex }];
     let dialogue = 0;
@@ -112,14 +122,9 @@ function PlayRoom({ initial }: { initial: Session }) {
   const streaming = pending !== null;
   const index = streaming ? captionEntries.length - 1 : Math.max(0, Math.min(position, captionEntries.length - 1));
   const current = captionEntries[index];
-  const wasStreaming = useRef(false);
   useLayoutEffect(() => {
-    if (!streaming) {
-      setIndex(wasStreaming.current && mode === "caption" && !failed
-        ? captionEntries.length - 1 : firstPageOfLastReply(captionEntries));
-    }
-    wasStreaming.current = streaming;
-  }, [captionEntries, streaming, mode, failed]);
+    if (!streaming) setIndex(firstPageOfLastReply(captionEntries));
+  }, [captionEntries, streaming]);
   const speakingId = sound.speech?.id;
   useEffect(() => {
     if (mode !== "caption" || !speakingId) return;
@@ -134,7 +139,7 @@ function PlayRoom({ initial }: { initial: Session }) {
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    if (!started.current && !initial.turns.length && !initial.greeting) {
+    if (!started.current && !initial.invitationId && !initial.turns.length && !initial.greeting) {
       started.current = true;
       void respond("continue");
     }
@@ -182,8 +187,7 @@ function PlayRoom({ initial }: { initial: Session }) {
     let reply = "";
     let visible: string | undefined;
     const paint = () => {
-      const complete = settings.customPreset || [settings.regex, ...settings.rules].some(r => r.markdownOnly && !r.disabled && r.findRegex)
-        ? reply.replace(/<[^>]*$/, "") : completeProse(reply);
+      const complete = settings.preset.stream_openai ? reply.replace(/<[^>]*$/, "") : "";
       if (complete === visible) return;
       visible = complete;
       preview([...history, { speaker: "祂", text: complete, transient: true }]);
@@ -454,11 +458,11 @@ function PlayRoom({ initial }: { initial: Session }) {
         <Reader
             caption={mode === "caption" && current ? (
               <Caption
-                key={index + current.text}
+                key={streaming ? "stream" : `reply-${session.revision}-${index}`}
                 line={current}
                 index={(current.captionPage || 1) - 1}
                 total={current.captionTotal || 1}
-                stage={settings.stage}
+                stage={settings.preset.stream_openai && current.sourceIndex === lines.length - 1 ? { ...settings.stage, typing: false } : settings.stage}
                 streaming={streaming}
                 stop={stop}
                 speak={sound.speak}

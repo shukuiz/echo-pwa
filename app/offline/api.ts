@@ -37,6 +37,7 @@ export type Session = {
   sealed?: number;
   summary?: string;
   profile?: Settings;
+  invitationId?: string;
   persona?: string;
   marks?: string[];
   route?: Scene[];

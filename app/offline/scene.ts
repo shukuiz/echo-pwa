@@ -1,4 +1,6 @@
-export const rooms = { bed: "烛夜卧室", snow: "雪崖花房", wt: "酒红烛室", dome: "穹顶厅" };
+import { rooms } from "@/lib/offline-rooms";
+
+export { poster, rooms } from "@/lib/offline-rooms";
 export type Scene = {
   room: keyof typeof rooms;
   light: "day" | "dusk" | "night";
@@ -42,7 +44,6 @@ export function parseSceneTail(raw: string): { text: string; scene: Scene | null
 
 export const lightNames = { day: "白天", dusk: "黄昏", night: "夜" };
 export const weatherNames: Record<string, string> = { clear: "晴", rain: "雨", snow: "雪", wind: "风" };
-export const poster = (id: Scene["room"]) => (id === "wt" ? "/offline/wt.jpg" : "/offline/" + id + ".jpg");
 
 export type ActionEvent = {
   text: string;

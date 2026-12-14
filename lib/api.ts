@@ -126,6 +126,8 @@ export type EchoSettings = Omit<Settings, "apiKey"> & {
 type ChatModelDraft = { provider: string; presetId?: string; url?: string; apiKey?: string; anthropicWorkspaceId?: string };
 
 export type GenSnapshot = {
+  offline?: Msg["offline"];
+  voiceTone?: Msg["voiceTone"];
   interactionOnly?: boolean;
   room?: Msg["room"];
   album?: Msg["album"];
@@ -139,7 +141,7 @@ export type GenSnapshot = {
 };
 /** 当前与归档窗口共用落盘消息；早期记录可缺少非角色字段。 */
 export type HistoryMessage = Pick<Msg, "role"> &
-  Partial<Pick<Msg, "offline" | "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
+  Partial<Pick<Msg, "offline" | "voiceTone" | "room" | "proactive" | "proactiveThinking" | "at" | "genId" | "model" | "via" | "reasoning" | "steps" | "innerVoice" | "innerVoiceRequested" | "note" | "errorKind" | "errorMessage">> & {
     id?: string | null;
     text?: string | null;
     quote?: Msg["quote"];
@@ -372,6 +374,8 @@ async function chatStream(
     genId?: string; skillIds?: string[]; pillIds?: string[]; expressions?: ExpressionContext; modelConnection?: string;
     onLehuiScene?: (state: LehuiSceneState) => void;
     /** 打电话：后端回短句口语、不带小动作、不存进聊天记录 */
+    voiceBook?: string;
+    onReplyData?: (data: Pick<Msg, "voiceTone" | "offline">) => void;
     call?: boolean; replyOnly?: boolean; windowId?: string; lehui?: LehuiTurn;
   }
 ): Promise<void> {
@@ -390,7 +394,7 @@ async function chatStreamInner(
     res = await fetch(apiUrl(opts.lehui ? "/api/lehui/reply" : "/api/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, pillIds: opts.pillIds, call: opts.call || undefined, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui, interactions: opts.interactions }),
+      body: JSON.stringify({ messages, model: opts.model, modelConnection: opts.modelConnection, expressions: opts.expressions, streamFormat: "ndjson", chatSteps: true, ids: opts.ids, regenerate: opts.regenerate || undefined, genId: opts.genId, skillIds: opts.skillIds, pillIds: opts.pillIds, call: opts.call || undefined, voiceBook: opts.voiceBook, singleTurn: !opts.room && !opts.lehui, room: opts.room, storyTitle: opts.storyTitle, musicNow: opts.musicNow, replyOnly: opts.replyOnly, windowId: opts.windowId, lehui: opts.lehui, interactions: opts.interactions }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -419,6 +423,7 @@ export async function readChatStream(res: Response, opts: Parameters<typeof chat
     if (event.type === "reasoning") opts.onReasoning?.(event.text);
     if (event.type === "content") opts.onDelta(event.text);
     if (event.type === "final_text") opts.onFinalText?.(event.text);
+    if (event.type === "reply_data") opts.onReplyData?.({ voiceTone: event.voiceTone, offline: event.offline });
     if (event.type === "interactions") opts.onInteractions?.(event.interactionOnly === true);
     if(event.type==="offline_cue")opts.onOfflineCue?.(event.data);
     if (event.type === "offline_session" && event.data) opts.onOfflineSession?.(event.data);

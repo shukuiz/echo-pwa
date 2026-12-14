@@ -73,6 +73,38 @@ export function toneOnly(original: string, candidate: string) {
   return { clean: original, spoken: sanitizeVoiceText(same ? candidate : original) };
 }
 
+/** Retain the tone marks when the UI reads only a bubble from a longer reply. */
+export function toneForReply(text: string, candidates: string[]) {
+  const original = cleanVoiceText(text).trim();
+  if (!original) return text;
+  for (const candidate of [...candidates, candidates.join("\n"), candidates.join("")]) {
+    const whole = toneOnly(original, candidate).spoken;
+    if (whole !== original) return whole;
+    let removed = 0;
+    const marks: { index: number; tag: string }[] = [];
+    const bare = candidate.replace(markup, (tag: string, offset: number) => {
+      marks.push({ index: offset - removed, tag });
+      removed += tag.length;
+      return "";
+    });
+    const start = bare.indexOf(original);
+    if (start < 0) continue;
+    const end = start + original.length;
+    const inside = marks.filter(mark => mark.index >= start && mark.index <= end);
+    if (!inside.length) continue;
+    let styled = "";
+    let offset = start;
+    for (const { index, tag } of inside) {
+      styled += bare.slice(offset, index) + tag;
+      offset = index;
+    }
+    styled += bare.slice(offset, end);
+    const spoken = toneOnly(original, styled).spoken;
+    if (spoken !== original) return spoken;
+  }
+  return text;
+}
+
 export function voiceInstructions(book = ""): string {
   const source = book.trim();
   if (!source) return "";

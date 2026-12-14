@@ -55,6 +55,16 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
         target = params.get("go") || "hall";
       const data = await jsonFetch<Library>("/api/offline/library", { cache: "no-store" });
       if (!active) return;
+      const inviteId = params.get("invite");
+      if (inviteId) {
+        const session = await jsonFetch<Session>("/api/offline/sessions", {
+          method: "POST", body: JSON.stringify({ inviteId }),
+        });
+        if (!active) return;
+        history.replaceState(null, "", "/offline?id=" + session.sessionId);
+        play({ ...session, profile: hydrate(data.profile) });
+        return;
+      }
       const current = data.items.find((s) => s.role === data.role && !s.sealed);
       const key = id || (target === "current" ? current?.sessionId : "");
       const next = key ? await loadSession(key) : null;
