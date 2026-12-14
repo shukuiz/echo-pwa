@@ -286,12 +286,12 @@ export function recognizeOnSend(id: string, options: RecognitionOptions) {
 }
 
 const receiving = new Set<string>();
-export async function receiveStickerMessage(messageId: string, stickerId: string, options: RecognitionOptions) {
+export async function receiveStickerMessage(messageId: string, stickerId: string, options: RecognitionOptions & { recognize?: boolean }) {
   if (current.messages[messageId] === stickerId || receiving.has(messageId)) return;
   receiving.add(messageId);
   try {
     await rememberStickerMessage(messageId, stickerId);
-    await recognizeOnSend(stickerId, options);
+    if (options.recognize !== false) await recognizeOnSend(stickerId, options);
   } catch {
     options.toast?.("这张表情没存上，等会儿再试呀");
   } finally { receiving.delete(messageId); }

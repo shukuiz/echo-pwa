@@ -1,5 +1,7 @@
 "use client";
 
+import { chatVoiceBook } from "./erbian/chat-tone";
+
 // 回复不被打断：生成的状态放在页面外面（模块级），离开聊天页、切后台都不会把它弄丢。
 // - 每次生成有自己的请求 ID（genId）；只有带同一个 ID 的进度才能改那条消息，旧请求晚到也不会盖掉重试后的回复
 // - 后端不因断开连接而取消；流断了就改成按 genId 轮询，回到聊天页时从 /api/chat/active 接上
@@ -20,7 +22,7 @@ import { parseStickerMarkers, stickerKey } from "./sticker-contract";
 import { currentConnection } from "./window-model";
 import type { VisionModel } from "./vision";
 
-export type EchoActionContext = { text: string; echoId: string; genId: string; voicePart?: number; parts?: string[]; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
+export type EchoActionContext = { text: string; echoId: string; genId: string; voicePart?: number; voiceTone?: Msg["voiceTone"]; parts?: string[]; expression?: string; card?: Msg["card"]; album?: Msg["album"] };
 
 type SetMessages = (fn: (ms: Msg[]) => Msg[]) => void;
 export type LiveGen = { genId: string; echoId: string; model: string; polling: boolean; startedAt: number; lookingAtSticker?: boolean };
@@ -82,7 +84,7 @@ function applySnapshot(echoId: string, s: GenSnapshot) {
       text: s.status === "streaming" ? streamDisplay(s.text) : layout.voiceParts?.join("\n") ?? expression.text,
       ...layout,
       expression: expression.name || undefined,
-      ...(card ? { card } : {}), album: s.album,
+      ...(card ? { card } : {}), album: s.album, offline: s.offline, voiceTone: s.voiceTone,
       reasoning: s.reasoning || undefined, steps: s.steps ?? m.steps,
       innerVoice: s.innerVoice,
       innerVoiceRequested: s.innerVoiceRequested,
@@ -142,7 +144,7 @@ export async function startGeneration(opts: {
   markPending(genId);
   if (opts.echoId) {
     void forgetStickerMessage(echoId).catch(() => {});
-    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", voices: undefined, voiceParts: undefined, album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, innerVoiceRequested: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
+    opts.set((ms) => ms.map((m) => m.id === echoId ? { ...m, ...(["song", "player_command"].includes(m.card?.type || "") ? { card: undefined } : {}), text: "", voices: undefined, voiceParts: undefined, voiceTone: undefined, offline: undefined, album: undefined, expression: undefined, reasoning: undefined, steps: undefined, innerVoice: undefined, innerVoiceRequested: undefined, note: undefined, status: "streaming", errorMessage: undefined, errorKind: undefined, actions: undefined, genId, model, at: Date.now() } : m));
   } else {
     opts.set((ms) => [...ms, { id: echoId, role: "echo", room, text: "", status: "streaming", genId, model, at: Date.now() }]);
   }
@@ -152,6 +154,7 @@ export async function startGeneration(opts: {
   streamLen = 0;
   let streamText = "";
   let album: Msg["album"];
+  let voiceTone: Msg["voiceTone"];
   let song: Extract<Msg["card"], { type: "song" }> | undefined;
   let command: Extract<Msg["card"], { type: "player_command" }> | undefined;
   let stepSupport = false;
@@ -177,9 +180,11 @@ export async function startGeneration(opts: {
     if (liveGen()?.genId !== genId) return;
     controller.signal.throwIfAborted();
     const userId = latestUser?.id;
+    const voiceBook = await chatVoiceBook("chatTone");
+    controller.signal.throwIfAborted();
     await api.chatStream(input, {
       room, storyTitle: storyNote?.title, replyOnly: opts.replyOnly, windowId: opts.windowId, musicNow: room === "music" ? cloudMusicNow() ?? null : undefined,
-      interactions: opts.interactions,
+      interactions: opts.interactions, voiceBook,
       model: opts.model, modelConnection: opts.modelConnection, expressions, skillIds: opts.skillIds, pillIds: opts.pillIds,
       signal: controller.signal, genId, ids: { user: userId, echo: echoId }, regenerate: opts.regenerate,
       onStepSupport: () => { stepSupport = true; },
@@ -191,6 +196,7 @@ export async function startGeneration(opts: {
         streamLen = text.length;
         patchIf(echoId, genId, () => ({ text: streamDisplay(text) }));
       },
+      onReplyData: data => { voiceTone = data.voiceTone; patchIf(echoId, genId, () => data); },
       onAlbum: data => { album = data; patchIf(echoId, genId, () => ({ album })); },
       onInteractions: only => { interactionOnly = only; },
       onSong: card => { song = card; patchIf(echoId, genId, () => ({ card })); },
@@ -224,7 +230,7 @@ export async function startGeneration(opts: {
     const onAction = opts.onAction;
     let voiceIndex = 0;
     if (onAction) parsed.actions.forEach((action, index) => {
-      void runClientAction(action, index, { text, echoId, genId, parts: plan?.parts, voicePart: action.kind === "voice" ? plan?.targets[voiceIndex++] : undefined, expression: name?.id || name?.name, card: command ?? song ?? fileCardFromActions(parsed.actions, echoId), album }, genId, stepSupport, onAction);
+      void runClientAction(action, index, { text, echoId, genId, voiceTone, parts: plan?.parts, voicePart: action.kind === "voice" ? plan?.targets[voiceIndex++] : undefined, expression: name?.id || name?.name, card: command ?? song ?? fileCardFromActions(parsed.actions, echoId), album }, genId, stepSupport, onAction);
     });
   } catch (e) {
     const cur = liveGen();

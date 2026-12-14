@@ -122,6 +122,7 @@ export function speakableProse(text: string, dialogueOnly: boolean, rules: Displ
 export type Line = {
   index?: number;
   rich?: boolean;
+  pageHTML?: string;
   transient?: boolean;
   character?: string;
   thought?: string;

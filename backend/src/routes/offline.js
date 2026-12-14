@@ -6,11 +6,12 @@ import { secondaryText } from "../offline/models.js";
 import { linesFor, opening } from "../offline/prompt.js";
 import { assets } from "../offline/assets.js";
 import { identity, library, listings, locate, create, remove, seal, card, backup } from "../offline/library.js";
-import { applyScene, cuesFor } from "../offline/scene.js";
+import { applyScene, cuesFor, rooms } from "../offline/scene.js";
 import { probeConfig } from "../offline/models.js";
 import { authHeaders } from "../config.js";
 import { requestModelText } from "../model-text.js";
 import { activeWindow } from "../windows-store.js";
+import { readChat } from "../chat-store.js";
 import { randomUUID } from "node:crypto";
 import { createChatReply } from "../chat-reply.js";
 import { isolatedGeneration } from "../generations.js";
@@ -18,7 +19,6 @@ import { recallFragments, sereinCore } from "../serein-client.js";
 
 import { macros } from "../offline/tavern.js";
 import { runTavern } from "../offline/prompt-worker.js";
-import { usesTavernPrompt } from "../offline/tavern-prompt.js";
 import { chatConfig, connection, modelSettings, nextScene, problem, streamStory } from "../offline/models.js";
 import { check, context, endSession, prepareTurn, readState, save, selectVersion } from "../offline/session.js";
 
@@ -113,7 +113,21 @@ export default async function offlineRoute(app) {
     "/api/offline/sessions",
     exclusive(async (body) => {
       const { state, who } = await library();
-      const s = await create(state, who, body);
+      let s;
+      if (body.inviteId) {
+        const chat = await readChat();
+        const message = chat.windowId === who.windowId && chat.messages.find(m => m.id === body.inviteId);
+        if (message?.role !== "echo" || message.offline?.kind !== "invite" || !Object.hasOwn(rooms, message.offline.room))
+          throw problem("这张线下邀请已不可用", 404);
+        s = state.sessions.find(item => item.role === who.role && item.invitationId === message.id);
+        if (!s) s = await create(state, who, {
+          scene: { room: message.offline.room }, greeting: state.profiles[who.role]?.slots?.Greeting,
+          invitationId: message.id,
+        });
+      } else {
+        const { title, scene, greeting, memory, persona } = body;
+        s = await create(state, who, { title, scene, greeting, memory, persona });
+      }
       return {
         ...s,
         previous: state.sessions.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary),
@@ -295,6 +309,7 @@ export default async function offlineRoute(app) {
       : turn.before;
     if (!scene) throw problem("无效动作");
     const { settings = {}, mode } = body;
+    const streaming = settings.preset?.stream_openai !== false;
     const chat = await chatConfig(body.choice);
     const cfg = await connection(body.backup ? "secondary" : "main", chat);
     const abort = new AbortController();
@@ -316,10 +331,11 @@ export default async function offlineRoute(app) {
     });
     try {
       let thought = "";
+      let bufferedText = "";
       const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
       const [ctx, fragments] = await Promise.all([
         context(chat, query, settings),
-        !sereinCore().configured || usesTavernPrompt(settings)
+        !sereinCore().configured
           ? []
           : recallFragments(query).catch(() => {
               stream.delta("note", "本轮没能读取 Serein 记忆");
@@ -364,6 +380,10 @@ export default async function offlineRoute(app) {
         (text) => {
           gen.touch(true);
           if (!text) return;
+          if (!streaming) {
+            bufferedText += text;
+            return;
+          }
           stream.delta("content", text);
           if (settings.stage?.auto !== false && text.includes(">")) {
             const { cues } = cuesFor(gen.text, scene, session.roomState, true);
@@ -376,9 +396,10 @@ export default async function offlineRoute(app) {
         { title: "第 " + (session.turns.length + 1) + " 回 · " +
             ({ new: "回应", reroll: "重说", edit: "改写", continue: "继续" })[mode],
           via: body.backup ? "副接口" : "主接口" },
+        streaming,
       );
       const result = await nextScene(
-        gen.text,
+        streaming ? gen.text : bufferedText,
         scene,
         chat,
         session.sessionId,

@@ -2,7 +2,6 @@ import http from "node:http";
 import { setImmediate } from "node:timers/promises";
 import { readChat } from "./chat-store.js";
 import { getRawConfig } from "./config.js";
-import { readModelJSON, requestModelText } from "./model-text.js";
 import { messageTime } from "./time-gaps.js";
 import { activeWindow } from "./windows-store.js";
 import { worldbookContext } from "./worldbooks.js";
@@ -93,46 +92,30 @@ export async function eventideContext(settings, { roleId, incoming, userId, room
   }
 }
 
-export function scheduleEventideSettlement(cfg, { roleId = "default", genId, userText, replyText, log }) {
-  if (!cfg.eventide.enabled || !replyText?.trim()) return;
+export async function eventideSettlementPrompt({ roleId, userText, adult }) {
+  try {
+    const { prompt } = await eventideRequest("/settle_prompt", {
+      roleId, userText, replyText: "（即你这一轮将写出的可见回复）", adult,
+    });
+    return typeof prompt === "string" ? prompt : "";
+  } catch {
+    return "";
+  }
+}
+
+export function scheduleEventideSettlement(cfg, { roleId = "default", genId, userText, replyText, settlement, log }) {
+  if (!cfg.eventide.enabled || !replyText?.trim() || !SETTLEMENT_RESULTS.has(settlement?.settlement_result)) return;
   const now = new Date().toISOString();
-  const deadline = AbortSignal.timeout(20_000);
-  const modelDeadline = AbortSignal.any([deadline, AbortSignal.timeout(18_000)]);
-  const turn = { roleId, userText, replyText: replyText.slice(0, 6000) };
-  let failure;
   const task = (pendingSettlements.get(roleId) || Promise.resolve()).then(async () => {
     await setImmediate();
     if (!(await getRawConfig()).eventide.enabled) return;
-    let settlement = null;
-    if (cfg.apiMode !== "codex") {
-      try {
-        failure = "prompt";
-        const { prompt } = await eventideRequest("/settle_prompt", turn, deadline);
-        if (typeof prompt !== "string" || !prompt.trim()) throw new Error("缺少结算提示词");
-        failure = "model";
-        modelDeadline.throwIfAborted();
-        const answer = await requestModelText(cfg, [{ role: "user", content: prompt }], {
-          usage: { kind: "互动", title: "互动结算" }, signal: modelDeadline, sereinWindowId: "eventide-settlement",
-        });
-        const parsed = readModelJSON(answer);
-        if (!SETTLEMENT_RESULTS.has(parsed?.settlement_result)) throw new Error("无法解析互动结算");
-        settlement = parsed;
-        failure = undefined;
-      } catch {
-        if (failure === "prompt") return;
-      }
-    }
-    if (!(await getRawConfig()).eventide.enabled) return;
-    try {
-      await eventideRequest("/settle", { ...turn, now, settlement, settlementId: genId }, deadline);
-    } catch {
-      failure ||= "write";
-    }
+    await eventideRequest("/settle", {
+      roleId, userText, replyText: replyText.slice(0, 6000), now, settlement, settlementId: genId,
+    });
   }).catch(() => {
-    failure ||= "settlement";
+    log.warn("Eventide settlement failed");
   }).finally(() => {
     if (pendingSettlements.get(roleId) === task) pendingSettlements.delete(roleId);
-    if (failure) log.warn({ stage: failure, timedOut: deadline.aborted || modelDeadline.aborted }, "Eventide settlement failed");
   });
   pendingSettlements.set(roleId, task);
 }

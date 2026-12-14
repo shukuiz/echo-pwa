@@ -44,7 +44,7 @@ function dialogueExamples(sources, names, expand, heading) {
   });
 }
 
-export function buildTavernPrompt({ settings, names, character, persona, history, userText }) {
+export function buildTavernPrompt({ settings, names, character, persona, history, userText, online = [], fragments = [], stage = "", controls = [] }) {
   const { preset, slots = {}, regex, card = {} } = settings;
   const kind = settings.scan?.kind || "normal";
   const context = (preset.openai_max_context ?? 65536) - (preset.openai_max_tokens ?? 2048);
@@ -84,7 +84,15 @@ export function buildTavernPrompt({ settings, names, character, persona, history
     },
     scanNote: settings.note?.note_scan ? macros(settings.note.note_prompt, env) : "",
   };
-  const ext = extensions({ ...settings, scan, tavernPrompt: true }, env, scanText, rows.filter(r => r.role === "user").length);
+  const onlineText = online.map(({ role, text }, i) => {
+    const mes = regexText(text, regex, role === "user" ? 1 : 2, env, {
+      isPrompt: true, depth: source.length + online.length - i - 1,
+    });
+    return { speaker: names[role], mes };
+  });
+  const scanOnline = onlineText.map(({ speaker, mes }) =>
+    settings.world?.world_info_include_names === false ? mes : speaker + ": " + mes);
+  const ext = extensions({ ...settings, scan, tavernPrompt: true }, env, [...scanOnline, ...scanText], rows.filter(r => r.role === "user").length);
   if (settings.report) settings.report.variables = env.variables;
   const { expand, positions } = ext;
   const formatWorld = value => value && (preset.wi_format?.trim() ? preset.wi_format.replaceAll("{0}", () => value) : value);
@@ -125,6 +133,16 @@ export function buildTavernPrompt({ settings, names, character, persona, history
     content: expand((preset.names_behavior === 2 ? speaker + ": " + mes : mes).replace(/\r/g, "")),
     ...(preset.names_behavior === 1 && { name: speaker.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 64) }),
   }));
+  // Echo context uses system messages like Tavern extensions. Keep it outside the local
+  // transcript so it never changes preset injection depths or the continuation prefill.
+  const contextText = [
+    ...[["正文格式", slots.OutputSetting], ["物品系统", slots.ItemSystem], ["逆境处理", slots.AdversityHandling]]
+      .flatMap(([label, value]) => value ? ["【" + label + "】\n" + expand(value)] : []),
+    fragments.length && "【召回的记忆片段】\n" + fragments.join("\n\n"),
+    settings.continuity, stage,
+    controls.length && "【玩家的剧情控制/OOC诉求】\n" + controls.join("\n"),
+  ].filter(Boolean).join("\n\n");
+  const contextMessages = contextText ? [{ role: "system", content: contextText }] : [];
   const newest = kind === "continue" ? chat.at(-1) : undefined;
   if (newest && preset.continue_prefill) chat.pop();
   const depth = card.extensions?.depth_prompt;
@@ -146,7 +164,7 @@ export function buildTavernPrompt({ settings, names, character, persona, history
     { role: "system", content: macros(preset.continue_nudge_prompt ?? "[Continue your last message without repeating its original content.]", { ...env, lastchatmessage: newest.content.trim() }, ext.outlets) },
   ] : [];
   if (continuation.length && !preset.continue_prefill) feed.splice(feed.lastIndexOf(newest), 1);
-  let remaining = context - 3 - [...regular, ...continuation, ...(hasHistory ? [start] : [])].filter(p => p.content).reduce((total, p) => total + cost(p), 0);
+  let remaining = context - 3 - [...regular, ...contextMessages, ...continuation, ...(hasHistory ? [start] : [])].filter(p => p.content).reduce((total, p) => total + cost(p), 0);
   const included = [];
   if (hasHistory) {
     const empty = { role: "user", content: preset.send_if_empty };
@@ -160,7 +178,24 @@ export function buildTavernPrompt({ settings, names, character, persona, history
       included.unshift(row);
     }
   }
-  const examples = dialogueExamples([positions[5], slots.StyleSamples, positions[6]], env, expand, expand(preset.new_example_chat_prompt ?? "[Example Chat]"));
+  const onlineHistory = { role: "system", content: "" };
+  const recent = [];
+  for (const { speaker, mes } of [...onlineText].reverse()) {
+    const candidate = "【线上聊天 · 剧情参考】\n" + [speaker + "：" + mes, ...recent].join("\n");
+    if (cost({ content: candidate }) > remaining) break;
+    recent.unshift(speaker + "：" + mes);
+    onlineHistory.content = candidate;
+  }
+  if (onlineHistory.content) remaining -= cost(onlineHistory);
+  const exampleHeading = expand(preset.new_example_chat_prompt ?? "[Example Chat]");
+  const configuredStyle = dialogueExamples([slots.StyleSamples], env, expand, exampleHeading);
+  const supplementalStyle = expand(slots.StyleSamples);
+  const examples = [
+    ...dialogueExamples([positions[5]], env, expand, exampleHeading),
+    ...(configuredStyle.length ? configuredStyle : supplementalStyle
+      ? [[{ role: "system", content: "【风格样例】\n" + supplementalStyle }]] : []),
+    ...dialogueExamples([positions[6]], env, expand, exampleHeading),
+  ];
   const chosen = [];
   for (const example of examples) {
     const tokens = example.filter(p => p.content).reduce((total, p) => total + cost(p), 0);
@@ -169,7 +204,10 @@ export function buildTavernPrompt({ settings, names, character, persona, history
     chosen.push(...example);
   }
   const ordered = regular.flatMap(p =>
-    p.id === "chatHistory" ? [start, ...included] : p.id === "dialogueExamples" ? chosen : [p]).concat(continuation);
+    p.id === "chatHistory" ? [onlineHistory, ...contextMessages, start, ...included]
+      : p.id === "dialogueExamples" ? chosen : [p]);
+  if (!hasHistory) ordered.push(onlineHistory, ...contextMessages);
+  ordered.push(...continuation);
   const result = [];
   let mergeable = false;
   for (const { role, content, name, keepSeparate } of ordered) {

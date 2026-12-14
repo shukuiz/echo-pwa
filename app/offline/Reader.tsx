@@ -138,7 +138,7 @@ export function Caption({
           祂在想…
         </div>
       ) : line.rich ? (
-        <TavernMessage text={text} character={line.character} className="of-dialogue" />
+        <TavernMessage text={text} character={line.character} pageHTML={line.pageHTML} className="of-dialogue" onAdvance={advance} />
       ) : (
         <button className={`of-dialogue of-caption-${line.kind || "narrative"}`} onClick={advance}>
           {reveal(text, 0)}
@@ -231,6 +231,7 @@ export function Reader({
   useEffect(() => () => clearTimeout(hold.current), []);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const startOfReply = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [revision, setRevision] = useState("");
   const value = editing ? revision : draft;
@@ -239,23 +240,32 @@ export function Reader({
   };
   const lastUser = lines.map((line) => line.speaker).lastIndexOf("你");
 
+  const lastReply = lines.findLastIndex(line => line.speaker === "祂");
   useLayoutEffect(() => {
-    if (streaming) follow.current = true;
-  }, [streaming]);
+    follow.current = true;
+    const el = scroll.current;
+    const start = startOfReply.current;
+    if (!el) return;
+    if (streaming) el.scrollTop = el.scrollHeight;
+    else if (start) {
+      el.scrollTop += start.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      follow.current = false;
+    }
+  }, [streaming, full, mini, lastReply, version]);
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (!el) return;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-  }, [lines, full, editing, mini, keyboardHeight]);
+    if (streaming && el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [lines, streaming, keyboardHeight]);
   useEffect(() => {
     const el = scroll.current;
-    if (!el) return;
+    const row = startOfReply.current;
+    if (!streaming || !el || !row) return;
     const resize = new ResizeObserver(() => {
       if (follow.current) el.scrollTop = el.scrollHeight;
     });
-    resize.observe(el);
+    resize.observe(row);
     return () => resize.disconnect();
-  }, [mini]);
+  }, [streaming, mini, lastReply]);
 
   return (
     <section className="of-reader" data-full={full} data-mini={mini}>
@@ -333,6 +343,7 @@ export function Reader({
                     held.current = true;
                     if (!busy) selectLine(lines[i]);
                   }}
+                  ref={i === lastReply ? startOfReply : undefined}
                   className="of-line"
                   data-by={speaker}
                   key={i}

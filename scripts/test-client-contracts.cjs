@@ -3387,6 +3387,7 @@ function stickerReplyFixture(stickers, chatConnection, replyText = "看到了") 
       },
     } }],
     ["./cloud-player", { cloudMusicNow: () => undefined }],
+    ["./erbian/chat-tone", { chatVoiceBook: async () => undefined }],
     ["./sticker-import", { forRecognition: async () => image }],
     ["./sticker-storage", {
       readStickerState: async () => library,
@@ -3481,6 +3482,14 @@ test("两张表情共用 15 秒的等待上限，超时后仍带图回复，晚�
   fixture.requests[0].resolve(catSight);
   await flushStickerReply();
   assert.equal(fixture.rows().find(m => m.id === "new").stickerLabel.name, catSight.name);
+});
+
+test("接着发纯文字时，不为旧表情再发识图模型请求", async () => {
+  const fixture = stickerReplyFixture([{ id: "old" }]);
+  await fixture.reply([stickerTurn("old"), stickerReply, { id: "text", role: "user", text: "还有一句" }]);
+  assert.equal(fixture.requests.length, 0);
+  assert.equal(fixture.sent.length, 1);
+  assert.match(fixture.sent[0].at(-1).text, /还有一句/);
 });
 
 test("已经看过的表情直接带画面描述回复", async () => {

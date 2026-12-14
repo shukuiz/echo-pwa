@@ -119,12 +119,12 @@ function sampling(preset, responses) {
   return params;
 }
 
-export async function streamStory(cfg, messages, id, preset, signal, emit, reasoning = () => {}, usage = {}) {
+export async function streamStory(cfg, messages, id, preset, signal, emit, reasoning = () => {}, usage = {}, streaming = true) {
   const responses = usesChatResponses(cfg.provider, cfg.model);
   const gateway = isSereinGateway(cfg);
   const body = {
     model: cfg.model,
-    stream: true,
+    stream: streaming,
     ...(responses ? { input: messages, store: false } : { messages }),
     ...(gateway ? { serein: { memory: false, window_id: "offline-" + id } } : {}),
   };
@@ -140,7 +140,7 @@ export async function streamStory(cfg, messages, id, preset, signal, emit, reaso
     });
   };
   try {
-    let res = await send({ ...sampling(preset, responses), ...(!responses && { stream_options: { include_usage: true } }) });
+    let res = await send({ ...sampling(preset, responses), ...(!responses && streaming && { stream_options: { include_usage: true } }) });
     if ([400, 422].includes(res.status)) {
       await res.body?.cancel();
       res = await send(
@@ -152,7 +152,8 @@ export async function streamStory(cfg, messages, id, preset, signal, emit, reaso
       throw problem("主接口返回 " + res.status + "，请检查模型和上下文长度", 502);
     }
     const splitter = new ThinkSplitter();
-    const json = res.headers.get("content-type")?.includes("application/json");
+    const type = res.headers.get("content-type") || "";
+    const json = type.includes("application/json") || (!streaming && !type.includes("text/event-stream"));
     let hasContent = false;
     let completed = false,
       buffer = "";

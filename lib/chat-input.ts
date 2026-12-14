@@ -75,7 +75,8 @@ export async function chatInput(history: Msg[], pending: Msg[], replyOnly: boole
   const pendingIds = new Set(pending.map(m => m.id));
   const context = usable.filter(m => !pendingIds.has(m.id));
   const recent = context.slice(Math.max(0, Math.floor((context.length - 20) / 10) * 10));
-  const stickerMessages = [...recent, ...pending].reverse();
+  const latest = pending.length ? pending : recent.slice(-1);
+  const stickerMessages = latest.some(m => m.sticker) ? [...recent, ...pending].reverse() : [];
   const waiting = sight && prepareStickerSight(stickerMessages, library, sight);
   if (waiting) library = await waiting;
   // 文件正文只拼给这一轮：历史里再带一遍会把上下文撑爆

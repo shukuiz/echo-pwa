@@ -21,6 +21,41 @@ export default function ChatCss() {
 
   return (
     <style jsx global>{`
+      .echo-offline-invite {
+        box-sizing: border-box;
+        width: min(84%, 360px);
+        margin: 10px auto 4px;
+        padding: 8px 10px 8px 8px;
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 11px;
+        background: #f0f0f2;
+        color: #18181b;
+        border-radius: 18px;
+      }
+      .echo-offline-invite-thumb {
+        width: 42px;
+        height: 42px;
+        border-radius: 11px;
+        background: #555 center / cover no-repeat;
+      }
+      .echo-offline-invite small, .echo-offline-invite strong { display: block; }
+      .echo-offline-invite small { color: #65656c; font-size: 12px; }
+      .echo-offline-invite strong { font-size: 15px; font-weight: 650; }
+      .echo-offline-invite a {
+        display: inline-grid;
+        min-height: 32px;
+        min-width: 60px;
+        padding: 2px 10px;
+        place-items: center;
+        border-radius: 30px;
+        background: #141416;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+      }
       .ec-page .ec-bubble[data-who] {
         --r: var(--ec-bubble-r, 20px);
         padding: var(--ec-bubble-py, 9px) var(--ec-bubble-px, 14px);

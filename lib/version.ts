@@ -1,13 +1,22 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.5";
+export const APP_VERSION = "0.44.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-15", title: "线下 · 回复上限调大",
+    version: APP_VERSION, date: "2026-12-15", title: "聊天邀约与线下阅读",
+    items: [
+      { t: "聊天与邀约", d: "日常聊天由一次模型回复同时给出晚潮结算与朗读语气。祂也可以在聊天里发线下邀请，点「进去」就能到对应房间。需要新版 Echo 后端，朗读需接通语音接口。" },
+      { t: "线下字幕", d: "导入酒馆预设后，长回复也能点文字翻页。生成完从这段的开头读，展开全文也会定位到段首。" },
+      { t: "流式生成", d: "线下 → 设定册 → 舞台可开关「流式生成」。酒馆预设写了这个设置时会一起导入。需要新版 Echo 后端。" },
+      { t: "带上前情", d: "使用导入预设接戏时，祂能读近期线上聊天、本场摘要、封存前情、随身物和场景规则。已接通 Serein 时也会召回相关记忆。需要新版 Echo 后端。" },
+    ],
+  },
+  {
+    version: "0.43.5", date: "2026-12-15", title: "线下 · 回复上限调大",
     items: [
       { t: "回复上限", d: "线下 → 设定册里的回复上限最大从 8192 调到 65536 tokens，导入的预设也不再被压到 8192。" },
     ],

@@ -1,3 +1,4 @@
+import { ChatTurnData } from "./chat-turn-data.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { buildUsage, logUsage, usageFromPayload } from "./usage.js";
 import { chatDeltas } from "./chat-deltas.js";
@@ -47,7 +48,7 @@ export function beginUsage({ parts, secret, vector, ...meta }, { model, messages
   function finish(error, extra = {}) {
     if (finished) return;
     finished = true;
-    const output = clean(raw, secret);
+    const output = clean(new ChatTurnData().push(raw), secret);
     const failure = error ? clean(reason(error), secret) : "";
     const title = typeof meta.title === "function" ? meta.title(output) : meta.title;
     const usage = buildUsage({

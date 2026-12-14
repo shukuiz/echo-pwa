@@ -794,6 +794,11 @@ function StageOptions({ data, change }: Props) {
         set={(speed) => update({ speed })}
       />
       <div className="of-row">
+        流式生成
+        <Toggle label="流式生成" on={data.preset.stream_openai} set={(stream_openai) =>
+          change({ ...data, preset: { ...data.preset, stream_openai } })} />
+      </div>
+      <div className="of-row">
         打字机
         <Toggle label="打字机" on={stage.typing} set={(typing) => update({ typing })} />
       </div>
@@ -1250,7 +1255,7 @@ export default function Book({
     作者注: "每 " + note.note_interval + " 条消息一次",
     正则: "正文显示 · 查找与替换",
     接口: "主接口 · 副接口 · 语音",
-    舞台: "字幕速度 · 打字机 · 自动换房",
+    舞台: "流式生成 · 打字机 · 自动换房",
   };
   useEffect(() => {
     if (!notice) return;

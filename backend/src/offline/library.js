@@ -92,6 +92,7 @@ export async function create(state, who, b) {
     ...fresh(),
     ...who,
     created: Date.now(),
+    ...(typeof b.invitationId === "string" && { invitationId: b.invitationId }),
     scene,
     initial: scene,
     title: clip(b.title) || rooms[scene.room],
@@ -242,31 +243,11 @@ export async function continuity(role, name) {
           .join("\n")
     : "";
 }
-export async function invitation(text) {
-  if (!/来|一起|带你|去/.test(text) || /睡觉|该睡|早点睡/.test(text)) return;
-  const room = /花房|雪庭/.test(text)
-    ? "snow"
-    : /烛室/.test(text)
-      ? "wt"
-      : /穹顶/.test(text)
-        ? "dome"
-        : /卧室/.test(text)
-          ? "bed"
-          : null;
-  if (!room) return;
-  const who = await identity(),
-    state = await readJSON(path.join(root, "session.json"), {});
-  if (state.profiles?.[who.role]?.invite === false) return;
-  await mutateChat((chat) => {
-    if (chat.windowId !== who.windowId || chat.messages.slice(-30).some((m) => m.offline?.kind === "invite"))
-      return false;
-    chat.messages.push({
-      id: randomUUID(),
-      role: "echo",
-      at: Date.now(),
-      status: "done",
-      text: "来" + rooms[room] + "吗？",
-      offline: { kind: "invite", room },
-    });
-  });
+export async function invitationsEnabled(role, name) {
+  const state = await readJSON(path.join(root, "session.json"), {});
+  return state.profiles?.[role || "default:" + name]?.invite !== false;
+}
+
+export function invitation(room) {
+  if (typeof room === "string" && Object.hasOwn(rooms, room)) return { kind: "invite", room };
 }

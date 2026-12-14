@@ -11,7 +11,6 @@ import VoiceBar from "@/components/chat/VoiceBar";
 import { favoriteVoiceKey, makeVoiceClip } from "@/lib/chat-voice";
 import { inlineTr, splitTr } from "@/lib/echo-actions";
 import { speakWithWorldbook } from "@/lib/erbian/chat-tone";
-import { availableWindowModel, useWindowModel, type WindowModel } from "@/lib/window-model";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const fmt = (t: number) => {
@@ -21,7 +20,7 @@ const fmt = (t: number) => {
   return `${d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "年"}${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 };
 
-function FavoriteVoice({ message, clipKey, model }: { message: FavoriteMsg; clipKey: string; model?: WindowModel }) {
+function FavoriteVoice({ message, clipKey }: { message: FavoriteMsg; clipKey: string }) {
   const { settings, toast } = useStore();
   const [textOpen, setTextOpen] = useState(false);
   const [trOpen, setTrOpen] = useState(false);
@@ -30,7 +29,7 @@ function FavoriteVoice({ message, clipKey, model }: { message: FavoriteMsg; clip
     if (!text.trim()) { toast("这段收藏没有可朗读的文字"); return; }
     if (settings.mute) { toast("打开聊天声音后，就可以重新朗读了"); return; }
     try {
-      return (await makeVoiceClip(clipKey, () => speakWithWorldbook(text, "chatTone", model))).blob;
+      return (await makeVoiceClip(clipKey, () => speakWithWorldbook(text))).blob;
     } catch { toast("这段语音暂时没能读出来，稍后再点一下"); }
   }
   return <div className="py-1.5">
@@ -45,8 +44,7 @@ function FavoriteVoice({ message, clipKey, model }: { message: FavoriteMsg; clip
 }
 
 export default function FavoritesPage() {
-  const { settings, toast, chatWindowId } = useStore();
-  const model = availableWindowModel(useWindowModel(chatWindowId), settings);
+  const { settings, toast } = useStore();
   const router = useRouter();
   const undo = useUndo();
   const [list, setList] = useState<Favorite[] | null>(null);
@@ -130,7 +128,7 @@ export default function FavoritesPage() {
             <small className="ios-caption">{fmt(f.createdAt)} · 来自聊天 · {f.messages.length} 条</small>
           </button>
           <div className="ios-favorite-messages">
-            {msgs.map((m, i) => m.voice ? <FavoriteVoice key={i} message={m} clipKey={favoriteVoiceKey(f.id, i)} model={model} /> : <p key={i}><span>{m.role === "user" ? "我" : charNameOf(settings)}</span><span className={expanded ? "" : "ios-clamp"}>{inlineTr(m.text)}</span></p>)}
+            {msgs.map((m, i) => m.voice ? <FavoriteVoice key={i} message={m} clipKey={favoriteVoiceKey(f.id, i)} /> : <p key={i}><span>{m.role === "user" ? "我" : charNameOf(settings)}</span><span className={expanded ? "" : "ios-clamp"}>{inlineTr(m.text)}</span></p>)}
             {!expanded && f.messages.length > 2 && <button className="ios-text-button" onClick={() => setOpen(f.id)}>查看其余 {f.messages.length - 2} 条</button>}
           </div>
           <div className="ios-actions">

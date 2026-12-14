@@ -1,10 +1,13 @@
+import { ChatTurnData } from "./chat-turn-data.js";
 import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from "./chat-steps.js";
 import { InnerVoiceStream } from "./inner-voice.js";
 
 // 生成开始时就发响应头。NDJSON 心跳只维持连接，不计入生成活动。
-export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false }) {
+export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false, privateTurn = false }) {
   const raw = reply.raw;
   const { projectReply } = gen;
+  let turnData = privateTurn ? new ChatTurnData() : null;
+  const privateThought = privateTurn ? new ChatTurnData() : null;
   let paper = innerVoice ? new InnerVoiceStream() : null;
   const live = () => !raw.destroyed && !raw.writableEnded;
   const writeFrame = (frame) => raw.write(JSON.stringify(frame) + "\n");
@@ -82,7 +85,8 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (phase === "done") {
         const summary = Array.isArray(item.summary) && item.summary.length ? item.summary : item.content;
         const result = kind === "thinking"
-          ? { text: Array.isArray(summary) && summary.length ? summary.join("\n\n") : codexThoughts.get(id) || "" }
+          ? { text: Array.isArray(summary) && summary.length
+              ? new ChatTurnData().push(summary.join("\n\n")) : codexThoughts.get(id) || "" }
           : codexToolResult(item);
         gen.endStep(id, result, codexToolArgs(item));
         codexThoughts.delete(id);
@@ -98,7 +102,18 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       const items = usedSearchSources(gen.steps, gen.text);
       if (items.length) gen.endStep(gen.startStep("sources", { count: items.length }), { items });
     },
+    turnData: () => turnData?.value,
+    replyData() {
+      if (structured && live() && (gen.voiceTone || gen.offline))
+        writeFrame({ type: "reply_data", voiceTone: gen.voiceTone, offline: gen.offline });
+    },
     delta(type, text, { itemId, round, legacy } = {}) {
+      const filter = type === "content" ? turnData : type === "reasoning" ? privateThought : null;
+      if (filter && text) {
+        gen.touch(true);
+        text = filter.push(text);
+        if (!text) return;
+      }
       if (type === "reasoning" && text && !legacy) {
         if (itemId) {
           endThought();
@@ -121,6 +136,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       delta(type, text);
     },
     nextMusicRound() {
+      if (turnData) turnData = new ChatTurnData();
       paper = innerVoice ? new InnerVoiceStream() : null;
       if (gen.innerVoice) {
         gen.innerVoice = undefined;
