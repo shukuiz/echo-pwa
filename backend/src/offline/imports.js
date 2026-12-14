@@ -234,7 +234,7 @@ export function preview(buf, filename = "") {
       ["min_p", 0, 1],
       ["top_a", 0, 1],
       ["openai_max_context", 512, 131072],
-      ["openai_max_tokens", 1, 8192],
+      ["openai_max_tokens", 1, 65536],
       ["frequency_penalty", -2, 2],
       ["presence_penalty", -2, 2],
       ["repetition_penalty", 1, 2],
