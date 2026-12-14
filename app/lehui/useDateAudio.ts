@@ -73,7 +73,11 @@ function newElement() {
   return element;
 }
 
-export function useDateAudio() {
+export function useDateAudio(nextTrack?: () => void) {
+  const advance = useRef(nextTrack);
+  advance.current = nextTrack;
+  const onSpoken = useRef<() => void>();
+  const [failedId, fail] = useState<string>();
   const localMusic = useMusic();
   const [levels, setLevels] = useState(defaultLevels);
   const volumes = useRef(defaultLevels);
@@ -124,6 +128,7 @@ export function useDateAudio() {
   }, []);
 
   const stopVoice = useCallback(() => {
+    onSpoken.current = undefined;
     speechRequest.current?.request.abort();
     speechRequest.current = undefined;
     setSpeech(undefined);
@@ -139,12 +144,21 @@ export function useDateAudio() {
 
   const observeMusic = useCallback((element: HTMLAudioElement) => {
     for (const event of mediaEvents) element.addEventListener(event, syncStatus);
+    element.addEventListener("ended", () => {
+      if (wanted.current && music.current === element && element.src === musicUrl.current && element.ended)
+        advance.current?.();
+    });
   }, [syncStatus]);
 
   function observeVoice(element: HTMLAudioElement) {
     const finish = () => {
       if (voice.current === element && voiceUrl.current && element.src === voiceUrl.current &&
-          (element.ended || element.error || element.paused)) stopVoice();
+          (element.ended || element.error || element.paused)) {
+        const next = element.ended && onSpoken.current;
+        if (element.error) fail(speechRequest.current?.id);
+        stopVoice();
+        if (next) next();
+      }
     };
     for (const event of ["ended", "error", "pause"]) element.addEventListener(event, finish);
   }
@@ -221,7 +235,7 @@ export function useDateAudio() {
     setBlocked(false);
     setStatus("idle");
   }, [releaseSession]);
-  const stop=useCallback(()=>{stopMusic();stopVoice()},[stopMusic,stopVoice]);
+  const stop = stopVoice;
   function mix(channel:Channel,amount:number,duration:number){
     const value=Math.max(0,Math.min(1,amount/100));
     const output=outputs.current[channel],graph=context.current;
@@ -250,7 +264,8 @@ export function useDateAudio() {
     } catch {}
     return () => {
       live = false;
-      stop();
+      stopMusic();
+      stopVoice();
       const graph = context.current;
       if (graph) {
         graph.removeEventListener("statechange", routeMusic);
@@ -259,7 +274,7 @@ export function useDateAudio() {
       context.current = undefined;
       outputs.current = {};
     };
-  }, [routeMusic, stop]);
+  }, [routeMusic, stopMusic, stopVoice]);
 
   useEffect(() => watchPageVisibility(isVisible => {
     visible.current = isVisible;
@@ -351,7 +366,7 @@ export function useDateAudio() {
     meta.current = info;
     for (const element of [output.native, output.graph?.element]) {
       if (!element) continue;
-      element.loop = true;
+      element.loop = !advance.current;
       element.src = url;
     }
     const adjusted = visible.current && context.current?.state === "running" && output.graph?.element;
@@ -361,7 +376,8 @@ export function useDateAudio() {
   }
 
   async function start(world: WorldDraft, train: boolean, builtin?:(signal:AbortSignal)=>Promise<Blob>) {
-    if(builtin)stopMusic();else stop();
+    stopMusic();
+    if (!builtin) stopVoice();
     releaseCloudAudio();
     if (localMusic.position.playing) localMusic.toggle();
     setSong(world.song);
@@ -410,9 +426,10 @@ export function useDateAudio() {
     }
   }
 
-  async function say(id: string, text: string): Promise<"played" | "stopped" | "unavailable" | "failed" | "blocked"> {
+  async function say(id: string, text: string, next?: () => void): Promise<"played" | "stopped" | "unavailable" | "failed" | "blocked"> {
     const line = text.trim();
     if (!voiceReady || !line) return "unavailable";
+    fail(undefined);
     const alreadyActive = speechRequest.current?.id === id;
     stopVoice();
     if (alreadyActive) return "stopped";
@@ -420,6 +437,7 @@ export function useDateAudio() {
     const output = outputs.current.voice;
     if (!output) return "unavailable";
     const request = new AbortController();
+    onSpoken.current = next;
     speechRequest.current = { id, request };
     setSpeech({ id, playing: false });
     try {
@@ -446,6 +464,7 @@ export function useDateAudio() {
         output.native.src = url;
         try { await output.native.play(); } catch {
           if (request.signal.aborted) return "stopped";
+          fail(id);
           stopVoice();
           return "blocked";
         }
@@ -454,6 +473,7 @@ export function useDateAudio() {
       return "played";
     } catch (error) {
       if (request.signal.aborted) return "stopped";
+      fail(id);
       stopVoice();
       return (error as { name?: string })?.name === "NotAllowedError" ? "blocked" : "failed";
     }
@@ -462,7 +482,7 @@ export function useDateAudio() {
   return {
     musicVolume: levels.music, setMusicVolume: (value: number) => setVolume("music", value),
     voiceVolume: levels.voice, setVoiceVolume: (value: number) => setVolume("voice", value),
-    voiceReady, voiceConfig, voiceConfigError, voiceConfigLoaded, status, fallback, song, blocked, start, stop, stopMusic, mix, toggle, unlock, say, speech,
+    voiceReady, voiceConfig, voiceConfigError, voiceConfigLoaded, status, fallback, song, blocked, start, stop, stopVoice, stopMusic, resumeMusic, pauseMusic, mix, toggle, unlock, say, speech, failedId,
   };
 }
 

@@ -1,3 +1,4 @@
+import { modelFetch } from "./model-usage.js";
 import { createHash } from "node:crypto";
 import { authHeaders, chatModelUpstream, configForChatModel, configForModelPreset, getConfig } from "./config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
@@ -109,7 +110,7 @@ async function requestModel(cfg, suffix, signal, { payload, ms }) {
   const headers = authHeaders(cfg);
   if (payload) headers["Content-Type"] = "application/json";
   try {
-    const res = await fetch(normalizeBaseUrl(cfg.proxyUrl) + suffix, {
+    const res = await modelFetch({ kind: "耳边", title: ms === 15000 ? "测试文字接口" : "写耳边台词" }, normalizeBaseUrl(cfg.proxyUrl) + suffix, {
       method: payload ? "POST" : "GET",
       headers,
       body: payload ? JSON.stringify(payload) : undefined,

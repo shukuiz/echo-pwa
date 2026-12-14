@@ -1,13 +1,21 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.2";
+export const APP_VERSION = "0.43.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-14", title: "线下 · 等回应时接着写，点一句听一句",
+    version: APP_VERSION, date: "2026-12-14", title: "线下 · 音乐接着放，台词跟着读",
+    items: [
+      { t: "听故事", d: "进房后背景音乐会接着放，播完再跟随情绪选歌。抽屉顶部可以暂停和继续。朗读时音乐自动压低，台词和字幕会显示生成、播放和重试状态。朗读需接通语音接口。" },
+      { t: "整理预设", d: "设定册 → 预设里能搜索、筛选、新增和编辑条目，也能多选整理。关闭设定册时保存，重新导入时可以保留修改。角色和深度设置需要新版后端。" },
+      { t: "看调用记录", d: "聊天和线下都能点悬浮球 → 日志，按类型看每次请求。新版 Echo 后端只保留最近 20 次的提示词和原文，朗读不记录。tokens 页也能筛选。" },
+    ],
+  },
+  {
+    version: "0.43.2", date: "2026-12-14", title: "线下 · 等回应时接着写，点一句听一句",
     items: [
       { t: "写回应", d: "发出后输入框立即清空。等祂说话时可以先写下一句，也能下滑收回字幕，随时停止生成。" },
       { t: "点播台词", d: "半屏和全文里点一句日语台词就能听，再点停止。名字旁的「♪ 整段」读整条里的台词，字幕右上的 ♪ 只读这一页。需要在设定册 → 接口 → 语音接通 MiniMax。" },

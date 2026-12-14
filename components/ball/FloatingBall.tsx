@@ -1,19 +1,19 @@
 "use client";
 // 悬浮球：通常可以左右拖动，乐会约会时停在画面右上并提供音乐控制。
-//   日志：这一窗每条对话花了多少 tokens（用 Codex 时顶上是额度）
+//   日志：这一窗或本场线下的全部模型调用与最近明细
 //   预设：一点就换模型预设
 //   世界书：这一窗注入哪几本
-import type { ModelPreset, Msg } from "@/lib/model";
+import type { ModelPreset } from "@/lib/model";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Worldbook } from "@/lib/api";
 import { useBeauty } from "@/lib/beauty";
 import { DEFAULT_BALL, saveBall, useBall } from "@/lib/ball";
 import { sourceLabel, speedText } from "@/lib/presets";
-import { charNameOf, useStore } from "@/lib/store";
-import { avgCacheRate, cacheRate, fmtK, fmtRate } from "@/lib/tokens";
-import { QuotaStrip, UsageBar, useCodexLimits } from "@/components/tokens/parts";
+import { useStore } from "@/lib/store";
+import { fmtK } from "@/lib/tokens";
+import { CallLog } from "@/components/tokens/CallLog";
 import BallFace from "./BallFace";
 import { FloatingLyrics, VinylProgress, useOverlayViewport } from "./FloatingLyrics";
 import { useMusic } from "@/components/music/MusicProvider";
@@ -57,9 +57,11 @@ export default function FloatingBall() {
   const playing = cloudPlaying || local.playing;
   const prefs = useLyricPreferences();
   const [lyricSettings, setLyricSettings] = useState(false);
+  const tapPending = useRef(false);
   const longTimer = useRef<ReturnType<typeof setTimeout>>();
   const path = usePathname();
   const lehui = path === "/lehui";
+  const offline = path === "/offline";
   const music = useBallMusic();
   const date = lehui && Boolean(music);
   const enabled = b.enabled || date;
@@ -103,10 +105,11 @@ export default function FloatingBall() {
 
   const size = date ? 44 : Math.max(44, b.size);
   const y = inner && b.y === DEFAULT_BALL.y ? (lehui ? .64 : .855) : b.y;
-  const parked = lehui ? 6 : inner && !playing ? -Math.round(size * .48) : 10;
+  const parked = offline ? 6 : lehui ? 6 : inner && !playing ? -Math.round(size * .48) : 10;
   const dock = {
     x: b.side === "left" ? parked : view.width - parked - size,
-    y: view.height * y - size / 2,
+    y: offline ? view.y + Math.min(view.height - size - 155, b.y === DEFAULT_BALL.y ? 82 : view.height * y - size / 2)
+      : view.height * y - size / 2,
   };
   const dockX = dock.x + view.x, dockY = dock.y + view.y;
 
@@ -163,6 +166,7 @@ export default function FloatingBall() {
   const ball = { width: size, height: size, ...(date ? dateAnchor ?? { x: view.x + view.width - size - 20, y: view.y + 68 }
     : drag ?? (lehui ? { x: dockX, y: lehuiTop ?? dockY } : dock)) };
   const showPanel = () => {
+    if (offline) document.querySelector<HTMLElement>(".offline :focus")?.blur();
     if (date) {
       setDateTab("music");
       document.querySelector<HTMLInputElement>(".date .entry input:focus")?.blur();
@@ -171,6 +175,7 @@ export default function FloatingBall() {
   };
   const onDown = (e: React.PointerEvent) => {
     if (!e.isPrimary || e.button !== 0) return;
+    tapPending.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
     const gesture = { point: { x: e.clientX, y: e.clientY }, moved: false, long: false, buzzed: false, t: performance.now() };
     start.current = gesture;
@@ -198,7 +203,8 @@ export default function FloatingBall() {
     clearTimeout(longTimer.current);
     if (!s) return;
     const action = pressAction(s.point, { x: e.clientX, y: e.clientY }, performance.now() - s.t, s.moved, s.long);
-    if (action === "tap") showPanel();
+    // Open on the ensuing click. Mounting a mask during touchend lets the same tap dismiss it.
+    tapPending.current = action === "tap";
     if (s.long && !s.buzzed) haptic();
     if (action === "long") { haptic(); setLyricSettings(true); }
     if (action === "drag" && !date) {
@@ -212,7 +218,7 @@ export default function FloatingBall() {
   const settingsWidth = Math.min(view.width - 20, 306);
   const settingsHeight = Math.min(view.height - 20, 276);
   const settingsPos = placeOverlay(ball, { width: settingsWidth, height: settingsHeight }, view);
-  const style = { left: ball.x, top: ball.y };
+  const style = { left: ball.x, top: ball.y, "--ball-scale": 38 / size };
   const datePanelStyle = date ? {
     "--date-ball-top": `${ball.y}px`,
     "--date-ball-bottom": `${view.y + view.height}px`,
@@ -221,7 +227,7 @@ export default function FloatingBall() {
   return (
     <>
       <div className={`ball-wrap ${desktop ? "desk-ball" : inner ? "ball-inner" : ""} ${beauty.desktop.tint.reduceTransparency ? "ball-reduce" : ""} ${drag ? "dragging" : ""} ${playing ? "ball-playing" : ""} ${date ? "ball-date" : ""}`} style={{ ...style, opacity: open ? 0 : reduced ? 1 : faded ? Math.min(0.4, b.opacity) : b.opacity }}>
-        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail) showPanel(); }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(longTimer.current); start.current = null; setDrag(null); }}>
+        <button type="button" aria-label="打开悬浮球" onClick={(e) => { if (!e.detail || tapPending.current) showPanel(); tapPending.current = false; }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { clearTimeout(longTimer.current); start.current = null; setDrag(null); }}>
           <BallFace style={date || playing ? "vinyl" : b.style} customKey={b.customKey} size={date ? 19 : size} spinning={playing || b.style === "vinyl"} />
           {desktop && !playing && b.style !== "glass" && <span className="ball-tint-overlay" />}
           {playing && <VinylProgress localProgress={cloudPlaying ? undefined : local.duration ? local.time / local.duration : 0} />}
@@ -278,69 +284,9 @@ function BallPanel({ tab, setTab, onClose, music, style }: {
             ? <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg> : "✕"}</button>
         </div>
         <div className="ball-body">
-          {tab === "music" ? music : tab === "log" ? <LogTab onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : tab === "book" ? <BookTab onClose={onClose} /> : <ModelTab />}
+          {tab === "music" ? music : tab === "log" ? <CallLog onClose={onClose} /> : tab === "preset" ? <PresetTab onClose={onClose} /> : tab === "book" ? <BookTab onClose={onClose} /> : <ModelTab />}
         </div>
       </div>
-    </>
-  );
-}
-
-function LogTab({ onClose }: { onClose: () => void }) {
-  const { messages, settings } = useStore();
-  const router = useRouter();
-  const cn = charNameOf(settings);
-  const codex = settings.apiMode === "codex";
-  const { lim, err } = useCodexLimits(codex);
-  const [openId, setOpenId] = useState<string | null>(null);
-  // 每条对话：TA 的回复带着用量；她的那条显示「发出去的」（算在下一条回复的输入里）
-  const rows = useMemo(() => {
-    const out: { m: Msg; prevUser?: Msg }[] = [];
-    let lastUser: Msg | undefined;
-    for (const m of messages) {
-      if (m.role === "user") lastUser = m;
-      else if (m.usage) out.push({ m, prevUser: lastUser });
-    }
-    return out.reverse().slice(0, 40);
-  }, [messages]);
-  const avgHit = avgCacheRate(rows.map(({ m }) => m.usage!));
-
-  function jump(id: string) {
-    onClose();
-    if (!location.pathname.startsWith("/chat")) router.push("/chat");
-    setTimeout(() => document.querySelector(`[data-mid="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 350);
-  }
-
-  return (
-    <>
-      {codex && <QuotaStrip lim={lim} err={err} />}
-      <div className="ball-sec">这一窗的对话<small>{rows.length} 条有记录{avgHit === undefined ? "" : ` · 缓存命中 ${fmtRate(avgHit)}`}</small></div>
-      {rows.length === 0 && <p className="tk-empty">还没有记录。更新后发的消息会在这里显示每条花了多少 tokens</p>}
-      {rows.map(({ m }) => {
-        const u = m.usage!;
-        const isOpen = openId === m.id;
-        return (
-          <div key={m.id} className={`tk-row ${isOpen ? "open" : ""}`}>
-            <button type="button" className="tk-row-head" onClick={() => setOpenId(isOpen ? null : m.id)}>
-              <span className="tk-who">{cn.slice(0, 1)}</span>
-              <span className="t">
-                <span>{m.text.replace(/\s+/g, " ").slice(0, 40) || "（没有正文）"}</span>
-                <small>↑{fmtK(u.in)}　↓{fmtK(u.out)}{u.real ? `　缓存 ${fmtRate(cacheRate(u))}` : "　估算"}</small>
-              </span>
-              <i className="tk-chev" />
-            </button>
-            {isOpen && (
-              <div className="tk-detail">
-                <UsageBar u={u} />
-                <div className="tk-acts">
-                  <button type="button" onClick={() => jump(m.id)}>跳到这条</button>
-                  <Link href={`/tokens?msg=${encodeURIComponent(m.id)}`} onClick={onClose}>看明细</Link>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-      <Link href="/tokens" className="ball-link" onClick={onClose}>打开 tokens 日志</Link>
     </>
   );
 }

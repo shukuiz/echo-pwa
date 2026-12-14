@@ -1,3 +1,4 @@
+import { modelFetch, codexTurn } from "./model-usage.js";
 import { roleName } from "./role-name.js";
 import { taskPreset } from "./task-preset.js";
 // 换窗：写窗影 → 归档旧窗口 → 开新窗口（新的 X-Serein-Window-ID）→ 接上连续性
@@ -105,7 +106,7 @@ async function draftShadowViaApi(cfg, win, messages) {
     messages: [...system, ...windowTranscript(messages), { role: "user", content: ask }],
     ...(serein ? { serein: { memory: false } } : {}),
   };
-  const res = await fetch(`${base}/chat/completions`, {
+  const res = await modelFetch({ windowId: win.id, kind: "记忆总结", title: "整理这扇窗的窗影", via: "主接口" }, `${base}/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(180_000),
     headers: { "Content-Type": "application/json", ...authHeaders(cfg), ...(serein ? { "X-Serein-Window-ID": win.sereinWindowId } : {}) },
     body: JSON.stringify(body),
@@ -123,7 +124,7 @@ async function draftShadowViaCodex(cfg, win, messages) {
   const recap = recapReference(await recapTextForWindow(win.id, cfg.recap, messages));
   const bridge = codexBridge();
   let out = "";
-  const r = await bridge.runTurn({
+  const r = await codexTurn({ windowId: win.id, kind: "记忆总结", title: "整理这扇窗的窗影", via: "主接口" }, bridge, {
     text: recap ? SHADOW_PROMPT + "\n\n" + recap : SHADOW_PROMPT,
     ...(opening ? { paper: { prompt: "", presetOpening: opening.codex, items: codexHistoryItems(messages) } } : {}),
     cfg: { model: cfg.codex?.model, effort: "low", showThinking: false },

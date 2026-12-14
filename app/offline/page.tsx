@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { MotionConfig } from "framer-motion";
 import { PiDotsThreeLight, PiKeyholeLight } from "react-icons/pi";
 import { TbCandle } from "react-icons/tb";
-import { Sound, useSound } from "./Sound";
+import { dialogueId, MusicBar, Sound, useSound } from "./Sound";
 import { jsonFetch } from "@/lib/api";
 import { ref, upload } from "./api";
 import type { ActionEvent as Event } from "./scene";
@@ -101,7 +101,8 @@ function PlayRoom({ initial }: { initial: Session }) {
     if (line.speaker !== "祂") return [{ ...line, captionPage: 1, captionTotal: 1 }];
     const pages = captionPages(line.text, settings.displayRules, captionLimit);
     if (!pages.length) return [{ ...line, text: "", sourceIndex }];
-    return pages.map((block, pageIndex) => ({ ...line, text: block.text, translation: block.translation, kind: block.kind, captionPage: pageIndex + 1, captionTotal: pages.length, sourceIndex }));
+    let dialogue = 0;
+    return pages.map((block, pageIndex) => ({ ...line, voiceId: block.kind === "dialogue" ? dialogueId(String(sourceIndex), dialogue++, block.text) : undefined, text: block.text, translation: block.translation, kind: block.kind, captionPage: pageIndex + 1, captionTotal: pages.length, sourceIndex }));
   }), [lines, settings.displayRules, captionLimit]);
   const [position, setIndex] = useState(() => firstPageOfLastReply(captionEntries));
   const streaming = pending !== null;
@@ -115,6 +116,12 @@ function PlayRoom({ initial }: { initial: Session }) {
     }
     wasStreaming.current = streaming;
   }, [captionEntries, streaming, mode, failed]);
+  const speakingId = sound.speech?.id;
+  useEffect(() => {
+    if (mode !== "caption" || !speakingId) return;
+    const target = captionEntries.findIndex(line => line.voiceId === speakingId);
+    if (target >= 0) setIndex(target);
+  }, [speakingId, mode, captionEntries]);
   const stop = () => abort.current?.abort();
   const heading = "第 " + scene.act + " 幕 · " + rooms[scene.room];
 
@@ -198,7 +205,10 @@ function PlayRoom({ initial }: { initial: Session }) {
         event,
       );
       setSession({ ...next, previous: session.previous });
-      if (settings.audio.auto) void sound.speak(storyLines(next, "").at(-1)?.text || "", next.requestId);
+      if (settings.audio.auto) {
+        const updated = storyLines(next, settings.slots.Greeting);
+        void sound.speak(updated.at(-1)?.text || "", String(updated.length - 1));
+      }
     } catch (error) {
       retry({ action, text, reply, event });
       warn(abort.current?.signal.aborted ? "已停止" : messageOf(error));
@@ -365,7 +375,8 @@ function PlayRoom({ initial }: { initial: Session }) {
   return (
     <div
       style={style}
-      className="of-room"
+      className="of-room" data-session={session.sessionId} data-room={rooms[scene.room]}
+      onPointerDownCapture={() => { if (sound.blocked) sound.toggleMusic(); }}
       data-keyboard={keyboard}
       onKeyDown={(e) => {
         if (!busy && e.key === "Escape") {
@@ -445,15 +456,16 @@ function PlayRoom({ initial }: { initial: Session }) {
                 streaming={streaming}
                 stop={stop}
                 speak={sound.speak}
-                playingId={sound.playingId}
+                speech={sound.speech} failedId={sound.failedId}
                 canContinue={index === captionEntries.length - 1}
                 open={() => setMode("half")}
                 next={() => (index === captionEntries.length - 1 ? setMode("half") : setIndex(index + 1))}
               />
             ) : undefined}
+            musicBar={settings.audio.music && <MusicBar sound={sound} />}
             tools={() => quick(true)}
             stop={stop}
-            playingId={sound.playingId}
+            speech={sound.speech} failedId={sound.failedId}
             keyboardHeight={viewport?.height}
             selectLine={selectLine}
             speak={sound.speak}
@@ -615,7 +627,7 @@ function PlayRoom({ initial }: { initial: Session }) {
             <button onClick={() => navigator.clipboard.writeText(line.text).catch(() => warn("复制失败"))}>
               复制
             </button>
-            <button onClick={() => sound.speak(line.text)}>朗读</button>
+            <button onClick={() => sound.speak(line.text, String(lines.indexOf(line)))}>朗读</button>
             <button onClick={() => save({ mark: line.text })}>
               {session.marks?.includes(line.text) ? "取消书签" : "收藏书签"}
             </button>

@@ -132,7 +132,8 @@ export default function LehuiPage() {
     clearTimeout(timer.current);
     if (view === "shelf") { router.push("/"); return; }
     if (view === "workshop") { setWorkshopId(undefined); setView(workshopReturn); return; }
-    audio.stop();
+    audio.stopMusic();
+    audio.stopVoice();
     const leftId = session?.id;
     if (leftId) setStoried(current => { const next = { ...current }; delete next[leftId]; return next; });
     if (view === "date" || view === "prelude") {

@@ -1,3 +1,5 @@
+import { measured } from "./model-usage.js";
+import { usageFromPayload } from "./usage.js";
 import childProcess from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import https from "node:https";
@@ -40,7 +42,7 @@ function responseError(status) {
   return "硅基流动接口返回错误（" + status + "）";
 }
 
-async function siliconflow(prompt, model) {
+async function siliconflow(prompt, model, log) {
   let apiKey;
   try { apiKey = await recapSiliconflowKey(); }
   catch { throw new RecapModelError("无法读取硅基流动的 API Key"); }
@@ -65,7 +67,9 @@ async function siliconflow(prompt, model) {
       request.on("error", reject);
       request.end(data);
     });
-    return JSON.parse(answer)?.choices?.[0]?.message?.content;
+    const payload = JSON.parse(answer);
+    log.push("", usageFromPayload(payload));
+    return payload?.choices?.[0]?.message?.content;
   } catch (error) {
     if (error instanceof RecapModelError) throw error;
     throw new RecapModelError(signal.aborted ? "硅基流动整理超时" : "硅基流动请求失败或返回格式异常");
@@ -82,6 +86,9 @@ async function collect(response) {
   return text;
 }
 
-export const requestRecapModel = (prompt, settings) => settings.provider === "siliconflow"
-  ? siliconflow(prompt, settings.siliconflowModel)
-  : agy(prompt, settings.agyModel);
+export function requestRecapModel(prompt, settings, windowId) {
+  const silicon = settings.provider === "siliconflow";
+  const model = silicon ? settings.siliconflowModel : settings.agyModel;
+  return measured({ kind: "记忆总结", title: "整理聊天记忆", model, windowId }, [{ role: "user", content: prompt }],
+    log => silicon ? siliconflow(prompt, model, log) : agy(prompt, model));
+}

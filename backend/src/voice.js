@@ -1,3 +1,4 @@
+import { modelFetch } from "./model-usage.js";
 // MiniMax 语音：合成（/v1/t2a_v2）与识别（/v1/speech_to_text）
 // Key 只在后端使用；前端只拿到脱敏状态。音频不落盘，合成完直接回给浏览器。
 import { request } from "node:https";
@@ -285,7 +286,7 @@ export async function transcribe(audio, mime, cfg, language = "") {
 
   let res;
   try {
-    res = await fetch(`${cfg.baseUrl}/v1/speech_to_text`, {
+    res = await modelFetch({ kind: "语音识别", title: "把语音转成文字", model: cfg.asrModel || "MiniMax ASR" }, `${cfg.baseUrl}/v1/speech_to_text`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${cfg.apiKey}`,

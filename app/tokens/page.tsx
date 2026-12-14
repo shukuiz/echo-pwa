@@ -9,6 +9,7 @@ import { QuotaStrip, Ring, UsageBar, useCodexLimits } from "@/components/tokens/
 import { api, type UsageRow } from "@/lib/api";
 import { charNameOf, useStore } from "@/lib/store";
 import { PARTS, avgCacheRate, cacheRate, dayKey, fmtK, fmtMs, fmtRate, totalOf, worldbookInjectionLabel } from "@/lib/tokens";
+import { CallDetail, KindFilters } from "@/components/tokens/CallLog";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function TokensPage() {
@@ -24,7 +25,9 @@ function Tokens() {
   const [rows, setRows] = useState<UsageRow[] | null>(null);
   const [byModel, setByModel] = useState(false);
   const [pick, setPick] = useState<number | null>(null);
-  const [openAt, setOpenAt] = useState<number | null>(null);
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const [kind, filter] = useState("");
+  const [limit, show] = useState(60);
   const showCodex = settings.apiMode === "codex" || !!rows?.some((r) => r.via === "codex");
   const { lim, err } = useCodexLimits(showCodex);
 
@@ -35,13 +38,18 @@ function Tokens() {
     return () => { alive = false; };
   }, [range]);
 
-  const inRange = useMemo(() => {
+  const period = useMemo(() => {
     if (!rows) return [];
     if (range !== 1) return rows;
     const today = dayKey(Date.now());
     return rows.filter((r) => dayKey(r.at) === today);
   }, [rows, range]);
 
+  const counts: Record<string, number> = {};
+  for (const row of period) {
+    for (const k of [row.kind || "聊天", ...(row.tags || [])]) counts[k] = (counts[k] || 0) + 1;
+  }
+  const inRange = useMemo(() => kind ? period.filter(row => (row.kind || "聊天") === kind || row.tags?.includes(kind)) : period, [kind, period]);
   const days = useMemo(() => {
     const n = range === 1 ? 1 : range;
     const out: { key: string; label: string; in: number; out: number }[] = [];
@@ -73,19 +81,19 @@ function Tokens() {
   }
 
   return (
-    <PageShell title="tokens 日志" {...returnTo} right={
+    <PageShell title="tokens 日志" {...returnTo}>
       <div className="tk-seg">
         {([[1, "今天"], [7, "7 天"], [30, "30 天"]] as const).map(([v, l]) => (
-          <button key={v} type="button" className={range === v ? "on" : ""} onClick={() => { setRange(v); setPick(null); }}>{l}</button>
+          <button key={v} type="button" className={range === v ? "on" : ""} onClick={() => { setRange(v); setPick(null); filter(""); show(60); }}>{l}</button>
         ))}
       </div>
-    }>
+      <KindFilters counts={counts} all={period.length} kind={kind} change={k => { filter(k); show(60); }} />
       <div className="tk-card">
         <div className="flex items-start justify-between">
           <div>
             <p className="tk-sub">{range === 1 ? "今天" : `近 ${range} 天`}</p>
             <p className="tk-big">{fmtK(total)}</p>
-            <p className="tk-sub">{inRange.length} 轮{range === 1 ? "" : ` · 日均 ${fmtK(total / range)}`}{hit === undefined ? "" : ` · 缓存命中 ${fmtRate(hit)}`}</p>
+            <p className="tk-sub">{inRange.length} 次{range === 1 ? "" : ` · 日均 ${fmtK(total / range)}`}{hit === undefined ? "" : ` · 缓存命中 ${fmtRate(hit)}`}</p>
           </div>
           <div className="tk-legend"><span><i style={{ background: "#6e88ae" }} />输入</span><span><i style={{ background: "#70aab2" }} />输出</span></div>
         </div>
@@ -124,22 +132,22 @@ function Tokens() {
       </div>
 
       <div className="tk-card">
-        <h3>每一轮<small>点开看明细</small></h3>
+        <h3>每次调用<small>点开看明细</small></h3>
         {inRange.length === 0 && rows !== null && <p className="tk-empty">这段时间还没有记录</p>}
-        {inRange.slice(0, 80).map((r) => {
-          const open = openAt === r.at;
+        {inRange.slice(0, limit).map((r) => {
+          const open = openAt === r.id;
           return (
-            <div key={r.at} className={`tk-row ${open ? "open" : ""}`}>
-              <button type="button" className="tk-row-head" onClick={() => setOpenAt(open ? null : r.at)}>
+            <div key={r.id} className={`tk-row ${open ? "open" : ""}`}>
+              <button type="button" className="tk-row-head" onClick={() => setOpenAt(open ? null : r.id)}>
                 <span className="t">
-                  <span>{r.preview || (r.call ? "（通话）" : "（没有正文）")}</span>
+                  <span>{r.kind} · {r.ok === false && "失败 · "}{r.title || r.preview || (r.call ? "（通话）" : "（没有正文）")}</span>
                   <small>{new Date(r.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {r.model || r.via} · ↑{fmtK(r.in)} ↓{fmtK(r.out)}{r.real ? ` · 缓存 ${fmtRate(cacheRate(r))}` : " · 估算"}</small>
                 </span>
                 <i className="tk-chev" />
               </button>
               {open && (
                 <div className="tk-detail">
-                  <UsageBar u={r} />
+                  <UsageBar u={r} /><CallDetail row={r} />
                   <div className="tk-acts">
                     {r.msgId && <Link href={`/tokens?msg=${encodeURIComponent(r.msgId)}`}>看这一轮</Link>}
                   </div>
@@ -148,6 +156,7 @@ function Tokens() {
             </div>
           );
         })}
+        {inRange.length > limit && <button className="ball-link" onClick={() => show(n => n + 60)}>查看更多</button>}
       </div>
     </PageShell>
   );

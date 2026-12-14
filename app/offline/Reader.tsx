@@ -14,6 +14,7 @@ import {
   PiPencilSimpleLight,
   PiStarFourFill,
 } from "react-icons/pi";
+import { dialogueId, Wave } from "./Sound";
 import { rooms, type Scene } from "./scene";
 import type { Settings } from "./settings";
 import { proseBlocks, type ProseBlock } from "./presentation";
@@ -27,6 +28,7 @@ export type Line = {
   action?: string;
   translation?: string;
   kind?: "narrative" | "dialogue" | "action";
+  voiceId?: string;
   captionPage?: number;
   captionTotal?: number;
 };
@@ -47,8 +49,15 @@ function direction({ offset, velocity }: PanInfo) {
 
 type Playback = {
   speak: (text: string | ProseBlock, id?: string) => void;
-  playingId?: string;
+  speech?: { id: string; playing: boolean };
+  failedId?: string;
 };
+
+function Reading({ playing, failed }: { playing?: boolean; failed: boolean }) {
+  return <span className="of-reading" role="status">
+    {failed ? "没读出来 · 点重试" : playing ? <><Wave />正在读</> : <><i />生成中</>}
+  </span>;
+}
 
 function Thinking() {
   return (
@@ -70,7 +79,7 @@ export function Caption({
   streaming,
   stop,
   speak,
-  playingId,
+  speech, failedId,
   canContinue = index + 1 === total,
 }: {
   line: Line;
@@ -89,7 +98,7 @@ export function Caption({
   const length = text.length + (note ? note.length + 2 : 0) + (translation?.length || 0);
   const [shown, show] = useState(stage.typing && !streaming ? 0 : length);
   const typing = !streaming && stage.typing && shown < length;
-  const id = "caption:" + line.index + ":" + index + ":" + text;
+  const id = line.voiceId || text;
   useEffect(() => {
     if (!typing) return;
     const timer = window.setInterval(() => show((i) => i + 1), 1000 / stage.speed);
@@ -128,10 +137,10 @@ export function Caption({
           <button
             className="of-caption-play"
             aria-label="朗读这一页"
-            aria-pressed={playingId === id}
+            aria-pressed={speech?.id === id && speech.playing}
             onClick={() => speak({ kind: "dialogue", text }, id)}
           >
-            ♪
+            {speech?.id === id || failedId === id ? <Reading playing={speech?.playing} failed={failedId === id} /> : "♪"}
           </button>
         )}
       </div>
@@ -175,6 +184,7 @@ type ReaderProps = Playback & {
   tools: () => void;
   selectLine: (l: Line) => void;
   caption?: React.ReactNode;
+  musicBar?: React.ReactNode;
   keyboardHeight?: number;
   full: boolean;
   lines: Line[];
@@ -201,8 +211,8 @@ export function Reader({
   lines,
   busy,
   streaming,
-  caption,
-  playingId,
+  caption, musicBar,
+  speech, failedId,
   keyboardHeight,
   version,
   count,
@@ -290,6 +300,7 @@ export function Reader({
               </button>
             )}
           </motion.div>
+          {musicBar}
           <div
             className="of-prose"
             ref={scroll}
@@ -305,6 +316,7 @@ export function Reader({
             }}
           >
             {lines.map(({ speaker, text, action }, i) => {
+              let dialogue = 0;
               const paragraphs = text.split("\n");
               const blocks = speaker === "祂" ? proseBlocks(text, displayRules) : [];
               return (
@@ -338,7 +350,7 @@ export function Reader({
                   <div className="of-by">
                     <Speaker name={speaker} />
                     {speaker === "祂" && (
-                      <button disabled={busy} onClick={() => speak(text, "line:" + i + ":" + text)}>
+                      <button disabled={busy} onClick={() => speak(text, String(i))}>
                         ♪ 整段
                       </button>
                     )}
@@ -355,8 +367,8 @@ export function Reader({
                   )}
                   {speaker === "祂"
                     ? blocks.map((block, j) => {
-                        const id = "block:" + i + ":" + j + ":" + block.text;
-                        const playing = playingId === id;
+                        const id = dialogueId(String(i), dialogue, block.text);
+                        const active = speech?.id === id;
                         const className = `of-prose-block of-${block.kind}`;
                         if (block.kind !== "dialogue")
                           return (
@@ -364,26 +376,20 @@ export function Reader({
                               <p>{block.text}</p>
                             </div>
                           );
+                        dialogue++;
                         return (
                           <button
                             className={className}
                             key={j}
-                            aria-pressed={playing}
+                            aria-pressed={active && speech.playing}
+                            data-reading={active || failedId === id}
                             onClick={() => {
                               if (!held.current) speak(block, id);
                             }}
                           >
                             {block.text}
                             {block.translation && <small className="of-translation">{block.translation}</small>}
-                            {playing && (
-                              <span className="of-wave" aria-hidden>
-                                <i />
-                                <i />
-                                <i />
-                                <i />
-                                <i />
-                              </span>
-                            )}
+                            {(active || failedId === id) && <Reading playing={speech?.playing} failed={failedId === id} />}
                           </button>
                         );
                       })

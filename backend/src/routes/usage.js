@@ -1,7 +1,7 @@
 // tokens 日志 app 和悬浮球用：
 // GET /api/usage?days=7   最近几天每一轮的用量（新的在前）
 // GET /api/codex/limits   Codex（ChatGPT 订阅）的额度：5 小时窗口 + 每周窗口
-import { readUsage } from "../usage.js";
+import { readUsage, usageDetail } from "../usage.js";
 import { codexBridge, gentleCodexError } from "../codex.js";
 import { getConfig } from "../config.js";
 
@@ -19,7 +19,12 @@ export default async function usageRoute(app) {
   app.get("/api/usage", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const days = Number(req.query?.days) || 7;
-    return readUsage(days);
+    return readUsage(days, req.query);
+  });
+
+  app.get("/api/usage/:id", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return { detail: await usageDetail(req.params.id) };
   });
 
   app.get("/api/codex/limits", async (req, reply) => {

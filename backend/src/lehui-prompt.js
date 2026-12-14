@@ -1,3 +1,4 @@
+import { codexTurn } from "./model-usage.js";
 import { readFileSync } from "node:fs";
 import { configForChatModel, getConfig } from "./config.js";
 import { codexBridge } from "./codex.js";
@@ -74,7 +75,7 @@ export async function writeImagePrompt({ system, user, selection, signal }) {
   signal.throwIfAborted();
   if (cfg.apiMode === "codex") {
     let text = "";
-    const result = await codexBridge().runTurn({
+    const result = await codexTurn({ kind: "乐会", title: "编写画面提示词" }, codexBridge(), {
       text: user, cfg: { ...cfg.codex, showThinking: false },
       paper: { prompt: system, items: [], textOnly: true },
       signal,
@@ -88,6 +89,6 @@ export async function writeImagePrompt({ system, user, selection, signal }) {
   const model = selection.model || cfg.model;
   const messages = [{ role: "system", content: system }, { role: "user", content: user }];
   return requestModelText({ ...cfg, model }, messages, {
-    signal, sereinWindowId: "lehui-image-prompt", failureMessage: "聊天模型写词失败",
+    signal, usage: { kind: "乐会", title: "编写画面提示词" }, sereinWindowId: "lehui-image-prompt", failureMessage: "聊天模型写词失败",
   });
 }

@@ -59,7 +59,7 @@ export async function summarizeLetter(letter, settings = {}, { allowCodex = true
   const usable = cfg.apiMode === "codex" ? allowCodex && !codexBridge().busy : Boolean(cfg.apiKey && cfg.proxyUrl);
   if (usable) {
     try {
-      const parsed = parseSummary(await ask(cfg, prompt, null, "你在帮忙记一封信的要点。只输出要求的两组标签，不调用其他工具。"));
+      const parsed = parseSummary(await ask(cfg, prompt, null, "你在帮忙记一封信的要点。只输出要求的两组标签，不调用其他工具。", { title: "整理信件记忆" }));
       if (parsed) {
         const fallback = fallbackSummary(letter, character);
         return { ...parsed, keywords: parsed.keywords.length ? parsed.keywords : fallback.keywords, source: "model" };

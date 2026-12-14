@@ -256,14 +256,13 @@ export function extensions(settings, names, messages, userCount) {
       if (entry.outletName) (outlets[entry.outletName] ??= []).push(macros(content, names));
     } else positions[entry.position ?? 0]?.unshift(content);
   }
-  for (const p of settings.preset?.prompts || []) {
-    if (
-      p.injection_position === 1 &&
-      settings.preset.prompt_order
-        ?.find((g) => g.character_id === 100001)
-        ?.order?.some((e) => e.enabled && e.identifier === p.identifier)
-    )
-      inject(p.content, p.injection_depth, 0);
+  const order = settings.preset?.prompt_order?.find(g => g.character_id === 100001)?.order || [];
+  for (const entry of order) {
+    const p = settings.preset.prompts?.find(item => item.identifier === entry.identifier);
+    if (entry.enabled && p?.injection_position === 1 && !p.marker &&
+        (!p.injection_trigger?.length || p.injection_trigger.includes(settings.scan?.kind)))
+      injections.unshift({ content: p.content, depth: p.injection_depth ?? 4,
+        promptRole: ["user", "assistant"].includes(p.role) ? p.role : "system" });
   }
   // authors-note.js setFloatingPrompt counts user messages, never swipes.
   const interval = note.note_interval ?? 1;

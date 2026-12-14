@@ -1,3 +1,5 @@
+import { importEntries } from "./preset-entries";
+import { useUndo } from "@/components/useUndo";
 import { useRef, useState } from "react";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import { upload, type Session } from "./api";
@@ -14,6 +16,7 @@ export default function Transfer({
   data: Settings;
   change: (s: Settings) => void;
 }) {
+  const undo = useUndo();
   const [preview, set] = useState<Preview>(),
     [status, notice] = useState("");
   const [filename, setFilename] = useState("");
@@ -80,11 +83,14 @@ export default function Transfer({
       : rules?.length
         ? { regex: rules[0], rules: rules.slice(1) }
         : {};
+    const merged = p.preset ? importEntries(data, { ...data.preset, ...p.preset },
+      n => confirm("你改过 " + n + " 条，要保留吗？确定保留，取消则使用导入原文。")) : data;
+    undo.enqueue({ label: "已导入" + preview.kind, commit: () => {}, restore: () => { change(data); notice("已撤销导入"); } });
     change({
-      ...data,
+      ...merged,
       ...p,
       slots: { ...data.slots, ...p.slots },
-      preset: { ...data.preset, ...p.preset },
+      preset: merged.preset,
       world: entries ? { ...p.world, entries: Object.fromEntries(entries.map((e) => [e.uid, e])) } : data.world,
       ...rulePatch,
       [imported]: true,
@@ -94,6 +100,7 @@ export default function Transfer({
   }
   return (
     <>
+      {undo.notice}
       <h2>从酒馆导入</h2>
       <div className="of-entry of-group">
         <div className="of-file">

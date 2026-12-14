@@ -1,3 +1,4 @@
+import { modelFetch, codexTurn } from "./model-usage.js";
 import { playerActionText } from "./music-actions.js";
 import { readRoleName } from "./role-name.js";
 import { randomUUID } from "node:crypto";
@@ -51,7 +52,7 @@ async function summarizeWithModel(input) {
       timer.unref();
     });
     try {
-      const result = await Promise.race([deadline, bridge.runTurn({ text: input, cfg: { ...cfg.codex, showThinking: false },
+      const result = await Promise.race([deadline, codexTurn({ kind: "一起听歌", title: "整理一起听的回忆", via: "主接口" }, bridge, { text: input, cfg: { ...cfg.codex, showThinking: false },
         paper: { prompt, items: [] }, handlers: { onContent: value => { body += value; } } })]);
       return ["completed", "done", "success", "succeeded"].includes(result?.status) ? body : "";
     } finally { clearTimeout(timer); }
@@ -59,7 +60,7 @@ async function summarizeWithModel(input) {
   if (!cfg.apiKey) throw new Error("摘要模型尚未配置");
   const responses = cfg.provider === "openai" && /^(?:gpt-[56](?:[.\-]|$)|o[134](?:-|$))/i.test(cfg.model) && !/-(?:chat|codex)(?:-|$)/i.test(cfg.model);
   const messages = [{ role: "system", content: prompt }, { role: "user", content: input }];
-  const response = await fetch(normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
+  const response = await modelFetch({ kind: "一起听歌", title: "整理一起听的回忆", via: "主接口" }, normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
     method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
     body: JSON.stringify(responses ? { model: cfg.model, input: messages } : { model: cfg.model, messages }),
     signal: AbortSignal.timeout(40_000),

@@ -1,3 +1,4 @@
+import { beginUsage } from "../model-usage.js";
 // 设置接口：Key / 接口地址只经后端读写（GET 返回脱敏，PUT 保存，预设增删改，POST /test 真实连通测试）
 import {
   getConfig,
@@ -163,11 +164,13 @@ export default async function settingsRoute(app, { secured } = {}) {
     const model = cfg.modelPreset.model || cfg.model;
     const started = Date.now();
     let first = 0, text = "";
+    const payload = { model, messages: [{ role: "user", content: "你好，用一句话打个招呼" }], stream: true, max_tokens: 80 };
+    const log = beginUsage({ kind: "接口测试", title: "模型测速", secret: cfg.apiKey }, payload);
     try {
-      const res = await fetch(`${base}/chat/completions`, {
+      const res = await log.send(`${base}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
-        body: JSON.stringify({ model, messages: [{ role: "user", content: "你好，用一句话打个招呼" }], stream: true, max_tokens: 80 }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok || !res.body) return { ok: false, message: `接口返回 ${res.status}` };
@@ -187,11 +190,14 @@ export default async function settingsRoute(app, { secured } = {}) {
             const d = JSON.parse(t.slice(5)).choices?.[0]?.delta || {};
             const piece = (d.content || "") + (d.reasoning_content || d.reasoning || "");
             if (piece && !first) first = Date.now();
+            log.push(piece);
             text += d.content || "";
           } catch {}
         }
       }
+      await log.finish(!text && "没有返回正文");
     } catch (e) {
+      await log.finish(e);
       return { ok: false, message: e.name === "TimeoutError" ? "30 秒都没说完，太慢啦" : "连不上接口：" + e.message };
     }
     const totalMs = Date.now() - started;

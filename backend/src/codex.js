@@ -337,7 +337,7 @@ export class CodexBridge extends EventEmitter {
   }
 
   /** 拿到可用的 thread：有存档就接上，没有（或接不上）就开新的 */
-  async ensureThread(cfg, albumEnabled = false, allowPat, cowatch = "") {
+  async ensureThread(cfg, albumEnabled = false, allowPat, cowatch = "", onPrompt) {
     await this.ensure();
     const state = await this.loadState();
     const currentName = await readRoleName(this.dataDir, "");
@@ -350,6 +350,7 @@ export class CodexBridge extends EventEmitter {
     this.threadAllowPat = allowPat;
     this.threadCowatch = cowatch;
     const dev = [await codexDeveloperInstructions(this.dataDir, { albumEnabled, currentName, allowPat }), cowatch].filter(Boolean).join("\n\n");
+    onPrompt?.(dev);
     let note = "";
     if (this.threadId) {
       try {
@@ -374,6 +375,7 @@ export class CodexBridge extends EventEmitter {
         const rows = chat.messages || [];
         const recap = await recapTextForWindow(chat.windowId, normRecapSettings(saved.recap), rows, this.dataDir);
         const items = codexCarryOverItems(rows, recap);
+        onPrompt?.(dev, items);
         await this.call("thread/inject_items", { threadId: this.threadId, items }, 60000);
         note = "之前聊的我都带上了，接着说就行";
         await this.saveState({ carryOver: false, carryOverWindowId: undefined, carried: items.length - 1 });
@@ -390,11 +392,12 @@ export class CodexBridge extends EventEmitter {
    * （Serein docs/codex-continuity-packet.md 的顺序：thread/start → thread/inject_items → 保存新线程 ID）。
    * 只有注入成功才改用新线程；失败时旧线程照旧，抛错给调用方。ephemeral=true 只用来做一次性检查，不保存。
    */
-  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly, presetOpening, albumEnabled, allowPat } = {}) {
+  async startContinuityThread(cfg = DEFAULT_CODEX, items = [], { ephemeral = false, systemAppend = "", textOnly = false, usePersona = !textOnly, presetOpening, albumEnabled, allowPat, onPrompt } = {}) {
     if (this.turn) throw Object.assign(new Error("上一条还在回复中，等它说完再换窗"), { code: "busy" });
     await this.ensure();
     const currentName = usePersona ? await readRoleName(this.dataDir, "") : "";
     const dev = usePersona ? [await codexDeveloperInstructions(this.dataDir, { explicitManual: presetOpening !== undefined, albumEnabled, currentName, allowPat }), presetOpening, systemAppend].filter(Boolean).join("\n\n") : systemAppend;
+    onPrompt?.(dev, items);
     const res = await this.call("thread/start", {
       ...this.threadParams(cfg, dev), ...(ephemeral ? { ephemeral: true } : {}),
       ...(textOnly || presetOpening !== undefined ? { config: {
@@ -453,8 +456,8 @@ export class CodexBridge extends EventEmitter {
     try {
       // 常驻线程会自动带上原始回复。心声单轮使用临时线程，并注入 Echo 的历史正文。
       ({ threadId, note } = paper
-        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona, presetOpening: paper.presetOpening, albumEnabled, allowPat })
-        : await this.ensureThread(cfg, albumEnabled, allowPat, cowatch));
+        ? await this.startContinuityThread(cfg, paper.items, { ephemeral: true, systemAppend: paper.prompt, textOnly: paper.textOnly, usePersona: paper.usePersona, presetOpening: paper.presetOpening, albumEnabled, allowPat, onPrompt: handlers.onPrompt })
+        : await this.ensureThread(cfg, albumEnabled, allowPat, cowatch, handlers.onPrompt));
       if (signal?.aborted || shouldStop?.()) {
         if (paper) await this.releaseEphemeralThread(threadId);
         return { status: "interrupted" };

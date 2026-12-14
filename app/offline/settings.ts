@@ -5,12 +5,33 @@ import preset from "./preset.json";
 import entry from "./world-entry.json";
 import type { DisplayRule } from "./presentation";
 
+export type Entry = {
+  identifier: string;
+  name?: string;
+  role?: string;
+  content?: string;
+  marker?: boolean;
+  enabled?: boolean;
+  system_prompt?: boolean;
+  injection_position?: number;
+  injection_depth?: number;
+};
+export type Row = Entry & { enabled: boolean };
+
+// Only keep original text for changed or removed entries. The order also identifies local additions.
+export type History = {
+  order: { identifier: string; enabled: boolean }[];
+  originals: Entry[];
+  moved: string[];
+};
+
 function place(uid: number, comment: string, key: string[], content: string, disable = false) {
   return { uid, ...entry, comment, key, content, disable };
 }
 
 export const defaults = {
-  preset: { ...preset, openai_max_context: 65536, openai_max_tokens: 2048 },
+  presetHistory: undefined as History | undefined,
+  preset: { ...preset, prompts: preset.prompts as Entry[], openai_max_context: 65536, openai_max_tokens: 2048 },
   customPreset: false,
   personality: "",
   card: {} as Record<string, unknown>,
@@ -74,7 +95,7 @@ export const defaults = {
     maxDepth: null as number | null,
   },
   audio: {
-    music: false,
+    music: true,
     ambient: false,
     auto: false,
     dialogue: true,
@@ -144,6 +165,7 @@ export function hydrate(profile?: Partial<Settings>): Settings {
   return {
     ...defaults,
     ...profile,
+    preset: { ...defaults.preset, ...profile?.preset },
     audio: { ...defaults.audio, ...profile?.audio },
     displayRules: profile?.displayRules || defaults.displayRules,
     portrait: { ...defaults.portrait, ...profile?.portrait },

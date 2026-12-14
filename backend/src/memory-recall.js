@@ -1,3 +1,4 @@
+import { modelFetch } from "./model-usage.js";
 import { readMemoryModels } from "./memory-model-config.js";
 
 const EMBEDDING_BATCH_SIZE = 16;
@@ -17,7 +18,8 @@ export class MemoryRecallError extends Error {
 async function postModel(config, body, signal) {
   const headers = { "Content-Type": "application/json" };
   if (config.key) headers.Authorization = `Bearer ${config.key}`;
-  const res = await fetch(config.url, {
+  const res = await modelFetch({ kind: "记忆检索", title: body.documents ? "记忆重排" : "记忆向量",
+    prompt: body.documents ? [{ query: body.query, documents: body.documents }] : body.input }, config.url, {
     method: "POST",
     headers,
     body: JSON.stringify({ model: config.model, ...body }),

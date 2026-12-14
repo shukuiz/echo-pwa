@@ -1,3 +1,4 @@
+import { beginUsage } from "./model-usage.js";
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
@@ -94,6 +95,7 @@ export async function drawWithCodex(prompt, {
   const root = process.getuid() === 0;
   if (!root && process.getuid() !== uid) throw new Error("Codex image generation requires the agent account");
   const cwd = await fs.mkdtemp(path.join(tmpdir(), "echo-lehui-image-"));
+  const log = beginUsage({ kind: "乐会", title: "生成背景图" }, { model: "Codex", messages: [{ role: "user", content: prompt }] });
   try {
     await fs.writeFile(path.join(cwd, "prompt.txt"), prompt, { mode: 0o444 });
     if (root) {
@@ -107,7 +109,13 @@ export async function drawWithCodex(prompt, {
     } else {
       await run(codex, args, cwd, { launch, timeoutMs, terminateGroup });
     }
-    return await readBackground(cwd);
+    const result = await readBackground(cwd);
+    log.push("〔图片〕");
+    await log.finish();
+    return result;
+  } catch (error) {
+    await log.finish("背景图生成失败");
+    throw error;
   } finally {
     await fs.rm(cwd, { recursive: true, force: true });
   }

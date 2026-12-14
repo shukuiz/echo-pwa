@@ -1,3 +1,5 @@
+import { beginUsage } from "./model-usage.js";
+import { usageFromPayload } from "./usage.js";
 import { readRoleName } from "./role-name.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -169,6 +171,18 @@ export function createLehui({
   }
 
   async function drawCompatible(settings, prompt) {
+    const log = beginUsage({ kind: "乐会", title: "生成背景图", secret: settings.apiKey },
+      { model: settings.model, messages: [{ role: "user", content: prompt }] });
+    try {
+      const image = await requestImage(settings, prompt, log);
+      await log.finish(!image?.length && "没有返回图片");
+      return image;
+    } catch (error) {
+      await log.finish(error);
+      throw error;
+    }
+  }
+  async function requestImage(settings, prompt, log) {
     const endpoint = new URL(settings.baseUrl + "/images/generations");
     const siliconFlow = ["api.siliconflow.cn", "api.siliconflow.com"].includes(endpoint.hostname);
     const body = JSON.stringify({ model: settings.model, prompt, [siliconFlow ? "image_size" : "size"]: settings.size, n: 1 });
@@ -179,6 +193,7 @@ export function createLehui({
     });
     if (response.status < 200 || response.status >= 300) throw new LehuiError(502, `生图接口返回 HTTP ${response.status}`);
     const data = JSON.parse(response.buffer.toString("utf8"));
+    log.push("〔图片〕", usageFromPayload(data));
     const image = data.data?.[0] ?? data.images?.[0];
     if (typeof image?.b64_json === "string") return Buffer.from(image.b64_json, "base64");
     if (typeof image?.url === "string") {

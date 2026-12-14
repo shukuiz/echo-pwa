@@ -197,7 +197,8 @@ export function preview(buf) {
       prompts.length > 512 ||
       prompts.some(
         (p) =>
-          typeof p?.identifier !== "string" || !p.identifier || (p.name != null && typeof p.name !== "string"),
+          typeof p?.identifier !== "string" || !p.identifier ||
+          (p.content != null && typeof p.content !== "string") || (p.name != null && typeof p.name !== "string"),
       )
     )
       throw problem("提示条目格式无效");
@@ -206,7 +207,7 @@ export function preview(buf) {
     const order =
       data.prompt_order?.find((g) => +g.character_id === 100001)?.order ??
       data.prompt_order?.[0]?.order ??
-      prompts.map((p) => ({ identifier: p.identifier, enabled: true }));
+      prompts.map((p) => ({ identifier: p.identifier, enabled: p.enabled !== false }));
     const seen = new Set();
     const valid = order.filter((e) => {
       if (!ids.has(e.identifier) || seen.has(e.identifier)) {

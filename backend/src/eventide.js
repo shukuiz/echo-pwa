@@ -112,7 +112,7 @@ export function scheduleEventideSettlement(cfg, { roleId = "default", genId, use
         failure = "model";
         modelDeadline.throwIfAborted();
         const answer = await requestModelText(cfg, [{ role: "user", content: prompt }], {
-          signal: modelDeadline, sereinWindowId: "eventide-settlement",
+          usage: { kind: "互动", title: "互动结算" }, signal: modelDeadline, sereinWindowId: "eventide-settlement",
         });
         const parsed = readModelJSON(answer);
         if (!SETTLEMENT_RESULTS.has(parsed?.settlement_result)) throw new Error("无法解析互动结算");
