@@ -19,7 +19,6 @@
     "png-chunk-text": "^1.0.0",
     "png-chunks-encode": "^1.0.0",
     "png-chunks-extract": "^1.0.0",
-    "re2-wasm": "^1.0.2",
     "socks": "2.8.7",
     "web-push": "^3.6.7"
   }

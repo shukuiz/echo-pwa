@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.43.3";
+export const APP_VERSION = "0.43.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-14", title: "线下 · 音乐接着放，台词跟着读",
+    version: APP_VERSION, date: "2026-12-14", title: "线下 v2.3.1 · 酒馆导入",
+    items: [
+      { t: "导入酒馆预设", d: "线下 → 设定册 → 导入导出可看到预设原名或文件名。新版 Echo 后端按酒馆顺序发送提示词、对话和世界书，并区分发给 AI 和只给你看的正则。" },
+      { t: "阅读酒馆格式", d: "在线下半屏、全文和字幕里，导入正则生成的格式会按 Markdown 和 HTML 显示，折叠内容可以点开。重新导入原文件可恢复旧版没保存的名称和规则。" },
+    ],
+  },
+  {
+    version: "0.43.3", date: "2026-12-14", title: "线下 · 音乐接着放，台词跟着读",
     items: [
       { t: "听故事", d: "进房后背景音乐会接着放，播完再跟随情绪选歌。抽屉顶部可以暂停和继续。朗读时音乐自动压低，台词和字幕会显示生成、播放和重试状态。朗读需接通语音接口。" },
       { t: "整理预设", d: "设定册 → 预设里能搜索、筛选、新增和编辑条目，也能多选整理。关闭设定册时保存，重新导入时可以保留修改。角色和深度设置需要新版后端。" },

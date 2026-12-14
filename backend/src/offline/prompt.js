@@ -6,6 +6,7 @@ import { RECAP_HISTORY } from "../recap-store.js";
 import { stripThink } from "../thinking.js";
 import { extensions, macros, promptCollection, regexText } from "./tavern.js";
 import { rooms } from "./scene.js";
+import { buildTavernPrompt, usesTavernPrompt } from "./tavern-prompt.js";
 
 // 内置预设原文不进 Git（仓库公开），放在 data/offline/preset-moumao.txt
 const presetFile = process.env.ECHO_OFFLINE_PRESET || path.join(DATA_DIR, "offline", "preset-moumao.txt");
@@ -100,6 +101,7 @@ export function buildOfflinePrompt({
     scenario: slots.PlotSetting,
     ...localTime(Date.now()),
   };
+  if (usesTavernPrompt(settings)) return buildTavernPrompt({ settings, names, character, persona, history, userText });
   const { collection, enabled } = promptCollection(preset, names);
   const format = (line, depth) =>
     names[line.role] +
@@ -109,7 +111,26 @@ export function buildOfflinePrompt({
   const chat = onlineLines(online);
   const messages = [...chat, ...history, ...(input ? [{ text: userText, role: "user" }] : [])];
   const rows = messages.map((line, i) => format(line, messages.length - i - 1));
-  const ext = extensions(settings, names, rows, history.filter((m) => m.role === "user").length + Number(!!input));
+  const importedWorld = settings.world?.tavern;
+  const scan = importedWorld ? {
+    ...settings.scan,
+    characterFile: settings.card?.avatar || settings.card?.name,
+    characterTags: Array.isArray(settings.card?.tags) ? settings.card.tags : [],
+    context: (preset?.openai_max_context ?? 65536) - (preset?.openai_max_tokens ?? 2048),
+    scanFields: {
+      matchPersonaDescription: names.persona,
+      matchCharacterDescription: names.description,
+      matchCharacterPersonality: settings.personality,
+      matchScenario: names.scenario,
+      matchCharacterDepthPrompt: settings.card?.extensions?.depth_prompt?.prompt,
+      matchCreatorNotes: settings.card?.creator_notes,
+    },
+  } : settings.scan;
+  const scanRows = importedWorld ? messages.map((line, index) => {
+    const text = rows[index].slice(names[line.role].length + 1);
+    return settings.world.world_info_include_names === false ? text : names[line.role] + ": " + text;
+  }) : rows;
+  const ext = extensions({ ...settings, scan }, names, scanRows, history.filter((m) => m.role === "user").length + Number(!!input));
   if (input) rows.pop();
   const local = rows.splice(chat.length);
   const tail = insertAtDepth(local, ext.injections, !!input);

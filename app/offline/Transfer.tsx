@@ -72,17 +72,17 @@ export default function Transfer({
     }
     const entries =
       p.world &&
-      Object.values(p.world.entries).map((e, i) => ({
+      Object.values(p.world.entries).map((e) => ({
         ...Object.values(defaults.world.entries)[0],
         ...e,
-        uid: i,
       }));
     const rules = p.rules?.map((r) => ({ ...defaults.regex, ...r }));
-    const rulePatch = p.preset
+    const rulePatch: Partial<Pick<Settings, "regex" | "rules">> = p.preset && preview.kind !== "线下设定"
       ? mergePresetRules(data, rules || [])
       : rules?.length
         ? { regex: rules[0], rules: rules.slice(1) }
         : {};
+    if (rulePatch.rules && rulePatch.rules.length >= 64) throw new Error("正则最多 64 条");
     const merged = p.preset ? importEntries(data, { ...data.preset, ...p.preset },
       n => confirm("你改过 " + n + " 条，要保留吗？确定保留，取消则使用导入原文。")) : data;
     undo.enqueue({ label: "已导入" + preview.kind, commit: () => {}, restore: () => { change(data); notice("已撤销导入"); } });
@@ -127,7 +127,7 @@ export default function Transfer({
               if (file.size > 20 * 1024 * 1024) throw Error("文件不能超过 20 MB");
               const result = await jsonFetch<Preview>("/api/offline/preview", {
                 method: "POST",
-                body: JSON.stringify({ id: await upload(file) }),
+                body: JSON.stringify({ id: await upload(file), filename: file.name }),
               });
               set(result);
               notice("");
@@ -145,6 +145,7 @@ export default function Transfer({
               {preview.kind === "整场" ? "将另存为新场次" : "将替换当前" + preview.kind}
               {preview.patch.charName && " · " + preview.patch.charName}
               {preview.patch.title && " · " + preview.patch.title}
+              {preview.patch.preset?.name && " · " + preview.patch.preset.name}
               {preview.patch.world && " · " + Object.keys(preview.patch.world.entries).length + " 条世界书"}
               {preview.patch.preset && " · 共 " + preview.patch.preset.prompts.length + " 块提示词"}
               {preview.patch.turns && " · " + preview.patch.turns.length + " 轮"}
@@ -155,7 +156,7 @@ export default function Transfer({
                 {preview.patch.rules.length} 条正则
               </p>
             )}
-            {preview.patch.preset && <small>接口地址、脚本这些不会导入，提示词本身都能用</small>}
+            {preview.patch.preset && <small>会导入提示词、模型参数及随附的正则。接口沿用线下设置。</small>}
             <small>旧的这场会先自动存一份</small>
             {preview.issues
               .filter((issue) => !issue.startsWith("仅保存 ·") && !issue.startsWith("不支持 · 连接信息"))
@@ -192,7 +193,7 @@ export default function Transfer({
           预设: data.preset,
           正则: [data.regex, ...data.rules],
         }).map(([name, value]) => (
-          <button key={name} className="of-row" onClick={() => json(value, name)}>
+          <button key={name} className="of-row" onClick={() => json(value, name === "预设" ? data.preset.name || name : name)}>
             {name} JSON
           </button>
         ))}

@@ -1426,3 +1426,14 @@ body:has(.ball-wrap) .of-reader[data-full=true] .of-music-bar { margin-inline:58
 .offline .of-book > .of-chips { column-gap:5px; }
 .of-book > .of-chips::before { content:""; flex-basis:100%; height:0; order:1; margin-top:-6px; }
 .of-book > .of-chips button:nth-child(n+5) { order:2; }
+
+.of-tavern-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  contain: layout paint;
+}
+.of-caption .of-tavern-message {
+  max-height: 22vh;
+  overflow: auto;
+  text-align: start;
+}
