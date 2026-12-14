@@ -18,9 +18,10 @@ const clip = (s, n = 200) =>
   String(s ?? "")
     .trim()
     .slice(0, n);
-export async function backup() {
+export async function backup(beforeImport = false) {
   const state = await readJSON(path.join(root, "session.json"), null);
   if (!state) return;
+  if (beforeImport) return store(path.join(backups, "before-import.json"), state);
   const file = path.join(backups, localTime(Date.now()).date + ".json");
   if (!(await readJSON(file, null))) await store(file, state);
   const files = (await readdir(backups)).filter((f) => /^\d{4}-\d\d-\d\d.json$/.test(f)).sort();

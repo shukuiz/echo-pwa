@@ -444,12 +444,17 @@ export function useDateAudio() {
         adjusted.load();
         voice.current = output.native;
         output.native.src = url;
-        try { await output.native.play(); } catch { return "blocked"; }
+        try { await output.native.play(); } catch {
+          if (request.signal.aborted) return "stopped";
+          stopVoice();
+          return "blocked";
+        }
       }
       if (!request.signal.aborted) setSpeech({ id, playing: true });
       return "played";
     } catch (error) {
-      if (!request.signal.aborted) stopVoice();
+      if (request.signal.aborted) return "stopped";
+      stopVoice();
       return (error as { name?: string })?.name === "NotAllowedError" ? "blocked" : "failed";
     }
   }

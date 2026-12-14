@@ -1,7 +1,7 @@
 import { apiUrl, jsonFetch, readChatStream } from "@/lib/api";
 import type { WindowModel } from "@/lib/window-model";
 import type { Scene, ActionEvent as Event } from "./scene";
-import type { Settings } from "./settings";
+import { imported, type Settings } from "./settings";
 import type { Line } from "./Reader";
 
 type Version = {
@@ -131,8 +131,12 @@ export async function turn(
   }
 }
 
-export const persist = (profile: Settings) =>
-  jsonFetch("/api/offline/profile", { method: "PUT", body: JSON.stringify({ profile }) });
+export async function persist(profile: Settings) {
+  await jsonFetch("/api/offline/profile", {
+    method: "PUT", body: JSON.stringify({ profile, beforeImport: profile[imported] }),
+  });
+  delete profile[imported];
+}
 export async function upload(file: File) {
   let id = "";
   for (let offset = 0; offset < file.size; offset += 3000000) {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { motion, useAnimationControls, useDragControls, type PanInfo } from "framer-motion";
+import { motion, type PanInfo } from "framer-motion";
 import {
   PiArrowUpLight,
   PiArrowClockwiseLight,
@@ -16,7 +16,7 @@ import {
 } from "react-icons/pi";
 import { rooms, type Scene } from "./scene";
 import type { Settings } from "./settings";
-import { proseBlocks } from "./presentation";
+import { proseBlocks, type ProseBlock } from "./presentation";
 
 export type Line = {
   index?: number;
@@ -45,6 +45,21 @@ function direction({ offset, velocity }: PanInfo) {
   return Math.abs(offset.y) > 44 || Math.abs(velocity.y) > 350 ? Math.sign(offset.y) : 0;
 }
 
+type Playback = {
+  speak: (text: string | ProseBlock, id?: string) => void;
+  playingId?: string;
+};
+
+function Thinking() {
+  return (
+    <span className="of-thinking" aria-label="祂在想">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 export function Caption({
   line,
   index,
@@ -52,7 +67,10 @@ export function Caption({
   stage,
   open,
   next,
-  rules = [],
+  streaming,
+  stop,
+  speak,
+  playingId,
   canContinue = index + 1 === total,
 }: {
   line: Line;
@@ -61,21 +79,27 @@ export function Caption({
   stage: Settings["stage"];
   open: () => void;
   next: () => void;
-  rules?: Settings["displayRules"];
+  streaming: boolean;
+  stop: () => void;
   canContinue?: boolean;
-}) {
+} & Playback) {
   const text = line.text;
   const note = line.action;
   const translation = line.translation;
   const length = text.length + (note ? note.length + 2 : 0) + (translation?.length || 0);
-  const [shown, show] = useState(stage.typing ? 0 : length);
-  const typing = stage.typing && shown < length;
+  const [shown, show] = useState(stage.typing && !streaming ? 0 : length);
+  const typing = !streaming && stage.typing && shown < length;
+  const id = "caption:" + line.index + ":" + index + ":" + text;
   useEffect(() => {
     if (!typing) return;
     const timer = window.setInterval(() => show((i) => i + 1), 1000 / stage.speed);
     return () => clearInterval(timer);
   }, [stage.speed, typing]);
-  const advance = () => (typing ? show(length) : next());
+  const advance = () => {
+    if (streaming) return;
+    if (typing) show(length);
+    else next();
+  };
   // Keep the full text in layout, so the card never moves between keystrokes.
   const reveal = (value: string, start: number) => {
     const cut = typing ? Math.max(0, shown - start) : value.length;
@@ -98,37 +122,64 @@ export function Caption({
         if (direction(info) < 0) open();
       }}
     >
-      <button className={`of-dialogue of-caption-${line.kind || "narrative"}`} onClick={advance}>
+      <div className="of-by">
         <Speaker name={line.speaker} />
-        {reveal(text, 0)}
-        {translation && <small className="of-translation">{reveal(translation, text.length)}</small>}
-        {note && <span className="of-note">{reveal("（" + note + "）", text.length)}</span>}
-      </button>
+        {line.kind === "dialogue" && (
+          <button
+            className="of-caption-play"
+            aria-label="朗读这一页"
+            aria-pressed={playingId === id}
+            onClick={() => speak({ kind: "dialogue", text }, id)}
+          >
+            ♪
+          </button>
+        )}
+      </div>
+      {streaming && !text ? (
+        <div className="of-wait">
+          <Thinking />
+          祂在想…
+        </div>
+      ) : (
+        <button className={`of-dialogue of-caption-${line.kind || "narrative"}`} onClick={advance}>
+          {reveal(text, 0)}
+          {translation && <small className="of-translation">{reveal(translation, text.length)}</small>}
+          {note && <span className="of-note">{reveal("（" + note + "）", text.length)}</span>}
+        </button>
+      )}
       <footer>
         <button onClick={open}>
           <PiCaretUpLight />
           上滑看全文
         </button>
-        <span>
-          {index + 1} / {total}
-        </span>
-        <button onClick={advance}>
-          {canContinue && !typing ? "接戏" : "点一下继续"}
-          <PiCaretDownLight />
-        </button>
+        {streaming ? (
+          <button onClick={stop}>停止</button>
+        ) : (
+          <>
+            <span>
+              {index + 1} / {total}
+            </span>
+            <button onClick={advance}>
+              {canContinue && !typing ? "接戏" : "点一下继续"}
+              <PiCaretDownLight />
+            </button>
+          </>
+        )}
       </footer>
     </motion.section>
   );
 }
 
-type ReaderProps = {
+type ReaderProps = Playback & {
   stop: () => void;
   tools: () => void;
   selectLine: (l: Line) => void;
-  speak: (text: string) => void;
+  caption?: React.ReactNode;
+  keyboardHeight?: number;
   full: boolean;
   lines: Line[];
-  stream: number | null;
+  busy: boolean;
+  streaming: boolean;
   version: number;
   count: number;
   draft: string;
@@ -148,7 +199,11 @@ type ReaderProps = {
 export function Reader({
   full,
   lines,
-  stream,
+  busy,
+  streaming,
+  caption,
+  playingId,
+  keyboardHeight,
   version,
   count,
   draft,
@@ -169,29 +224,29 @@ export function Reader({
   displayRules = [],
 }: ReaderProps) {
   const hold = useRef<number>();
-  const drag = useDragControls();
-  const position = useAnimationControls();
-  const snap = full ? "0%" : "44%";
-  useEffect(() => {
-    void position.start({ y: snap });
-  }, [position, snap]);
+  const held = useRef(false);
+  const origin = useRef({ x: 0, y: 0 });
+  const touch = useRef<number>();
+  const mini = !!caption;
+  useEffect(() => () => clearTimeout(hold.current), []);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const input = useRef<HTMLInputElement>(null);
   const [revision, setRevision] = useState("");
-  const busy = stream !== null;
   const value = editing ? revision : draft;
   const collapse = () => {
-    input.current?.blur();
     setMode(full ? "half" : "caption");
   };
   const lastUser = lines.map((line) => line.speaker).lastIndexOf("你");
 
   useLayoutEffect(() => {
+    if (streaming) follow.current = true;
+  }, [streaming]);
+  useLayoutEffect(() => {
     const el = scroll.current;
     if (!el) return;
     if (follow.current) el.scrollTop = el.scrollHeight;
-  }, [stream, lines, full, editing]);
+  }, [lines, full, editing, mini, keyboardHeight]);
   useEffect(() => {
     const el = scroll.current;
     if (!el) return;
@@ -200,185 +255,231 @@ export function Reader({
     });
     resize.observe(el);
     return () => resize.disconnect();
-  }, []);
+  }, [mini]);
 
   return (
-    <>
-      <motion.section
-        className="of-reader"
-        data-full={full}
-        initial={{ y: "80%" }}
-        animate={position}
-        transition={{ duration: 0.28, ease: "easeOut" }}
-        drag="y"
-        dragListener={false}
-        dragControls={drag}
-        dragMomentum={false}
-        onDragEnd={(_, info) => {
-          if (direction(info) > 0) collapse();
-          else if (direction(info) < 0 && !full) setMode("full");
-          else void position.start({ y: snap });
-        }}
-      >
-        <div className="of-handle" onPointerDown={(e) => drag.start(e)}>
-          <button aria-label="收起" onClick={collapse}>
-            <PiCaretDownLight />
-          </button>
-          {full ? (
-            <>
-              <div>
-                <span>第 {scene.act} 幕</span>
-                {rooms[scene.room]}
-              </div>
-              <button aria-label="打开设定册" onClick={openBook}>
-                <PiKeyholeLight />
-              </button>
-              <button aria-label="菜单" onClick={menu}>
-                <PiDotsThreeLight />
-              </button>
-            </>
-          ) : (
-            <button aria-label="展开全文" onClick={() => setMode("full")}>
-              <PiCaretUpLight />
+    <section className="of-reader" data-full={full} data-mini={mini}>
+      {caption || (
+        <>
+          <motion.div
+            className="of-handle"
+            onPanEnd={(_, info) => {
+              if (direction(info) > 0) collapse();
+              else if (direction(info) < 0 && !full) setMode("full");
+            }}
+          >
+            <button aria-label="收起" onClick={collapse}>
+              <PiCaretDownLight />
             </button>
-          )}
-        </div>
-        <div
-          className="of-prose"
-          ref={scroll}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
-          }}
-          onPointerDown={(e) => {
-            if (!full) drag.start(e);
-          }}
-        >
-          {lines.map(({ speaker, text, action }, i) => {
-            const paragraphs = (i === lines.length - 1 && busy ? text.slice(0, stream) : text).split("\n");
-            const blocks = speaker === "祂" ? proseBlocks(paragraphs.join("\n"), displayRules) : [];
-            return (
-              <div
-                onPointerDown={() => {
-                  hold.current = window.setTimeout(() => selectLine(lines[i]), 580);
-                }}
-                onPointerUp={() => clearTimeout(hold.current)}
-                onPointerMove={() => clearTimeout(hold.current)}
-                onPointerCancel={() => clearTimeout(hold.current)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  selectLine(lines[i]);
-                }}
-                className="of-line"
-                data-by={speaker}
-                key={i}
-              >
-                <div className="of-by">
-                  <Speaker name={speaker} />
-                  {!busy && (
-                    <>
-                      <button aria-label="段落操作" onClick={() => selectLine(lines[i])}>
-                        ···
-                      </button>
-                      {speaker === "祂" && (
-                        <button aria-label="朗读" onClick={() => speak(text)}>
-                          ♪
-                        </button>
-                      )}
-                    </>
-                  )}
+            {full ? (
+              <>
+                <div>
+                  <span>第 {scene.act} 幕</span>
+                  {rooms[scene.room]}
                 </div>
-                {lines[i].thought && (
-                  <details>
-                    <summary>思考</summary>
-                    {lines[i].thought}
-                  </details>
-                )}
-                {speaker === "祂" ? blocks.map((block, j) => <div className={`of-prose-block of-${block.kind}`} key={j}>
-                  <p>{block.text}</p>{block.translation && <small className="of-translation">{block.translation}</small>}
-                </div>) : paragraphs.map((paragraph, j) => paragraph && <p key={j} className={/^\[状态\]|^【状态】/.test(paragraph) ? "of-state" : ""}>{paragraph}</p>)}
-                {action && <p className="of-note">{action}</p>}
+                <button aria-label="打开设定册" onClick={openBook}>
+                  <PiKeyholeLight />
+                </button>
+                <button aria-label="菜单" onClick={menu}>
+                  <PiDotsThreeLight />
+                </button>
+              </>
+            ) : (
+              <button aria-label="展开全文" onClick={() => setMode("full")}>
+                <PiCaretUpLight />
+              </button>
+            )}
+          </motion.div>
+          <div
+            className="of-prose"
+            ref={scroll}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
+            }}
+            onTouchStart={(e) => {
+              touch.current = e.currentTarget.scrollTop <= 0 ? e.touches[0].clientY : undefined;
+            }}
+            onTouchEnd={(e) => {
+              if (touch.current !== undefined && e.changedTouches[0].clientY - touch.current > 58) collapse();
+            }}
+          >
+            {lines.map(({ speaker, text, action }, i) => {
+              const paragraphs = text.split("\n");
+              const blocks = speaker === "祂" ? proseBlocks(text, displayRules) : [];
+              return (
+                <div
+                  onPointerDown={(e) => {
+                    held.current = false;
+                    origin.current = { x: e.clientX, y: e.clientY };
+                    if (busy || (e.target as HTMLElement).closest(".of-by")) return;
+                    hold.current = window.setTimeout(() => {
+                      held.current = true;
+                      selectLine(lines[i]);
+                    }, 580);
+                  }}
+                  onPointerUp={() => clearTimeout(hold.current)}
+                  onPointerMove={(e) => {
+                    if (Math.hypot(e.clientX - origin.current.x, e.clientY - origin.current.y) > 8) {
+                      clearTimeout(hold.current);
+                    }
+                  }}
+                  onPointerCancel={() => clearTimeout(hold.current)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    clearTimeout(hold.current);
+                    held.current = true;
+                    if (!busy) selectLine(lines[i]);
+                  }}
+                  className="of-line"
+                  data-by={speaker}
+                  key={i}
+                >
+                  <div className="of-by">
+                    <Speaker name={speaker} />
+                    {speaker === "祂" && (
+                      <button disabled={busy} onClick={() => speak(text, "line:" + i + ":" + text)}>
+                        ♪ 整段
+                      </button>
+                    )}
+                    <button disabled={busy} aria-label="段落操作" onClick={() => selectLine(lines[i])}>
+                      ···
+                    </button>
+                  </div>
+                  {streaming && i === lines.length - 1 && !blocks.length && <Thinking />}
+                  {lines[i].thought && (
+                    <details>
+                      <summary>思考</summary>
+                      {lines[i].thought}
+                    </details>
+                  )}
+                  {speaker === "祂"
+                    ? blocks.map((block, j) => {
+                        const id = "block:" + i + ":" + j + ":" + block.text;
+                        const playing = playingId === id;
+                        const className = `of-prose-block of-${block.kind}`;
+                        if (block.kind !== "dialogue")
+                          return (
+                            <div className={className} key={j}>
+                              <p>{block.text}</p>
+                            </div>
+                          );
+                        return (
+                          <button
+                            className={className}
+                            key={j}
+                            aria-pressed={playing}
+                            onClick={() => {
+                              if (!held.current) speak(block, id);
+                            }}
+                          >
+                            {block.text}
+                            {block.translation && <small className="of-translation">{block.translation}</small>}
+                            {playing && (
+                              <span className="of-wave" aria-hidden>
+                                <i />
+                                <i />
+                                <i />
+                                <i />
+                                <i />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                    : paragraphs.map(
+                        (paragraph, j) =>
+                          paragraph && (
+                            <p key={j} className={/^\[状态\]|^【状态】/.test(paragraph) ? "of-state" : ""}>
+                              {paragraph}
+                            </p>
+                          ),
+                      )}
+                  {action && <p className="of-note">{action}</p>}
+                </div>
+              );
+            })}
+            {(count > 0 || streaming) && (
+              <div className="of-versions" aria-disabled={busy}>
+                <button
+                  aria-label="上一版"
+                  disabled={busy || editing || !version}
+                  onClick={() => switchVersion(version - 1)}
+                >
+                  <PiCaretLeftLight />
+                </button>
+                {version + 1} / {count || 1}
+                <button
+                  aria-label="下一版"
+                  disabled={busy || editing || version + 1 === count}
+                  onClick={() => switchVersion(version + 1)}
+                >
+                  <PiCaretRightLight />
+                </button>
               </div>
-            );
-          })}
-          {count > 0 && (
-            <div className="of-versions">
-              <button
-                aria-label="上一版"
-                disabled={busy || editing || !version}
-                onClick={() => switchVersion(version - 1)}
-              >
-                <PiCaretLeftLight />
-              </button>
-              {version + 1} / {count}
-              <button
-                aria-label="下一版"
-                disabled={busy || editing || version + 1 === count}
-                onClick={() => switchVersion(version + 1)}
-              >
-                <PiCaretRightLight />
-              </button>
-            </div>
-          )}
-        </div>
-      </motion.section>
+            )}
+          </div>
+        </>
+      )}
       <div className="of-compose">
-        <div>
-          {busy ? (
-            <button onClick={stop}>停止生成</button>
-          ) : editing ? (
-            <button onClick={() => edit(false)}>取消改写</button>
-          ) : (
-            <>
-              <button onClick={tools} aria-label="帮我说与快捷动作">
-                ＋
-              </button>
-              <button
-                disabled={busy || !count}
-                onClick={() => {
-                  follow.current = true;
-                  reroll();
-                }}
-              >
-                <PiArrowClockwiseLight />
-                重说
-              </button>
-              <button
-                disabled={busy || lastUser < 0}
-                onClick={() => {
-                  setRevision(lines[lastUser].original ?? lines[lastUser].text);
-                  edit(true);
-                  input.current?.focus();
-                }}
-              >
-                <PiPencilSimpleLight />
-                改写
-              </button>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  follow.current = true;
-                  send();
-                }}
-              >
-                <PiCaretDoubleRightLight />
-                继续
-              </button>
-            </>
-          )}
-        </div>
+        {!mini && (
+          <div className="of-actions" data-streaming={streaming}>
+            {streaming ? (
+              <button onClick={stop}>祂在想… · 停止</button>
+            ) : editing ? (
+              <button onClick={() => edit(false)}>取消改写</button>
+            ) : (
+              <>
+                <button disabled={busy} onClick={tools} aria-label="帮我说与快捷动作">
+                  ＋
+                </button>
+                <button
+                  disabled={busy || !count}
+                  onClick={() => {
+                    follow.current = true;
+                    reroll();
+                  }}
+                >
+                  <PiArrowClockwiseLight />
+                  重说
+                </button>
+                <button
+                  disabled={busy || lastUser < 0}
+                  onClick={() => {
+                    setRevision(lines[lastUser].original ?? lines[lastUser].text);
+                    edit(true);
+                    input.current?.focus();
+                  }}
+                >
+                  <PiPencilSimpleLight />
+                  改写
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    follow.current = true;
+                    send();
+                  }}
+                >
+                  <PiCaretDoubleRightLight />
+                  继续
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (busy || !value.trim()) return;
             follow.current = true;
             send(value.trim());
+            if (editing) setRevision("");
           }}
         >
           <input
             ref={input}
             value={value}
-            readOnly={busy}
             maxLength={12000}
             aria-label="回应"
             placeholder="写下你的回应…"
@@ -390,17 +491,14 @@ export function Reader({
               取消
             </button>
           )}
-          {busy ? (
-            <button type="button" aria-label="停止" onClick={stop}>
-              停
-            </button>
-          ) : (
-            <button aria-label={editing ? "确认改写" : "发送"} disabled={busy || !value.trim()}>
-              <PiArrowUpLight />
-            </button>
-          )}
+          <button aria-label={editing ? "确认改写" : "发送"} disabled={busy || !value.trim()}>
+            <PiArrowUpLight />
+          </button>
         </form>
+        <small className="of-next" aria-hidden={!streaming}>
+          {streaming && "可以先写下一句，等祂说完再发"}
+        </small>
       </div>
-    </>
+    </section>
   );
 }

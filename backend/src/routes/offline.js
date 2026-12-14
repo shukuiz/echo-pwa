@@ -71,6 +71,7 @@ export default async function offlineRoute(app) {
     exclusive(async (b) => {
       const { state, who } = await library(),
         turns = transcript(b);
+      await backup(true);
       const s = await create(state, who, { title: b.title, greeting: b.greeting, scene: opening });
       s.turns = turns;
       s.names = { char: who.name, user: "你" };
@@ -98,6 +99,7 @@ export default async function offlineRoute(app) {
     "/api/offline/profile",
     exclusive(async (body) => {
       const { state, who } = await library();
+      if (body.beforeImport) await backup(true);
       state.profiles[who.role] = body.profile;
       await save(state);
       return { ok: true };
