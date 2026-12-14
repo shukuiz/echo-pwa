@@ -38,6 +38,8 @@ export type Session = {
   summary?: string;
   profile?: Settings;
   invitationId?: string;
+  /** 后端正在给这一场写回复（可能是离开页面前发出的那一段）。 */
+  writing?: boolean;
   persona?: string;
   marks?: string[];
   route?: Scene[];
@@ -48,6 +50,18 @@ export type Model = { baseUrl: string; model: string; hasKey: boolean; inherited
 export type Models = { main: Model; secondary: Model };
 
 export const ref = ({ sessionId, revision }: Session) => ({ sessionId, revision });
+/** 线下正在写别的东西时，后端回 409：等一会儿自动再试，不弹死胡同。 */
+export async function patient<T>(fn: () => Promise<T>, onWait?: () => void, signal?: { active: boolean }) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if ((e as { status?: number }).status !== 409 || i >= 100 || signal?.active === false) throw e;
+      onWait?.();
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
 export const loadSession = (id: string) =>
   jsonFetch<Session>("/api/offline/sessions/" + encodeURIComponent(id), { cache: "no-store" });
 export const saveSession = (session: Session, patch: Record<string, unknown>) =>

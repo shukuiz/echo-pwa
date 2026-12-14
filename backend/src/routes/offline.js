@@ -24,7 +24,17 @@ import { check, context, endSession, prepareTurn, readState, save, selectVersion
 
 export default async function offlineRoute(app) {
   // One active room per Echo. Never hold the online chat lock while waiting on a model.
-  let busy = false;
+  // 只锁「写」：生成或封存时，打开、看列表、看场次照常可以；writing 记下正在写的场次。
+  let busy = false,
+    writing = "";
+  const peek = async () => {
+    const [state, who] = await Promise.all([readState(), identity()]);
+    state.sessions ??= [];
+    state.profiles ??= {};
+    return { state, who };
+  };
+  const previousOf = (state, s) =>
+    state.sessions?.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary);
   function exclusive(handler) {
     return async (req, reply) => {
       reply.header("Cache-Control", "no-store");
@@ -93,11 +103,16 @@ export default async function offlineRoute(app) {
   const getLibrary = exclusive(library);
   app.get("/api/offline/library", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
+    // 正在写时只读不整理旧场次，避免和正在保存的那一场抢文件。
+    if (busy && !currentLibrary) {
+      const { state, who } = await peek();
+      return { ...listings(state, who, req.query.q), writing };
+    }
     currentLibrary ??= getLibrary(req, reply).finally(() => {
       currentLibrary = undefined;
     });
     const { state, who } = await currentLibrary;
-    return listings(state, who, req.query.q);
+    return { ...listings(state, who, req.query.q), writing };
   });
   app.put(
     "/api/offline/profile",
@@ -109,9 +124,7 @@ export default async function offlineRoute(app) {
       return { ok: true };
     }),
   );
-  app.post(
-    "/api/offline/sessions",
-    exclusive(async (body) => {
+  const createSession = exclusive(async (body) => {
       const { state, who } = await library();
       let s;
       if (body.inviteId) {
@@ -128,12 +141,21 @@ export default async function offlineRoute(app) {
         const { title, scene, greeting, memory, persona } = body;
         s = await create(state, who, { title, scene, greeting, memory, persona });
       }
-      return {
-        ...s,
-        previous: state.sessions.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary),
-      };
-    }),
-  );
+      return { ...s, writing: writing === s.sessionId, previous: previousOf(state, s) };
+  });
+  app.post("/api/offline/sessions", async (req, reply) => {
+    // 点过的邀请再点「进去」只是打开，不用等锁。
+    const inviteId = req.body?.inviteId;
+    if (inviteId) {
+      const { state, who } = await peek();
+      const s = state.sessions.find((item) => item.role === who.role && item.invitationId === inviteId);
+      if (s) {
+        reply.header("Cache-Control", "no-store");
+        return { ...s, writing: writing === s.sessionId, previous: previousOf(state, s) };
+      }
+    }
+    return createSession(req, reply);
+  });
   app.get("/api/offline/sessions/:id", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const state = await readState(),
@@ -141,7 +163,8 @@ export default async function offlineRoute(app) {
     return {
       ...s,
       profile: state.profiles?.[s.role],
-      previous: state.sessions?.filter((i) => i.role === s.role && i.sealed && i.carry).map((i) => i.summary),
+      writing: writing === s.sessionId,
+      previous: previousOf(state, s),
     };
   });
   app.delete(
@@ -181,10 +204,10 @@ export default async function offlineRoute(app) {
       };
     }),
   );
-  app.get(
-    "/api/offline/models",
-    exclusive(async (_, reply, req) => modelSettings(await chatConfig(req.query))),
-  );
+  app.get("/api/offline/models", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return modelSettings(await chatConfig(req.query));
+  });
   app.put(
     "/api/offline/models",
     { bodyLimit: 16384 },
@@ -192,10 +215,10 @@ export default async function offlineRoute(app) {
   );
   // Parallel mounts (including React Strict Mode) share the initial read.
   let loading;
-  const loadSession = exclusive(async () => {
+  const loadSession = async () => {
     const { session, pending } = await readState();
     return { ...session, pending: !!pending, windowId: (await activeWindow()).id };
-  });
+  };
   app.get("/api/offline/session", (req, reply) => {
     reply.header("Cache-Control", "no-store");
     loading ??= loadSession(req, reply).finally(() => {
@@ -290,7 +313,12 @@ export default async function offlineRoute(app) {
       const session = locate(state, body.sessionId);
       check(session, body);
       if (session.sealed) throw problem("请先续上这一场");
-      return inSession(session, () => playTurn(state, session, body, reply));
+      writing = session.sessionId;
+      try {
+        return await inSession(session, () => playTurn(state, session, body, reply));
+      } finally {
+        writing = "";
+      }
     }),
   );
 

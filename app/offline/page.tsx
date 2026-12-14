@@ -7,7 +7,7 @@ import { PiDotsThreeLight, PiKeyholeLight } from "react-icons/pi";
 import { TbCandle } from "react-icons/tb";
 import { dialogueId, MusicBar, Sound, useSound } from "./Sound";
 import { jsonFetch } from "@/lib/api";
-import { ref, upload } from "./api";
+import { loadSession, ref, upload } from "./api";
 import type { ActionEvent as Event } from "./scene";
 import Interaction, { translate } from "./Interaction";
 import { haptic } from "@/lib/haptic";
@@ -62,7 +62,10 @@ function PlayRoom({ initial }: { initial: Session }) {
   const [menu, showMenu] = useState(false);
   const [end, showEnd] = useState(false);
   const [summary, setSummary] = useState("");
-  const [busy, working] = useState(false);
+  const [running, working] = useState(false);
+  // 进来时祂还在写（离开前发出的那段，后端接着写完会自己存）：先等它写完。
+  const [waiting, wait] = useState(!!initial.writing);
+  const busy = running || waiting;
   const [pending, preview] = useState<Line[] | null>(null);
   const [draft, setDraft] = useState(initial.draft);
   const [editing, edit] = useState(false);
@@ -95,7 +98,11 @@ function PlayRoom({ initial }: { initial: Session }) {
   const mood = last?.versions[version].mood || "neutral",
     sound = useSound(settings.audio, scene, mood, warn, settings.displayRules);
   const saved = useMemo(() => storyLines(session, settings.slots.Greeting), [session, settings.slots.Greeting]);
-  const lines = useTavernLines(pending ?? saved, settings, {
+  const shown = useMemo<Line[]>(
+    () => pending ?? (waiting ? [...saved, { speaker: "祂", text: "祂还在写…", transient: true }] : saved),
+    [pending, waiting, saved],
+  );
+  const lines = useTavernLines(shown, settings, {
     char: settings.charName || session.names?.char || session.name || "祂",
     user: settings.userName || session.names?.user || "你",
   }, warn);
@@ -128,7 +135,7 @@ function PlayRoom({ initial }: { initial: Session }) {
     return pages.map((block, pageIndex) => ({ ...line, voiceId: block.kind === "dialogue" ? dialogueId(String(sourceIndex), dialogue++, block.text) : undefined, text: block.text, translation: block.translation, kind: block.kind, captionPage: pageIndex + 1, captionTotal: pages.length, sourceIndex }));
   }), [lines, settings.displayRules, captionLimit]);
   const [position, setIndex] = useState(() => firstPageOfLastReply(captionEntries));
-  const streaming = pending !== null;
+  const streaming = pending !== null || waiting;
   const index = streaming ? captionEntries.length - 1 : Math.max(0, Math.min(position, captionEntries.length - 1));
   const current = captionEntries[index];
   useLayoutEffect(() => {
@@ -148,11 +155,28 @@ function PlayRoom({ initial }: { initial: Session }) {
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    if (!started.current && !initial.invitationId && !initial.turns.length && !initial.greeting) {
+    if (!started.current && !initial.writing && !initial.invitationId && !initial.turns.length && !initial.greeting) {
       started.current = true;
       void respond("continue");
     }
   }, []);
+  useEffect(() => {
+    if (!waiting) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      loadSession(session.sessionId).then((next) => {
+        if (!live || next.writing) return;
+        live = false;
+        clearInterval(timer);
+        setSession((prev) => ({ ...next, previous: prev.previous }));
+        wait(false);
+      }, () => {});
+    }, 3000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [waiting, session.sessionId]);
   useEffect(() => {
     if (!error) return;
     const timer = window.setTimeout(() => warn(""), 4500);
