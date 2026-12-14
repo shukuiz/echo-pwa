@@ -2,7 +2,7 @@ import { apiUrl, jsonFetch, readChatStream } from "@/lib/api";
 import type { WindowModel } from "@/lib/window-model";
 import type { Scene, ActionEvent as Event } from "./scene";
 import { imported, type Settings } from "./settings";
-import type { Line } from "./Reader";
+import type { Line } from "./presentation";
 
 type Version = {
   trace?: { title: string; reason: string; tokens: number }[];
@@ -31,6 +31,7 @@ export type Session = {
   title: string;
   role: string;
   name: string;
+  names?: { char: string; user: string };
   created: number;
   memory: boolean;
   sealed?: number;
@@ -68,9 +69,9 @@ export function storyLines(session: Session, greeting: string): Line[] {
   const intro = session.role || session.turns.length ? session.greeting : greeting;
   const lines: Line[] = intro ? [{ speaker: "祂", text: intro }] : [];
   for (const [index, row] of session.turns.entries()) {
-    if (row.input) lines.push({ speaker: "你", text: row.display, original: row.input, index });
+    if (row.input) lines.push({ speaker: "你", text: row.display ?? row.input, original: row.input, index });
     const reply = row.versions[row.version];
-    lines.push({ speaker: "祂", text: reply.display, index, thought: reply.thought, original: reply.text });
+    lines.push({ speaker: "祂", text: reply.display ?? reply.text, index, thought: reply.thought, original: reply.text });
   }
   return lines;
 }

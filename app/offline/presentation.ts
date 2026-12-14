@@ -118,3 +118,20 @@ export function speakableProse(text: string, dialogueOnly: boolean, rules: Displ
     .filter(Boolean)
     .reduce((spoken, line) => spoken && !/[。！？!?]$/.test(spoken) ? spoken + "。" + line : spoken + line, "");
 }
+
+export type Line = {
+  index?: number;
+  rich?: boolean;
+  transient?: boolean;
+  character?: string;
+  thought?: string;
+  original?: string;
+  speaker: string;
+  text: string;
+  action?: string;
+  translation?: string;
+  kind?: "narrative" | "dialogue" | "action";
+  voiceId?: string;
+  captionPage?: number;
+  captionTotal?: number;
+};

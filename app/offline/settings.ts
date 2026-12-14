@@ -15,6 +15,8 @@ export type Entry = {
   system_prompt?: boolean;
   injection_position?: number;
   injection_depth?: number;
+  injection_order?: number;
+  injection_trigger?: string[];
 };
 export type Row = Entry & { enabled: boolean };
 
@@ -31,7 +33,7 @@ function place(uid: number, comment: string, key: string[], content: string, dis
 
 export const defaults = {
   presetHistory: undefined as History | undefined,
-  preset: { ...preset, prompts: preset.prompts as Entry[], openai_max_context: 65536, openai_max_tokens: 2048 },
+  preset: { ...preset, name: undefined as string | undefined, tavern: false, prompts: preset.prompts as Entry[], openai_max_context: 65536, openai_max_tokens: 2048 },
   customPreset: false,
   personality: "",
   card: {} as Record<string, unknown>,
@@ -137,7 +139,7 @@ type Rule = {
 export const imported = Symbol("imported");
 export type Settings = Omit<typeof defaults, "world"> & {
   [imported]?: boolean;
-  world: { entries: Record<number, ReturnType<typeof place>>; recursive_scanning?: boolean };
+  world: { entries: Record<number, ReturnType<typeof place>>; recursive_scanning?: boolean; world_info_recursive?: boolean; tavern?: boolean };
   displayRules: DisplayRule[];
 };
 export const prompts: Record<string, string> = {

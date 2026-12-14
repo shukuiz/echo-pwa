@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { semanticLore } from "../memory-recall.js";
 import { estTokens } from "../usage.js";
-import { opening, buildOfflinePrompt } from "./prompt.js";
+import { opening } from "./prompt.js";
+import { usesTavernPrompt } from "./tavern-prompt.js";
+import { runTavern } from "./prompt-worker.js";
 import { problem, secondaryText } from "./models.js";
-import { regexText } from "./tavern.js";
 import { cuesFor } from "./scene.js";
 
-export function editPath(state, s, b) {
+export function editPath(state, s, b, processed = false) {
   if (s.sealed) throw problem("请先续上这一场");
   if (b.mark) {
     const marks = new Set(s.marks || []);
@@ -39,7 +40,7 @@ export function editPath(state, s, b) {
     s.turns.splice(b.index + 1);
     if (Number.isInteger(b.selected) && s.turns.at(-1).versions[b.selected]) s.turns.at(-1).version = b.selected;
   } else if (b.operation === "delete") s.turns.splice(b.index, 1);
-  else if (b.operation === "edit" && b.text?.trim()) {
+  else if (b.operation === "edit" && typeof b.text === "string" && (b.text.trim() || processed)) {
     const text = cuesFor(b.text.slice(0, 12000), row.before || opening).text;
     if (b.user) row.input = row.display = text;
     else {
@@ -76,12 +77,13 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
     notes = [];
   const prev = history.at(-1);
   const report = {};
+  const tavern = usesTavernPrompt(settings);
   const semantic = await semanticLore(turn.input || prev?.text || "开场", settings.world).catch(() => []);
   if (mode === "edit" && s.covered > history.length) {
     s.covered = 0;
     s.rolling = "";
   }
-  if (history.length - (s.covered || 0) >= 20) {
+  if (!tavern && history.length - (s.covered || 0) >= 20) {
     const end = history.length - 4;
     const chunk = history
       .slice(s.covered || 0, end)
@@ -112,6 +114,7 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
     n,
     semantic,
     effects: prev?.effects,
+    variables: prev?.variables,
     kind: { reroll: "swipe", continue: "continue" }[mode] || "normal",
   };
   const rules = [settings.regex, ...(settings.rules || [])];
@@ -133,14 +136,16 @@ export async function compose({ session: s, turn, history, ctx, settings, scene,
       .filter(Boolean)
       .join("\n"),
   };
-  const messages = buildOfflinePrompt({
+  const prepared = await runTavern("prompt", {
     ...ctx,
-    history: history.slice(s.covered || 0),
+    history: tavern ? history : history.slice(s.covered || 0),
     fragments: fragments.filter((f) => !s.blocked?.includes(f)),
     scene,
     userText: turn.input,
     settings: config,
   });
+  const { messages } = prepared;
+  Object.assign(report, prepared.report);
   const tokens = estTokens(messages.map((m) => m.content).join("\n"));
   const max = Math.max(1, Math.min(8192, Number(settings.preset?.openai_max_tokens) || 2048));
   if (tokens + max > Math.min(131072, Number(settings.preset?.openai_max_context) || 65536))

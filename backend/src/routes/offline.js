@@ -16,7 +16,9 @@ import { createChatReply } from "../chat-reply.js";
 import { isolatedGeneration } from "../generations.js";
 import { recallFragments, sereinCore } from "../serein-client.js";
 
-import { macros, regexText } from "../offline/tavern.js";
+import { macros } from "../offline/tavern.js";
+import { runTavern } from "../offline/prompt-worker.js";
+import { usesTavernPrompt } from "../offline/tavern-prompt.js";
 import { chatConfig, connection, modelSettings, nextScene, problem, streamStory } from "../offline/models.js";
 import { check, context, endSession, prepareTurn, readState, save, selectVersion } from "../offline/session.js";
 
@@ -218,7 +220,15 @@ export default async function offlineRoute(app) {
         return branch;
       }
       if (body.operation || body.mark || body.block || body.rolling != null) {
-        const updated = editPath(state, session, body);
+        const profile = state.profiles?.[session.role];
+        let edited = body;
+        if (body.operation === "edit" && typeof body.text === "string" && body.text.trim() && profile) {
+          const names = session.names || { char: profile.charName || session.name || "祂", user: profile.userName || "你" };
+          const text = await runTavern("regex", body.text.slice(0, 12000), [profile.regex, ...(profile.rules || [])],
+            body.user ? 1 : 2, names, { isEdit: true });
+          edited = { ...body, text };
+        }
+        const updated = editPath(state, session, edited, edited !== body);
         updated.revision++;
         await save(state);
         return updated;
@@ -309,7 +319,7 @@ export default async function offlineRoute(app) {
       const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
       const [ctx, fragments] = await Promise.all([
         context(chat, query, settings),
-        !sereinCore().configured
+        !sereinCore().configured || usesTavernPrompt(settings)
           ? []
           : recallFragments(query).catch(() => {
               stream.delta("note", "本轮没能读取 Serein 记忆");
@@ -324,6 +334,9 @@ export default async function offlineRoute(app) {
       if (!session.turns.length && mode !== "reroll")
         session.greeting = macros(session.role ? session.greeting : settings.slots?.Greeting, names);
       session.names = names;
+      const ruleList = [settings.regex, ...(settings.rules || [])];
+      if (mode === "new" || mode === "edit")
+        turn.input = await runTavern("regex", turn.input, ruleList, 1, names, { isEdit: mode === "edit" });
       const { messages, report, rules, notes, preset } = await compose({
         session,
         turn,
@@ -337,7 +350,7 @@ export default async function offlineRoute(app) {
         state,
       });
       for (const note of notes) stream.delta("note", note);
-      turn.display = regexText(turn.input, rules, 1, names, {
+      turn.display = await runTavern("regex", turn.input, rules, 1, names, {
         isMarkdown: true,
         depth: 1,
         isEdit: mode === "edit",
@@ -372,9 +385,11 @@ export default async function offlineRoute(app) {
         settings.stage?.auto !== false,
         session.roomState,
       );
-      const text = result.text.trim();
+      const text = await runTavern("regex", result.text.trim(), rules, 2, names);
       if (!text) throw problem("祂没有写下正文，请再试一次", 502);
-      const display = regexText(text, rules, 2, names, { isMarkdown: true, depth: 0 });
+      const display = await runTavern("regex", text, rules, 2, names, { isMarkdown: true, depth: 0 });
+      if (thought && rules.some(rule => rule?.placement?.includes(6)))
+        thought = await runTavern("regex", thought, rules, 6, names);
       turn.version = turn.versions.length;
       let mood = "neutral";
       if (settings.audio?.music || settings.portrait?.kind) {

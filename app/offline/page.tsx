@@ -15,13 +15,14 @@ import { Chess } from "chess.js";
 import Stage from "./Stage";
 import { storyPhoto } from "./photo";
 import Book, { type Page } from "./Book";
-import { Reader, Caption, type Line, type Mode } from "./Reader";
+import { Reader, Caption, type Mode } from "./Reader";
 import Lobby, { Options } from "./Lobby";
 import { hydrate } from "./settings";
-import { captionPages, completeProse, firstPageOfLastReply } from "./presentation";
+import { captionPages, completeProse, firstPageOfLastReply, type Line } from "./presentation";
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
 import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
+import { tavernSpeech, useTavernLines } from "./TavernMessage";
 import "./offline.css";
 
 function messageOf(error: unknown) {
@@ -94,11 +95,14 @@ function PlayRoom({ initial }: { initial: Session }) {
   const mood = last?.versions[version].mood || "neutral",
     sound = useSound(settings.audio, scene, mood, warn, settings.displayRules);
   const saved = useMemo(() => storyLines(session, settings.slots.Greeting), [session, settings.slots.Greeting]);
-  const lines = pending ?? saved;
+  const lines = useTavernLines(pending ?? saved, settings, {
+    char: settings.charName || session.names?.char || session.name || "祂",
+    user: settings.userName || session.names?.user || "你",
+  }, warn);
   const [mode, modeChange] = useState<Mode>(lines.length ? "caption" : "half");
   const captionLimit = typeof window === "undefined" ? 100 : Math.max(24, Math.min(100, Math.floor(((window.innerWidth - 54) / settings.stage.font) * ((window.innerHeight * settings.stage.height / 100 - 42) / (settings.stage.font * 1.76)))));
   const captionEntries = useMemo(() => lines.flatMap<Line & { sourceIndex?: number }>((line, sourceIndex) => {
-    if (line.speaker !== "祂") return [{ ...line, captionPage: 1, captionTotal: 1 }];
+    if (line.rich || line.speaker !== "祂") return [{ ...line, sourceIndex, captionPage: 1, captionTotal: 1 }];
     const pages = captionPages(line.text, settings.displayRules, captionLimit);
     if (!pages.length) return [{ ...line, text: "", sourceIndex }];
     let dialogue = 0;
@@ -178,10 +182,11 @@ function PlayRoom({ initial }: { initial: Session }) {
     let reply = "";
     let visible: string | undefined;
     const paint = () => {
-      const complete = completeProse(reply);
+      const complete = settings.customPreset || [settings.regex, ...settings.rules].some(r => r.markdownOnly && !r.disabled && r.findRegex)
+        ? reply.replace(/<[^>]*$/, "") : completeProse(reply);
       if (complete === visible) return;
       visible = complete;
-      preview([...history, { speaker: "祂", text: complete }]);
+      preview([...history, { speaker: "祂", text: complete, transient: true }]);
     };
     working(true);
     warn("");
@@ -207,7 +212,8 @@ function PlayRoom({ initial }: { initial: Session }) {
       setSession({ ...next, previous: session.previous });
       if (settings.audio.auto) {
         const updated = storyLines(next, settings.slots.Greeting);
-        void sound.speak(updated.at(-1)?.text || "", String(updated.length - 1));
+        const text = updated.at(-1)?.text || "";
+        void sound.speak(lines.at(-1)?.rich ? tavernSpeech(text, next.names?.char) : text, String(updated.length - 1));
       }
     } catch (error) {
       retry({ action, text, reply, event });
@@ -627,7 +633,7 @@ function PlayRoom({ initial }: { initial: Session }) {
             <button onClick={() => navigator.clipboard.writeText(line.text).catch(() => warn("复制失败"))}>
               复制
             </button>
-            <button onClick={() => sound.speak(line.text, String(lines.indexOf(line)))}>朗读</button>
+            <button onClick={() => sound.speak(line.rich ? tavernSpeech(line.text, line.character) : line.text, String(lines.indexOf(line)))}>朗读</button>
             <button onClick={() => save({ mark: line.text })}>
               {session.marks?.includes(line.text) ? "取消书签" : "收藏书签"}
             </button>

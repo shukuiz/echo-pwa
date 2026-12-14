@@ -41,12 +41,13 @@ function parse(text) {
   });
 }
 const strings = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string") : []);
-function world(book, issues) {
+function world(book) {
   const entries = Object.values(book.entries || {});
   if (!entries.length || entries.length > 1000) throw problem("世界书需包含 1 至 1000 个条目");
   return {
     ...book,
-    version: Date.now(),
+    tavern: true,
+    version: book.version ?? Date.now(),
     entries: entries.map((entry, uid) => {
       const x = entry.extensions || {};
       const fields = Object.fromEntries(
@@ -55,18 +56,14 @@ function world(book, issues) {
       const e = { ...fields, ...entry };
       const key = strings(e.key ?? e.keys),
         keysecondary = strings(e.keysecondary ?? e.secondary_keys);
-      const invalid =
-        [...key, ...keysecondary].some((k) => k.startsWith("/") && !regexFromString(k)) ||
-        !!e.characterFilter?.names?.length;
-      if (invalid) issues.push("第 " + (uid + 1) + " 条的条件暂时用不了，已停用");
       return {
         ...e,
-        uid,
+        uid: e.uid ?? uid,
         key,
         keysecondary,
         content: String(e.content ?? ""),
         comment: String(e.comment || e.name || "条目 " + (uid + 1)),
-        disable: invalid || !!(e.disable ?? e.enabled === false),
+        disable: !!(e.disable ?? e.enabled === false),
         order: e.order ?? e.insertion_order ?? 100,
         position: x.position ?? { before_char: 0, after_char: 1 }[entry.position] ?? entry.position ?? 0,
         caseSensitive: e.caseSensitive ?? e.case_sensitive,
@@ -78,17 +75,17 @@ function rules(items, issues, fromPreset = false) {
   if (items.length > 64) throw problem("正则最多 64 条");
   return items.map((r, i) => {
     if (typeof r?.findRegex !== "string") throw problem("第 " + (i + 1) + " 条正则缺少查找式");
-    const bad = !regexFromString(r.findRegex) || r.substituteRegex === 1 || !(r.promptOnly || r.markdownOnly);
+    const bad = !Number(r.substituteRegex) && !regexFromString(r.findRegex);
     if (bad) issues.push("第 " + (i + 1) + " 条正则暂时用不了，已停用");
     return {
       ...r,
-      fromPreset,
+      fromPreset: fromPreset ?? !!r.fromPreset,
       scriptName: String(r.scriptName || ""),
       markdownOnly: !!r.markdownOnly,
       promptOnly: !!r.promptOnly,
       replaceString: String(r.replaceString || ""),
       trimStrings: strings(r.trimStrings),
-      placement: Array.isArray(r.placement) ? r.placement.filter((p) => [1, 2, 5].includes(p)) : [],
+      placement: Array.isArray(r.placement) ? r.placement.filter((p) => [1, 2, 5, 6].includes(p)) : [],
       disabled: bad || !!r.disabled,
     };
   });
@@ -134,7 +131,7 @@ export function transcript(value) {
     return { input, display: input, before, at: Number(t.at) || Date.now(), versions, version };
   });
 }
-export function preview(buf) {
+export function preview(buf, filename = "") {
   const issues = [];
   let data;
   if (buf[0] === 137) {
@@ -182,7 +179,19 @@ export function preview(buf) {
   }
   let kind,
     patch = {};
-  if (data.turns) {
+  if (data.preset?.prompts && (data.world?.entries || data.regex?.findRegex || Array.isArray(data.rules))) {
+    kind = "线下设定";
+    const nested = preview(Buffer.from(JSON.stringify(data.preset)), filename);
+    issues.push(...nested.issues);
+    const savedRules = [data.regex, ...(Array.isArray(data.rules) ? data.rules : [])].filter(r => r?.findRegex);
+    patch = {
+      ...nested.patch,
+      ...(savedRules.length && { rules: rules(savedRules, issues, null) }),
+      ...(data.world?.entries && { world: world(data.world) }),
+      ...(Array.isArray(data.displayRules) && { displayRules: data.displayRules.filter(r =>
+        typeof r?.find === "string" && typeof r.replace === "string" && typeof r.name === "string").slice(0, 64) }),
+    };
+  } else if (data.turns) {
     kind = "整场";
     patch = {
       title: String(data.title || "导入的场次"),
@@ -232,14 +241,25 @@ export function preview(buf) {
     ]) {
       if (Number.isFinite(data[key])) limited[key] = Math.max(min, Math.min(max, data[key]));
     }
+    const options = {};
+    for (const key of ["new_chat_prompt", "new_example_chat_prompt", "continue_nudge_prompt", "send_if_empty",
+      "wi_format", "scenario_format", "personality_format", "continue_postfix"]) {
+      if (typeof data[key] === "string") options[key] = data[key];
+    }
+    for (const key of ["continue_prefill", "squash_system_messages"]) {
+      if (typeof data[key] === "boolean") options[key] = data[key];
+    }
+    if ([-1, 0, 1, 2].includes(data.names_behavior)) options.names_behavior = data.names_behavior;
+    const name = [data.name, data.preset_name, data.presetName, data.title, filename.replace(/\.json$/i, "")]
+      .find(value => typeof value === "string" && value.trim()) || "酒馆预设";
     patch = {
       customPreset: true,
       rules: presetRules(data, issues),
-      preset: { ...limited, prompts, prompt_order: [{ character_id: 100001, order: valid }] },
+      preset: { ...limited, ...options, name, tavern: true, prompts, prompt_order: [{ character_id: 100001, order: valid }] },
     };
-  } else if (data.entries) {
+  } else if (data.entries && !Array.isArray(data)) {
     kind = "世界书";
-    patch.world = world(data, issues);
+    patch.world = world(data);
   } else if (data.findRegex || (Array.isArray(data) && data[0]?.findRegex)) {
     kind = "正则";
     patch.rules = rules([data].flat(), issues);
@@ -258,7 +278,7 @@ export function preview(buf) {
       },
       card: d,
     };
-    if (d.character_book?.entries?.length) patch.world = world(d.character_book, issues);
+    if (Object.keys(d.character_book?.entries || {}).length) patch.world = world(d.character_book);
     if (d.extensions?.regex_scripts?.length) patch.rules = rules(d.extensions.regex_scripts, issues);
   } else throw problem("不支持这个文件");
   return { kind, patch, issues };
@@ -270,7 +290,7 @@ export function imports(app) {
     const file = path.join(root, "uploads", id);
     res.header("Cache-Control", "no-store");
     try {
-      return preview(await readFile(file));
+      return preview(await readFile(file), typeof req.body.filename === "string" ? path.basename(req.body.filename).slice(0, 255) : "");
     } catch (e) {
       throw e.statusCode ? e : problem("无法解析这个文件");
     } finally {

@@ -96,7 +96,7 @@ test("酒馆预设 · 开关、重复引用、顺序、参数限制与宏", () =
   );
   assert.ok(JSON.stringify(injected).includes("引文"));
 });
-test("受限正则 · 区分显示和发送，禁用不支持的断言", () => {
+test("酒馆正则 · 区分显示和发送，保留 JavaScript 断言", () => {
   const r = { findRegex: "/(雪)/g", replaceString: "{{char}}看$1", placement: [2], markdownOnly: true };
   assert.equal(regexText("雪", r, 2, names, { isMarkdown: true }), "祂看雪");
   assert.equal(regexText("雪", r, 2, names, { isPrompt: true }), "雪");
@@ -104,7 +104,9 @@ test("受限正则 · 区分显示和发送，禁用不支持的断言", () => {
     regexText("雪", { ...r, markdownOnly: false, promptOnly: true }, 2, names, { isPrompt: true }),
     "祂看雪",
   );
-  assert.equal(file({ ...r, findRegex: "/(?<=a)b/" }).patch.rules[0].disabled, true);
+  const { patch } = file({ ...r, findRegex: "/(?<=a)(b)\\1/", replaceString: "$1" });
+  assert.equal(patch.rules[0].disabled, false);
+  assert.equal(regexText("abb", patch.rules, 2, names, { isMarkdown: true }), "ab");
 });
 test("角色卡 PNG 双块往返、私密字段过滤、JSONL 多版本", () => {
   const png = Buffer.from(
@@ -162,7 +164,7 @@ test("预设收进酒馆与 SPreset 正则，重复的只留一份，不带入�
 test("损坏的预设正则不影响提示词和其他规则，只有真问题才提示", () => {
   const prompts = [{ identifier: "main" }];
   const { patch, issues } = file({ prompts, extensions: { regex_scripts: [
-    null, { findRegex: "/(?<=x)y/", markdownOnly: true }, { findRegex: "/花/", promptOnly: true },
+    null, { findRegex: "/([/", markdownOnly: true }, { findRegex: "/花/", promptOnly: true },
   ] } });
   assert.deepEqual(patch.preset.prompts, prompts);
   assert.deepEqual(patch.rules.map((r) => r.disabled), [true, false]);

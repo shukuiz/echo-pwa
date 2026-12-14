@@ -17,21 +17,9 @@ import {
 import { dialogueId, Wave } from "./Sound";
 import { rooms, type Scene } from "./scene";
 import type { Settings } from "./settings";
-import { proseBlocks, type ProseBlock } from "./presentation";
+import { proseBlocks, type Line, type ProseBlock } from "./presentation";
+import { TavernMessage, tavernSpeech } from "./TavernMessage";
 
-export type Line = {
-  index?: number;
-  thought?: string;
-  original?: string;
-  speaker: string;
-  text: string;
-  action?: string;
-  translation?: string;
-  kind?: "narrative" | "dialogue" | "action";
-  voiceId?: string;
-  captionPage?: number;
-  captionTotal?: number;
-};
 export type Mode = "caption" | "half" | "full";
 
 function Speaker({ name }: { name: string }) {
@@ -97,7 +85,7 @@ export function Caption({
   const translation = line.translation;
   const length = text.length + (note ? note.length + 2 : 0) + (translation?.length || 0);
   const [shown, show] = useState(stage.typing && !streaming ? 0 : length);
-  const typing = !streaming && stage.typing && shown < length;
+  const typing = !line.rich && !streaming && stage.typing && shown < length;
   const id = line.voiceId || text;
   useEffect(() => {
     if (!typing) return;
@@ -149,6 +137,8 @@ export function Caption({
           <Thinking />
           祂在想…
         </div>
+      ) : line.rich ? (
+        <TavernMessage text={text} character={line.character} className="of-dialogue" />
       ) : (
         <button className={`of-dialogue of-caption-${line.kind || "narrative"}`} onClick={advance}>
           {reveal(text, 0)}
@@ -315,10 +305,10 @@ export function Reader({
               if (touch.current !== undefined && e.changedTouches[0].clientY - touch.current > 58) collapse();
             }}
           >
-            {lines.map(({ speaker, text, action }, i) => {
+            {lines.map(({ speaker, text, action, rich, character }, i) => {
               let dialogue = 0;
               const paragraphs = text.split("\n");
-              const blocks = speaker === "祂" ? proseBlocks(text, displayRules) : [];
+              const blocks = speaker === "祂" && !rich ? proseBlocks(text, displayRules) : [];
               return (
                 <div
                   onPointerDown={(e) => {
@@ -350,7 +340,7 @@ export function Reader({
                   <div className="of-by">
                     <Speaker name={speaker} />
                     {speaker === "祂" && (
-                      <button disabled={busy} onClick={() => speak(text, String(i))}>
+                      <button disabled={busy} onClick={() => speak(rich ? tavernSpeech(text, character) : text, String(i))}>
                         ♪ 整段
                       </button>
                     )}
@@ -358,14 +348,14 @@ export function Reader({
                       ···
                     </button>
                   </div>
-                  {streaming && i === lines.length - 1 && !blocks.length && <Thinking />}
+                  {streaming && i === lines.length - 1 && (rich ? !text : !blocks.length) && <Thinking />}
                   {lines[i].thought && (
                     <details>
                       <summary>思考</summary>
-                      {lines[i].thought}
+                      {rich ? <TavernMessage text={lines[i].thought || ""} /> : lines[i].thought}
                     </details>
                   )}
-                  {speaker === "祂"
+                  {rich ? <TavernMessage text={text} character={character} /> : speaker === "祂"
                     ? blocks.map((block, j) => {
                         const id = dialogueId(String(i), dialogue, block.text);
                         const active = speech?.id === id;

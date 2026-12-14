@@ -9,7 +9,7 @@ import Connections from "./Connections";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import { PiCaretLeftLight, PiCaretRightLight, PiDotsSixVertical, PiXLight } from "react-icons/pi";
-import { defaults, prompts, type Row, type Settings } from "./settings";
+import { defaults, imported, prompts, type Row, type Settings } from "./settings";
 
 const sections = [
   ["故事", ["角色", "我", "预设"]],
@@ -75,14 +75,15 @@ function tokenCount(value = "") {
   const count = value.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g)?.length || 0;
   return Math.ceil(count + (value.length - count) / 4);
 }
-function nameOf(row: Row) {
+function nameOf(row: Row, custom = false) {
   const label = Object.hasOwn(prompts, row.identifier) && prompts[row.identifier];
   const builtIn = label && defaults.preset.prompts.find(p => p.identifier === row.identifier);
-  if (builtIn && row.name === builtIn.name) return label || row.identifier;
+  if (!custom && builtIn && row.name === builtIn.name) return label || row.identifier;
   return row.name || label || row.identifier;
 }
 function PromptRow({
   row,
+  custom,
   mine,
   modified,
   select,
@@ -90,6 +91,7 @@ function PromptRow({
   toggle,
 }: {
   row: Row;
+  custom: boolean;
   mine: boolean;
   modified: boolean;
   select: () => void;
@@ -97,7 +99,7 @@ function PromptRow({
   toggle: () => void;
 }) {
   const drag = useDragControls();
-  const name = nameOf(row);
+  const name = nameOf(row, custom);
   return (
     <Reorder.Item value={row.identifier} dragListener={false} dragControls={drag} className="of-prompt-row">
       {selected === undefined ? (
@@ -258,7 +260,7 @@ function Preset({ data, change, session, back }: Props & { back: () => void }) {
   const undo = useUndo();
   const fresh = !!draft && !rows.some((p) => p.identifier === draft.identifier);
   const matches = rows.filter((p) =>
-    (nameOf(p) + "\n" + (p.content || "")).toLowerCase().includes(query.trim().toLowerCase()),
+    (nameOf(p, data.customPreset) + "\n" + (p.content || "")).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const filters: Record<string, (p: Row) => boolean> = {
     全部: () => true,
@@ -336,7 +338,7 @@ function Preset({ data, change, session, back }: Props & { back: () => void }) {
           <PiCaretLeftLight />
           设定册
         </button>
-        <span>{data.customPreset ? "酒馆预设" : "某猫预设"}</span>
+        <span>{preset.name || (data.customPreset ? "酒馆预设" : "某猫预设")}</span>
         <button
           onClick={() =>
             edit({
@@ -385,6 +387,7 @@ function Preset({ data, change, session, back }: Props & { back: () => void }) {
             const id = row.identifier;
             return (
               <PromptRow
+                custom={data.customPreset}
                 key={id}
                 row={row}
                 mine={!source.has(id)}
@@ -619,7 +622,7 @@ function World({ data, change, session }: Props) {
           允许递归
           <Toggle
             label="允许递归"
-            on={data.world.recursive_scanning !== false}
+            on={(data.world.recursive_scanning ?? data.world.world_info_recursive) !== false}
             set={(recursive_scanning) => change({ ...data, world: { ...data.world, recursive_scanning } })}
           />
         </label>
@@ -1012,23 +1015,15 @@ function Fields({ data, change, page }: Props & { page: Page }) {
                 const file = input.files?.[0];
                 if (!file) return;
                 try {
-                  const parsed = JSON.parse(await file.text());
-                  const list = Array.isArray(parsed)
-                    ? parsed
-                    : Array.isArray(parsed.regex)
-                      ? parsed.regex
-                      : Array.isArray(parsed.data)
-                        ? parsed.data
-                        : [parsed];
-                  const imported = list.map((rule: Record<string, unknown>) => ({
-                    name: String(rule.scriptName || rule.name || "导入规则"),
-                    enabled: !rule.disabled,
-                    find: String(rule.findRegex || rule.find || ""),
-                    replace: String(rule.replaceString || rule.replace || ""),
-                    flags: "g",
-                  }));
-                  if (!imported.length) throw new Error("文件里没有可用的正则规则");
-                  change({ ...data, displayRules: [...data.displayRules, ...imported] });
+                  const result = await jsonFetch<{ patch: { rules?: Settings["rules"] }; issues: string[] }>("/api/offline/preview", {
+                    method: "POST", body: JSON.stringify({ id: await upload(file), filename: file.name }),
+                  });
+                  if (!result.patch.rules?.length) throw new Error("文件里没有可用的正则规则");
+                  const existing = [data.regex, ...data.rules].filter(rule => rule.findRegex);
+                  const combined = [...existing, ...result.patch.rules.map(rule => ({ ...defaults.regex, ...rule }))];
+                  if (combined.length > 64) throw new Error("正则最多 64 条");
+                  change({ ...data, regex: combined[0], rules: combined.slice(1), [imported]: true });
+                  if (result.issues.length) window.alert(result.issues.join("\n"));
                 } catch (error) {
                   window.alert((error as Error).message || "无法读取正则 JSON");
                 }
@@ -1177,6 +1172,7 @@ function Fields({ data, change, page }: Props & { page: Page }) {
                 ["用户输入", 1],
                 ["角色输出", 2],
                 ["世界书", 5],
+                ["思考", 6],
               ] as const
             ).map(([label, id]) => (
               <div key={id} className="of-row">
@@ -1243,12 +1239,13 @@ export default function Book({
   }, [page]);
   const { world, stage, note, preset } = props.data;
   const entries = Object.values(world.entries);
+  const presetName = preset.name || (props.data.customPreset ? "酒馆预设" : "某猫预设");
   const details = {
     记忆: "召回 · 前情 · 本场摘要",
     导入导出: "酒馆文件与整场",
     角色: "沿用聊天角色卡 · 开场白",
     我: "你的人设与称呼",
-    预设: "某猫预设 · 温度 " + preset.temperature.toFixed(2),
+    预设: presetName + " · 温度 " + preset.temperature.toFixed(2),
     世界书: "宫殿 · 已启用 " + entries.filter((e) => !e.disable).length + " / " + entries.length + " 条",
     作者注: "每 " + note.note_interval + " 条消息一次",
     正则: "正文显示 · 查找与替换",
@@ -1260,12 +1257,12 @@ export default function Book({
     const timer = window.setTimeout(() => show(false), 1800);
     return () => clearTimeout(timer);
   }, [notice]);
-  const heading = page === "世界书" ? "宫殿" : page === "预设" ? "某猫预设" : page;
+  const heading = page === "世界书" ? "宫殿" : page === "预设" ? presetName : page;
   const sub =
     page === "设定册"
       ? "设定与接口保存在后端"
       : page === "预设"
-        ? "预设 · 酒馆默认参数"
+        ? "预设 · 提示词与模型参数"
         : page === "世界书"
           ? "世界书 · " + entries.length + " 条 · 关键词触发"
           : page === "舞台"

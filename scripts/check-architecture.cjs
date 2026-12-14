@@ -3,7 +3,7 @@ const path = require("node:path");
 const ts = require("typescript");
 
 const root = path.resolve(__dirname, "..");
-const roots = ["app", "components", "lib", "public", "backend/src"];
+const roots = ["app", "components", "lib", "public", "backend/src", "backend/shared"];
 const config = ts.readConfigFile(path.join(root, "tsconfig.json"), ts.sys.readFile);
 const { options, errors } = ts.convertCompilerOptionsFromJson(config.config?.compilerOptions, root);
 if (config.error || errors.length) {
@@ -41,7 +41,8 @@ function imports(file) {
 }
 
 function boundary(from, to) {
-  if (from.startsWith("backend/") !== to.startsWith("backend/")) return "前后端通过 HTTP 交互";
+  if (from.startsWith("backend/shared/") && !to.startsWith("backend/shared/")) return "共享模块独立于页面和服务";
+  if (!to.startsWith("backend/shared/") && from.startsWith("backend/") !== to.startsWith("backend/")) return "前后端通过 HTTP 交互";
   if (from.startsWith("backend/src/") && !from.startsWith("backend/src/routes/") &&
       (to.startsWith("backend/src/routes/") || to === "backend/server.js")) return "后端领域模块不能依赖路由或入口";
   if (from.startsWith("public/") || to.startsWith("public/")) return "公开脚本为独立浏览器入口";
