@@ -51,11 +51,11 @@ function recapPrompt(oldText, lines, name, retry) {
   ].join("\n\n");
 }
 
-async function summarize(settings, oldText, lines, name) {
+async function summarize(settings, oldText, lines, name, windowId) {
   let error;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const answer = await requestRecapModel(recapPrompt(oldText, lines, name, attempt), settings);
+      const answer = await requestRecapModel(recapPrompt(oldText, lines, name, attempt), settings, windowId);
       let sections;
       try { sections = normalizeRecapSections(readModelJSON(answer)); }
       catch { throw new RecapModelError("整理模型没有按格式返回四段前情"); }
@@ -171,7 +171,7 @@ async function run(job) {
       if (cursor > from && !(await readRecapConfig()).recap.enabled) break;
       const batch = nextBatch(snapshot, cursor, end, name);
       if (batch.lines.length) {
-        const summary = await summarize(cfg.recap, result.text, batch.lines, name);
+        const summary = await summarize(cfg.recap, result.text, batch.lines, name, windowId);
         if (summary.error) {
           failure = {
             fromId: snapshot[cursor]?.id ?? null, toId: snapshot[batch.to - 1]?.id ?? null,

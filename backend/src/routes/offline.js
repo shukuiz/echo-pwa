@@ -1,3 +1,4 @@
+import { inSession } from "../model-usage.js";
 import { imports, transcript } from "../offline/imports.js";
 import { compose, editPath, restore, rememberGift } from "../offline/turns.js";
 import { estTokens } from "../usage.js";
@@ -61,7 +62,8 @@ export default async function offlineRoute(app) {
         text: await secondaryText(
           await chatConfig(b.choice),
           instruction + "不催睡，不跳戏。" + JSON.stringify(s.scene) + "\n" + lines,
-          s.sessionId,
+          s.sessionId, 120000,
+          { kind: "线下代写", title: b.kind === "book" ? "书页留言" : "代写回应", windowId: s.windowId },
         ),
       };
     }),
@@ -142,6 +144,7 @@ export default async function offlineRoute(app) {
       const cfg = await probeConfig(key, chat, body);
       if (body.test) {
         const output = await requestModelText(cfg, [{ role: "user", content: "只答 OK" }], {
+          usage: { kind: "接口测试", sessionId: body.sessionId, title: "线下模型测试", via: key === "main" ? "主接口" : "副接口" },
           signal: AbortSignal.timeout(15000),
           disableRecall: true,
         });
@@ -249,7 +252,7 @@ export default async function offlineRoute(app) {
           who = await identity();
         if (who.role !== session.role) throw problem("请先切换到这场的聊天角色");
         session.windowId = who.windowId;
-        return seal(state, session, body);
+        return inSession(session, () => seal(state, session, body));
       }
       return endSession(state, body, await chatConfig(body.choice));
     }),
@@ -263,159 +266,167 @@ export default async function offlineRoute(app) {
       const session = locate(state, body.sessionId);
       check(session, body);
       if (session.sealed) throw problem("请先续上这一场");
-      const { turn, history } = prepareTurn(session, body);
-      if (["reroll", "edit"].includes(body.mode)) restore(session);
-      if (body.mode === "new" && body.action)
-        turn.action = {
-          gift: body.action.gift,
-          source: body.action.source,
-          place: !!body.action.place,
-          scene: body.action.scene,
-        };
-      const scene = turn.action?.scene
-        ? applyScene(turn.before, turn.action.scene, session.roomState)
-        : turn.before;
-      if (!scene) throw problem("无效动作");
-      const { settings = {}, mode } = body;
-      const chat = await chatConfig(body.choice);
-      const cfg = await connection(body.backup ? "secondary" : "main", chat);
-      const abort = new AbortController();
-      const requestId = String(body.requestId || randomUUID());
-      if (body.requestId && session.requestId === body.requestId) throw problem("这一轮已保存，请刷新进度", 409);
-      running.set(requestId, abort);
-      const visible = (raw) => cuesFor(raw, scene, session.roomState, true).text;
-      let cueCount = 0;
-      const gen = isolatedGeneration({
-        genId: randomUUID(),
-        timeouts: chat.timeouts,
-        abort: () => abort.abort(),
-        projectReply: visible,
-      });
-      const stream = createChatReply(reply, gen, {
-        structured: true,
-        detached: !!body.requestId,
-        onLegacyClose: () => abort.abort(),
-      });
-      try {
-        let thought = "";
-        const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
-        const [ctx, fragments] = await Promise.all([
-          context(chat, query, settings),
-          !sereinCore().configured
-            ? []
-            : recallFragments(query).catch(() => {
-                stream.delta("note", "本轮没能读取 Serein 记忆");
-                return [];
-              }),
-        ]);
-        if (session.role && session.role !== (ctx.roleId || "default:" + ctx.names.char))
-          throw problem("请先在聊天切换到这场的角色");
-        const { names } = ctx;
-        if (settings.charName?.trim()) names.char = settings.charName.trim();
-        if (settings.character?.trim()) ctx.character = settings.character;
-        if (!session.turns.length && mode !== "reroll")
-          session.greeting = macros(session.role ? session.greeting : settings.slots?.Greeting, names);
-        session.names = names;
-        const { messages, report, rules, notes, preset } = await compose({
-          session,
-          turn,
-          history,
-          ctx,
-          settings,
-          scene,
-          fragments,
-          mode,
-          chat,
-          state,
-        });
-        for (const note of notes) stream.delta("note", note);
-        turn.display = regexText(turn.input, rules, 1, names, {
-          isMarkdown: true,
-          depth: 1,
-          isEdit: mode === "edit",
-        });
-        await streamStory(
-          cfg,
-          messages,
-          session.sessionId,
-          preset,
-          abort.signal,
-          (text) => {
-            gen.touch(true);
-            if (!text) return;
-            stream.delta("content", text);
-            if (settings.stage?.auto !== false && text.includes(">")) {
-              const { cues } = cuesFor(gen.text, scene, session.roomState, true);
-              while (cueCount < cues.length) stream.offlineCue(cues[cueCount++]);
-            }
-          },
-          (part) => {
-            if (settings.showThought) thought = (thought + part).slice(0, 16000);
-          },
-        );
-        const result = await nextScene(
-          gen.text,
-          scene,
-          chat,
-          session.sessionId,
-          settings.stage?.auto !== false,
-          session.roomState,
-        );
-        const text = result.text.trim();
-        if (!text) throw problem("祂没有写下正文，请再试一次", 502);
-        const display = regexText(text, rules, 2, names, { isMarkdown: true, depth: 0 });
-        turn.version = turn.versions.length;
-        let mood = "neutral";
-        if (settings.audio?.music || settings.portrait?.kind) {
-          const response = await secondaryText(
-            chat,
-            "只答一个情绪单词 happy sad angry relaxed neutral。" + text.slice(-1500),
-            session.sessionId,
-            6500,
-          ).catch(() => "");
-          mood = response.match(/happy|sad|angry|relaxed/)?.[0] || mood;
-        }
-        session.usage = (session.usage || 0) + report.tokens + estTokens(text);
-        session.requestId = requestId;
-        turn.versions.push({
-          ...report,
-          thought,
-          mood,
-          text,
-          display,
-          cues: result.cues,
-          scene: result.scene,
-          at: Date.now(),
-        });
-        rememberGift(session, turn, turn.versions[turn.version]);
-        session.turns.push(turn);
-        session.scene = result.scene;
-        for (const point of [...(result.cues || []).map((c) => c.scene), result.scene]) {
-          (session.roomState ??= {})[point.room] = point.props || {};
-          (session.route ??= []).push(point);
-        }
-        if (mode === "new" || mode === "edit") session.draft = "";
-        session.revision++;
-        delete state.preview;
-        abort.signal.throwIfAborted();
-        await save(state);
-        prompts.set(session.sessionId, messages);
-        if (prompts.size > 8) prompts.delete(prompts.keys().next().value);
-        stream.finalText(display);
-        stream.offlineSession(session);
-        gen.finish("done");
-        stream.finish();
-      } catch (error) {
-        const message = gen.timeout
-          ? "等待祂的回复超时了"
-          : error.statusCode
-            ? error.message
-            : "这一段没有保存，请重试";
-        gen.finish("error");
-        stream.finish({ message });
-      } finally {
-        running.delete(requestId);
-      }
+      return inSession(session, () => playTurn(state, session, body, reply));
     }),
   );
+
+  async function playTurn(state, session, body, reply) {
+    const { turn, history } = prepareTurn(session, body);
+    if (["reroll", "edit"].includes(body.mode)) restore(session);
+    if (body.mode === "new" && body.action)
+      turn.action = {
+        gift: body.action.gift,
+        source: body.action.source,
+        place: !!body.action.place,
+        scene: body.action.scene,
+      };
+    const scene = turn.action?.scene
+      ? applyScene(turn.before, turn.action.scene, session.roomState)
+      : turn.before;
+    if (!scene) throw problem("无效动作");
+    const { settings = {}, mode } = body;
+    const chat = await chatConfig(body.choice);
+    const cfg = await connection(body.backup ? "secondary" : "main", chat);
+    const abort = new AbortController();
+    const requestId = String(body.requestId || randomUUID());
+    if (body.requestId && session.requestId === body.requestId) throw problem("这一轮已保存，请刷新进度", 409);
+    running.set(requestId, abort);
+    const visible = (raw) => cuesFor(raw, scene, session.roomState, true).text;
+    let cueCount = 0;
+    const gen = isolatedGeneration({
+      genId: randomUUID(),
+      timeouts: chat.timeouts,
+      abort: () => abort.abort(),
+      projectReply: visible,
+    });
+    const stream = createChatReply(reply, gen, {
+      structured: true,
+      detached: !!body.requestId,
+      onLegacyClose: () => abort.abort(),
+    });
+    try {
+      let thought = "";
+      const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
+      const [ctx, fragments] = await Promise.all([
+        context(chat, query, settings),
+        !sereinCore().configured
+          ? []
+          : recallFragments(query).catch(() => {
+              stream.delta("note", "本轮没能读取 Serein 记忆");
+              return [];
+            }),
+      ]);
+      if (session.role && session.role !== (ctx.roleId || "default:" + ctx.names.char))
+        throw problem("请先在聊天切换到这场的角色");
+      const { names } = ctx;
+      if (settings.charName?.trim()) names.char = settings.charName.trim();
+      if (settings.character?.trim()) ctx.character = settings.character;
+      if (!session.turns.length && mode !== "reroll")
+        session.greeting = macros(session.role ? session.greeting : settings.slots?.Greeting, names);
+      session.names = names;
+      const { messages, report, rules, notes, preset } = await compose({
+        session,
+        turn,
+        history,
+        ctx,
+        settings,
+        scene,
+        fragments,
+        mode,
+        chat,
+        state,
+      });
+      for (const note of notes) stream.delta("note", note);
+      turn.display = regexText(turn.input, rules, 1, names, {
+        isMarkdown: true,
+        depth: 1,
+        isEdit: mode === "edit",
+      });
+      await streamStory(
+        cfg,
+        messages,
+        session.sessionId,
+        preset,
+        abort.signal,
+        (text) => {
+          gen.touch(true);
+          if (!text) return;
+          stream.delta("content", text);
+          if (settings.stage?.auto !== false && text.includes(">")) {
+            const { cues } = cuesFor(gen.text, scene, session.roomState, true);
+            while (cueCount < cues.length) stream.offlineCue(cues[cueCount++]);
+          }
+        },
+        (part) => {
+          if (settings.showThought) thought = (thought + part).slice(0, 16000);
+        },
+        { title: "第 " + (session.turns.length + 1) + " 回 · " +
+            ({ new: "回应", reroll: "重说", edit: "改写", continue: "继续" })[mode],
+          via: body.backup ? "副接口" : "主接口" },
+      );
+      const result = await nextScene(
+        gen.text,
+        scene,
+        chat,
+        session.sessionId,
+        settings.stage?.auto !== false,
+        session.roomState,
+      );
+      const text = result.text.trim();
+      if (!text) throw problem("祂没有写下正文，请再试一次", 502);
+      const display = regexText(text, rules, 2, names, { isMarkdown: true, depth: 0 });
+      turn.version = turn.versions.length;
+      let mood = "neutral";
+      if (settings.audio?.music || settings.portrait?.kind) {
+        const response = await secondaryText(
+          chat,
+          "只答一个情绪单词 happy sad angry relaxed neutral。" + text.slice(-1500),
+          session.sessionId,
+          6500,
+          { kind: "线下情绪", title: "判断本回情绪" },
+        ).catch(() => "");
+        mood = response.match(/happy|sad|angry|relaxed/)?.[0] || mood;
+      }
+      session.usage = (session.usage || 0) + report.tokens + estTokens(text);
+      session.requestId = requestId;
+      turn.versions.push({
+        ...report,
+        thought,
+        mood,
+        text,
+        display,
+        cues: result.cues,
+        scene: result.scene,
+        at: Date.now(),
+      });
+      rememberGift(session, turn, turn.versions[turn.version]);
+      session.turns.push(turn);
+      session.scene = result.scene;
+      for (const point of [...(result.cues || []).map((c) => c.scene), result.scene]) {
+        (session.roomState ??= {})[point.room] = point.props || {};
+        (session.route ??= []).push(point);
+      }
+      if (mode === "new" || mode === "edit") session.draft = "";
+      session.revision++;
+      delete state.preview;
+      abort.signal.throwIfAborted();
+      await save(state);
+      prompts.set(session.sessionId, messages);
+      if (prompts.size > 8) prompts.delete(prompts.keys().next().value);
+      stream.finalText(display);
+      stream.offlineSession(session);
+      gen.finish("done");
+      stream.finish();
+    } catch (error) {
+      const message = gen.timeout
+        ? "等待祂的回复超时了"
+        : error.statusCode
+          ? error.message
+          : "这一段没有保存，请重试";
+      gen.finish("error");
+      stream.finish({ message });
+    } finally {
+      running.delete(requestId);
+    }
+  }
 }

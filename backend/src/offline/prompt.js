@@ -73,7 +73,8 @@ function insertAtDepth(rows, injections, hasInput) {
   const tail = [];
   const length = rows.length + Number(hasInput);
   for (const item of [...injections].sort((a, b) => a.depth - b.depth)) {
-    const text = "【" + (roleLabel[item.role] || "系统") + "】" + item.content;
+    const text = item.promptRole ? { role: item.promptRole, content: item.content }
+      : "【" + (roleLabel[item.role] || "系统") + "】" + item.content;
     if (item.depth <= 0) tail.push(text);
     else rows.splice(Math.max(0, length - item.depth), 0, text);
   }
@@ -113,6 +114,7 @@ export function buildOfflinePrompt({
   const local = rows.splice(chat.length);
   const tail = insertAtDepth(local, ext.injections, !!input);
   const { positions, expand } = ext;
+  const transcript = enabled("chatHistory") ? ["【线上聊天】", ...rows, "【本场线下】", ...local] : [];
   const fields = {
     CharaPrompt: enabled("charDescription") ? expand(character) : "",
     UserInfo: enabled("personaDescription") ? expand(slots.UserInfo || persona) : "",
@@ -125,29 +127,18 @@ export function buildOfflinePrompt({
     ItemSystem: expand(slots.ItemSystem),
     AdversityHandling: expand(slots.AdversityHandling),
     RecalledFragments: fragments.join("\n\n"),
-    RecentHistory: enabled("chatHistory") ? join(["【线上聊天】", ...rows, "【本场线下】", ...local]) : "",
+    RecentHistory: transcript,
   };
   // Expand only blank slots, once. Quoted tag names and player text aren't templates.
   const controls = input.match(/（[^（）]*）|\([^()]*\)|[$＄][^\r\n]*/gu) || [];
-  const body = presetText
+  // Keep preset depth injections as messages, even inside the fixed history slot.
+  const body = presetText.split(/^<RecentHistory>\n\n<\/RecentHistory>$/m).map(part => part
     .replace(oocMarker, () => join([oocMarker, ...controls]))
     .replace(/^<(\w+)>\n\n<\/\1>$/gm, (all, id) =>
       Object.hasOwn(fields, id) ? "<" + id + ">\n" + fields[id] + "\n</" + id + ">" : all,
-    );
+    ));
   // Fixed templates keep their slots. ST's ordered extensions use the character as anchor.
   const extras = { worldInfoBefore: positions[0], worldInfoAfter: positions[1] };
-  const before = [ext.before],
-    after = [ext.after];
-  let side = before;
-  for (const [id, content] of collection) {
-    if (id === "charDescription") side = after;
-    if (id === "main" || preset?.prompts?.find((p) => p.identifier === id)?.injection_position === 1) continue; // supplied verbatim by the built-in preset
-    side.push(extras[id] ?? content);
-  }
-  if (!collection.size) {
-    before.push(positions[0]);
-    after.push(positions[1]);
-  }
   const markers = {
     ...extras,
     charDescription: fields.CharaPrompt,
@@ -157,36 +148,60 @@ export function buildOfflinePrompt({
     dialogueExamples: fields.StyleSamples,
     chatHistory: fields.RecentHistory,
   };
-  const ordered = [...collection].map(([id, content]) => {
-    const block = preset?.prompts?.find((p) => p.identifier === id);
-    if (
-      block?.injection_position === 1 ||
-      (block?.injection_trigger?.length && !block.injection_trigger.includes(settings.scan?.kind))
-    )
-      return "";
-    return Object.hasOwn(markers, id) ? markers[id] : block?.marker ? "" : content;
-  });
   const builtIn = enabled("main") && presetText && !settings.customPreset;
-  const system = join([
-    ...(builtIn
-      ? [...before, body, ...after]
-      : [
-          ext.before,
-          ...ordered,
-          ...(!collection.size ? Object.values(markers) : []),
-          fields.Greeting,
-          fields.OutputSetting,
-          fields.RecalledFragments,
-          ext.after,
-        ]),
-    settings.continuity,
-    stageRule(scene),
-  ]);
+  const result = [];
+  function append(content, role = "system") {
+    if (Array.isArray(content)) {
+      for (const part of content) {
+        if (typeof part === "string") append(part);
+        else append(part.content, part.role);
+      }
+      return;
+    }
+    if (!content) return;
+    if (role === "system" && result.at(-1)?.role === role)
+      result.at(-1).content = join([result.at(-1).content, content]);
+    else result.push({ role, content });
+  }
+  function appendTemplate() {
+    if (body.length === 1) return append(body[0]);
+    append(body[0].replace(/\n$/, "") + "\n<RecentHistory>");
+    append(transcript);
+    append((transcript.length ? "" : "\n") + "</RecentHistory>" + body[1]);
+  }
+  append(ext.before);
+  let placed = false;
+  for (const [id, content] of collection) {
+    const block = preset?.prompts?.find(p => p.identifier === id);
+    if (block?.injection_position === 1 ||
+        (block?.injection_trigger?.length && !block.injection_trigger.includes(settings.scan?.kind))) continue;
+    if (builtIn && id === "charDescription") {
+      appendTemplate();
+      placed = true;
+    }
+    if (builtIn && id === "main") {
+      const old = settings.presetHistory?.originals?.find(p => p.identifier === id);
+      if (!old || (old.content === block?.content && old.role === block?.role)) continue;
+    }
+    if (Object.hasOwn(markers, id)) {
+      if (!builtIn || Object.hasOwn(extras, id)) append(markers[id]);
+    } else if (!block?.marker) append(content, ["user", "assistant"].includes(block?.role) ? block.role : "system");
+  }
+  if (builtIn && !placed) {
+    if (!preset?.prompt_order) append(positions[0]);
+    appendTemplate();
+    if (!preset?.prompt_order) append(positions[1]);
+  }
+  if (!builtIn) {
+    if (!preset?.prompt_order) for (const value of Object.values(markers)) append(value);
+    append(join([fields.Greeting, fields.OutputSetting, fields.RecalledFragments]));
+  }
+  if (!enabled("chatHistory")) append(local.filter(item => typeof item !== "string"));
+  append(join([ext.after, settings.continuity, stageRule(scene)]));
   const text = input || preset?.continue_nudge_prompt || "继续当前剧情，不重复上一段。";
-  return [
-    { role: "system", content: system },
-    { role: "user", content: join([text, ...tail]) },
-  ];
+  append(join([text, ...tail.filter(item => typeof item === "string")]), "user");
+  append(tail.filter(item => typeof item !== "string").reverse());
+  return result;
 }
 
 export function summaryPrompt(names, history, recent) {

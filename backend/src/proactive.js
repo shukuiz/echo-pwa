@@ -1,3 +1,4 @@
+import { modelFetch, codexTurn } from "./model-usage.js";
 import { taskPreset } from "./task-preset.js";
 import { localTime } from "./local-time.js";
 import path from "node:path";
@@ -360,7 +361,7 @@ async function requestCustomDecider(url, apiKey, { body, seconds }) {
   const signal = AbortSignal.timeout(seconds * 1000);
   let response;
   try {
-    response = await fetch(url, {
+    response = await modelFetch({ kind: "主动消息", title: "判断要不要主动找你" }, url, {
       method: body ? "POST" : "GET",
       headers: { ...authHeaders({ apiKey }), ...(body && { "Content-Type": "application/json" }) },
       body,
@@ -416,7 +417,7 @@ export async function testCustomDecider(patch) {
   }
 }
 
-async function callChatCompletions(cfg, messages) {
+async function callChatCompletions(cfg, messages, writing = false) {
   if (!cfg.apiKey) throw new Error("还没有设置 API Key");
 
   const base = String(cfg.proxyUrl ?? "").trim().replace(/\/+$/, "");
@@ -430,7 +431,7 @@ async function callChatCompletions(cfg, messages) {
   const timeout = setTimeout(() => controller.abort(), 60_000);
   timeout.unref();
   try {
-    const response = await fetch(`${base}/chat/completions`, {
+    const response = await modelFetch({ kind: "主动消息", title: writing ? "祂主动找你" : "判断要不要主动找你", via: "主接口" }, `${base}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(cfg) },
       body: JSON.stringify({ model: cfg.model, messages, stream: false, temperature: typeof cfg.temperature === "number" ? cfg.temperature : 0.9 }),
@@ -510,7 +511,7 @@ async function writeWithCodex(bridge, cfg, text, paper) {
       timeout.unref();
     });
     const result = await Promise.race([
-      bridge.runTurn({
+      codexTurn({ kind: "主动消息", title: "祂主动找你", via: "主接口" }, bridge, {
         text,
         ...(paper ? { paper } : {}),
         cfg: { model: cfg.codex?.model, effort: cfg.codex?.effort || "medium", showThinking: false },
@@ -572,7 +573,7 @@ async function writeMessage({ settings, deciderCfg, messages, thought, draft, dr
       ...recentChatMessages(messages),
       { role: "user", content: writingInstruction(Date.now(), thought, draft) },
     ];
-    const finalText = cleanFinalText(await callChatCompletions(chatCfg, prompt));
+    const finalText = cleanFinalText(await callChatCompletions(chatCfg, prompt, true));
     if (!finalText) return fallback("聊天模型没有给出可发送的内容，用了草稿");
     return { finalText, writerUsed: "chat", model: chatCfg.model };
   } catch {

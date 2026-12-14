@@ -1,3 +1,4 @@
+import { beginUsage, codexTurn } from "../model-usage.js";
 import { invitation, continuity } from "../offline/library.js";
 import { chatDeltas } from "../chat-deltas.js";
 import { legacyCowatch, recentCowatchLine } from "../cowatch-sessions.js";
@@ -10,7 +11,7 @@ import { activePromptPreset } from "../prompt-presets.js";
 import { markTimeGaps, messageTime } from "../time-gaps.js";
 import { codexPresetText, composePresetMessages, presetClock, renderPresetEntries } from "../preset-prompt.js";
 import { worldbookContext } from "../worldbooks.js";
-import { buildUsage, usageFromPayload, logUsage } from "../usage.js";
+import { buildUsage, usageFromPayload } from "../usage.js";
 import { uid, paths, readJSON, DATA_DIR } from "../storage.js";
 import { readChat, mutateChat, chatHistory, withChatLock } from "../chat-store.js";
 import { RECAP_HISTORY, recapReference, recapTextForWindow } from "../recap-store.js";
@@ -136,6 +137,14 @@ function storyListeningHint(body, room, scene) {
   if (room || scene || body.call || typeof body.storyTitle !== "string") return "";
   const title = body.storyTitle.replace(/[《》\r\n]/g, "").trim().slice(0, 120);
   return title ? `一起听了《${title}》` : "";
+}
+
+function chatUsage(win, gen, scene, room, call, innerVoice, user, worldbooks, parts) {
+  const text = String(user?.text || user?.content || "").trim().slice(0, 32);
+  const kind = scene ? "乐会" : room ? "一起听歌" : call ? "通话" : "聊天";
+  return { kind, ...(innerVoice && { tags: ["心声"] }), via: "主接口", windowId: win?.id,
+    msgId: gen.messageId, call: call || undefined, worldbooks: worldbooks.details, parts,
+    title: (text ? "回你「" + text + "」" : "回复" + (user?.images?.length ? "图片" : "消息")) + (innerVoice ? " · 心声" : "") };
 }
 
 export default async function chatRoute(app, { secured = false, musicService = music, lehuiService = lehui } = {}) {
@@ -547,16 +556,22 @@ export default async function chatRoute(app, { secured = false, musicService = m
     const requestBody = (messages, withThinking) => JSON.stringify(useResponses
       ? { model, input: withImages(messages, images, true, includeStickers), stream: true, ...(temperature !== undefined ? { temperature } : {}), ...(withThinking && responsesReasoning ? { reasoning: responsesReasoning } : {}), store: false, ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) }
       : { ...(withThinking ? plan.extras : {}), model, messages: withImages(messages, images, false, includeStickers), stream: true, ...(temperature !== undefined ? { temperature } : {}), ...(askUsage ? { stream_options: { include_usage: true } } : {}), ...(cacheKey ? { prompt_cache_key: cacheKey } : {}) });
-    const send = (messages, withThinking, signal) => fetch(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders(cfg), // Key 仅在后端使用；Anthropic 额外带 workspace-id
-        ...(serein && (scene || win?.sereinWindowId) ? { "X-Serein-Window-ID": scene?.scope || win.sereinWindowId } : {}),
-      },
-      body: requestBody(messages, withThinking),
-      signal,
-    });
+    let log;
+    const send = (messages, withThinking, signal) => {
+      const bodyText = requestBody(messages, withThinking);
+      log = beginUsage({ ...chatUsage(win, gen, scene, room, body.call, innerVoice, lastUserMsg, worldbooks, usageParts),
+        secret: cfg.apiKey }, JSON.parse(bodyText));
+      return log.send(`${base}${useResponses ? "/responses" : "/chat/completions"}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(cfg), // Key 仅在后端使用；Anthropic 额外带 workspace-id
+          ...(serein && (scene || win?.sereinWindowId) ? { "X-Serein-Window-ID": scene?.scope || win.sereinWindowId } : {}),
+        },
+        body: bodyText,
+        signal,
+      });
+    };
 
     const runRound = async ({ messages, intercept, pills = "" }) => {
       const roundAbort = new AbortController();
@@ -738,6 +753,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
           }
           collectToolCall(json, toolCall);
           const { thought, content } = chatDeltas(json);
+          const tools = json.choices?.[0]?.delta?.tool_calls;
+          log.push((thought || "") + (content || "") + (tools ? JSON.stringify(tools) : ""), u);
           if (thought) emit({ thought });
           // 正文里的 <think>…</think>（强制 CoT、QwQ / R1 一类模型）拆到思考里；标签可能跨两段
           if (content) {
@@ -813,6 +830,8 @@ export default async function chatRoute(app, { secured = false, musicService = m
         }
         return result;
       } finally {
+        await log?.finish(result.streamError || result.error?.message || gen.timeout ||
+          (!result.aborted && (signal.aborted || result.interrupted || result.incomplete || !result.completed) && "回复中断"));
         if (result.beforeStream) roundAbort.abort();
       }
     };
@@ -915,7 +934,6 @@ export default async function chatRoute(app, { secured = false, musicService = m
         });
         gen.usage.worldbooks = worldbooks.details;
         stream.usage(gen.usage);
-        logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: body.call === true || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
       }
       stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
       if (!scene && body.call !== true && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {
@@ -1202,7 +1220,9 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card, preset ? "" : cowatch].filter(Boolean).join("\n\n");
     let result;
     try {
-      const run = (input, first, withStickers = true) => bridge.runTurn({
+      const run = (input, first, withStickers = true) => codexTurn(
+        chatUsage(win, gen, scene, room, call, paperPrompt, lastUser, worldbooks,
+          { system: skillText + paperPrompt, worldbook: wb, history: input }), bridge, {
         text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
         ...(allowPat === undefined ? {} : { allowPat }),
         ...(ephemeral ? {
@@ -1273,7 +1293,6 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       });
       gen.usage.worldbooks = worldbooks.details;
       stream.usage(gen.usage);
-      logUsage({ ...gen.usage, windowId: scene?.scope || win?.id, msgId: gen.messageId, call: call || undefined, preview: scene ? undefined : stickerFreeText(gen.text).slice(0, 40) });
     }
     stream.finishSteps(error?.message || (stopped ? "已停止生成" : undefined));
     if (!scene && !call && await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection })) {

@@ -1,3 +1,4 @@
+import { modelFetch } from "./model-usage.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseCowatchFrame } from "./cowatch-sessions.js";
 
@@ -114,13 +115,14 @@ export function createCowatchMedia({ env, lehui, fetchImpl, now, onResult, micGr
   }
 
   async function request(path, key, body, headers = {}) {
-    const response = await fetchImpl(new URL(path, key.origin), {
+    const vision = typeof body === "string" && body.includes('"image_url"');
+    const meta = { jsonOnly: true, kind: "一起看", via: vision ? "识图接口" : "副接口",
+      title: vision ? "看懂画面" : typeof body === "string" ? "整理剧情" : "听写视频声音",
+      ...(typeof body !== "string" && { model: asrModel }) };
+    return modelFetch(meta, new URL(path, key.origin), {
       method: "POST", redirect: "error", headers: { Authorization: `Bearer ${key.apiKey}`, ...headers },
       body, signal: AbortSignal.timeout(30_000),
-    });
-    if (response.ok) return response.json();
-    await response.body?.cancel();
-    return null;
+    }, fetchImpl);
   }
 
   function remember(entries, ts, text, extra = {}) {

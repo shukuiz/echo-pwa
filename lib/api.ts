@@ -187,7 +187,8 @@ export type SwitchResult = { window: ChatWindow; previous: ChatWindow; shadow: {
 export type ResumeCandidate = { id: string; kind: "event" | "scene"; title: string; body_md: string; date: string };
 
 // ---------- tokens 日志 / Codex 额度 / 世界书 / 模型预设 ----------
-export type UsageRow = Usage & { at: number; msgId?: string; preview?: string; call?: boolean };
+export type UsageRow = Usage & { id: string; kind: string; tags?: string[]; title?: string; ok?: boolean; error?: string;
+  windowId?: string; sessionId?: string; at: number; msgId?: string; preview?: string; call?: boolean };
 export type LimitWindow = { usedPercent: number; windowMins: number | null; resetsAt: number | null };
 export type CodexLimits = { active: boolean; plan: string; primary: LimitWindow | null; secondary: LimitWindow | null; reached: string | null; allowed: boolean | null; at: number };
 export type WorldbookEntry = { title: string; keys: string[]; content: string; constant: boolean; enabled: boolean; authorNote?: true };

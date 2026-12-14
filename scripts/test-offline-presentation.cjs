@@ -8,7 +8,7 @@ const out = mkdtempSync(path.join(os.tmpdir(), "echo-offline-presentation-"));
 try {
   execFileSync(path.join(process.cwd(), "node_modules/.bin/tsc"), [
     "--target", "ES2022", "--module", "commonjs", "--moduleResolution", "node", "--skipLibCheck", "--outDir", out,
-    "app/offline/presentation.ts", "app/offline/model-picker.ts", "app/offline/settings.ts", "--resolveJsonModule", "--esModuleInterop",
+    "app/offline/presentation.ts", "app/offline/model-picker.ts", "app/offline/settings.ts", "app/offline/preset-entries.ts", "--resolveJsonModule", "--esModuleInterop",
   ], { stdio: "inherit" });
   const { completeProse, speakableBlock, proseBlocks, captionPages, firstPageOfLastReply, speakableProse } = require(path.join(out, "presentation.js"));
   const { filterSortModels } = require(path.join(out, "model-picker.js"));
@@ -81,6 +81,20 @@ try {
   assert.deepEqual(mergePresetRules(merged, [updated]), merged);
   assert.deepEqual(mergePresetRules(merged, []), { regex: manual, rules: [] });
   assert.throws(() => mergePresetRules(merged, Array(64).fill(updated)), /64/);
+
+  const { entries, saveEntries, importEntries, changedIds } = require(path.join(out, "preset-entries.js"));
+  const original = entries(defaults.preset);
+  const custom = { identifier: "new", role: "assistant", name: "新条目", content: "内容", enabled: true };
+  const updatedRows = [custom, ...original.filter(p => p.identifier !== "nsfw").map(p => p.identifier === "main"
+    ? { ...p, name: "修改", injection_depth: 6, injection_position: 1 } : p)];
+  const changed = saveEntries(defaults, updatedRows);
+  assert.equal(changedIds(changed.presetHistory, entries(changed.preset)).size, 3);
+  assert.equal(changed.presetHistory.originals.find(p => p.identifier === "main").name, "Main Prompt");
+  assert.throws(() => saveEntries(defaults, original.filter(p => !p.marker)), /动态/);
+  const kept = importEntries(changed, defaults.preset, n => { assert.equal(n, 3); return true; });
+  assert.deepEqual(entries(kept.preset), updatedRows);
+  assert.deepEqual(entries(importEntries(changed, defaults.preset, () => false).preset), original);
+  assert.equal(entries(saveEntries(changed, original).preset).length, original.length);
 
   const models = ["zeta", "Alpha", "beta", "alpha-2"];
   assert.deepEqual(filterSortModels(models, "ALP", "default"), ["Alpha", "alpha-2"]);

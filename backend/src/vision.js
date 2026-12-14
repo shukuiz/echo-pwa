@@ -1,3 +1,4 @@
+import { modelFetch, codexTurn } from "./model-usage.js";
 import { authHeaders, configForChatModel, getConfig } from "./config.js";
 import { CodexBridge } from "./codex.js";
 
@@ -48,7 +49,7 @@ export async function recognizeWithCodex(model, image, signal, prompt = visionPr
   ] });
   try {
     let text = "";
-    const result = await bridge.runTurn({
+    const result = await codexTurn({ kind: "识图", via: "识图接口", title: "识别图片内容" }, bridge, {
       text: prompt,
       images: [image], cfg: { model: model === "Codex 默认模型" ? "" : model, showThinking: false },
       paper: { items: [], prompt: "只识别图片并输出 JSON。不要调用工具或读取文件。", textOnly: true, usePersona: false },
@@ -74,7 +75,7 @@ export async function recognizeImage({ image, prompt, selection, signal }) {
 }
 
 export async function sendVisionRequest(config, request, signal) {
-  const response = await fetch(config.proxyUrl + request.endpoint, {
+  const response = await modelFetch({ kind: "识图", via: "识图接口", title: "识别图片内容" }, config.proxyUrl + request.endpoint, {
     method: "POST", redirect: "error",
     headers: { ...authHeaders(config), ...request.headers, "Content-Type": "application/json" },
     body: JSON.stringify(request.body), signal,

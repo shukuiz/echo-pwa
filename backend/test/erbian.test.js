@@ -165,6 +165,9 @@ test("耳边通过所选连接转发文字和语音，不修改聊天、配置�
     assert.match(refused.json().message, /Codex/);
     assert.equal(fetchMock.mock.callCount(), count);
   });
-  assert.deepEqual((await readdir(dir, { recursive: true })).sort(), baseline);
+  assert.deepEqual((await readdir(dir, { recursive: true })).sort(),
+    [...baseline, "memory/usage-details.json", "memory/usage-log.json"].sort());
+  const calls = JSON.parse(await readFile(path.join(dir, "memory/usage-log.json"), "utf8"));
+  assert.ok(calls.length > 0 && calls.every(row => row.kind === "耳边"));
   assert.equal(await readFile(paths.config(dir), "utf8"), config);
 });

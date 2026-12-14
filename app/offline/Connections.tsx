@@ -6,7 +6,7 @@ import type { WindowModel } from "@/lib/window-model";
 import type { Models } from "./api";
 import { filterSortModels, type ModelOrder } from "./model-picker";
 
-export default function Connections({ choice }: { choice?: WindowModel }) {
+export default function Connections({ choice, sessionId }: { choice?: WindowModel; sessionId?: string }) {
   const [models, set] = useState<Models>();
   const [notice, show] = useState("");
   const [lists, list] = useState<Record<string, string[]>>({});
@@ -51,7 +51,7 @@ export default function Connections({ choice }: { choice?: WindowModel }) {
     try {
       const result = await jsonFetch<{ models: string[] }>("/api/offline/probe", {
         method: "POST",
-        body: JSON.stringify({ key, choice, test, ...Object.fromEntries(new FormData(form)) }),
+        body: JSON.stringify({ key, choice, test, sessionId, ...Object.fromEntries(new FormData(form)) }),
       });
       if (!test) list((current) => ({ ...current, [key]: result.models }));
       show(test ? "连接正常" : "已读取 " + result.models.length + " 个模型");

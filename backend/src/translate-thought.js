@@ -1,3 +1,4 @@
+import { measured } from "./model-usage.js";
 // 思考过程翻译（全免费，不需要任何 key）
 // 主：Google 网页翻译接口（clients5，质量最好，速度快）
 // 备：MyMemory 公共接口（Google 挂了才用，匿名每日有额度）
@@ -84,9 +85,9 @@ async function viaMyMemory(seg) {
 
 async function translateSeg(seg) {
   try {
-    return await viaGoogle(seg);
+    return await measured({ kind: "翻译", title: "把思考翻成中文", model: "Google" }, [{ role: "user", content: seg }], () => viaGoogle(seg));
   } catch {
-    return await viaMyMemory(seg); // Google 不通/限流时兜底
+    return await measured({ kind: "翻译", title: "把思考翻成中文", model: "MyMemory" }, [{ role: "user", content: seg }], () => viaMyMemory(seg)); // Google 不通/限流时兜底
   }
 }
 

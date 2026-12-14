@@ -1,3 +1,5 @@
+import { beginUsage } from "../model-usage.js";
+import { usageFromPayload } from "../usage.js";
 import path from "node:path";
 import { authHeaders, configForChatModel, getConfig, OFFICIAL_BASES } from "../config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "../connection.js";
@@ -5,7 +7,7 @@ import { DATA_DIR, readJSON, writeJSONAtomic } from "../storage.js";
 import { requestModelText } from "../model-text.js";
 import { ThinkSplitter, stripThink } from "../thinking.js";
 import { chatDeltas } from "../chat-deltas.js";
-import { cuesFor, rooms } from "./scene.js";
+import { cuesFor, rooms, parseSceneTail } from "./scene.js";
 
 const file = path.join(DATA_DIR, "offline", "models.json");
 export const problem = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
@@ -60,10 +62,11 @@ export async function connection(key, chat) {
   return cfg;
 }
 
-export async function secondaryText(chat, prompt, id, timeout = 120000) {
+export async function secondaryText(chat, prompt, id, timeout = 120000, usage = { kind: "线下总结", title: "整理本场小结" }) {
   const cfg = await connection("secondary", chat);
   try {
     const text = await requestModelText(cfg, [{ role: "user", content: prompt }], {
+      usage: { sessionId: id, ...usage },
       signal: AbortSignal.timeout(timeout),
       sereinWindowId: "offline-aux-" + id,
       disableRecall: true,
@@ -91,6 +94,10 @@ export async function nextScene(raw, previous, chat, id, auto, memory) {
         ].join("\n"),
         id,
         12000,
+        { kind: "线下换房", title: output => {
+          const room = parseSceneTail(output).scene?.room;
+          return room ? "场景 → " + rooms[room] : "判断房间和灯光变化";
+        } },
       );
       const candidate = cuesFor(tag, previous, memory).scene;
       if (candidate) scene = candidate;
@@ -112,7 +119,7 @@ function sampling(preset, responses) {
   return params;
 }
 
-export async function streamStory(cfg, messages, id, preset, signal, emit, reasoning = () => {}) {
+export async function streamStory(cfg, messages, id, preset, signal, emit, reasoning = () => {}, usage = {}) {
   const responses = usesChatResponses(cfg.provider, cfg.model);
   const gateway = isSereinGateway(cfg);
   const body = {
@@ -121,70 +128,75 @@ export async function streamStory(cfg, messages, id, preset, signal, emit, reaso
     ...(responses ? { input: messages, store: false } : { messages }),
     ...(gateway ? { serein: { memory: false, window_id: "offline-" + id } } : {}),
   };
-  const send = (params) =>
-    fetch(normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
+  let log;
+  const send = (params) => {
+    log = beginUsage({ kind: "线下剧情", sessionId: id, title: "继续剧情", via: "主接口", secret: cfg.apiKey, ...usage }, body);
+    return log.send(normalizeBaseUrl(cfg.proxyUrl) + (responses ? "/responses" : "/chat/completions"), {
       method: "POST",
       redirect: "error",
       signal,
       headers: { ...authHeaders(cfg), "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, ...params }),
     });
-  let res = await send(sampling(preset, responses));
-  if (preset && [400, 422].includes(res.status)) {
-    await res.body?.cancel();
-    res = await send(
-      responses ? { max_output_tokens: preset.openai_max_tokens } : { max_tokens: preset.openai_max_tokens },
-    );
-  }
-  if (!res.ok || !res.body) {
-    await res.body?.cancel();
-    throw problem("主接口返回 " + res.status + "，请检查模型和上下文长度", 502);
-  }
-  const splitter = new ThinkSplitter();
-  const json = res.headers.get("content-type")?.includes("application/json");
-  let completed = false,
-    buffer = "";
-  function push(data) {
-    if (!data) return;
-    if (data === "[DONE]") {
-      completed = true;
-      return;
+  };
+  try {
+    let res = await send({ ...sampling(preset, responses), ...(!responses && { stream_options: { include_usage: true } }) });
+    if ([400, 422].includes(res.status)) {
+      await res.body?.cancel();
+      res = await send(
+        responses ? { max_output_tokens: preset?.openai_max_tokens } : { max_tokens: preset?.openai_max_tokens },
+      );
     }
-    const event = JSON.parse(data);
-    const reason = event.choices?.[0]?.finish_reason;
-    if (reason === "length" || event.type === "response.incomplete" || event.status === "incomplete")
-      throw problem("回复被截断，请调高设定册里的回复上限", 502);
-    if (event.error || ["error", "response.failed"].includes(event.type) || (reason && reason !== "stop"))
-      throw problem("主接口中断了回复，请重试", 502);
-    if (reason || event.type === "response.completed" || json) completed = true;
-    const { content, thought } = chatDeltas(event);
-    const text =
-      content ||
-      (json &&
-        responses &&
-        (event.output_text ||
-          event.output
-            ?.flatMap(
-              (item) => item.content?.filter((part) => part.type === "output_text").map((part) => part.text) || [],
-            )
-            .join("")));
-    if (text || thought) {
-      const parts = splitter.push(text || "");
-      if (thought || parts.thought) reasoning(thought || parts.thought);
-      emit(parts.content);
+    if (!res.ok || !res.body) {
+      await res.body?.cancel();
+      throw problem("主接口返回 " + res.status + "，请检查模型和上下文长度", 502);
     }
+    const splitter = new ThinkSplitter();
+    const json = res.headers.get("content-type")?.includes("application/json");
+    let hasContent = false;
+    let completed = false,
+      buffer = "";
+    function push(data) {
+      if (!data) return;
+      if (data === "[DONE]") {
+        completed = true;
+        return;
+      }
+      const event = JSON.parse(data);
+      const { content, thought } = chatDeltas(event);
+      const text = content || (json && responses && (event.output_text ||
+        event.output?.flatMap(item => item.content?.filter(p => p.type === "output_text").map(p => p.text) || []).join("")));
+      log.push((thought || "") + (text || ""), usageFromPayload(event));
+      const reason = event.choices?.[0]?.finish_reason;
+      if (reason === "length" || event.type === "response.incomplete" || event.status === "incomplete")
+        throw problem("回复被截断，请调高设定册里的回复上限", 502);
+      if (event.error || ["error", "response.failed"].includes(event.type) || (reason && reason !== "stop"))
+        throw problem("主接口中断了回复，请重试", 502);
+      if (reason || event.type === "response.completed" || json) completed = true;
+      if (text || thought) {
+        const parts = splitter.push(text || "");
+        if (thought || parts.thought) reasoning(thought || parts.thought);
+        if (parts.content?.trim()) hasContent = true;
+        emit(parts.content);
+      }
+    }
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      if (json) continue;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) if (line.startsWith("data:")) push(line.slice(5).trim());
+    }
+    if (json) push(buffer);
+    else if (buffer.startsWith("data:")) push(buffer.slice(5).trim());
+    if (!completed) throw problem("回复中途断开，请重试", 502);
+    const tail = splitter.flush().content;
+    emit(tail);
+    await log.finish(!hasContent && !tail?.trim() && "没有返回正文");
+  } catch (error) {
+    await log?.finish(error);
+    throw error;
   }
-  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-    buffer += chunk;
-    if (json) continue;
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) if (line.startsWith("data:")) push(line.slice(5).trim());
-  }
-  if (json) push(buffer);
-  else if (buffer.startsWith("data:")) push(buffer.slice(5).trim());
-  if (!completed) throw problem("回复中途断开，请重试", 502);
-  emit(splitter.flush().content);
 }
 
 export async function probeConfig(key, chat, body) {

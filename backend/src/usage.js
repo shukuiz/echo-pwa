@@ -1,7 +1,9 @@
 // tokens 日志：每一轮花了多少 tokens、花在哪几块（系统提示 / 记忆 / 世界书 / 聊天历史 / 输出）
 // 接口的输入用量可信时按真实总数缩放，缺失或明显偏低时用本地估算。
+import { randomUUID } from "node:crypto";
+import { indexFile } from "./windows-store.js";
 import path from "node:path";
-import { readJSON, writeJSON, DATA_DIR } from "./storage.js";
+import { readJSON, writeJSONAtomic, DATA_DIR } from "./storage.js";
 
 const MAX_ROWS = 4000;
 const file = () => path.join(DATA_DIR, "memory", "usage-log.json");
@@ -64,15 +66,29 @@ export function usageFromPayload(json) {
 let writing = Promise.resolve();
 
 /** 记一行日志（异步排队写，不拖慢回复） */
-export function logUsage(row) {
-  const entry = { at: Date.now(), ...row };
+const detailsFile = () => path.join(DATA_DIR, "memory", "usage-details.json");
+const listOf = async path => {
+  const rows = await readJSON(path, []);
+  return Array.isArray(rows) ? rows : [];
+};
+export function logUsage({ messages, raw, ...row }, detail) {
+  const entry = { at: Date.now(), kind: "聊天", ok: true, ...row, id: randomUUID() };
+  const full = detail || { messages, raw };
   writing = writing.then(async () => {
-    const list = await readJSON(file(), []);
-    const rows = Array.isArray(list) ? list : [];
+    if (!entry.windowId) entry.windowId = (await readJSON(indexFile(), {}))?.activeId || "w1";
+    const rows = await listOf(file());
     rows.push(entry);
-    await writeJSON(file(), rows.slice(-MAX_ROWS));
-  }).catch(() => {});
+    await writeJSONAtomic(file(), rows.slice(-MAX_ROWS), { mode: 0o600 });
+    const details = await listOf(detailsFile());
+    details.push({ id: entry.id, messages: full.messages, raw: full.raw, error: full.error });
+    await writeJSONAtomic(detailsFile(), details.slice(-20), { mode: 0o600 });
+  }).catch(() => console.warn("[usage] 调用记录写入失败"));
   return writing;
+}
+
+export async function usageDetail(id) {
+  await writing;
+  return (await listOf(detailsFile())).find(row => row.id === id && row.messages) || null;
 }
 
 /** 最后一次有明细的回复（含通话），只读当前窗的记录。 */
@@ -84,9 +100,25 @@ export async function latestWorldbookUsage(windowId) {
 }
 
 /** 最近 days 天的日志 + 每天合计 */
-export async function readUsage(days = 7) {
-  const since = Date.now() - Math.max(1, Math.min(90, days)) * 86400_000;
-  const list = await readJSON(file(), []);
-  const rows = (Array.isArray(list) ? list : []).filter((r) => r && r.at >= since);
-  return { rows: rows.slice(-600).reverse() };
+export async function readUsage(days = 7, { sessionId, windowId, kind, before, limit } = {}) {
+  await writing;
+  if (windowId === "current") windowId = (await readJSON(indexFile(), {}))?.activeId || "w1";
+  const since = sessionId || windowId ? 0 : Date.now() - Math.max(1, Math.min(90, days)) * 86400_000;
+  const all = (await listOf(file())).reverse().filter(r => r && r.at >= since &&
+    (!sessionId || r.sessionId === sessionId) && (!windowId || r.windowId === windowId));
+  const counts = {};
+  const rows = [];
+  let tokens = 0;
+  for (const r of all) {
+    r.kind ||= "聊天";
+    r.id ||= "old-" + r.at + "-" + (r.msgId || "");
+    for (const k of [r.kind, ...(r.tags || [])]) counts[k] = (counts[k] || 0) + 1;
+    if (kind && kind !== r.kind && !r.tags?.includes(kind)) continue;
+    tokens += (r.in || 0) + (r.out || 0);
+    rows.push(r);
+  }
+  const start = before ? rows.findIndex(r => r.id === before) + 1 : 0;
+  const page = rows.slice(start, start + Math.min(MAX_ROWS, Math.max(1, Number(limit) || MAX_ROWS)));
+  return { rows: page, counts, total: rows.length, all: all.length, tokens,
+    next: start + page.length < rows.length ? page.at(-1)?.id : undefined };
 }
