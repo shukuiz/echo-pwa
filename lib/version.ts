@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.2";
+export const APP_VERSION = "0.44.3";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-15", title: "线下 · 祂写的时候也能进来",
+    version: APP_VERSION, date: "2026-12-15", title: "线下译文和返回桌面",
+    items: [
+      { t: "日语译文", d: "线下使用自定义预设时，字幕和全文里的中文译文也会在原文下方用灰色小字显示。" },
+      { t: "回桌面", d: "聊天、线下舞台和场次大厅的返回键直接回桌面，离开舞台时会保存草稿。" },
+    ],
+  },
+  {
+    version: "0.44.2", date: "2026-12-15", title: "线下 · 祂写的时候也能进来",
     items: [
       { t: "等祂写完", d: "祂在写回复时，打开线下、看场次大厅、再点邀请「进去」都不会被挡住。进到正在写的那一场，会显示「祂还在写…」，写完自动出现。" },
     ],

@@ -120,7 +120,7 @@ function PlayRoom({ initial }: { initial: Session }) {
       return pages.length ? pages.map((html, pageIndex) => {
         const box = document.createElement("div");
         box.innerHTML = html;
-        box.querySelectorAll("style, details:not([open]) > :not(summary)").forEach(node => node.remove());
+        box.querySelectorAll("style, .of-translation, details:not([open]) > :not(summary)").forEach(node => node.remove());
         box.querySelectorAll("br, p, li, div").forEach(node => node.after(document.createTextNode("\n")));
         const speech = speakableProse(box.textContent || "", true, settings.displayRules);
         return {
@@ -346,12 +346,12 @@ function PlayRoom({ initial }: { initial: Session }) {
     working(true);
     try {
       const next = await saveSession(session, patch);
+      if (leave) return router.replace("/");
       if (next.sessionId !== session.sessionId) {
         location.assign("/offline?id=" + next.sessionId);
         return;
       }
       setSession({ ...next, previous: session.previous });
-      if (leave) router.replace("/chat");
     } catch (e) {
       warn(messageOf(e));
     } finally {
@@ -465,7 +465,7 @@ function PlayRoom({ initial }: { initial: Session }) {
         {!full && !keyboard && (
           <header>
             <button disabled={busy} onClick={() => save({ draft }, true)}>
-              ‹ 聊天
+              ‹ 桌面
             </button>
             <div onClick={() => stage(true)}>
               <small>
