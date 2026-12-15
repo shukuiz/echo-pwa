@@ -147,11 +147,36 @@ export async function turn(
   }
 }
 
+let savedText = "";
+let saving: Promise<void> | null = null;
+let queued: { profile: Settings; fail: (e: unknown) => void } | null = null;
+/** 记下服务器上已有的那份设定，没改就不重传。 */
+export function remember(profile: Settings) {
+  savedText = JSON.stringify(profile);
+}
 export async function persist(profile: Settings) {
+  const text = JSON.stringify(profile);
   await jsonFetch("/api/offline/profile", {
     method: "PUT", body: JSON.stringify({ profile, beforeImport: profile[imported] }),
   });
   delete profile[imported];
+  savedText = text;
+}
+/** 关设定册用：不等，后台存；没改不传；正在传时只留最新一份排队。 */
+export function persistLater(profile: Settings, fail: (e: unknown) => void) {
+  if (!profile[imported] && JSON.stringify(profile) === savedText) return;
+  if (saving) {
+    queued = { profile, fail };
+    return;
+  }
+  saving = persist(profile)
+    .catch(fail)
+    .finally(() => {
+      saving = null;
+      const next = queued;
+      queued = null;
+      if (next) persistLater(next.profile, next.fail);
+    });
 }
 export async function upload(file: File) {
   let id = "";
