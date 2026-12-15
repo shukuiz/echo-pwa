@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.5";
+export const APP_VERSION = "0.44.6";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-16", title: "设定册一点就关",
+    version: APP_VERSION, date: "2026-12-16", title: "接回上一页改成 2 分钟",
+    items: [
+      { t: "重开", d: "从主屏幕重新打开 App，离开不到 2 分钟才接回刚才那页，更久就回桌面。" },
+    ],
+  },
+  {
+    version: "0.44.5", date: "2026-12-16", title: "设定册一点就关",
     items: [
       { t: "设定册", d: "点 ❌ 马上关上，设定在后台保存；没改东西就不重新上传，存失败会弹提示。" },
     ],
