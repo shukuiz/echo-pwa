@@ -39,7 +39,7 @@ const LAST_PAGE = "echo-last-page-v1";
 const LAST_PAGE_AT = "echo-last-page-at";
 const IN_APP = "echo-in-app";
 /** 离开不到这么久，重开才接回刚才那页；更久就回桌面（也让新版本能在桌面刷新） */
-const RESUME_WINDOW_MS = 10 * 60_000;
+const RESUME_WINDOW_MS = 2 * 60_000;
 const savePage = () => { try { localStorage.setItem(LAST_PAGE, currentPage()); localStorage.setItem(LAST_PAGE_AT, String(Date.now())); } catch {} };
 const LIFECYCLE_LOG = "echo-lifecycle-v1";
 const currentPage = () => `${location.pathname}${location.search}${location.hash}`;
