@@ -39,7 +39,7 @@ import { eventideContext, eventideSettlementPrompt, eventideUserText, scheduleEv
 import { cleanPatSuffix, cleanQuote, cleanReactionEmoji, interactionContext, interactionOptions, interactionTarget,
   parseInteractionActions, visibleInteractionText } from "../chat-interactions.js";
 import { roleName } from "../role-name.js";
-import { chatTurnInstructions, voiceCandidates } from "../chat-turn-data.js";
+import { chatTurnInstructions, takeBareTurnData, voiceCandidates } from "../chat-turn-data.js";
 
 async function replyInstructions(cfg, body, { roleId, invite, settle, user }) {
   const [settlement, allowInvite] = await Promise.all([
@@ -51,7 +51,7 @@ async function replyInstructions(cfg, body, { roleId, invite, settle, user }) {
 }
 
 function attachReplyData(gen, stream, options) {
-  const data = stream.turnData();
+  const data = stream.turnData() || gen.bareTurnData;
   if (!data) return;
   if (options.voiceBook) gen.voiceTone = voiceCandidates(data.voiceTone);
   if (options.invite) gen.offline = invitation(data.invite);
@@ -68,8 +68,10 @@ const emptyAlbumShare = { images: [], note: "" };
 const albumReference = (note, text) => note ? `【本轮相册分享】\n${note}\n\n【她说】\n${text}` : text;
 
 async function finishChatActions(gen, stream, body, { mail, album, privatePhoto, allowPat, interaction, target }) {
-  const parsed = parseInteractionActions(gen.text);
-  const seen = parsed.text !== gen.text;
+  const bare = takeBareTurnData(gen.text);
+  if (bare.value && !stream.turnData()) gen.bareTurnData = bare.value;
+  const parsed = parseInteractionActions(bare.text);
+  const seen = parsed.text !== bare.text;
   const text = privatePhoto ? parsed.text.replace(/^[ \t]*\[\[echo:memory:[^\]\n]*\]\][ \t]*$/gm, "") : parsed.text;
   const result = await albumChat.actions(await finishLetterAction(text, gen, mail), album);
   if (result.display) stream.album(result.display);
@@ -997,7 +999,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (turnOptions.settlement && status === "done") {
         scheduleEventideSettlement({ ...cfg, model }, {
           roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUserMsg),
-          replyText: stickerFreeText(gen.text), settlement: stream.turnData()?.eventide, log: req.log,
+          replyText: stickerFreeText(gen.text), settlement: (stream.turnData() || gen.bareTurnData)?.eventide, log: req.log,
         });
       }
     } catch (cause) {
@@ -1363,7 +1365,7 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (turnOptions.settlement && status === "done") {
       scheduleEventideSettlement(cfg, {
         roleId: worldbooks.roleId, genId: gen.genId, userText: eventideUserText(lastUser),
-        replyText: stickerFreeText(gen.text), settlement: stream.turnData()?.eventide, log: req.log,
+        replyText: stickerFreeText(gen.text), settlement: (stream.turnData() || gen.bareTurnData)?.eventide, log: req.log,
       });
     }
   } catch (cause) {
