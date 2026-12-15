@@ -21,7 +21,7 @@ import { hydrate } from "./settings";
 import { captionPages, completeProse, firstPageOfLastReply, speakableProse, type Line } from "./presentation";
 import { rooms, lightNames, weatherNames, type Scene } from "./scene";
 import { useWindowModel } from "@/lib/window-model";
-import { endSession, persist, saveSession, storyLines, turn, type Session, type Action } from "./api";
+import { endSession, persist, persistLater, remember, saveSession, storyLines, turn, type Session, type Action } from "./api";
 import { tavernPages, tavernSpeech, useTavernLines } from "./TavernMessage";
 import "./offline.css";
 
@@ -57,7 +57,11 @@ function PlayRoom({ initial }: { initial: Session }) {
   }, []);
   const choice = useWindowModel(initial.windowId);
   const [session, setSession] = useState(initial);
-  const [settings, change] = useState(() => hydrate(initial.profile));
+  const [settings, change] = useState(() => {
+    const profile = hydrate(initial.profile);
+    remember(profile);
+    return profile;
+  });
   const [book, showBook] = useState<Page | null>(null);
   const [menu, showMenu] = useState(false);
   const [end, showEnd] = useState(false);
@@ -853,12 +857,10 @@ function PlayRoom({ initial }: { initial: Session }) {
           session={{ ...session, previous: session.previous || initial.previous }}
           save={save}
           start={book}
-          close={() =>
-            void persist(settings).then(
-              () => showBook(null),
-              (e) => warn(messageOf(e)),
-            )
-          }
+          close={() => {
+            showBook(null);
+            persistLater(settings, (e) => warn("设定没存上 · " + messageOf(e)));
+          }}
           data={settings}
           change={change}
           choice={choice}

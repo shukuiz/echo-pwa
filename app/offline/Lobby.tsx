@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { apiUrl, jsonFetch } from "@/lib/api";
 import { useWindowModel } from "@/lib/window-model";
 import { rooms, poster, lightNames, weatherNames, type Scene } from "./scene";
-import { loadSession, patient, persist, saveSession, storyLines, type Session, type Models } from "./api";
+import { loadSession, patient, persistLater, remember as rememberSaved, saveSession, storyLines, type Session, type Models } from "./api";
 import { hydrate, type Settings } from "./settings";
 import Book, { type Page } from "./Book";
 
@@ -76,7 +76,9 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
         return;
       }
       set(data);
-      change(hydrate(data.profile));
+      const profile = hydrate(data.profile);
+      rememberSaved(profile);
+      change(profile);
       if (next) select(next);
       view(target === "current" ? "new" : target);
       const room = params.get("room") as Scene["room"];
@@ -352,13 +354,11 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
           data={settings}
           change={change}
           choice={choice}
-          close={() =>
-            run(async () => {
-              await persist(settings);
-              choose(0);
-              open(null);
-            })
-          }
+          close={() => {
+            choose(0);
+            open(null);
+            persistLater(settings, fail);
+          }}
         />
       )}
     </section>
