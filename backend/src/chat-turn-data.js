@@ -87,3 +87,16 @@ export function voiceCandidates(value) {
   const candidates = value.filter(text => typeof text === "string" && text.trim() && text.length <= 2400).slice(0, 12);
   if (candidates.length) return candidates;
 }
+
+// Some models drop the <echo-turn> envelope and print the JSON bare at the end
+// of the reply. Take it back out of the visible text and use it as turn data.
+const BARE = /(?:^|\n)[ \t]*(?:```(?:json)?[ \t]*\n?)?\{\s*"(?:voiceTone|invite|eventide)"\s*:/g;
+export function takeBareTurnData(text) {
+  if (typeof text !== "string" || !text.includes("{")) return { text };
+  let at = -1;
+  for (const match of text.matchAll(BARE)) at = match.index;
+  if (at < 0) return { text };
+  const value = readModelJSON(text.slice(at));
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { text };
+  return { text: text.slice(0, at).replace(/\s+$/, ""), value };
+}
