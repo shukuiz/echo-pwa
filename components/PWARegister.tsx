@@ -37,6 +37,7 @@ const QUIET_MS = 2_500;
 const VISIBLE_WINDOW_MS = 20_000;
 const LAST_PAGE = "echo-last-page-v1";
 const LAST_PAGE_AT = "echo-last-page-at";
+const IN_APP = "echo-in-app";
 /** 离开不到这么久，重开才接回刚才那页；更久就回桌面（也让新版本能在桌面刷新） */
 const RESUME_WINDOW_MS = 10 * 60_000;
 const savePage = () => { try { localStorage.setItem(LAST_PAGE, currentPage()); localStorage.setItem(LAST_PAGE_AT, String(Date.now())); } catch {} };
@@ -74,7 +75,12 @@ export default function PWARegister() {
     restoredPage.current = true;
     let previous = "/", leftAt = 0;
     try { previous = localStorage.getItem(LAST_PAGE) || "/"; leftAt = +(localStorage.getItem(LAST_PAGE_AT) || 0); } catch {}
-    if (path === "/" && Date.now() - leftAt < RESUME_WINDOW_MS && previous.startsWith("/") && !previous.startsWith("//") && !previous.includes("\\")
+    // 只有冷启动（从主屏幕重新打开）才接回刚才那页；App 里自己点回桌面（整页跳转）不算，否则会被弹回原页
+    let warm = false;
+    try { warm = sessionStorage.getItem(IN_APP) === "1"; sessionStorage.setItem(IN_APP, "1"); } catch {}
+    let fromApp = false;
+    try { fromApp = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch {}
+    if (!warm && !fromApp && path === "/" && Date.now() - leftAt < RESUME_WINDOW_MS && previous.startsWith("/") && !previous.startsWith("//") && !previous.includes("\\")
       && previous !== "/" && !location.search && !location.hash) {
       recordLifecycle("restore-last-page", previous);
       location.replace(previous);

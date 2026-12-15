@@ -1,13 +1,19 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.3";
+export const APP_VERSION = "0.44.4";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-15", title: "线下译文和返回桌面",
+    version: APP_VERSION, date: "2026-12-16", title: "回桌面不再被弹回",
+    items: [
+      { t: "回桌面", d: "在聊天或线下点返回回到桌面，不会再被自动弹回刚才那页。只有从主屏幕重新打开 App 时，才会接回刚才在看的页面。" },
+    ],
+  },
+  {
+    version: "0.44.3", date: "2026-12-15", title: "线下译文和返回桌面",
     items: [
       { t: "日语译文", d: "线下使用自定义预设时，字幕和全文里的中文译文也会在原文下方用灰色小字显示。" },
       { t: "回桌面", d: "聊天、线下舞台和场次大厅的返回键直接回桌面，离开舞台时会保存草稿。" },
