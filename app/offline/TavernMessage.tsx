@@ -56,7 +56,12 @@ export function stripChatMarkers(text: string) {
 }
 
 export function tavernHTML(text: string, character = "") {
-  const fixed = fixMarkdown(stripChatMarkers(text))
+  // Format before pagination so a page break cannot split the marker.
+  const translated = stripChatMarkers(text)
+    .replace(/\[\[(?:t(?:r)?)?$/i, "")
+    .replace(/\[\[tr[:：]([\s\S]*?)(?:\]\]|\]?$)/gi, (_, body: string) =>
+      body.trim() ? '<small class="of-translation">' + body.trim().replace(/\s*\n\s*/g, " ") + "</small>" : "");
+  const fixed = fixMarkdown(translated)
     .replace(/<([^>]+)>/g, (_, contents) => "<" + contents.replaceAll('"', "\ufffe") + ">")
     .replace(quotations, (match, quote) => quote ? "<q>" + quote + "</q>" : match)
     .replaceAll("\ufffe", '"')
@@ -92,7 +97,7 @@ export function tavernFragment(text: string, character = "") {
 
 export function tavernSpeech(text: string, character?: string) {
   const fragment = tavernFragment(text, character);
-  for (const node of fragment.querySelectorAll("style, pre, details:not([open])")) node.remove();
+  for (const node of fragment.querySelectorAll("style, pre, .of-translation, details:not([open])")) node.remove();
   for (const node of fragment.querySelectorAll("br, p, li, div")) node.after(document.createTextNode("\n"));
   return fragment.textContent || "";
 }
@@ -187,7 +192,7 @@ export function TavernMessage({ text, character, className, pageHTML, onAdvance 
     if (!element) return;
     const root = element.shadowRoot || element.attachShadow({ mode: "open" });
     const base = document.createElement("style");
-    base.textContent = "q::before,q::after{content:none}summary{cursor:pointer}pre{white-space:pre-wrap}table{max-width:100%}p:first-child{margin-top:0}p:last-child{margin-bottom:0}";
+    base.textContent = ".of-translation{display:block;color:#929195;font-size:.82em;line-height:1.65;text-indent:0;margin-top:2px}q::before,q::after{content:none}summary{cursor:pointer}pre{white-space:pre-wrap}table{max-width:100%}p:first-child{margin-top:0}p:last-child{margin-bottom:0}";
     const content = document.createElement("div");
     content.className = "mes_text";
     if (pageHTML === undefined) content.append(tavernFragment(text, character));

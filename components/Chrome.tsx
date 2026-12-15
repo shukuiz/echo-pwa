@@ -73,7 +73,11 @@ export function PageShell({
 }) {
   const router = useRouter();
   const path = usePathname();
-  const goBack = () => (window.history.length > 1 ? router.back() : router.push(back || "/"));
+  const goBack = () => {
+    if (page === "chat") return router.replace("/");
+    if (window.history.length > 1) router.back();
+    else router.push(back || "/");
+  };
   if (glass) return <GlassShell page={page} title={title} sub={sub} lead={lead} right={right} footer={footer} onBack={goBack}>{children}</GlassShell>;
   const settingsBack = path === "/settings" ? () => {
     if (openDrawers().length) router.back();

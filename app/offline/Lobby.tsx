@@ -136,8 +136,8 @@ export default function Lobby({ play }: { play: (s: Session) => void }) {
   return (
     <section className="of-lobby" aria-busy={busy}>
       <nav>
-        <a href={go === "hall" && !selected ? "/chat" : "/offline"}>
-          ‹ {go === "hall" && !selected ? "聊天" : "场次大厅"}
+        <a href={go === "hall" && !selected ? "/" : "/offline"}>
+          ‹ {go === "hall" && !selected ? "桌面" : "场次大厅"}
         </a>
         <button onClick={() => open("设定册")}>设定册</button>
       </nav>
