@@ -1,3 +1,5 @@
+import { stripAffectTags } from "./affect/tags.js";
+
 // Keep first-seen order even when tools run in parallel or finish out of order.
 export function updateStep(steps, event) {
   const old = steps.find(step => step.id === event.id);
@@ -32,7 +34,7 @@ export function codexToolKind(item) {
   }
 }
 
-const short = value => typeof value === "string" ? value.slice(0, 240) : "";
+const short = value => typeof value === "string" ? stripAffectTags(value).slice(0, 240) : "";
 export function codexToolArgs(item) {
   const args = item.arguments || {};
   const query = short(item.query || item.action?.query || item.action?.queries?.[0] || item.action?.url || args.query || args.keyword);
@@ -54,15 +56,15 @@ export function codexToolResult(item) {
   const data = result?.structuredContent ?? (content.length === 1 ? content[0] : content.length ? content : undefined);
   const list = Array.isArray(data) ? data : data?.memories ?? data?.results ?? data?.items ?? (data?.url ? [data] : undefined);
   const items = Array.isArray(list) ? list.slice(0, 12).flatMap(entry => {
-    if (typeof entry === "string") return [{ content: entry.slice(0, 800) }];
+    if (typeof entry === "string") return [{ content: stripAffectTags(entry).slice(0, 800) }];
     if (!entry || typeof entry !== "object") return [];
     return [{ title: short(entry.title || entry.name), url: typeof entry.url === "string" ? entry.url.slice(0, 2048) : undefined,
-      content: String(entry.content || entry.text || entry.snippet || "").slice(0, 800) }];
+      content: stripAffectTags(String(entry.content || entry.text || entry.snippet || "")).slice(0, 800) }];
   }) : [];
   return {
-    error: error ? String(error).slice(0, 500) : undefined,
+    error: error ? stripAffectTags(String(error)).slice(0, 500) : undefined,
     ...(Array.isArray(list) ? { items } : {}),
-    ...(typeof data === "string" ? { text: data.slice(0, 2500) } : {}),
+    ...(typeof data === "string" ? { text: stripAffectTags(data).slice(0, 2500) } : {}),
     ...(typeof data?.count === "number" ? { count: data.count } : {}),
   };
 }

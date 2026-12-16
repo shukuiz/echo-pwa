@@ -1,3 +1,4 @@
+import { stripAffectTags } from "./affect/tags.js";
 import { modelFetch } from "./model-usage.js";
 import { authHeaders } from "./config.js";
 import { isSereinGateway, normalizeBaseUrl, usesChatResponses } from "./connection.js";
@@ -22,8 +23,8 @@ export async function requestModelText(cfg, messages, { signal, usage, sereinWin
     throw new Error(failureMessage);
   }
   const data = await response.json();
-  if (responses) return data.output_text || data.output?.flatMap(item =>
-    (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join("");
+  if (responses) return stripAffectTags(data.output_text || data.output?.flatMap(item =>
+    (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join(""));
   const content = data.choices?.[0]?.message?.content;
-  return Array.isArray(content) ? content.filter(part => part.type === "text").map(part => part.text).join("") : content;
+  return stripAffectTags(Array.isArray(content) ? content.filter(part => part.type === "text").map(part => part.text).join("") : content);
 }

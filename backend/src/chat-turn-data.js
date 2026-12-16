@@ -1,3 +1,4 @@
+import { stripAffectTags } from "./affect/tags.js";
 import { readModelJSON } from "./model-json.js";
 
 const OPEN = "<echo-turn>";
@@ -84,7 +85,8 @@ export function chatTurnInstructions({ settlement, invite, voiceBook, gateway })
 
 export function voiceCandidates(value) {
   if (!Array.isArray(value)) return;
-  const candidates = value.filter(text => typeof text === "string" && text.trim() && text.length <= 2400).slice(0, 12);
+  const candidates = value.filter(text => typeof text === "string").map(stripAffectTags)
+    .filter(text => text.trim() && text.length <= 2400).slice(0, 12);
   if (candidates.length) return candidates;
 }
 

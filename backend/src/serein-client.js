@@ -6,6 +6,7 @@
 // - 自选候选：GET /v1/settings/resume-candidates
 // Gateway Key 只在后端读取（ECHO_SEREIN_TOKEN_FILE / ECHO_CODEX_SEREIN_TOKEN_FILE），不打印、不交给前端
 import { readFileSync } from "node:fs";
+import { stripAffectTags } from "./affect/tags.js";
 import { normalizeBaseUrl } from "./connection.js";
 
 export const MAX_RESUME_CHARS = 160_000; // 和 Serein /resume 的上限一致：超了就不发，不截断
@@ -120,7 +121,10 @@ export async function readResume({ windowId, sourceSessionId, selection }, env) 
     }
     if (!page.has_more) {
       return {
-        collectionId: collection, selection: page.selection || first.selection, items: docs,
+        collectionId: collection, selection: page.selection || first.selection,
+        items: docs.map(doc => doc.role === "user" ? doc : {
+          ...doc, title: stripAffectTags(doc.title), body_md: stripAffectTags(doc.body_md),
+        }),
         totals: {
           recent_events: first.total_recent_events || 0, recent_scenes: first.total_recent_scenes || 0, favorites: first.total_favorites || 0,
           selected_memories: first.total_selected_memories || 0, recent_originals: first.total_recent_originals || 0,

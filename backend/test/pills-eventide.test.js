@@ -24,7 +24,7 @@ test("pills only reach the current model request, and chat survives offline Even
   });
   await storage.ensureDataTree(dir);
   await storage.writeJSON(storage.paths.config(dir), {
-    apiMode: "custom", activePresetId: "test", model: "test", sereinHookEnabled: false,
+    mood: { engine: "eventide" }, apiMode: "custom", activePresetId: "test", model: "test", sereinHookEnabled: false,
     presets: [{ id: "test", name: "test", apiKey: "test", url: "https://model.example/v1" }],
   });
   await app.register(chatRoute);

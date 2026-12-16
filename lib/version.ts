@@ -1,13 +1,20 @@
 // 版本号 + 更新公告：每次给 App 推一次完整更新，都要在这里加一段，并把 public/sw.js 的缓存名一起升级
 
-export const APP_VERSION = "0.44.7";
+export const APP_VERSION = "0.45.0";
 export const SEEN_VERSION_KEY = "echo-seen-version";
 
 export type ChangeNote = { version: string; date: string; title: string; items: { t: string; d: string }[] };
 
 export const CHANGELOG: ChangeNote[] = [
   {
-    version: APP_VERSION, date: "2026-12-17", title: "心声卡英文花体回来了",
+    version: APP_VERSION, date: "2026-12-17", title: "聊天和线下，接着同一份心情",
+    items: [
+      { t: "情绪引擎", d: "到设置 → 情绪与梦境，选新引擎、晚潮或关。默认的新引擎会把聊天时的心情带进线下，线下的心情也会带回聊天，过一阵会慢慢淡下去。" },
+      { t: "梦境与直白表达", d: "梦境可以单独开关，也可以在这里调整角色表达想法的方式。需要接通新版 Echo 后端，梦境随主动消息发送。" },
+    ],
+  },
+  {
+    version: "0.44.7", date: "2026-12-17", title: "心声卡英文花体回来了",
     items: [
       { t: "字体", d: "心声卡可用的英文花体 Pinyon Script 改从 echo 自己的服务器加载，国内网络也能显示。" },
     ],

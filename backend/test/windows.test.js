@@ -1,3 +1,4 @@
+import { stripAffectContext } from "../src/affect/tags.js";
 // 更新点4：换窗 —— 迁移（现有聊天 = 第 1 窗）、写窗影、归档只读、新 X-Serein-Window-ID、/resume、Codex 预装、失败不丢旧聊天
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -145,11 +146,11 @@ test("first message of the new window carries /resume; later turns keep it as th
   await (await post("/api/chat", { streamFormat: "ndjson", messages: [{ role: "user", text: "我回来啦" }], ids: { user: "n1", echo: "n2" }, genId: "gen-w2-a" })).body;
   let sent = calls.chat.at(-1);
   assert.equal(sent.window, sid);
-  assert.equal(sent.messages[1].content, "/resume 我回来啦");
+  assert.equal(stripAffectContext(sent.messages[1].content), "/resume 我回来啦");
   await post("/api/chat", { streamFormat: "ndjson", messages: [{ role: "user", text: "我回来啦" }, { role: "echo", text: "接上啦" }, { role: "user", text: "还记得吗" }], ids: { user: "n3", echo: "n4" }, genId: "gen-w2-b" });
   sent = calls.chat.at(-1);
-  assert.equal(sent.messages[1].content, "/resume 我回来啦");
-  assert.equal(sent.messages.at(-1).content, "还记得吗");
+  assert.equal(stripAffectContext(sent.messages[1].content), "/resume 我回来啦");
+  assert.equal(stripAffectContext(sent.messages.at(-1).content), "还记得吗");
   assert.equal(sent.messages.filter((m) => m.content.includes("我回来啦")).length, 1);
   const w = (await get("/api/windows")).windows[0];
   assert.equal(w.resume.pending, false);

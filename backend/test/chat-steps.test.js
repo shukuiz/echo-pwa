@@ -1,3 +1,4 @@
+import { stripAffectContext } from "../src/affect/tags.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ test("API thinking, web search, sources and browser action steps survive history
     }
     assert.match(String(url), /^https:\/\/mock-model\/v1/);
     const input = JSON.parse(opts.body);
-    if (input.messages.at(-1).content === "early-disconnect") throw new TypeError("fetch failed");
+    if (stripAffectContext(input.messages.at(-1).content) === "early-disconnect") throw new TypeError("fetch failed");
     const followup = input.messages.some(message => message.content.includes("现在根据搜索结果"));
     const chunks = followup ? [{ content: failSearch ? "这次没查到。" : "天气报道说今晚晴。" }] :
       [{ reasoning_content: "I should check." }, { content: "[[echo:search:今晚天气]]" }];

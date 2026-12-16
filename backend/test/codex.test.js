@@ -25,6 +25,8 @@ before(async () => {
   process.env.ECHO_DATA_DIR = directory;
   storage = await import("../src/storage.js");
   await storage.ensureDataTree(directory);
+  // This suite exercises the persistent thread while the engine is off.
+  await storage.writeJSON(storage.paths.config(directory), { mood: { engine: "off" } });
   codex = await import("../src/codex.js");
   codex.setCodexBridgeForTests(makeBridge());
   const { default: chatRoute } = await import("../src/routes/chat.js");
