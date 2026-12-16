@@ -3,6 +3,7 @@ import path from "node:path";
 import { DATA_DIR } from "../storage.js";
 import { localTime } from "../local-time.js";
 import { RECAP_HISTORY } from "../recap-store.js";
+import { stripAffectTags } from "../affect/tags.js";
 import { stripThink } from "../thinking.js";
 import { extensions, macros, promptCollection, regexText } from "./tavern.js";
 import { rooms } from "./scene.js";
@@ -29,7 +30,7 @@ export function linesFor(turns) {
     const lines = turn.input ? [{ role: "user", text: turn.input, at: turn.at, scene }] : [];
     const reply = turn.versions[turn.version];
     scene = reply.scene;
-    return [...lines, { ...reply, role: "char" }];
+    return [...lines, { ...reply, role: "char", text: stripAffectTags(reply.text) }];
   });
 }
 
@@ -46,7 +47,7 @@ function onlineLines(chat) {
         m.text?.trim(),
     )
     .slice(-RECAP_HISTORY)
-    .map((m) => ({ role: m.role === "user" ? "user" : "char", text: stripChatMarkers(stripThink(m.text)) }))
+    .map((m) => ({ role: m.role === "user" ? "user" : "char", text: stripChatMarkers(stripThink(m.role === "echo" ? stripAffectTags(m.text) : m.text)) }))
     .filter((m) => m.text.trim());
 }
 

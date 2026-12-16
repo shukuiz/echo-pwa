@@ -1,3 +1,4 @@
+import { stripAffectTags } from "./affect/tags.js";
 import { readRoleName } from "./role-name.js";
 import path from "node:path";
 import webpush from "web-push";
@@ -198,7 +199,7 @@ export async function pushTitle(custom) {
 }
 
 export function cleanPushText(text) {
-  return String(text ?? "")
+  return stripAffectTags(String(text ?? ""))
     .replace(/<think\b[^>]*>[\s\S]*?(?:<\/think\s*>|$)/gi, "")
     .replace(/\[\[echo:[\s\S]*?(?:\]\]|$)/gi, "")
     .trim();

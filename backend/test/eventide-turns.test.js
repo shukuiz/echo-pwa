@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -66,21 +66,15 @@ test("Eventide runs in the real chat and proactive entry points", async t => {
       ...(hasDream && { after_effect_tags: ["tender"] }),
     }) } }] });
   }
-  const model = http.createServer(async (request, response) => {
-    assert.equal(request.url, "/v1/chat/completions");
-    let input = "";
-    for await (const chunk of request) input += chunk;
-    const reply = answer(JSON.parse(input));
-    response.writeHead(reply.status, Object.fromEntries(reply.headers));
-    response.end(await reply.text());
+  const modelUrl = "http://model.invalid/v1";
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, modelUrl + "/chat/completions");
+    return answer(JSON.parse(options.body));
   });
-  model.listen(0, "127.0.0.1");
-  await once(model, "listening");
-  t.after(() => new Promise(resolve => model.close(resolve)));
   await ensureDataTree(dir);
   await writeJSON(paths.config(dir), {
     apiMode: "custom", activePresetId: "test", model: "test", sereinHookEnabled: false,
-    presets: [{ id: "test", name: "test", apiKey: "fake-key", url: "http://127.0.0.1:" + model.address().port + "/v1" }],
+    presets: [{ id: "test", name: "test", apiKey: "fake-key", url: modelUrl }],
   });
   await app.register(chatRoute);
   await app.register(settingsRoute);
@@ -91,7 +85,7 @@ test("Eventide runs in the real chat and proactive entry points", async t => {
 
   await t.test("one model request supplies the visible reply, voice tone, invitation and Eventide settlement", { timeout: 3000 }, async () => {
     const finished = new Promise(resolve => { settled = resolve; });
-    await applySettingsPatch({ eventide: { callWords: "亲爱的，Echo" } });
+    await applySettingsPatch({ mood: { engine: "eventide" }, eventide: { callWords: "亲爱的，Echo" } });
     const reply = await send();
     await finished;
     settled = null;

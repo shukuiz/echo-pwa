@@ -18,3 +18,7 @@ backend/data/lehui/
 
 .codex-runs/
 backend/data/offline/
+
+.ref/
+.codex-report.md
+backend/data/affect/

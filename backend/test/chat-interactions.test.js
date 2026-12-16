@@ -1,3 +1,4 @@
+import { stripAffectContext } from "../src/affect/tags.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,8 +64,8 @@ test("quotes, reactions and pats are stored, synced and sent through API, Serein
   });
   setCodexBridgeForTests({
     busy: false,
-    async runTurn({ text, allowPat, handlers }) {
-      calls.push({ text, allowPat });
+    async runTurn({ text, allowPat, handlers, paper }) {
+      calls.push({ text, allowPat, paper });
       handlers.onContent(output);
       return { status: "completed" };
     },
@@ -129,8 +130,9 @@ test("quotes, reactions and pats are stored, synced and sent through API, Serein
   ], { interactions: { ...interactions, allowPat: false } });
   assert.equal(codex.statusCode, 200, codex.body);
   assert.equal(calls.at(-1).allowPat, false);
-  assert.match(calls.at(-1).text, /先说这一句\n（她回应了：🥺）/);
-  assert.match(calls.at(-1).text, /（你拍了拍她的小脸）/);
+  const codexHistory = calls.at(-1).paper.items.map(item => item.content[0].text).join("\n");
+  assert.match(codexHistory, /先说这一句\n（她回应了：🥺）/);
+  assert.match(codexHistory, /（你拍了拍她的小脸）/);
   assert.match(calls.at(-1).text, /（引用她的话：「第一句」）\n重提第一句/);
   saved = (await history()).messages;
   assert.equal(saved.filter(row => row.role === "echo" && row.kind === "pat").length, 1);
@@ -145,7 +147,7 @@ test("quotes, reactions and pats are stored, synced and sent through API, Serein
     { role: "user", id: "direct-pat", kind: "pat", patSuffix: "", text: "" },
   ]);
   assert.equal(patTurn.statusCode, 200, patTurn.body);
-  assert.equal(calls.at(-1).text, "（她拍了拍你）");
+  assert.equal(stripAffectContext(calls.at(-1).text), "（她拍了拍你）");
   saved = (await history()).messages;
   assert.equal(saved.find(row => row.id === "direct-pat").patSuffix, "");
   assert.equal(saved.find(row => row.id === "direct-echo").text, "手劲还挺大");

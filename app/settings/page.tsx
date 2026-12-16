@@ -65,7 +65,7 @@ export default function SettingsPage() {
         <NativeTop avatar={config?.avatarMe ?? (error && !ECHO_AUTH_ENABLED ? settings.avatarMe : undefined)} loading={!config && !error} />
         <SettingsGroup title={<CharName />}>
           <SettingsLink href="/settings/manual" value="是谁、怎么说话">说明书</SettingsLink>
-          <SettingsLink href="/settings/body">身体状态</SettingsLink>
+          <SettingsLink href="/settings/body">情绪与梦境</SettingsLink>
           <SettingsLink href="/settings/stickers">表情</SettingsLink>
           <SettingsLink href="/settings/skills">我的技能</SettingsLink>
         </SettingsGroup>

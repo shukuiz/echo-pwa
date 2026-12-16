@@ -10,7 +10,8 @@ import { codexHistoryItems, codexBridge } from "./codex.js";
 import { music } from "./music.js";
 import { buildSystemPromptParts } from "./prompt.js";
 import { cleanPushText, isAppVisible, sendPush, pushTitle } from "./push.js";
-import { checkEventideDream, completeEventideDream } from "./eventide.js";
+import { checkDream, completeDream } from "./dreams.js";
+import { stripAffectTags } from "./affect/tags.js";
 import { legacyCowatch } from "./cowatch-sessions.js";
 
 const settingsFile = path.join(paths.settings(DATA_DIR), "proactive.json");
@@ -338,7 +339,7 @@ function recentChatMessages(messages) {
 
 function cleanFinalText(text) {
   if (typeof text !== "string") return "";
-  const visible = withoutThinking(text).replace(/\[\[echo:[\s\S]*?\]\]/gi, "");
+  const visible = stripAffectTags(withoutThinking(text)).replace(/\[\[echo:[\s\S]*?\]\]/gi, "");
   return Array.from(cleanPushText(visible).trim()).slice(0, 1000).join("").trim();
 }
 
@@ -470,7 +471,8 @@ async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday,
     "先想一想此刻你真实的念头，再决定要不要找她。不打扰也是一种体贴，没什么想说就别发。",
     "想发就像平时聊天一样自然地写一条草稿，可以很短。不要说「我醒来了」「系统」「主动消息」这类词，不要写任何 [[echo:…]] 暗号。",
     '只输出 JSON。summary 写一两句给用户看的触发缘由与写信意图，最多 140 字。决定不发时 message 留空。格式为 {"thought":"此刻的心里话","summary":"给用户看的简短缘由","usedListening":false,"send":true,"message":"想发的话（草稿）"}。',
-    dream ? '这次围绕梦写，send 为 true，usedListening 为 false。额外在 JSON 中加上 after_effect_tags 数组，从 released、unfinished、aroused、possessive、tender 按梦后余波选 1 至 3 个，字段和值都不写进消息、心里话和缘由。' : "",
+    dream ? "这次围绕梦写，send 为 true，usedListening 为 false。" : "",
+    dream?.id ? '额外在 JSON 中加上 after_effect_tags 数组，从 released、unfinished、aroused、possessive、tender 按梦后余波选 1 至 3 个，字段和值都不写进消息、心里话和缘由。' : "",
   ].filter(Boolean).join("\n");
 
   const opening = await taskPreset(cfg, { at: now });
@@ -486,10 +488,10 @@ async function askModel(cfg, { messages, now, lastUserAt, lastSentAt, sentToday,
   if (typeof result.thought !== "string" || typeof result.send !== "boolean" || typeof result.message !== "string") {
     throw new Error("模型输出的 thought、send 或 message 类型不正确");
   }
-  if (custom) {
-    for (const field of ["thought", "summary", "message"]) {
-      if (typeof result[field] === "string") result[field] = result[field].replaceAll(cfg.apiKey, "****");
-    }
+  for (const field of ["thought", "summary", "message"]) {
+    if (typeof result[field] !== "string") continue;
+    result[field] = stripAffectTags(result[field]);
+    if (custom) result[field] = result[field].replaceAll(cfg.apiKey, "****");
   }
   return result;
 }
@@ -660,7 +662,7 @@ async function runWake(manual) {
       }
 
       const listeningNote = await music.anomalies.latest().catch(() => "");
-      const dream = !manual ? await checkEventideDream({ now, lastUserAt }) : null;
+      const dream = !manual ? await checkDream({ now, lastUserAt }) : null;
       const result = await askModel(deciderCfg, {
         messages, now, lastUserAt, lastSentAt: s.lastSentAt, sentToday: today.count, mustSend, listeningNote,
         custom: settings.deciderMode === "custom", dream,
@@ -702,7 +704,7 @@ async function runWake(manual) {
         entry.message = finalText;
         entry.proactiveThinking = proactiveThinking;
         entry.writer = writerUsed;
-        if (dream) await completeEventideDream(dream, {
+        if (dream) await completeDream(dream, {
           at, text: finalText, summary: result.summary, tags: result.after_effect_tags,
         });
 

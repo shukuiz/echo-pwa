@@ -1,3 +1,4 @@
+import { stripAffectContext, stripAffectTags } from "./affect/tags.js";
 import { ChatTurnData } from "./chat-turn-data.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { buildUsage, logUsage, usageFromPayload } from "./usage.js";
@@ -12,7 +13,7 @@ export function inSession(session, run) {
 function clean(value, secret) {
   if (typeof value === "string") {
     const text = secret ? value.replaceAll(secret, "〔已隐藏〕") : value;
-    return text
+    return stripAffectTags(stripAffectContext(text))
       .replace(/data:(?:image|audio)\/[^;]+;base64,[\w+\/=]+/gi, "〔媒体〕")
       .replace(/\b(?:Bearer\s+|sk-)[\w.-]{6,}/gi, "〔已隐藏〕");
   }

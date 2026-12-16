@@ -18,7 +18,9 @@ export const OFFICIAL_BASES = {
 };
 export const OFFICIAL_PROVIDERS = Object.keys(OFFICIAL_BASES);
 const MAX_PRESETS = 20;
-const DEFAULT_EVENTIDE = { enabled: true, adult: true, dreams: true, callWords: "" };
+const DEFAULT_EVENTIDE = { enabled: false, adult: true, dreams: true, callWords: "" };
+const DEFAULT_MOOD = { engine: "affect", explicit: false };
+const MOOD_ENGINES = new Set(["affect", "eventide", "off"]);
 const MAX_CALL_WORDS_LENGTH = 500;
 
 const DEFAULT_CONFIG = {
@@ -29,6 +31,7 @@ const DEFAULT_CONFIG = {
   worldbookTokenLimit: DEFAULT_WORLDBOOK_TOKEN_LIMIT,
   sereinHookEnabled: true,
   eventide: DEFAULT_EVENTIDE,
+  mood: DEFAULT_MOOD,
   provider: "openai", // 官方模式下的厂商：openai | deepseek | anthropic
   officialKeys: {}, // { openai: "sk-…", deepseek: "…", anthropic: "…" } 各官方 Key 分开保存，切换不丢
   officialModels: {},
@@ -142,11 +145,16 @@ function migrate(raw) {
 export async function getRawConfig() {
   const raw = await readJSON(paths.config(DATA_DIR), {});
   const stored = migrate(raw);
+  const engine = MOOD_ENGINES.has(stored.mood?.engine) ? stored.mood.engine : DEFAULT_MOOD.engine;
   return { ...DEFAULT_CONFIG, ...stored, officialKeys: { ...stored.officialKeys }, officialModels: { ...stored.officialModels }, officialThinking: { ...stored.officialThinking }, presets: stored.presets || [], codex: normCodex(stored.codex), voice: normVoice(stored.voice), timeouts: normTimeouts(stored.timeouts, undefined, { lenient: true }),
     recap: normRecapSettings(stored.recap),
     worldbookTokenLimit: isWorldbookTokenLimit(stored.worldbookTokenLimit) ? stored.worldbookTokenLimit : DEFAULT_WORLDBOOK_TOKEN_LIMIT,
+    mood: {
+      engine,
+      explicit: stored.mood?.explicit === true,
+    },
     eventide: {
-      enabled: stored.eventide?.enabled !== false, adult: stored.eventide?.adult !== false,
+      enabled: engine === "eventide", adult: stored.eventide?.adult !== false,
       dreams: stored.eventide?.dreams !== false,
       callWords: typeof stored.eventide?.callWords === "string" ? stored.eventide.callWords.trim().slice(0, MAX_CALL_WORDS_LENGTH) : "",
     } };
@@ -250,6 +258,15 @@ export async function applySettingsPatch(body) {
       if (typeof body.sereinHookEnabled !== "boolean") throw new Error("请选择是否接入 Serein 记忆");
       next.sereinHookEnabled = body.sereinHookEnabled;
     }
+    if (body.mood !== undefined) {
+      const patch = body.mood;
+      if (!patch || typeof patch !== "object" || Array.isArray(patch) ||
+          Object.entries(patch).some(([key, value]) => !Object.hasOwn(DEFAULT_MOOD, key) ||
+            (key === "engine" ? !MOOD_ENGINES.has(value) : typeof value !== "boolean"))) {
+        throw new Error("情绪引擎设置格式不正确");
+      }
+      next.mood = { ...next.mood, ...patch };
+    }
     if (body.eventide !== undefined) {
       const patch = body.eventide;
       if (!patch || typeof patch !== "object" || Array.isArray(patch) ||
@@ -257,9 +274,13 @@ export async function applySettingsPatch(body) {
         throw new Error("晚潮设置格式不正确");
       }
       next.eventide = { ...next.eventide, ...patch };
+      if (patch.enabled !== undefined && body.mood?.engine === undefined)
+        next.mood.engine = patch.enabled ? "eventide" : "off";
       next.eventide.callWords = next.eventide.callWords.trim();
       if (next.eventide.callWords.length > MAX_CALL_WORDS_LENGTH) throw new Error("称呼触发词最多 500 个字符");
     }
+    // Keep the old client setting in sync with the three-way selector.
+    next.eventide.enabled = next.mood.engine === "eventide";
     if (body.worldbookTokenLimit !== undefined) {
       if (!isWorldbookTokenLimit(body.worldbookTokenLimit)) throw new Error("世界书每轮上限要填非负整数");
       next.worldbookTokenLimit = body.worldbookTokenLimit;

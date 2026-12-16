@@ -8,12 +8,15 @@ import { assets } from "../offline/assets.js";
 import { identity, library, listings, locate, create, remove, seal, card, backup } from "../offline/library.js";
 import { applyScene, cuesFor, rooms } from "../offline/scene.js";
 import { probeConfig } from "../offline/models.js";
-import { authHeaders } from "../config.js";
+import { authHeaders, getRawConfig } from "../config.js";
 import { requestModelText } from "../model-text.js";
+import { isSereinGateway } from "../connection.js";
 import { activeWindow } from "../windows-store.js";
 import { readChat } from "../chat-store.js";
 import { randomUUID } from "node:crypto";
 import { createChatReply } from "../chat-reply.js";
+import { AffectTags, stripAffectTags } from "../affect/tags.js";
+import { affectContext, affectEnabled, selectAffectVersion, settleAffect } from "../affect/state.js";
 import { isolatedGeneration } from "../generations.js";
 import { recallFragments, sereinCore } from "../serein-client.js";
 
@@ -21,6 +24,8 @@ import { macros } from "../offline/tavern.js";
 import { runTavern } from "../offline/prompt-worker.js";
 import { chatConfig, connection, modelSettings, nextScene, problem, streamStory } from "../offline/models.js";
 import { check, context, endSession, prepareTurn, readState, save, selectVersion } from "../offline/session.js";
+
+const affectKey = (session, turn) => JSON.stringify(["offline", session.sessionId, turn?.at]);
 
 export default async function offlineRoute(app) {
   // One active room per Echo. Never hold the online chat lock while waiting on a model.
@@ -228,7 +233,7 @@ export default async function offlineRoute(app) {
   });
   app.put(
     "/api/offline/session",
-    exclusive(async (body) => {
+    exclusive(async (body, _reply, req) => {
       const state = await readState();
       const session = locate(state, body.sessionId);
       check(session, body);
@@ -287,6 +292,11 @@ export default async function offlineRoute(app) {
       if (typeof body.draft === "string") session.draft = body.draft.slice(0, 12000);
       session.revision++;
       await save(state);
+      if (body.version !== undefined && affectEnabled(await getRawConfig())) {
+        const turn = session.turns.at(-1);
+        const roleId = session.role?.startsWith("default:") ? undefined : session.role;
+        await selectAffectVersion(roleId, affectKey(session, turn), String(turn.versions[turn.version].at), req.log);
+      }
       return session;
     }),
   );
@@ -307,7 +317,7 @@ export default async function offlineRoute(app) {
 
   app.post(
     "/api/offline/turn",
-    exclusive(async (body, reply) => {
+    exclusive(async (body, reply, req) => {
       const state = await readState();
       if (state.pending) throw problem("请先重试封存", 409);
       const session = locate(state, body.sessionId);
@@ -315,14 +325,15 @@ export default async function offlineRoute(app) {
       if (session.sealed) throw problem("请先续上这一场");
       writing = session.sessionId;
       try {
-        return await inSession(session, () => playTurn(state, session, body, reply));
+        return await inSession(session, () => playTurn(state, session, body, reply, req.log));
       } finally {
         writing = "";
       }
     }),
   );
 
-  async function playTurn(state, session, body, reply) {
+  async function playTurn(state, session, body, reply, log) {
+    const replaces = ["edit", "reroll"].includes(body.mode) ? affectKey(session, session.turns.at(-1)) : null;
     const { turn, history } = prepareTurn(session, body);
     if (["reroll", "edit"].includes(body.mode)) restore(session);
     if (body.mode === "new" && body.action)
@@ -360,6 +371,8 @@ export default async function offlineRoute(app) {
     try {
       let thought = "";
       let bufferedText = "";
+      const replyTags = new AffectTags();
+      const thoughtTags = new AffectTags();
       const query = turn.input || history.at(-1)?.text || settings.slots?.Greeting || "开场";
       const [ctx, fragments] = await Promise.all([
         context(chat, query, settings),
@@ -381,7 +394,9 @@ export default async function offlineRoute(app) {
       const ruleList = [settings.regex, ...(settings.rules || [])];
       if (mode === "new" || mode === "edit")
         turn.input = await runTavern("regex", turn.input, ruleList, 1, names, { isEdit: mode === "edit" });
-      const { messages, report, rules, notes, preset } = await compose({
+      const affect = await affectContext(chat, ctx.roleId, { replaces, gateway: isSereinGateway(cfg), log });
+      const { messages, report, rules, notes, preset, requestMessages } = await compose({
+        affect,
         session,
         turn,
         history,
@@ -399,33 +414,37 @@ export default async function offlineRoute(app) {
         depth: 1,
         isEdit: mode === "edit",
       });
+      const emit = text => {
+        if (!text) return;
+        if (!streaming) {
+          bufferedText += text;
+          return;
+        }
+        stream.delta("content", text, { affectFlushed: true });
+        if (settings.stage?.auto !== false && text.includes(">")) {
+          const { cues } = cuesFor(gen.text, scene, session.roomState, true);
+          while (cueCount < cues.length) stream.offlineCue(cues[cueCount++]);
+        }
+      };
       await streamStory(
         cfg,
-        messages,
+        requestMessages,
         session.sessionId,
         preset,
         abort.signal,
-        (text) => {
+        (part) => {
           gen.touch(true);
-          if (!text) return;
-          if (!streaming) {
-            bufferedText += text;
-            return;
-          }
-          stream.delta("content", text);
-          if (settings.stage?.auto !== false && text.includes(">")) {
-            const { cues } = cuesFor(gen.text, scene, session.roomState, true);
-            while (cueCount < cues.length) stream.offlineCue(cues[cueCount++]);
-          }
+          emit(replyTags.push(part));
         },
         (part) => {
-          if (settings.showThought) thought = (thought + part).slice(0, 16000);
+          if (settings.showThought) thought = (thought + thoughtTags.push(part)).slice(0, 16000);
         },
         { title: "第 " + (session.turns.length + 1) + " 回 · " +
             ({ new: "回应", reroll: "重说", edit: "改写", continue: "继续" })[mode],
           via: body.backup ? "副接口" : "主接口" },
         streaming,
       );
+      emit(replyTags.push("", true));
       const result = await nextScene(
         streaming ? gen.text : bufferedText,
         scene,
@@ -434,11 +453,11 @@ export default async function offlineRoute(app) {
         settings.stage?.auto !== false,
         session.roomState,
       );
-      const text = await runTavern("regex", result.text.trim(), rules, 2, names);
+      const text = stripAffectTags(await runTavern("regex", result.text.trim(), rules, 2, names));
       if (!text) throw problem("祂没有写下正文，请再试一次", 502);
-      const display = await runTavern("regex", text, rules, 2, names, { isMarkdown: true, depth: 0 });
+      const display = stripAffectTags(await runTavern("regex", text, rules, 2, names, { isMarkdown: true, depth: 0 }));
       if (thought && rules.some(rule => rule?.placement?.includes(6)))
-        thought = await runTavern("regex", thought, rules, 6, names);
+        thought = stripAffectTags(await runTavern("regex", thought, rules, 6, names));
       turn.version = turn.versions.length;
       let mood = "neutral";
       if (settings.audio?.music || settings.portrait?.kind) {
@@ -453,6 +472,7 @@ export default async function offlineRoute(app) {
       }
       session.usage = (session.usage || 0) + report.tokens + estTokens(text);
       session.requestId = requestId;
+      const at = Date.now();
       turn.versions.push({
         ...report,
         thought,
@@ -461,7 +481,7 @@ export default async function offlineRoute(app) {
         display,
         cues: result.cues,
         scene: result.scene,
-        at: Date.now(),
+        at,
       });
       rememberGift(session, turn, turn.versions[turn.version]);
       session.turns.push(turn);
@@ -475,6 +495,9 @@ export default async function offlineRoute(app) {
       delete state.preview;
       abort.signal.throwIfAborted();
       await save(state);
+      if (affect) await settleAffect(ctx.roleId, {
+        key: affectKey(session, turn), id: String(at), tag: replyTags.tag, interaction: !!turn.input, replaces, log,
+      });
       prompts.set(session.sessionId, messages);
       if (prompts.size > 8) prompts.delete(prompts.keys().next().value);
       stream.finalText(display);

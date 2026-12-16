@@ -29,7 +29,7 @@ async function fixture(t) {
   await ensureDataTree(dir);
 
   const settings = {
-    apiMode: "custom", activePresetId: "mock",
+    mood: { engine: "off" }, apiMode: "custom", activePresetId: "mock",
     officialKeys: { openai: "test" }, officialModels: { openai: "gpt-5" },
     presets: [{ id: "mock", name: "本地测试", url: "https://model.test/v1", apiKey: "test", model: "test",
       thinking: { mode: "cot", cotPrompt: "测试的思考提示。" } }],

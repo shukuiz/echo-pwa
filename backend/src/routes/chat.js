@@ -35,11 +35,18 @@ import { lehui, LehuiError } from "../lehui.js";
 import { notifyReply } from "../reply-notification.js";
 import { albumChat } from "../album-chat.js";
 import { listPills, pillPromptPrefix } from "../pills.js";
-import { eventideContext, eventideSettlementPrompt, eventideUserText, scheduleEventideSettlement } from "../eventide.js";
+import { eventideEnabled, eventideContext, eventideSettlementPrompt, eventideUserText, scheduleEventideSettlement } from "../eventide.js";
 import { cleanPatSuffix, cleanQuote, cleanReactionEmoji, interactionContext, interactionOptions, interactionTarget,
   parseInteractionActions, visibleInteractionText } from "../chat-interactions.js";
 import { roleName } from "../role-name.js";
+import { affectContext, settleAffect } from "../affect/state.js";
+import { affectBackground, stripAffectTags } from "../affect/tags.js";
 import { chatTurnInstructions, takeBareTurnData, voiceCandidates } from "../chat-turn-data.js";
+
+function affectTurnKey(win, room, user, userId) {
+  const id = userId || clientId(user?.originals?.at(-1)?.id) || clientId(user?.id) || messageTime(user?.at);
+  return id ? JSON.stringify(["online", win?.id, room, id]) : null;
+}
 
 async function replyInstructions(cfg, body, { roleId, invite, settle, user }) {
   const [settlement, allowInvite] = await Promise.all([
@@ -145,7 +152,7 @@ function upstreamErrorMessage(text) {
       (typeof j?.detail === "string" ? j.detail : j?.detail?.message) ??
       j?.message ??
       (typeof j?.error === "string" ? j.error : "");
-    return typeof m === "string" ? m.slice(0, 200) : "";
+    return typeof m === "string" ? stripAffectTags(m).slice(0, 200) : "";
   } catch {
     return "";
   }
@@ -420,7 +427,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
     // 这一轮她刚发的那条一定有时间：前端没带就按现在算
     const times = recent.map((m) => sentAt(m) ?? (m === lastUserMsg ? Date.now() : null));
     const history = recent.map((m) => {
-      const text = m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripThink(m.text ?? m.content ?? "");
+      const text = m.role === "user" ? (userStickerContext(m) ?? String(m.text ?? m.content ?? "")) : stripAffectTags(stripThink(m.text ?? m.content ?? ""));
       return {
         ...(stickerPictures.has(m) ? { stickerImages: stickerPictures.get(m) } : {}),
         role: m.role === "user" ? "user" : "assistant",
@@ -532,10 +539,22 @@ export default async function chatRoute(app, { secured = false, musicService = m
     }
 
     const chatTurn = !scene && body.call !== true;
-    const card = chatTurn ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
+    const moodKey = affectTurnKey(win, room, lastUserMsg, userId);
+    const replaces = regenerate ? moodKey || "missing" : null;
+    const affect = chatTurn ? await affectContext(cfg, worldbooks.roleId, { replaces, gateway: serein, log: req.log }) : null;
+    if (affect) {
+      if (openingCount && messages[0]?.role === "system") {
+        messages[0].content = affect.protocol + "\n\n" + messages[0].content;
+      } else {
+        messages.unshift({ role: "system", content: affect.protocol });
+        openingCount++;
+      }
+      usageParts.system += "\n\n" + affect.protocol;
+    }
+    const card = chatTurn && eventideEnabled(cfg) ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
     const turnOptions = scene ? {} : await replyInstructions(cfg, body, {
       roleId: worldbooks.roleId, invite: singleTurn && chatTurn && structured,
-      settle: cfg.eventide.enabled && chatTurn && !room && !regenerate && lastUserMsg && incoming.at(-1) === lastUserMsg,
+      settle: eventideEnabled(cfg) && chatTurn && !room && !regenerate && lastUserMsg && incoming.at(-1) === lastUserMsg,
       user: lastUserMsg,
     });
     const additions = [card, turnOptions.instructions].filter(Boolean).join("\n\n");
@@ -677,7 +696,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
           const detail = await upstream.text().catch(() => "");
           if (signal.aborted) return result;
           const reason = upstreamErrorMessage(detail);
-          const error = classifyReplyError({ status: upstream.status, message: reason || detail.slice(0, 200) });
+          const error = classifyReplyError({ status: upstream.status, message: reason || stripAffectTags(detail).slice(0, 200) });
           if (resumeAnchor && /resume/i.test(reason)) {
             error.message = upstream.status === 413 ? "上一窗的续接资料太多了，去换窗页少选几条再试" : "Serein 的开窗续接没打开，去 Serein 设置 → 功能 里打开「开窗续接」和 /resume 命令";
             error.actions = ["retry"];
@@ -844,7 +863,7 @@ export default async function chatRoute(app, { secured = false, musicService = m
         // 把拆分器里留着的尾巴（可能是半个标签之外的字）补上
         const tail = splitter.flush();
         if (gen.stopRequested) {
-          gen.reasoning += tail.thought;
+          if (tail.thought) emit({ thought: tail.thought });
           emit({ content: held + tail.content });
         } else {
           if (tail.thought) emit({ thought: tail.thought });
@@ -881,6 +900,13 @@ export default async function chatRoute(app, { secured = false, musicService = m
           current.content = hook.prefix + current.content;
           usageParts.memory += hook.prefix;
         }
+      }
+      if (affect) {
+        const context = affectBackground(affect.background);
+        const latest = messages.at(-1);
+        if (latest?.role === "user") latest.content += "\n\n" + context;
+        else messages.push({ role: "user", content: context });
+        usageParts.memory += "\n\n" + context;
       }
       const searchBeforeReply = singleTurn && chatTurn && websearchEnabled() ? explicitSearch(lastUserMsg) : "";
       if (searchBeforeReply) {
@@ -983,7 +1009,15 @@ export default async function chatRoute(app, { secured = false, musicService = m
       if (!scene && body.call !== true) {
         const saved = await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection });
         if (!saved) gen.offline = undefined;
-        else if (actions?.seen) stream.interactions(gen.interactionOnly === true);
+        else {
+          if (actions?.seen) stream.interactions(gen.interactionOnly === true);
+          if (affect && status === "done" && round.completed && !round.incomplete && !round.aborted && hasModelReply) {
+            const interaction = !!lastUserMsg && incoming.at(-1) === lastUserMsg;
+            await settleAffect(worldbooks.roleId, {
+              key: interaction && moodKey || gen.genId, id: gen.genId, tag: stream.affectTag(), interaction, replaces, log: req.log,
+            });
+          }
+        }
       }
       gen.finish(status, error);
       stream.replyData();
@@ -1222,7 +1256,8 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
       (warm && interactionsHistory ? `【聊天互动记录】\n${interactionsHistory}\n\n【她说】\n` : "") +
       (tail ? tail + "\n\n【她说】\n" : "") + latest;
     const items = () => codexHistoryItems(past.map((m) => {
-      const content = userStickerContext(m) ?? String(m?.text ?? m?.content ?? "");
+      const raw = userStickerContext(m) ?? String(m?.text ?? m?.content ?? "");
+      const content = m.role === "user" ? raw : stripAffectTags(raw);
       return { ...m, text: interaction ? interactionContext(m, content, interaction) : content };
     }), scene ? "" : win?.context);
     return { worldbooks, wb, input, items, opening, sections, blocks, cowatch };
@@ -1259,10 +1294,13 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const albumShare = albumEnabled && structured && !room && !regenerate
       ? await albumChat.take(win?.id, userId).catch(() => emptyAlbumShare) : emptyAlbumShare;
     const { worldbooks, wb, input, items, opening, cowatch } = await readContext(win);
-    const card = !scene && !call ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
+    const moodKey = affectTurnKey(win, room, lastUser, userId);
+    const replaces = regenerate ? moodKey || "missing" : null;
+    const affect = !scene && !call ? await affectContext(cfg, worldbooks.roleId, { replaces, log: req.log }) : null;
+    const card = !scene && !call && eventideEnabled(cfg) ? await eventideContext(cfg.eventide, { roleId: worldbooks.roleId, incoming, userId, room, regenerate }) : "";
     const turnOptions = scene ? {} : await replyInstructions(cfg, body, {
       roleId: worldbooks.roleId, invite: singleTurn && !call && structured,
-      settle: cfg.eventide.enabled && !call && !room && !regenerate && lastUser && incoming.at(-1) === lastUser,
+      settle: eventideEnabled(cfg) && !call && !room && !regenerate && lastUser && incoming.at(-1) === lastUser,
       user: lastUser,
     });
     const pills = !scene && !call && !regenerate && incoming.at(-1) === lastUser ? await pillPromptPrefix(body.pillIds) : "";
@@ -1270,31 +1308,34 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     const albumText = albumReference(albumShare.note, text);
     const turnStickers = isolated ? [] : stickerImages;
     // 单轮提示用临时线程，避免 Codex 把药方或身体状态带进之后的对话。
-    const ephemeral = scene || paperPrompt || preset || isolated || card || pills || turnOptions.instructions;
-    const systemAppend = [scene?.prompt || (preset ? "" : paperPrompt), card, turnOptions.instructions, preset ? "" : cowatch].filter(Boolean).join("\n\n");
+    const ephemeral = scene || paperPrompt || preset || isolated || card || pills || turnOptions.instructions || affect;
+    const systemAppend = [affect?.protocol, scene?.prompt || (preset ? "" : paperPrompt), card, turnOptions.instructions, preset ? "" : cowatch].filter(Boolean).join("\n\n");
     let result;
     try {
-      const run = (input, first, withStickers = true) => codexTurn(
-        chatUsage(win, gen, scene, room, call, paperPrompt, lastUser, worldbooks,
-          { system: skillText + paperPrompt, worldbook: wb, history: input }), bridge, {
-        text: input, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
-        ...(allowPat === undefined ? {} : { allowPat }),
-        ...(ephemeral ? {
-          paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated || singleTurn ? { textOnly: true, usePersona: true } : {}), items: items() },
-          shouldStop: () => gen.stopRequested || !!gen.timeout,
-        } : cowatch ? { cowatch } : {}),
-        cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
-        handlers: {
-          onContent: (t) => stream.delta("content", t),
-          onThought: (t, itemId, legacy) => {
-            if (showThinking) stream.delta("reasoning", t, { itemId, round: first ? 1 : 2, legacy });
-            else gen.touch();
+      const run = (input, first, withStickers = true) => {
+        const requestText = affect ? input + "\n\n" + affectBackground(affect.background) : input;
+        return codexTurn(
+          chatUsage(win, gen, scene, room, call, paperPrompt, lastUser, worldbooks,
+            { system: skillText + paperPrompt, worldbook: wb, history: input }), bridge, {
+          text: requestText, images: first ? [...(withStickers ? turnStickers : []), ...images, ...albumShare.images] : [], regenerate: first && regenerate && withStickers, ...(albumEnabled ? { albumEnabled } : {}),
+          ...(allowPat === undefined ? {} : { allowPat }),
+          ...(ephemeral ? {
+            paper: { prompt: systemAppend, ...(preset ? { presetOpening: opening } : {}), ...(scene || isolated || singleTurn ? { textOnly: true, usePersona: true } : {}), items: items() },
+            shouldStop: () => gen.stopRequested || !!gen.timeout,
+          } : cowatch ? { cowatch } : {}),
+          cfg: { model: settings.model, effort: settings.effort, showThinking: showThinking },
+          handlers: {
+            onContent: (t) => stream.delta("content", t),
+            onThought: (t, itemId, legacy) => {
+              if (showThinking) stream.delta("reasoning", t, { itemId, round: first ? 1 : 2, legacy });
+              else gen.touch();
+            },
+            legacyToolNotes: body.chatSteps !== true,
+            onItem: (item, phase) => stream.observeCodexItem(item, phase, showThinking, first ? 1 : 2),
+            onActivity: () => gen.touch(),
           },
-          legacyToolNotes: body.chatSteps !== true,
-          onItem: (item, phase) => stream.observeCodexItem(item, phase, showThinking, first ? 1 : 2),
-          onActivity: () => gen.touch(),
-        },
-      });
+        });
+      };
       try {
         result = await run(pills + input(isolated ? historyHint : picturesHint, albumText, !ephemeral), true, !isolated);
       } catch (error) {
@@ -1353,7 +1394,15 @@ async function codexChat(req, reply, cfg, musicTurn, musicService, room, secured
     if (!scene && !call) {
       const saved = await saveEchoMessage(gen, { status, error, actions, modelConnection: body.modelConnection });
       if (!saved) gen.offline = undefined;
-      else if (actions?.seen) stream.interactions(gen.interactionOnly === true);
+      else {
+        if (actions?.seen) stream.interactions(gen.interactionOnly === true);
+        if (affect && status === "done" && gen.text.trim() && ["completed", "done", "success", "succeeded"].includes(result.status)) {
+          const interaction = !!lastUser && incoming.at(-1) === lastUser;
+          await settleAffect(worldbooks.roleId, {
+            key: interaction && moodKey || gen.genId, id: gen.genId, tag: stream.affectTag(), interaction, replaces, log: req.log,
+          });
+        }
+      }
     }
     gen.finish(status, error);
     stream.replyData();

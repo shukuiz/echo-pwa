@@ -1,3 +1,4 @@
+import { stripAffectTags } from "../affect/tags.js";
 import { modelFetch, codexTurn } from "../model-usage.js";
 import { roleName } from "../role-name.js";
 import { taskPreset } from "../task-preset.js";
@@ -106,7 +107,7 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
         signal, shouldStop: () => expired, handlers: { onContent: value => { text += value; } },
       });
       if (expired || !["completed", "done", "success", "succeeded"].includes(result?.status)) throw mailError(502, "Codex 没有写完这封信");
-      return text;
+      return stripAffectTags(text);
     } finally {
       clearTimeout(timer);
     }
@@ -138,8 +139,8 @@ export async function ask(cfg, prompt, opening, paperPrompt = "你正在写一�
     throw mailError(502, `写信模型返回 HTTP ${response.status}`);
   }
   const data = await response.json();
-  return responses ? data.output_text || data.output?.flatMap(item => (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join("")
-    : data.choices?.[0]?.message?.content;
+  return stripAffectTags(responses ? data.output_text || data.output?.flatMap(item => (item.content || []).filter(part => part.type === "output_text").map(part => part.text)).join("")
+    : data.choices?.[0]?.message?.content);
 }
 
 /** 回信：她的信全文放进「她这次想读的内容」，提示词其余部分不变 */

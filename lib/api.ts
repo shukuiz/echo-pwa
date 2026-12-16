@@ -106,6 +106,7 @@ export type VoiceSettings = {
   languages?: { id: string; name: string }[];
 };
 
+export type MoodSettings = { engine: "affect" | "eventide" | "off"; explicit: boolean };
 export type EventideSettings = { enabled: boolean; adult: boolean; dreams?: boolean; callWords?: string };
 export type EventideState = { cycle: string | null; activeEvent: string | null; levels: { label: string; level: string }[] };
 export type Pill = { id: string; name: string; when: string };
@@ -113,6 +114,7 @@ export type Pill = { id: string; name: string; when: string };
 export type EchoSettings = Omit<Settings, "apiKey"> & {
   worldbookTokenLimit?: number;
   sereinHookEnabled?: boolean;
+  mood?: MoodSettings;
   eventide?: EventideSettings;
   codex?: CodexSettings;
   voice?: VoiceSettings;

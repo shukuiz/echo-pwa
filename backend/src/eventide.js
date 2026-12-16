@@ -34,14 +34,18 @@ async function eventideRequest(endpoint, payload, deadline) {
   return JSON.parse(data);
 }
 
-async function activeRoleId() {
+export function eventideEnabled(cfg) {
+  return cfg.mood?.engine === "eventide";
+}
+
+export async function activeRoleId() {
   const { roleId } = await worldbookContext(await activeWindow(), [], { limit: 0 });
   return roleId || "default";
 }
 
 export async function eventideState() {
   try {
-    if (!(await getRawConfig()).eventide.enabled) return null;
+    if (!eventideEnabled(await getRawConfig())) return null;
     const result = await eventideRequest(`/state?roleId=${encodeURIComponent(await activeRoleId())}`);
     return {
       cycle: result.cycleName || null, activeEvent: result.activeEventName || null,
@@ -62,7 +66,6 @@ export function eventideUserText(message) {
 }
 
 export async function eventideContext(settings, { roleId, incoming, userId, room, regenerate }) {
-  if (!settings.enabled) return "";
   const users = incoming.filter(message => message?.role === "user");
   const current = users.at(-1);
   if (!current) return "";
@@ -104,11 +107,11 @@ export async function eventideSettlementPrompt({ roleId, userText, adult }) {
 }
 
 export function scheduleEventideSettlement(cfg, { roleId = "default", genId, userText, replyText, settlement, log }) {
-  if (!cfg.eventide.enabled || !replyText?.trim() || !SETTLEMENT_RESULTS.has(settlement?.settlement_result)) return;
+  if (!eventideEnabled(cfg) || !replyText?.trim() || !SETTLEMENT_RESULTS.has(settlement?.settlement_result)) return;
   const now = new Date().toISOString();
   const task = (pendingSettlements.get(roleId) || Promise.resolve()).then(async () => {
     await setImmediate();
-    if (!(await getRawConfig()).eventide.enabled) return;
+    if (!eventideEnabled(await getRawConfig())) return;
     await eventideRequest("/settle", {
       roleId, userText, replyText: replyText.slice(0, 6000), now, settlement, settlementId: genId,
     });
@@ -122,8 +125,9 @@ export function scheduleEventideSettlement(cfg, { roleId = "default", genId, use
 
 export async function checkEventideDream({ now, lastUserAt }) {
   try {
-    const { eventide } = await getRawConfig();
-    if (!eventide.enabled || !eventide.dreams) return null;
+    const cfg = await getRawConfig();
+    const { eventide } = cfg;
+    if (!eventideEnabled(cfg) || !eventide.dreams) return null;
     const roleId = await activeRoleId();
     const { dream } = await eventideRequest("/dream_check", {
       roleId, now: new Date(now).toISOString(), lastUserMessageAt: isoTime(lastUserAt), adult: eventide.adult,
@@ -136,8 +140,8 @@ export async function checkEventideDream({ now, lastUserAt }) {
 
 export async function completeEventideDream(dream, { at, text, summary, tags }) {
   try {
-    const { eventide } = await getRawConfig();
-    if (!eventide.enabled || !eventide.dreams) return;
+    const cfg = await getRawConfig();
+    if (!eventideEnabled(cfg) || !cfg.eventide.dreams) return;
     await eventideRequest("/dream_complete", {
       roleId: dream.roleId, dreamId: dream.id, now: new Date(at).toISOString(), text,
       summary: typeof summary === "string" ? summary.slice(0, 140) : "",

@@ -1,3 +1,4 @@
+import { AffectTags, stripAffectTags } from "./affect/tags.js";
 import { ChatTurnData } from "./chat-turn-data.js";
 import { codexToolArgs, codexToolKind, codexToolResult, usedSearchSources } from "./chat-steps.js";
 import { InnerVoiceStream } from "./inner-voice.js";
@@ -6,6 +7,8 @@ import { InnerVoiceStream } from "./inner-voice.js";
 export function createChatReply(reply, gen, { structured, detached, onLegacyClose, innerVoice = false, finalContentOnly = false, privateTurn = false }) {
   const raw = reply.raw;
   const { projectReply } = gen;
+  let affect = new AffectTags();
+  const reasoningAffect = new Map();
   let turnData = privateTurn ? new ChatTurnData() : null;
   const privateThought = privateTurn ? new ChatTurnData() : null;
   let paper = innerVoice ? new InnerVoiceStream() : null;
@@ -86,7 +89,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
         const summary = Array.isArray(item.summary) && item.summary.length ? item.summary : item.content;
         const result = kind === "thinking"
           ? { text: Array.isArray(summary) && summary.length
-              ? new ChatTurnData().push(summary.join("\n\n")) : codexThoughts.get(id) || "" }
+              ? new ChatTurnData().push(stripAffectTags(summary.join("\n\n"))) : codexThoughts.get(id) || "" }
           : codexToolResult(item);
         gen.endStep(id, result, codexToolArgs(item));
         codexThoughts.delete(id);
@@ -103,11 +106,24 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       if (items.length) gen.endStep(gen.startStep("sources", { count: items.length }), { items });
     },
     turnData: () => turnData?.value,
+    affectTag: () => affect.tag,
     replyData() {
       if (structured && live() && (gen.voiceTone || gen.offline))
         writeFrame({ type: "reply_data", voiceTone: gen.voiceTone, offline: gen.offline });
     },
-    delta(type, text, { itemId, round, legacy } = {}) {
+    delta(type, text, { itemId, round, legacy, affectFlushed } = {}) {
+      if (!affectFlushed && text && (type === "content" || type === "reasoning")) {
+        gen.touch(true);
+        let tags = affect;
+        if (type === "reasoning") {
+          const key = itemId || "";
+          if (!reasoningAffect.has(key)) reasoningAffect.set(key, new AffectTags());
+          tags = reasoningAffect.get(key);
+        }
+        text = tags.push(text);
+        if (!text) return;
+      }
+      if (type === "note") text = stripAffectTags(text);
       const filter = type === "content" ? turnData : type === "reasoning" ? privateThought : null;
       if (filter && text) {
         gen.touch(true);
@@ -136,6 +152,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       delta(type, text);
     },
     nextMusicRound() {
+      affect = new AffectTags();
       if (turnData) turnData = new ChatTurnData();
       paper = innerVoice ? new InnerVoiceStream() : null;
       if (gen.innerVoice) {
@@ -145,6 +162,8 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
       this.finalText("");
     },
     finishInnerVoice() {
+      const tail = affect.push("", true);
+      if (tail) this.delta("content", tail, { affectFlushed: true });
       if (!paper) return;
       const { reply: text, voice, suffix } = paper.finish();
       if (suffix) delta("content", suffix);
@@ -190,7 +209,7 @@ export function createChatReply(reply, gen, { structured, detached, onLegacyClos
         raw.destroy(new Error(error.message));
         return;
       }
-      if (error) writeFrame({ type: "error", text: error.message, kind: error.kind, actions: error.actions });
+      if (error) writeFrame({ type: "error", text: stripAffectTags(error.message), kind: error.kind, actions: error.actions });
       raw.end();
     },
   };
