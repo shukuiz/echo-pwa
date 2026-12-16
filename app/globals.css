@@ -94,4 +94,4 @@ html.dark .echo-message-alert { border-color: rgba(255,255,255,.1); background: 
 
 /* 心声卡自定义样式可直接用的字体：写了 font-family 才会下载 */
 @font-face { font-family: "QXHardPen"; src: url("/fonts/qx-hardpen.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Pinyon Script"; src: url("https://cdn.jsdelivr.net/fontsource/fonts/pinyon-script@latest/latin-400-normal.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Pinyon Script"; src: url("/fonts/pinyon-script.woff2") format("woff2"); font-display: swap; }
