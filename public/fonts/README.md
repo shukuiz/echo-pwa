@@ -13,3 +13,5 @@
 3. 或者直接用 `IPAexMincho.ttf` 替换部署目录里的 `public/fonts/zhisong.woff2`（WOFF2/TTF 都可以，需同步改 `app/beauty.css` 里 `@font-face` 的 `format`）。
 
 - qx-hardpen.woff2：全新硬笔行书简（GB2312 常用字），给心声卡自定义样式用（聊天美化 CSS 里 @font-face 引用 /fonts/qx-hardpen.woff2）。版权方 qxkjw.com，商用需授权，这里只自用
+
+- pinyon-script.woff2：Pinyon Script（Google Fonts / fontsource，SIL OFL 1.1，见 OFL.txt）
